@@ -1,0 +1,24 @@
+# Reference
+
+<!-- docs-nav:start -->
+[Docs](../README.md) · [All contents](../CONTENTS.md)
+<!-- docs-nav:end -->
+
+Facts to look up: commands, settings, APIs, schemas, formats, glossaries.
+Complete and dry; no tutorials and no opinions.
+
+## What belongs here
+
+- Command-line options, configuration keys, environment variables.
+- API and message definitions, data models, error codes.
+- A glossary of the project's terms.
+
+## What does not
+
+- How to accomplish a goal (see [guides](../guides/README.md)).
+- Generated output that the build can reproduce on demand.
+
+## Documents
+
+<!-- docs-list:start -->
+<!-- docs-list:end -->

@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "dokku": {
+      "args": [
+        "mcp"
+      ],
+      "command": "/Users/viktornareiko/Code/side/dokku/target/release/dokku",
+      "type": "stdio"
+    },
+    "slicer": {
+      "args": [
+        "mcp"
+      ],
+      "command": "/Users/viktornareiko/Code/side/slicer/target/release/slicer",
+      "type": "stdio"
+    }
+  }
+}

@@ -1,0 +1,144 @@
+# slicer settings for this project; `slicer --help` explains each one.
+# Found: JavaScript/TypeScript (npm) at ui/.
+
+# Slices live in <docs_dir>/slices/<slice-id>/: slice.md and one handoff per role.
+docs_dir = "docs/implementation"
+
+# How a slice gets its checkout: "worktree" (a linked worktree under
+# worktree_dir, on a new branch), "branch" (a new branch in this checkout,
+# for builds, REPLs, or services that a second checkout would disturb), or
+# "current" (this checkout as it is).
+checkout = "branch"
+branch_prefix = "feat/"
+base_branches = ["main", "master"]
+worktree_dir = ".worktrees"
+
+# Complete coding/testing/architecture passes before giving up.
+passes = 2
+
+# "strict": a blocked role stops the run, and a coding or testing change
+# request forces another pass. "architecture": only the review decides.
+verdict = "strict"
+
+# Commit after every step that changed the checkout, as a conventional commit
+# about the slice's feature (feat(<id>): implement <feature>, test(...), docs(...),
+# fix(...)), so each role's change is one commit.
+auto_commit = false
+
+# Rerun a failing gate on the slice's starting commit; one that fails there
+# too was broken before the slice, so it does not block.
+gate_baseline = true
+
+# A coding, testing, or architecture handoff that says pass but lacks a
+# required section (Commands and results, Requirement mapping, ...) counts as
+# changes_requested. Off: a warning only.
+strict_handoffs = false
+
+# Which files each role may change: testing only tests (test_paths), the
+# review only the slice plan and its handoff. A violation returns the slice
+# to coding with SCOPE.md. check = changes_requested | fail | warn | off.
+# [scope] and roles.<role>.may_edit = [...] change it; see the README.
+
+# What a failing gate does: "return" skips the architecture review and sends
+# the slice back to coding; "review" still runs the review first.
+on_gate_failure = "return"
+
+# Files every role reads before acting.
+read_first = ["AGENTS.md"]
+
+# Skills the roles should use when they apply, such as domain or test skills.
+skills = []
+
+# Guidance added to every role's prompt: boundaries, things never to do,
+# evidence that does not count.
+guidance = ""
+
+# Headings added to each new slice plan.
+plan_sections = ["Failure, restart, and resource cases", "Remaining limitations"]
+
+# Acceptance gates: rows in the plan's gate table and checks the roles run
+# when they apply. slicer also runs every gate with a command after the
+# testing role (only when the slice changed a file under `paths`, if set);
+# a failing gate returns the slice to coding. Leave command empty to let the
+# role choose it; run = false leaves it to the roles; timeout is in seconds.
+
+[[gates]]
+name = "Tests"
+command = "cd ui && npm test"
+paths = ["ui/"]
+when = "changes under ui/"
+
+[[gates]]
+name = "Focused behavior"
+command = ""
+
+# A planning session fills in the slice plan before the first coding pass and
+# may propose splitting the slice. "auto" codes next; "approve" stops until
+# `slicer approve <slice>`; "off" drops it. A proposed split always stops.
+[planning]
+mode = "auto"
+
+# A claude role session's permission questions wait for whoever runs the
+# slice: `slicer permissions`, `slicer allow|deny`, or the MCP tool
+# answer_permission. Unanswered ones are denied after `timeout` seconds.
+[permissions]
+delegate = true
+timeout = 1800
+
+# Announce a finished slice run, a role session waiting for a permission,
+# and a finished queue, so nobody has to poll: a shell command (the event's
+# JSON on stdin, its fields in SLICER_*), a webhook (the JSON POSTed), or a
+# desktop notification.
+[notify]
+# command = 'terminal-notifier -title "slicer: $SLICER_SLICE" -message "$SLICER_SUMMARY"'
+# webhook = "https://hooks.example.com/slicer"
+desktop = false
+events = ["finished", "permission", "queue"]
+
+# The crapper gate. "auto" runs it when the project uses crapper (its skill
+# is installed or it has a .crapper.toml); "always" requires it;
+# "never" turns it off. The review runs it, then slicer runs it again after
+# every review: exit 2 sends the slice back to coding with CRAP_GATE.md.
+[crapper]
+gate = "auto"
+# bin = "/path/to/crapper"      # default: the crapper skill's binary, else PATH
+# args = ["--diff", "--fail-on-regression", "--format", "json", "--quiet"]
+# Coverage profiles the gates leave in each repository (`make test`'s
+# -coverprofile): crapper reads them instead of running the tests again.
+# coverage_reports = [".testCoverage.txt"]
+
+# The docs gate. "auto" runs it when the project keeps its docs with dokku (its
+# skill is installed or it has a .dokku.toml), as this one does; "always" requires it;
+# "never" turns it off. The review runs `dokku check`, then slicer runs it
+# again after every review: exit 1 sends the slice back to coding with
+# DOCS_GATE.md. Dokku checks the complete document set and its generated navigation.
+[dokku]
+gate = "auto"
+# bin = "/path/to/dokku"      # default: the dokku skill's binary, else PATH
+# args = ["check", "--format", "json"]   # add "--strict" to fail on warnings
+
+# Guidance and a model for one role only.
+# [roles.testing]
+# guidance = "UI changes also need the browser end-to-end suite."
+# model = ""
+# timeout = 10800
+
+# The program that runs each role session: "codex" (codex exec), "claude"
+# (claude -p), or "command" (any program; the prompt arrives on stdin).
+[agent]
+backend = "codex"
+# bin = "/opt/homebrew/bin/codex"
+# model = ""
+# Arguments for every session. Unset, codex gets ["--approve-for-me"] and
+# claude gets ["--permission-mode", "auto"].
+# args = []
+# Trust the slice's checkout up front (claude: files there need no asking;
+# codex: a trusted project, also outside a git repository).
+trust = true
+# Seconds a role session may run before it is stopped (0: no limit), and how
+# often a crashed, hung, or handoff-less session is started again.
+timeout = 7200
+retries = 1
+# For backend = "command"; {workdir}, {role}, {slice}, {handoff},
+# {prompt_file}, and {model} are filled in.
+# command = ["my-agent", "--cwd", "{workdir}"]
