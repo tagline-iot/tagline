@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Tagline: debug",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/zig-out/bin/tagline",
+      "cwd": "${workspaceFolder}",
+      "args": [],
+      "env": {
+        "TAGLINE_DB_PATH": "${workspaceFolder}/data/tagline.db",
+        "TAGLINE_FRONTEND_PATH": "${workspaceFolder}/ui",
+        "TAGLINE_LOG_DIR": "${workspaceFolder}/data/logs"
+      },
+      "preLaunchTask": "Tagline: build",
+      "stopOnEntry": false
+    }
+  ]
+}

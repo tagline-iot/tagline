@@ -1,0 +1,214 @@
+# Implementation guide
+
+This package is split into two layers:
+
+```text
+src/lib/      Reusable infrastructure: database, HTTP transport, UDP transport
+src/app/      Application policy: migrations, repositories, routes, web and LoRa handlers
+src/          App entry point
+```
+
+Keep protocol and business decisions out of `src/lib`. The future Lua/ZeroMQ
+actor implementation should use the same boundaries: lib owns resources and
+callbacks; application modules decide what a message means.
+
+## Database and migrations
+
+Use `lib/db.zig` from repositories and migrations. Application code must not
+depend on SQLite C types or `storage.zig`.
+
+```zig
+const db_mod = @import("lib/db.zig");
+
+const Db = db_mod.Db;
+
+pub fn migrate(db: *Db) !void {
+    var transaction = try db.beginTransaction();
+    errdefer transaction.rollback();
+    const tx = transaction.db();
+
+    try tx.exec("CREATE TABLE example (id INTEGER PRIMARY KEY, name TEXT NOT NULL);");
+    try transaction.commit();
+}
+```
+
+The application runs [src/app/migrations.zig](src/app/migrations.zig) during
+`App.init`. Add schema changes there, not in `lib/db` or a concrete database
+implementation. The current migration owns only `users` and `user_scopes`.
+
+### Repository pattern
+
+Repositories receive `*Db` and own SQL only for their aggregate. Lock a group
+of statements that must observe a consistent connection state; release the
+lock with `defer`.
+
+```zig
+const db_mod = @import("../lib/db.zig");
+
+pub const Repository = struct {
+    db: *db_mod.Db,
+
+    pub fn init(db: *db_mod.Db) Repository {
+        return .{ .db = db };
+    }
+
+    pub fn exists(self: Repository, name: []const u8) !bool {
+        self.db.lock();
+        defer self.db.unlock();
+
+        const stmt = try self.db.prepare("SELECT 1 FROM users WHERE name = ?;");
+        defer stmt.deinit();
+        stmt.bindText(1, name);
+        return stmt.step() == .row;
+    }
+};
+```
+
+For multiple writes, prefer `beginTransaction()` over manually issuing
+`BEGIN`/`COMMIT`. Use the transaction's `db()` as the repository input.
+
+The existing reference implementation is
+[src/app/repository/impl/users_repository.zig](src/app/repository/impl/users_repository.zig).
+
+## HTTP handlers and routes
+
+HTTP transport lives in `src/lib/http`. Application handlers live in
+`src/app/http`; they receive a `*lib/http/context.Context` and use services made
+available through `ctx.services`.
+
+For a small request handler, use the helper in [src/app/http/handler.zig](src/app/http/handler.zig):
+
+```zig
+const context = @import("../../lib/http/context.zig");
+const handler = @import("../handler.zig");
+
+const Health = handler.requestInterface(struct {
+    pub fn handle(ctx: *context.Context) !void {
+        ctx.res.setText(.ok, "ok\n");
+    }
+});
+
+pub const handle = Health.handle;
+```
+
+For CRUD resources, follow the user handler:
+
+1. Add a repository under `src/app/repository/impl`.
+2. Add it to `lib/http/services.zig` so handlers can obtain it from
+   `ctx.services`.
+3. Add a handler under `src/app/http/impl`.
+4. Register routes in [src/app/http/routes.zig](src/app/http/routes.zig).
+5. Add endpoint metadata to `lib/http/api_metadata.zig` so it appears in
+   `/openapi.json` and `/docs`.
+
+Routes choose their own middleware. Health, OpenAPI, and Swagger routes are
+public; user-management routes use the `auth` middleware.
+
+### Injecting the dispatcher
+
+`lib/http/server.zig` intentionally does not import application routes. The
+application composition root builds the dispatcher and passes it to the HTTP
+listener:
+
+```zig
+const http_mod = @import("lib/http/server.zig");
+const routes_mod = @import("app/http/routes.zig");
+
+var http_listener = http_mod.Listener.init(
+    app,
+    loop,
+    runtime_config,
+    &routes_mod.dispatcher,
+);
+defer http_listener.deinit();
+```
+
+Keep this dependency direction: lib accepts behavior; `src/app/server.zig`
+selects the behavior.
+
+## Asynchronous UDP
+
+`src/lib/udp.zig` is the reusable UDP API. `Listener` owns the libuv socket,
+bind, receive-buffer allocation, and async send lifecycle. Its handler is
+called with a borrowed datagram; `Datagram.data` is valid only for the duration
+of that callback.
+
+```zig
+const udp = @import("lib/udp.zig");
+
+fn handleDatagram(listener: *udp.Listener, datagram: udp.Datagram) void {
+    if (!std.mem.eql(u8, datagram.data, "ping")) return;
+
+    // send copies the data, then completes asynchronously. `null` means no
+    // completion notification is required.
+    listener.send(datagram.peer, "pong", null) catch {};
+}
+
+const udp_listener = try udp.Listener.init(
+    allocator,
+    loop,
+    "0.0.0.0",
+    1700,
+    handleDatagram,
+);
+defer udp_listener.deinit();
+```
+
+Pass a completion callback instead of `null` when the application needs to
+record delivery status:
+
+```zig
+fn onSent(status: udp.SendStatus) void {
+    switch (status) {
+        .sent => {},
+        .failed => |code| _ = code,
+    }
+}
+```
+
+The current [src/app/lorawan/handler.zig](src/app/lorawan/handler.zig) is deliberately just
+a `pingPong` callback. It is an example of the intended Lua actor boundary:
+translate an incoming datagram into an actor message, and send an actor result
+through `listener.send`.
+
+### Actor ownership
+
+[src/lib/actor/actor.zig](src/lib/actor/actor.zig) provides the ZeroMQ-backed
+actor boundary used by uplink/downlink workers. `actor.System` starts actors
+with `spawn`, addresses them with a `Pid`, and transports bounded, copied
+envelopes containing a mandatory `tenant_id`. Each actor owns its PULL socket;
+senders create their own PUSH socket, so ZeroMQ sockets are never shared across
+threads. The callback is application policy: it may own a tenant SQLite
+connection, decode LoRaWAN messages, or forward a committed outbox event, but
+the lib runtime does none of those things. Preserve `message_id` on retries.
+
+## Ownership and lifecycle
+
+Use these pairs consistently:
+
+| Resource | Construct | Release |
+| --- | --- | --- |
+| database | `sqlite.create(...)` | `db.destroy()` |
+| HTTP listener | `http.Listener.init(...)` | `listener.deinit()` |
+| UDP listener | `udp.Listener.init(...)` | `listener.deinit()` |
+| statement | `db.prepare(...)` | `stmt.deinit()` |
+| transaction | `db.beginTransaction()` | `commit()` or `rollback()` |
+
+Always establish cleanup with `defer` or `errdefer` immediately after a
+successful allocation or initialization.
+
+## Verification
+
+Use the Makefile target for the complete local check. It runs formatting,
+builds the executable, and runs all tests using the package's configured Zig
+caches:
+
+```sh
+make tagline-host-ci
+```
+
+For the test suite alone:
+
+```sh
+make tagline-host-test
+```

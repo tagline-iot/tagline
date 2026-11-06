@@ -1,0 +1,14 @@
+# Zig build artifacts and caches (build.zig runs here now).
+.zig-cache/
+.zig-local-cache/
+.zig-cache-local/
+.zig-global-cache/
+zig-out/
+zig-pkg/
+
+# Host-build outputs from the package Makefile.
+output/
+dl/
+.swarmforge/
+.worktrees/
+tmp/

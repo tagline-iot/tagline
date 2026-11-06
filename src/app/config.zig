@@ -1,0 +1,466 @@
+const std = @import("std");
+const builtin = @import("builtin");
+
+const logger_mod = @import("../lib/logger.zig");
+
+pub const env_udp_port = "TAGLINE_UDP_PORT";
+pub const env_mqtt_port = "TAGLINE_MQTT_PORT";
+pub const env_http_port = "TAGLINE_HTTP_PORT";
+/// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
+/// Without this setting the HTTP listener is restricted to loopback.
+pub const env_trusted_reverse_proxy = "TAGLINE_TRUSTED_REVERSE_PROXY";
+pub const env_db_path = "TAGLINE_DB_PATH";
+pub const env_admin_user = "TAGLINE_ADMIN_USER";
+pub const env_admin_pass = "TAGLINE_ADMIN_PASS";
+pub const env_frontend_path = "TAGLINE_FRONTEND_PATH";
+pub const env_log_level = "TAGLINE_LOG_LEVEL";
+pub const env_log_dir = "TAGLINE_LOG_DIR";
+pub const env_log_cleanup_period = "TAGLINE_LOG_CLEANUP_PERIOD";
+pub const env_metrics_cleanup_period = "TAGLINE_METRICS_CLEANUP_PERIOD";
+
+pub const default_udp_port: u16 = 1680;
+pub const default_mqtt_port: u16 = 1883;
+pub const default_http_port: u16 = 8080;
+pub const default_udp_bind_address = "0.0.0.0";
+pub const default_http_bind_address = "127.0.0.1";
+pub const default_cleanup_period_ms: i64 = 5 * 60 * 1000; // 5 minutes
+
+pub const AdminConfig = struct {
+    const Self = @This();
+
+    user: ?[]const u8,
+    pass: ?[]const u8,
+
+    pub fn init(user: ?[]const u8, pass: ?[]const u8) Self {
+        return .{ .user = user, .pass = pass };
+    }
+
+    pub fn isConfigured(self: Self) bool {
+        return self.user != null and self.pass != null;
+    }
+};
+
+pub const Config = struct {
+    const Self = @This();
+
+    allocator: std.mem.Allocator,
+    bind_address: []const u8,
+    udp_port: u16,
+    mqtt_port: u16 = default_mqtt_port,
+    http_port: u16,
+    db_path: []u8,
+    frontend_path: []u8,
+    log_dir: []u8,
+    log_level: logger_mod.Level,
+    log_cleanup_period_ms: i64,
+    metrics_cleanup_period_ms: i64,
+    admin: AdminConfig,
+    trusted_reverse_proxy: bool = false,
+    admin_credentials_owned: bool = false,
+
+    // TODO: rename to create
+    pub fn init(
+        allocator: std.mem.Allocator,
+        bind_address: []const u8,
+        udp_port: u16,
+        http_port: u16,
+        db_path: []u8,
+        frontend_path: []u8,
+        log_dir: []u8,
+        log_level: logger_mod.Level,
+        log_cleanup_period_ms: i64,
+        metrics_cleanup_period_ms: i64,
+        admin: AdminConfig,
+    ) Self {
+        return .{
+            .allocator = allocator,
+            .bind_address = bind_address,
+            .udp_port = udp_port,
+            .http_port = http_port,
+            .db_path = db_path,
+            .frontend_path = frontend_path,
+            .log_dir = log_dir,
+            .log_level = log_level,
+            .log_cleanup_period_ms = log_cleanup_period_ms,
+            .metrics_cleanup_period_ms = metrics_cleanup_period_ms,
+            .admin = admin,
+        };
+    }
+
+    // TODO: rename to createWithDefaultFrontendPath
+    pub fn initWithDefaultFrontendPath(
+        allocator: std.mem.Allocator,
+        bind_address: []const u8,
+        udp_port: u16,
+        http_port: u16,
+        db_path: []const u8,
+        admin: AdminConfig,
+    ) !Self {
+        const resolved_db_path = try resolveAbsolutePathValue(allocator, db_path);
+        errdefer allocator.free(resolved_db_path);
+
+        const resolved_frontend_path = try resolveAbsolutePathValue(allocator, defaultFrontendPath());
+        errdefer allocator.free(resolved_frontend_path);
+
+        const resolved_log_dir = try resolveAbsolutePathValue(allocator, defaultLogDir());
+        errdefer allocator.free(resolved_log_dir);
+
+        return Config.init(
+            allocator,
+            bind_address,
+            udp_port,
+            http_port,
+            resolved_db_path,
+            resolved_frontend_path,
+            resolved_log_dir,
+            .info,
+            default_cleanup_period_ms,
+            default_cleanup_period_ms,
+            admin,
+        );
+    }
+
+    // TODO: rename to init
+    pub fn load(allocator: std.mem.Allocator) !Self {
+        var env_map = try currentEnvMap(allocator);
+        defer env_map.deinit();
+
+        return loadFromEnvMap(allocator, &env_map);
+    }
+
+    fn loadFromEnvMap(allocator: std.mem.Allocator, env_map: *const std.process.Environ.Map) !Self {
+        const db_path = try resolveAbsolutePathFromEnvMap(allocator, env_map, env_db_path, defaultDbPath());
+        errdefer allocator.free(db_path);
+
+        const frontend_path = try resolveAbsolutePathFromEnvMap(allocator, env_map, env_frontend_path, defaultFrontendPath());
+        errdefer allocator.free(frontend_path);
+
+        const log_dir = try resolveAbsolutePathFromEnvMap(allocator, env_map, env_log_dir, defaultLogDir());
+        errdefer allocator.free(log_dir);
+
+        var cfg = Config.init(
+            allocator,
+            default_udp_bind_address,
+            try loadPortFromEnvMap(env_map, env_udp_port, default_udp_port),
+            try loadPortFromEnvMap(env_map, env_http_port, default_http_port),
+            db_path,
+            frontend_path,
+            log_dir,
+            try loadLogLevelFromEnvMap(env_map, env_log_level, .info),
+            try loadDurationMsFromEnvMap(env_map, env_log_cleanup_period, default_cleanup_period_ms),
+            try loadDurationMsFromEnvMap(env_map, env_metrics_cleanup_period, default_cleanup_period_ms),
+            AdminConfig.init(
+                try loadOptionalStringFromEnvMap(allocator, env_map, env_admin_user),
+                try loadOptionalStringFromEnvMap(allocator, env_map, env_admin_pass),
+            ),
+        );
+        cfg.mqtt_port = try loadPortFromEnvMap(env_map, env_mqtt_port, default_mqtt_port);
+        cfg.admin_credentials_owned = true;
+        errdefer {
+            if (cfg.admin.user) |value| allocator.free(value);
+            if (cfg.admin.pass) |value| allocator.free(value);
+        }
+        cfg.trusted_reverse_proxy = try loadBoolFromEnvMap(env_map, env_trusted_reverse_proxy, false);
+
+        try cfg.validate();
+        return cfg;
+    }
+
+    pub fn deinit(self: *Config) void {
+        self.allocator.free(self.db_path);
+        self.allocator.free(self.frontend_path);
+        self.allocator.free(self.log_dir);
+        if (self.admin_credentials_owned) {
+            if (self.admin.user) |value| self.allocator.free(value);
+            if (self.admin.pass) |value| self.allocator.free(value);
+        }
+    }
+
+    pub fn validate(self: *Config) !void {
+        if (!self.admin.isConfigured()) {
+            logger_mod.err("config", "invalid_admin_configuration", "admin auth config is incomplete", .{
+                .required_env = .{ env_admin_user, env_admin_pass },
+            });
+            return error.AdminAuthenticationRequired;
+        }
+    }
+
+    pub fn logSummary(self: Config) void {
+        logger_mod.info("config", "loaded", "runtime configuration loaded", .{
+            .udp_port = self.udp_port,
+            .http_port = self.http_port,
+            .db_path = self.db_path,
+            .frontend_path = self.frontend_path,
+            .log_dir = self.log_dir,
+            .udp_bind_address = self.bind_address,
+            .http_bind_address = self.httpBindAddress(),
+            .trusted_reverse_proxy = self.trusted_reverse_proxy,
+            .log_level = @tagName(self.log_level),
+            .log_cleanup_period_ms = self.log_cleanup_period_ms,
+            .metrics_cleanup_period_ms = self.metrics_cleanup_period_ms,
+            .admin_auth = if (self.admin.isConfigured()) "enabled" else "disabled",
+        });
+    }
+
+    /// This server does not terminate TLS itself. HTTP is therefore private by
+    /// default. Set TAGLINE_TRUSTED_REVERSE_PROXY=true only when a TLS
+    /// reverse proxy and network policy prevent direct public access to this
+    /// listener.
+    pub fn httpBindAddress(self: Self) []const u8 {
+        return if (self.trusted_reverse_proxy) self.bind_address else default_http_bind_address;
+    }
+};
+
+// The system (FHS) defaults are only for the embedded Linux target image
+// (the Buildroot arm/aarch64-linux build). A development host — notably an
+// Apple Silicon Mac, which is also aarch64 — must not fall into these paths
+// (e.g. /var/log is not writable), so gate them on a Linux OS as well.
+fn isEmbeddedTarget() bool {
+    return builtin.os.tag == .linux and switch (builtin.cpu.arch) {
+        .arm, .aarch64 => true,
+        else => false,
+    };
+}
+
+fn defaultDbPath() []const u8 {
+    return if (isEmbeddedTarget()) "/var/lib/tagline/tagline.db" else "data/tagline.db";
+}
+
+fn defaultFrontendPath() []const u8 {
+    return if (isEmbeddedTarget()) "/usr/share/tagline/frontend" else "frontend";
+}
+
+fn defaultLogDir() []const u8 {
+    return if (isEmbeddedTarget()) "/var/log/tagline" else "data/logs/tagline";
+}
+
+fn currentEnvMap(allocator: std.mem.Allocator) !std.process.Environ.Map {
+    const environ = switch (builtin.os.tag) {
+        .windows => std.process.Environ{ .block = .global },
+        else => std.process.Environ{ .block = .{ .slice = std.mem.span(std.c.environ) } },
+    };
+    return std.process.Environ.createMap(environ, allocator);
+}
+
+fn loadPortFromEnvMap(env_map: *const std.process.Environ.Map, name: []const u8, fallback: u16) !u16 {
+    const raw = env_map.get(name) orelse return fallback;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) return fallback;
+
+    return std.fmt.parseInt(u16, value, 10);
+}
+
+fn loadBoolFromEnvMap(env_map: *const std.process.Environ.Map, name: []const u8, fallback: bool) !bool {
+    const raw = env_map.get(name) orelse return fallback;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) return fallback;
+    if (std.ascii.eqlIgnoreCase(value, "true") or std.mem.eql(u8, value, "1") or std.ascii.eqlIgnoreCase(value, "yes")) return true;
+    if (std.ascii.eqlIgnoreCase(value, "false") or std.mem.eql(u8, value, "0") or std.ascii.eqlIgnoreCase(value, "no")) return false;
+    return error.InvalidBoolean;
+}
+
+fn loadLogLevelFromEnvMap(env_map: *const std.process.Environ.Map, name: []const u8, fallback: logger_mod.Level) !logger_mod.Level {
+    const raw = env_map.get(name) orelse return fallback;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) return fallback;
+
+    if (std.ascii.eqlIgnoreCase(value, "debug")) return .debug;
+    if (std.ascii.eqlIgnoreCase(value, "info")) return .info;
+    if (std.ascii.eqlIgnoreCase(value, "warn")) return .warn;
+    if (std.ascii.eqlIgnoreCase(value, "error") or std.ascii.eqlIgnoreCase(value, "err")) return .err;
+    return error.InvalidLogLevel;
+}
+
+fn loadDurationMsFromEnvMap(env_map: *const std.process.Environ.Map, name: []const u8, fallback: i64) !i64 {
+    const raw = env_map.get(name) orelse return fallback;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) return fallback;
+
+    return parseDurationMs(value);
+}
+
+fn parseDurationMs(value: []const u8) !i64 {
+    var number_len: usize = 0;
+    while (number_len < value.len and std.ascii.isDigit(value[number_len])) {
+        number_len += 1;
+    }
+    if (number_len == 0) return error.InvalidDuration;
+
+    const amount = try std.fmt.parseInt(i64, value[0..number_len], 10);
+    if (amount <= 0) return error.InvalidDuration;
+
+    const suffix = std.mem.trim(u8, value[number_len..], " \t\r\n");
+    const multiplier: i64 = if (suffix.len == 0 or std.ascii.eqlIgnoreCase(suffix, "d") or std.ascii.eqlIgnoreCase(suffix, "day") or std.ascii.eqlIgnoreCase(suffix, "days"))
+        24 * 60 * 60 * 1000
+    else if (std.ascii.eqlIgnoreCase(suffix, "mo") or std.ascii.eqlIgnoreCase(suffix, "month") or std.ascii.eqlIgnoreCase(suffix, "months"))
+        default_cleanup_period_ms
+    else if (std.ascii.eqlIgnoreCase(suffix, "h") or std.ascii.eqlIgnoreCase(suffix, "hour") or std.ascii.eqlIgnoreCase(suffix, "hours"))
+        60 * 60 * 1000
+    else if (std.ascii.eqlIgnoreCase(suffix, "m") or std.ascii.eqlIgnoreCase(suffix, "min") or std.ascii.eqlIgnoreCase(suffix, "minute") or std.ascii.eqlIgnoreCase(suffix, "minutes"))
+        60 * 1000
+    else if (std.ascii.eqlIgnoreCase(suffix, "s") or std.ascii.eqlIgnoreCase(suffix, "sec") or std.ascii.eqlIgnoreCase(suffix, "second") or std.ascii.eqlIgnoreCase(suffix, "seconds"))
+        1000
+    else
+        return error.InvalidDuration;
+
+    return std.math.mul(i64, amount, multiplier) catch error.InvalidDuration;
+}
+
+fn loadOwnedStringFromEnvMap(allocator: std.mem.Allocator, env_map: *const std.process.Environ.Map, name: []const u8, fallback: []const u8) ![]u8 {
+    const raw = env_map.get(name) orelse return allocator.dupe(u8, fallback);
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) {
+        return allocator.dupe(u8, fallback);
+    }
+    return allocator.dupe(u8, value);
+}
+
+fn resolveAbsolutePathFromEnvMap(allocator: std.mem.Allocator, env_map: *const std.process.Environ.Map, name: []const u8, fallback: []const u8) ![]u8 {
+    const path = try loadOwnedStringFromEnvMap(allocator, env_map, name, fallback);
+    defer allocator.free(path);
+
+    return resolveAbsolutePathValue(allocator, path);
+}
+
+fn resolveAbsolutePathValue(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
+    if (std.fs.path.isAbsolute(path)) return allocator.dupe(u8, path);
+
+    const cwd = try currentPathAlloc(allocator);
+    defer allocator.free(cwd);
+
+    return std.fs.path.resolve(allocator, &.{ cwd, path });
+}
+
+fn currentPathAlloc(allocator: std.mem.Allocator) ![]u8 {
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const raw = std.c.getcwd(&buffer, buffer.len) orelse return error.Unexpected;
+    return allocator.dupe(u8, std.mem.sliceTo(raw, 0));
+}
+
+fn loadOptionalStringFromEnvMap(allocator: std.mem.Allocator, env_map: *const std.process.Environ.Map, name: []const u8) !?[]u8 {
+    const raw = env_map.get(name) orelse return null;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) {
+        return null;
+    }
+    return try allocator.dupe(u8, value);
+}
+
+test "validate accepts config even when frontend root is missing" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const tmp_root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(tmp_root);
+
+    const frontend_path = try std.fs.path.resolve(std.testing.allocator, &.{ tmp_root, "missing-frontend" });
+    defer std.testing.allocator.free(frontend_path);
+
+    var cfg = Config.init(
+        std.testing.allocator,
+        default_udp_bind_address,
+        default_udp_port,
+        default_http_port,
+        try std.testing.allocator.dupe(u8, "data/test.db"),
+        try std.testing.allocator.dupe(u8, frontend_path),
+        try std.testing.allocator.dupe(u8, "data/logs/tagline"),
+        .info,
+        default_cleanup_period_ms,
+        default_cleanup_period_ms,
+        AdminConfig.init("test-admin", "test-password"),
+    );
+    defer cfg.deinit();
+
+    try cfg.validate();
+    try std.testing.expect(std.fs.path.isAbsolute(cfg.frontend_path));
+}
+
+test "initWithDefaultFrontendRoot stores an absolute frontend path" {
+    var cfg = try Config.initWithDefaultFrontendPath(
+        std.testing.allocator,
+        default_udp_bind_address,
+        default_udp_port,
+        default_http_port,
+        "data/test.db",
+        AdminConfig.init(null, null),
+    );
+    defer cfg.deinit();
+
+    try std.testing.expect(std.fs.path.isAbsolute(cfg.db_path));
+    try std.testing.expect(std.fs.path.isAbsolute(cfg.frontend_path));
+    try std.testing.expect(std.fs.path.isAbsolute(cfg.log_dir));
+}
+
+test "load resolves db and frontend paths from env map consistently" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+
+    try env_map.put(env_db_path, "data/runtime.db");
+    try env_map.put(env_frontend_path, "dist/frontend");
+    try env_map.put(env_log_dir, "runtime/logs");
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+
+    const cwd = try currentPathAlloc(std.testing.allocator);
+    defer std.testing.allocator.free(cwd);
+
+    const expected_db_path = try std.fs.path.resolve(std.testing.allocator, &.{ cwd, "data/runtime.db" });
+    defer std.testing.allocator.free(expected_db_path);
+
+    const expected_frontend_path = try std.fs.path.resolve(std.testing.allocator, &.{ cwd, "dist/frontend" });
+    defer std.testing.allocator.free(expected_frontend_path);
+
+    const expected_log_dir = try std.fs.path.resolve(std.testing.allocator, &.{ cwd, "runtime/logs" });
+    defer std.testing.allocator.free(expected_log_dir);
+
+    try std.testing.expectEqualStrings(expected_db_path, cfg.db_path);
+    try std.testing.expectEqualStrings(expected_frontend_path, cfg.frontend_path);
+    try std.testing.expectEqualStrings(expected_log_dir, cfg.log_dir);
+}
+
+test "load parses cleanup retention periods from env map" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+
+    try env_map.put(env_log_cleanup_period, "7d");
+    try env_map.put(env_metrics_cleanup_period, "12h");
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+
+    try std.testing.expectEqual(@as(i64, 7 * 24 * 60 * 60 * 1000), cfg.log_cleanup_period_ms);
+    try std.testing.expectEqual(@as(i64, 12 * 60 * 60 * 1000), cfg.metrics_cleanup_period_ms);
+}
+
+test "load requires complete admin credentials and keeps HTTP on loopback by default" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+
+    try std.testing.expectError(error.AdminAuthenticationRequired, Config.loadFromEnvMap(std.testing.allocator, &env_map));
+
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+
+    try std.testing.expectEqualStrings(default_http_bind_address, cfg.httpBindAddress());
+}
+
+test "trusted reverse proxy mode must be explicitly enabled" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_trusted_reverse_proxy, "true");
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+
+    try std.testing.expect(cfg.trusted_reverse_proxy);
+    try std.testing.expectEqualStrings(default_udp_bind_address, cfg.httpBindAddress());
+}

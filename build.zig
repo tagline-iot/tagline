@@ -1,0 +1,158 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const src_dir = b.option([]const u8, "src-dir", "Path to the source directory") orelse "src";
+    const main_path = b.fmt("{s}/main.zig", .{src_dir});
+
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const test_filter = b.option([]const u8, "test-filter", "Filter unit tests by name");
+    const acceptance_source = b.option([]const u8, "acceptance-source", "Generated acceptance test source") orelse "tmp/generated_acceptance.zig";
+
+    // Vendored SQLite (amalgamation) compiled from source. No system sqlite3
+    // or pkg-config needed; cross-compiles for any target Zig supports.
+    const sqlite_dep = b.dependency("sqlite", .{});
+    const sqlite_lib = b.addLibrary(.{
+        .name = "sqlite3",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    sqlite_lib.root_module.addCSourceFile(.{
+        .file = sqlite_dep.path("sqlite3.c"),
+        .flags = &.{
+            "-DSQLITE_THREADSAFE=1",
+            "-DSQLITE_ENABLE_JSON1",
+            "-DSQLITE_ENABLE_COLUMN_METADATA",
+            "-DSQLITE_DQS=0",
+        },
+    });
+    sqlite_lib.root_module.addIncludePath(sqlite_dep.path("."));
+
+    // Vendored libuv compiled from source (allyourcodebase/libuv package).
+    const libuv_dep = b.dependency("libuv", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const libuv_lib = libuv_dep.artifact("uv");
+
+    const sqlite_c = b.addTranslateC(.{
+        .root_source_file = sqlite_dep.path("sqlite3.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    sqlite_c.addIncludePath(sqlite_dep.path("."));
+
+    const uv_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/cshim/uv_translate.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    uv_c.addIncludePath(libuv_lib.getEmittedIncludeTree());
+    uv_c.addIncludePath(b.path("src/cshim"));
+
+    const lw_uv_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/cshim/lw_uv.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const exe = b.addExecutable(.{
+        .name = "tagline",
+        .root_module = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = main_path },
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = true,
+    });
+    exe.linker_allow_shlib_undefined = true;
+    exe.allow_so_scripts = true;
+    configureNativeDeps(b, exe, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule());
+    b.installArtifact(exe);
+
+    const run_cmd = b.addRunArtifact(exe);
+    if (b.args) |args| run_cmd.addArgs(args);
+
+    const run_step = b.step("run", "Run the LoRaWAN UDP bridge");
+    run_step.dependOn(&run_cmd.step);
+
+    const unit_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.fmt("{s}/test_root.zig", .{src_dir}) },
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .filters = if (test_filter) |filter| &.{filter} else &.{},
+        .use_llvm = true,
+    });
+    unit_tests.linker_allow_shlib_undefined = true;
+    unit_tests.allow_so_scripts = true;
+    configureNativeDeps(b, unit_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule());
+
+    const run_unit_tests = b.addRunArtifact(unit_tests);
+
+    const test_step = b.step("test", "Run LoRaWAN server unit tests");
+    test_step.dependOn(&run_unit_tests.step);
+
+    const acceptance_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = acceptance_source },
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = true,
+    });
+    acceptance_tests.linker_allow_shlib_undefined = true;
+    acceptance_tests.allow_so_scripts = true;
+    configureNativeDeps(b, acceptance_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule());
+    const app_module = b.createModule(.{
+        .root_source_file = .{ .cwd_relative = b.fmt("{s}/app.zig", .{src_dir}) },
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    app_module.addImport("sqlite3_c", sqlite_c.createModule());
+    app_module.addImport("uv_c", uv_c.createModule());
+    app_module.addImport("lw_uv_c", lw_uv_c.createModule());
+    acceptance_tests.root_module.addImport("app", app_module);
+    const run_acceptance_tests = b.addRunArtifact(acceptance_tests);
+    const acceptance_step = b.step("acceptance", "Run generated Gherkin acceptance tests");
+    acceptance_step.dependOn(&run_acceptance_tests.step);
+}
+
+/// Link the vendored libraries and their translate-c generated Zig modules.
+fn configureNativeDeps(
+    b: *std.Build,
+    compile: *std.Build.Step.Compile,
+    sqlite_lib: *std.Build.Step.Compile,
+    libuv_lib: *std.Build.Step.Compile,
+    sqlite_c: *std.Build.Module,
+    uv_c: *std.Build.Module,
+    lw_uv_c: *std.Build.Module,
+) void {
+    const mod = compile.root_module;
+
+    mod.addImport("sqlite3_c", sqlite_c);
+    mod.addImport("uv_c", uv_c);
+    mod.addImport("lw_uv_c", lw_uv_c);
+    mod.addCSourceFile(.{ .file = b.path("src/cshim/lw_uv.c"), .flags = &.{} });
+    mod.addIncludePath(libuv_lib.getEmittedIncludeTree());
+    mod.addIncludePath(b.path("src/cshim"));
+    mod.linkLibrary(sqlite_lib);
+
+    // uv.h is exported by the libuv artifact's installed headers and propagated
+    // through linkLibrary.
+    mod.linkLibrary(libuv_lib);
+    // The pkg-config module is named libzmq, while it emits the -lzmq
+    // linker flag. This also supplies Homebrew's library path on macOS while
+    // retaining the Buildroot sysroot behavior for target builds.
+    mod.linkSystemLibrary("libzmq", .{});
+}

@@ -1,0 +1,16 @@
+const context_mod = @import("../context.zig");
+const runtime_mod = @import("../runtime.zig");
+const request_mod = @import("../request.zig");
+
+pub fn middleware(ctx: *context_mod.Context, exec: *runtime_mod.Executor) runtime_mod.AppError!void {
+    try ctx.res.setHeader("Access-Control-Allow-Origin", "*");
+    try ctx.res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    try ctx.res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS");
+
+    if (ctx.req.method == request_mod.Method.OPTIONS) {
+        ctx.res.setText(.no_content, "");
+        return;
+    }
+
+    try exec.next(ctx);
+}

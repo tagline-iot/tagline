@@ -1,0 +1,38 @@
+const pipeline_mod = @import("../../lib/http/pipeline.zig");
+const router_mod = @import("../../lib/http/router.zig");
+const runtime_mod = @import("../../lib/http/runtime.zig");
+const api_mod = @import("api_metadata.zig");
+const health_mod = @import("impl/health_handler.zig");
+const openapi_mod = @import("impl/openapi_handler.zig");
+const users_mod = @import("impl/users_handler.zig");
+const frontend_mod = @import("impl/frontend_handler.zig");
+const recover_mod = @import("../../lib/http/middleware/recover.zig");
+const logger_mod = @import("../../lib/http/middleware/logger.zig");
+const request_id_mod = @import("../../lib/http/middleware/request_id.zig");
+const cors_mod = @import("../../lib/http/middleware/cors.zig");
+const auth_mod = @import("../../lib/http/middleware/auth.zig");
+
+const global_middlewares = [_]runtime_mod.Middleware{
+    .{ .name = "recover", .func = recover_mod.middleware },
+    .{ .name = "logger", .func = logger_mod.middleware },
+    .{ .name = "request_id", .func = request_id_mod.middleware },
+    .{ .name = "cors", .func = cors_mod.middleware },
+};
+const authenticated = [_]runtime_mod.Middleware{.{ .name = "auth", .func = auth_mod.middleware }};
+
+const routes = [_]router_mod.Route{
+    api_mod.route(api_mod.health, health_mod.handle, &.{}),
+    api_mod.route(api_mod.openapi_spec, openapi_mod.spec, &.{}),
+    api_mod.route(api_mod.docs, openapi_mod.docs, &.{}),
+    api_mod.route(api_mod.user_list, users_mod.list, &authenticated),
+    api_mod.route(api_mod.user_create, users_mod.create, &authenticated),
+    api_mod.route(api_mod.user_get, users_mod.get, &authenticated),
+    api_mod.route(api_mod.user_update, users_mod.update, &authenticated),
+    api_mod.route(api_mod.user_delete, users_mod.delete, &authenticated),
+    api_mod.route(api_mod.scope_list, users_mod.listScopes, &authenticated),
+    // Keep this last: API and operational routes take precedence over the SPA.
+    router_mod.Route.init(.GET, "/*", frontend_mod.handle, &.{}),
+};
+
+pub const dispatcher = pipeline_mod.Dispatcher.init(&global_middlewares, router_mod.Router.init(&routes));
+pub const url_generator = router_mod.UrlGenerator.init(&routes);

@@ -1,0 +1,97 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Tagline: build",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-host-build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: test",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-host-test"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: test current",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-host-test",
+        "TAGLINE_TEST_FILTER=${selectedText}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: test actor",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-host-test",
+        "TAGLINE_TEST_FILTER=zeroMQ actors receive tenant-aware messages and stop"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: format check",
+      "type": "shell",
+      "command": "zig",
+      "args": [
+        "fmt",
+        "--check",
+        "build.zig",
+        "src"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: watch",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-host-watch"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "runOptions": {
+        "runOn": "folderOpen"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}

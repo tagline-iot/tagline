@@ -1,0 +1,33 @@
+const std = @import("std");
+
+const app_mod = @import("app.zig");
+const logger_mod = @import("lib/logger.zig");
+const server_mod = @import("app/server.zig");
+
+var gpa = std.heap.DebugAllocator(.{}){};
+const udp_health_port: u16 = 1700;
+
+pub fn main() !void {
+    defer _ = gpa.detectLeaks();
+    const allocator = gpa.allocator();
+
+    var runtime_config = try app_mod.Config.load(allocator);
+    defer runtime_config.deinit();
+
+    logger_mod.setLevel(runtime_config.log_level);
+    try logger_mod.configureFileLogging(allocator, runtime_config.log_dir);
+    defer logger_mod.deinit();
+    runtime_config.logSummary();
+
+    var app = try app_mod.App.init(allocator, runtime_config.db_path);
+    defer app.deinit();
+    server_mod.run(&app, &runtime_config, udp_health_port) catch |err| switch (err) {
+        error.ServerStartupFailed => return,
+        else => {
+            logger_mod.err("server", "server_failed", "server terminated with an unrecoverable error", .{
+                .error_name = @errorName(err),
+            });
+            return err;
+        },
+    };
+}

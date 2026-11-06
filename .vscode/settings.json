@@ -1,0 +1,23 @@
+{
+  "zig.path": "zig",
+  "zig.zls.enabled": "on",
+  "zig.formattingProvider": "extension",
+  // "zig.buildOnSaveProvider": "extension",
+  // "zig.buildOnSaveArgs": [
+  //   "-Dsrc-dir=src"
+  // ],
+  "zig.debugAdapter": "lldb",
+  "[zig]": {
+    "editor.defaultFormatter": "ziglang.vscode-zig",
+    "editor.formatOnSave": true
+  },
+  "files.associations": {
+    "*.zon": "zig"
+  },
+  "zig.testArgs": [
+    "build",
+    "test",
+    "-Dsrc-dir=src",
+    "-Dtest-filter=${filter}"
+  ]
+}
