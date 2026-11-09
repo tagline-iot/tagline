@@ -75,3 +75,33 @@ returns the actual number removed. Each call deletes no more than `limit`; a
 zero limit is a no-op. Cleanup is synchronous and transactional. Expiry and
 the internal update timestamp are migrated onto databases created by earlier
 package versions without changing existing values or versions.
+
+## Asynchronous worker
+
+`src/async.zig` exports `AsyncStore` through the `kvstore_async` build module.
+It owns one SQLite `Store` and one dedicated worker thread. `init` takes a
+database path, migrations, a host-loop `post` function, and a queue capacity;
+the recommended capacity is `16`. Submission methods are non-blocking and
+return `error.QueueFull`, `error.Closed`, or `error.OutOfMemory` when work is
+not admitted.
+
+`submitPut`, `submitGet`, `submitDelete`, `submitBatch`, and `submitScan` copy
+all keys, values, prefixes, cursors, and batch fields before returning. Each
+accepted request produces exactly one `Completion`, whose `result` is either
+the operation result or a core `kvstore.Error`. `get` values and scan pages
+belong to the completion and are released by `Completion.deliver`; a host
+poster that rejects a completion must not retain it. A poster must enqueue the
+value and later call `deliver` on its host-loop thread. It must not invoke the
+completion callback inline from submission or from the storage worker. If
+`post` returns `false`, the adapter releases that completion and enters the
+closed state: later submissions return `error.Closed`, while already accepted
+requests drain and release their failed-post completions too.
+
+`close` stops admission without joining and drains already accepted work.
+`deinit` is the lifecycle-owner operation: it calls `close`, joins the worker,
+and frees queue/request state. It is safe to call `close` repeatedly. Because
+posted completions are owned by the host poster after `post` returns `true`,
+the poster must drain or cancel them according to its own host-loop lifetime
+before releasing callback context. `AsyncStore` deliberately has no libuv
+dependency; an application can implement `post` with `uv_async_send` and a
+host-owned completion queue.

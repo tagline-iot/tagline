@@ -181,6 +181,7 @@ Path: `docs/reference/README.md`
 Path: `kvstore/README.md`
 
 - [Expiry and scans](../kvstore/README.md#expiry-and-scans)
+- [Asynchronous worker](../kvstore/README.md#asynchronous-worker)
 
 ## zig-pkg/N-V-__8AABtNRAB58M85Dm0p6z6iRHP3Zz3eyo08HU4EF5mq
 

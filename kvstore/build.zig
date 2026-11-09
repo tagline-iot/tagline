@@ -38,6 +38,13 @@ pub fn build(b: *std.Build) void {
     });
     kvstore.addImport("sqlite3_c", sqlite_c.createModule());
 
+    const async_kvstore = b.createModule(.{
+        .root_source_file = b.path("src/async.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    async_kvstore.addImport("kvstore", kvstore);
+
     const smoke_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/smoke_test.zig"),
@@ -61,4 +68,16 @@ pub fn build(b: *std.Build) void {
     lifecycle_tests.root_module.addImport("sqlite3_c", sqlite_c.createModule());
     lifecycle_tests.root_module.linkLibrary(sqlite_lib);
     test_step.dependOn(&b.addRunArtifact(lifecycle_tests).step);
+
+    const async_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/async_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    async_tests.root_module.addImport("kvstore_async", async_kvstore);
+    async_tests.root_module.addImport("kvstore", kvstore);
+    async_tests.root_module.linkLibrary(sqlite_lib);
+    test_step.dependOn(&b.addRunArtifact(async_tests).step);
 }

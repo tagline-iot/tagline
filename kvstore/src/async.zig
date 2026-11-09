@@ -1,0 +1,350 @@
+//! A host-neutral asynchronous facade for the synchronous kvstore core.
+//!
+//! `AsyncStore` owns one Store and one worker.  The worker is the only code
+//! which touches SQLite.  Completions are handed to the host through `post`;
+//! this module never invokes application callbacks itself.
+
+const std = @import("std");
+const kvstore = @import("kvstore");
+
+pub const queue_capacity: usize = 16;
+
+pub const CompletionKind = enum { put, get, delete, batch, scan };
+
+pub const Completion = struct {
+    kind: CompletionKind,
+    callback: CompletionFn,
+    context: ?*anyopaque,
+    result: Result,
+    allocator: std.mem.Allocator,
+    pub const Result = union(enum) {
+        ok: void,
+        value: ?[]u8,
+        deleted: bool,
+        page: kvstore.ScanPage,
+        err: kvstore.Error,
+    };
+
+    /// Called by the host-loop adapter exactly once after it has dequeued the
+    /// completion. The result is released after the callback returns.
+    pub fn deliver(self: *Completion) void {
+        self.callback(self.context, self);
+        self.deinit();
+    }
+
+    /// Releases result memory when a host cannot accept a posted completion.
+    pub fn deinit(self: *Completion) void {
+        switch (self.result) {
+            .value => |value| if (value) |bytes| self.allocator.free(bytes),
+            .page => |*page| page.deinit(),
+            else => {},
+        }
+        self.* = undefined;
+    }
+};
+
+pub const CompletionFn = *const fn (?*anyopaque, *const Completion) void;
+pub const PostFn = *const fn (?*anyopaque, Completion) bool;
+
+pub const SubmitError = error{ QueueFull, Closed, OutOfMemory };
+
+const Request = union(enum) {
+    put: struct { key: []u8, value: []u8 },
+    get: []u8,
+    delete: []u8,
+    batch: []kvstore.BatchOperation,
+    scan: struct { prefix: []u8, cursor: ?[]u8, limit: usize, observed_at_ms: i64 },
+
+    fn deinit(self: *Request, allocator: std.mem.Allocator) void {
+        switch (self.*) {
+            .put => |put| {
+                allocator.free(put.key);
+                allocator.free(put.value);
+            },
+            .get, .delete => |bytes| allocator.free(bytes),
+            .batch => |operations| {
+                for (operations) |operation| freeOperation(allocator, operation);
+                allocator.free(operations);
+            },
+            .scan => |scan| {
+                allocator.free(scan.prefix);
+                if (scan.cursor) |cursor| allocator.free(cursor);
+            },
+        }
+        self.* = undefined;
+    }
+};
+
+const Queued = struct {
+    request: Request,
+    kind: CompletionKind,
+    callback: CompletionFn,
+    context: ?*anyopaque,
+};
+
+pub const AsyncStore = struct {
+    allocator: std.mem.Allocator,
+    path: []u8,
+    migrations: []kvstore.Migration,
+    post: PostFn,
+    post_context: ?*anyopaque,
+    queue: []Queued,
+    head: usize = 0,
+    tail: usize = 0,
+    count: usize = 0,
+    mutex: std.atomic.Mutex = .unlocked,
+    stopping: bool = false,
+    joined: bool = false,
+    thread: std.Thread,
+    startup: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
+    startup_error: kvstore.Error = error.Sqlite,
+
+    /// Opens the worker asynchronously and waits only for worker startup.
+    /// `path`, migration entries, and every later request payload are copied.
+    pub fn init(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const kvstore.Migration,
+        post: PostFn,
+        post_context: ?*anyopaque,
+        capacity: usize,
+    ) kvstore.Error!*AsyncStore {
+        if (capacity == 0) return error.InvalidLimit;
+        const owned_path = allocator.dupe(u8, path) catch return error.Sqlite;
+        const owned_migrations = allocator.dupe(kvstore.Migration, migrations) catch {
+            allocator.free(owned_path);
+            return error.Sqlite;
+        };
+        const queue = allocator.alloc(Queued, capacity) catch {
+            allocator.free(owned_migrations);
+            allocator.free(owned_path);
+            return error.Sqlite;
+        };
+
+        const self = allocator.create(AsyncStore) catch {
+            allocator.free(queue);
+            allocator.free(owned_migrations);
+            allocator.free(owned_path);
+            return error.Sqlite;
+        };
+        self.* = .{
+            .allocator = allocator,
+            .path = owned_path,
+            .migrations = owned_migrations,
+            .post = post,
+            .post_context = post_context,
+            .queue = queue,
+            .thread = undefined,
+        };
+        self.thread = std.Thread.spawn(.{}, workerMain, .{self}) catch {
+            self.releaseStorage();
+            return error.Sqlite;
+        };
+        while (self.startup.load(.acquire) == 0) std.Thread.yield() catch {};
+        if (self.startup.load(.acquire) == 2) {
+            self.thread.join();
+            const err = self.startup_error;
+            self.releaseStorage();
+            return err;
+        }
+        return self;
+    }
+
+    /// Stops new admission. Queued work drains before the worker exits.
+    /// This method never joins and is safe to call from a host-loop callback.
+    pub fn close(self: *AsyncStore) void {
+        lock(&self.mutex);
+        self.stopping = true;
+        unlock(&self.mutex);
+    }
+
+    /// Stops admission, joins the worker, and releases adapter-owned memory.
+    /// Call this from an owner/lifecycle thread, not from a completion callback.
+    pub fn deinit(self: *AsyncStore) void {
+        self.close();
+        if (!self.joined) {
+            self.thread.join();
+            self.joined = true;
+        }
+        lock(&self.mutex);
+        while (self.count != 0) {
+            var item = self.queue[self.head];
+            self.head = (self.head + 1) % self.queue.len;
+            self.count -= 1;
+            item.request.deinit(self.allocator);
+        }
+        unlock(&self.mutex);
+        self.releaseStorage();
+    }
+
+    fn releaseStorage(self: *AsyncStore) void {
+        const allocator = self.allocator;
+        allocator.free(self.queue);
+        allocator.free(self.migrations);
+        allocator.free(self.path);
+        self.* = undefined;
+        allocator.destroy(self);
+    }
+
+    pub fn submitPut(self: *AsyncStore, key: []const u8, value: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        const owned_key = self.allocator.dupe(u8, key) catch return error.OutOfMemory;
+        errdefer self.allocator.free(owned_key);
+        const owned_value = self.allocator.dupe(u8, value) catch return error.OutOfMemory;
+        errdefer self.allocator.free(owned_value);
+        return self.enqueue(.{ .put = .{ .key = owned_key, .value = owned_value } }, .put, callback, context);
+    }
+
+    pub fn submitGet(self: *AsyncStore, key: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        const owned_key = self.allocator.dupe(u8, key) catch return error.OutOfMemory;
+        return self.enqueue(.{ .get = owned_key }, .get, callback, context) catch |err| {
+            self.allocator.free(owned_key);
+            return err;
+        };
+    }
+
+    pub fn submitDelete(self: *AsyncStore, key: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        const owned_key = self.allocator.dupe(u8, key) catch return error.OutOfMemory;
+        return self.enqueue(.{ .delete = owned_key }, .delete, callback, context) catch |err| {
+            self.allocator.free(owned_key);
+            return err;
+        };
+    }
+
+    pub fn submitBatch(self: *AsyncStore, operations: []const kvstore.BatchOperation, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        const copied = copyBatch(self.allocator, operations) catch return error.OutOfMemory;
+        return self.enqueue(.{ .batch = copied }, .batch, callback, context) catch |err| {
+            var request = Request{ .batch = copied };
+            request.deinit(self.allocator);
+            return err;
+        };
+    }
+
+    pub fn submitScan(self: *AsyncStore, prefix: []const u8, cursor: ?[]const u8, limit: usize, observed_at_ms: i64, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        const owned_prefix = self.allocator.dupe(u8, prefix) catch return error.OutOfMemory;
+        errdefer self.allocator.free(owned_prefix);
+        const owned_cursor = if (cursor) |value| self.allocator.dupe(u8, value) catch return error.OutOfMemory else null;
+        errdefer if (owned_cursor) |value| self.allocator.free(value);
+        return self.enqueue(.{ .scan = .{ .prefix = owned_prefix, .cursor = owned_cursor, .limit = limit, .observed_at_ms = observed_at_ms } }, .scan, callback, context);
+    }
+
+    fn enqueue(self: *AsyncStore, request: Request, kind: CompletionKind, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        lock(&self.mutex);
+        defer unlock(&self.mutex);
+        if (self.stopping) return error.Closed;
+        if (self.count == self.queue.len) return error.QueueFull;
+        self.queue[self.tail] = .{ .request = request, .kind = kind, .callback = callback, .context = context };
+        self.tail = (self.tail + 1) % self.queue.len;
+        self.count += 1;
+    }
+};
+
+fn workerMain(self: *AsyncStore) void {
+    var store = kvstore.Store.open(self.allocator, self.path, self.migrations) catch |err| {
+        self.startup_error = err;
+        self.startup.store(2, .release);
+        return;
+    };
+    defer store.close();
+    self.startup.store(1, .release);
+
+    while (true) {
+        lock(&self.mutex);
+        if (self.count == 0) {
+            const should_stop = self.stopping;
+            unlock(&self.mutex);
+            if (should_stop) break;
+            std.Thread.yield() catch {};
+            continue;
+        }
+        var item = self.queue[self.head];
+        self.head = (self.head + 1) % self.queue.len;
+        self.count -= 1;
+        unlock(&self.mutex);
+        execute(self, &store, &item);
+    }
+}
+
+fn execute(self: *AsyncStore, store: *kvstore.Store, item: *Queued) void {
+    var completion = Completion{ .kind = item.kind, .callback = item.callback, .context = item.context, .result = undefined, .allocator = self.allocator };
+    switch (item.request) {
+        .put => |put| {
+            completion.result = if (store.put(put.key, put.value)) |_| .{ .ok = {} } else |err| .{ .err = err };
+        },
+        .get => |key| {
+            completion.result = if (store.get(self.allocator, key)) |value| .{ .value = value } else |err| .{ .err = err };
+        },
+        .delete => |key| {
+            completion.result = if (store.delete(key)) |deleted| .{ .deleted = deleted } else |err| .{ .err = err };
+        },
+        .batch => |operations| {
+            completion.result = if (store.applyBatch(operations)) |_| .{ .ok = {} } else |err| .{ .err = err };
+        },
+        .scan => |scan| {
+            completion.result = if (store.scan(self.allocator, scan.prefix, scan.cursor, scan.limit, scan.observed_at_ms)) |page| .{ .page = page } else |err| .{ .err = err };
+        },
+    }
+    item.request.deinit(self.allocator);
+    if (!self.post(self.post_context, completion)) {
+        // A failed post means the host loop can no longer receive ownership
+        // of completions. Make the adapter terminal before accepting more
+        // work; queued requests still drain and are released by the worker.
+        self.close();
+        completion.deinit();
+    }
+}
+
+fn copyBatch(allocator: std.mem.Allocator, operations: []const kvstore.BatchOperation) ![]kvstore.BatchOperation {
+    const copied = try allocator.alloc(kvstore.BatchOperation, operations.len);
+    var initialized: usize = 0;
+    errdefer {
+        for (copied[0..initialized]) |operation| freeOperation(allocator, operation);
+        allocator.free(copied);
+    }
+    for (operations, 0..) |operation, index| {
+        copied[index] = try copyOperation(allocator, operation);
+        initialized += 1;
+    }
+    return copied;
+}
+
+fn copyOperation(allocator: std.mem.Allocator, operation: kvstore.BatchOperation) !kvstore.BatchOperation {
+    return switch (operation) {
+        .put => |put| blk: {
+            const key = try allocator.dupe(u8, put.key);
+            errdefer allocator.free(key);
+            const value = try allocator.dupe(u8, put.value);
+            break :blk .{ .put = .{ .key = key, .value = value } };
+        },
+        .delete => |key| .{ .delete = try allocator.dupe(u8, key) },
+        .increment => |increment| .{ .increment = .{ .key = try allocator.dupe(u8, increment.key), .amount = increment.amount } },
+        .compare_and_swap => |cas| blk: {
+            const key = try allocator.dupe(u8, cas.key);
+            errdefer allocator.free(key);
+            const value = try allocator.dupe(u8, cas.value);
+            break :blk .{ .compare_and_swap = .{ .key = key, .expected_version = cas.expected_version, .value = value } };
+        },
+    };
+}
+
+fn freeOperation(allocator: std.mem.Allocator, operation: kvstore.BatchOperation) void {
+    switch (operation) {
+        .put => |put| {
+            allocator.free(put.key);
+            allocator.free(put.value);
+        },
+        .delete => |key| allocator.free(key),
+        .increment => |increment| allocator.free(increment.key),
+        .compare_and_swap => |cas| {
+            allocator.free(cas.key);
+            allocator.free(cas.value);
+        },
+    }
+}
+
+fn lock(mutex: *std.atomic.Mutex) void {
+    while (!mutex.tryLock()) std.atomic.spinLoopHint();
+}
+
+fn unlock(mutex: *std.atomic.Mutex) void {
+    mutex.unlock();
+}
