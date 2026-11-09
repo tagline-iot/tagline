@@ -174,6 +174,12 @@ Path: `docs/reference/README.md`
 - [What does not](reference/README.md#what-does-not)
 - [Documents](reference/README.md#documents)
 
+## kvstore
+
+### [zig-kvstore](../kvstore/README.md)
+
+Path: `kvstore/README.md`
+
 ## zig-pkg/N-V-__8AABtNRAB58M85Dm0p6z6iRHP3Zz3eyo08HU4EF5mq
 
 ### [CONTRIBUTING](../zig-pkg/N-V-__8AABtNRAB58M85Dm0p6z6iRHP3Zz3eyo08HU4EF5mq/CONTRIBUTING.md)
