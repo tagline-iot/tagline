@@ -18,6 +18,7 @@ recurring tasks, where the work stands, and what went wrong before.
 | Look up a command, setting, API, or format | [reference](reference/README.md) |
 | See what is in flight and what is next | [plans](plans/README.md) |
 | Recall a gotcha, a preference, or a fact from earlier work | [memory](memory/README.md) |
+| Implement the shared storage decision slice by slice | [implementation queue](implementation/SLICES.md) |
 
 ## Layout
 

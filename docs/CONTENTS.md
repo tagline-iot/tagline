@@ -81,6 +81,21 @@ Path: `docs/adr/0001-keep-project-knowledge-in-markdown.md`
 - [Decision](adr/0001-keep-project-knowledge-in-markdown.md#decision)
 - [Consequences](adr/0001-keep-project-knowledge-in-markdown.md#consequences)
 
+### [ADR-002: Shared SQLite Key-Value Storage Engine for Zig, LoRaWAN, MQTT, and QuickJS](adr/0002-sqlite-kvstore.md)
+
+Path: `docs/adr/0002-sqlite-kvstore.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Context](adr/0002-sqlite-kvstore.md#context)
+- [Decision](adr/0002-sqlite-kvstore.md#decision)
+- [Consequences](adr/0002-sqlite-kvstore.md#consequences)
+- [Implementation slices](adr/0002-sqlite-kvstore.md#implementation-slices)
+- [Open validation](adr/0002-sqlite-kvstore.md#open-validation)
+
+</details>
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -106,6 +121,12 @@ Path: `docs/guides/README.md`
 - [What belongs here](guides/README.md#what-belongs-here)
 - [What does not](guides/README.md#what-does-not)
 - [Documents](guides/README.md#documents)
+
+## docs/implementation
+
+### [zig-kvstore implementation slices](implementation/SLICES.md)
+
+Path: `docs/implementation/SLICES.md`
 
 ## docs/memory
 

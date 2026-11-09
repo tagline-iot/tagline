@@ -17,4 +17,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | ADR | Status | Decision |
 | --- | --- | --- |
 | [ADR-0001](0001-keep-project-knowledge-in-markdown.md) | Accepted | Keep project knowledge in Markdown under docs/ |
+| [ADR-0002](0002-sqlite-kvstore.md) | Proposed | Shared SQLite Key-Value Storage Engine for Zig, LoRaWAN, MQTT, and QuickJS |
 <!-- adr-index:end -->
