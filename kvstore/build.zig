@@ -50,4 +50,15 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run the standalone kvstore smoke test");
     test_step.dependOn(&b.addRunArtifact(smoke_tests).step);
+
+    const lifecycle_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/root.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    lifecycle_tests.root_module.addImport("sqlite3_c", sqlite_c.createModule());
+    lifecycle_tests.root_module.linkLibrary(sqlite_lib);
+    test_step.dependOn(&b.addRunArtifact(lifecycle_tests).step);
 }
