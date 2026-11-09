@@ -50,3 +50,28 @@ operation slices synchronously inside one `BEGIN IMMEDIATE` transaction. A
 CAS mismatch returns `error.CasMismatch` and rolls back all earlier operations;
 all other validation, counter, bind, and SQLite errors do the same. Inputs are
 borrowed only for the duration of the call and are never retained.
+
+## Expiry and scans
+
+`putWithExpiry(key, value, expires_at_ms)` stores an absolute Unix expiration
+time in milliseconds; `null` means no expiry. `get`, `exists`, and `version`
+use the current wall clock, while `getAt`, `existsAt`, and `versionAt` accept an
+explicit observation time. An expiration at or before the observation time is
+invisible. Replacing an expired row with `put` or `putWithExpiry` makes it live
+again and advances its stored version; CAS and increment treat an expired row
+as missing.
+
+`scan(allocator, prefix, cursor, limit, observed_at_ms)` returns a
+`ScanPage` in SQLite BLOB key order. Prefixes and cursors are arbitrary bytes,
+including empty and non-UTF-8 values. A non-null cursor is the last returned
+key, and the next page contains only keys strictly greater than it; cursors
+must belong to the same non-empty prefix. Pages have a positive limit no
+greater than `max_scan_limit` (1024). The page owns copied keys, values, and
+cursor bytes and must be released with `ScanPage.deinit`. Separate page calls
+do not promise a snapshot across concurrent mutations.
+
+`cleanupExpired(observed_at_ms, limit)` deletes expired rows in key order and
+returns the actual number removed. Each call deletes no more than `limit`; a
+zero limit is a no-op. Cleanup is synchronous and transactional. Expiry and
+the internal update timestamp are migrated onto databases created by earlier
+package versions without changing existing values or versions.

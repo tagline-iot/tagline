@@ -16,6 +16,32 @@ pub const Error = error{
     Sqlite,
     MigrationFailed,
     InvalidMigration,
+    InvalidLimit,
+    InvalidCursor,
+};
+
+pub const max_scan_limit: usize = 1_024;
+
+pub const ScanEntry = struct {
+    key: []u8,
+    value: []u8,
+};
+
+pub const ScanPage = struct {
+    entries: []ScanEntry,
+    cursor: ?[]u8,
+    allocator: std.mem.Allocator,
+    storage: []ScanEntry,
+
+    pub fn deinit(self: *ScanPage) void {
+        for (self.entries) |entry| {
+            self.allocator.free(entry.key);
+            self.allocator.free(entry.value);
+        }
+        self.allocator.free(self.storage);
+        if (self.cursor) |cursor| self.allocator.free(cursor);
+        self.* = undefined;
+    }
 };
 
 pub const Migration = struct {
@@ -95,10 +121,16 @@ pub const Store = struct {
     /// value. The input slices are borrowed only for the duration of this
     /// call.
     pub fn put(self: *Store, key: []const u8, value: []const u8) Error!void {
+        return self.putWithExpiry(key, value, null);
+    }
+
+    /// Store a value with an optional absolute Unix expiration timestamp in
+    /// milliseconds. `null` means the value does not expire.
+    pub fn putWithExpiry(self: *Store, key: []const u8, value: []const u8, expires_at_ms: ?i64) Error!void {
         try self.beginWrite();
         var committed = false;
         defer if (!committed) self.rollbackWrite();
-        try self.putInTransaction(key, value);
+        try self.putInTransaction(key, value, expires_at_ms, nowMs());
         try self.commitWrite();
         committed = true;
     }
@@ -107,8 +139,14 @@ pub const Store = struct {
     /// absent. The caller owns a non-null result and must free it with the
     /// allocator passed to this method.
     pub fn get(self: *Store, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
+        return self.getAt(allocator, key, nowMs());
+    }
+
+    /// Like `get`, with an explicit observation timestamp for deterministic
+    /// callers and tests.
+    pub fn getAt(self: *Store, allocator: std.mem.Allocator, key: []const u8, observed_at_ms: i64) Error!?[]u8 {
         const db = try self.dbHandle();
-        const sql = "SELECT value FROM kvstore_entries WHERE key = ?1;";
+        const sql = "SELECT value FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);";
         var statement: ?*sqlite.sqlite3_stmt = null;
         var sql_z: [sql.len + 1]u8 = undefined;
         @memcpy(sql_z[0..sql.len], sql);
@@ -118,6 +156,8 @@ pub const Store = struct {
         defer _ = sqlite.sqlite3_finalize(statement.?);
 
         result = bindBlob(statement.?, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement.?, 2, observed_at_ms);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = sqlite.sqlite3_step(statement.?);
         if (result == sqlite.SQLITE_DONE) return null;
@@ -147,12 +187,18 @@ pub const Store = struct {
 
     /// Return the durable mutation version for `key`, or `null` when absent.
     pub fn version(self: *Store, key: []const u8) Error!?u64 {
+        return self.versionAt(key, nowMs());
+    }
+
+    pub fn versionAt(self: *Store, key: []const u8, observed_at_ms: i64) Error!?u64 {
         const db = try self.dbHandle();
-        const sql = "SELECT version FROM kvstore_entries WHERE key = ?1;";
+        const sql = "SELECT version FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);";
         const statement = try self.prepare(sql);
         defer _ = sqlite.sqlite3_finalize(statement);
         const result = sqlite.sqlite3_bind_blob(statement, 1, blobPointer(key), @intCast(key.len), null);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        const time_result = sqlite.sqlite3_bind_int64(statement, 2, observed_at_ms);
+        if (time_result != sqlite.SQLITE_OK) return mapSqliteCode(time_result);
         return switch (sqlite.sqlite3_step(statement)) {
             sqlite.SQLITE_ROW => @intCast(sqlite.sqlite3_column_int64(statement, 0)),
             sqlite.SQLITE_DONE => null,
@@ -161,6 +207,91 @@ pub const Store = struct {
     }
 
     pub const getVersion = version;
+
+    /// Return one ordered page of live rows whose keys start with `prefix`.
+    /// The returned keys, values, entries array, and cursor are owned by the
+    /// page and must be released with `ScanPage.deinit`.
+    pub fn scan(self: *Store, allocator: std.mem.Allocator, prefix: []const u8, cursor: ?[]const u8, limit: usize, observed_at_ms: i64) Error!ScanPage {
+        if (limit == 0 or limit > max_scan_limit) return error.InvalidLimit;
+        if (cursor) |value| {
+            if (prefix.len != 0 and (value.len < prefix.len or !std.mem.startsWith(u8, value, prefix))) return error.InvalidCursor;
+        }
+
+        const capacity = limit;
+        var entries = allocator.alloc(ScanEntry, capacity) catch return error.Sqlite;
+        var initialized: usize = 0;
+        errdefer {
+            for (entries[0..initialized]) |entry| {
+                allocator.free(entry.key);
+                allocator.free(entry.value);
+            }
+            allocator.free(entries);
+        }
+
+        const has_cursor = cursor != null;
+        const sql_with_cursor = "SELECT key, value FROM kvstore_entries WHERE (expires_at_ms IS NULL OR expires_at_ms > ?1) AND (?2 = 0 OR substr(key, 1, ?2) = ?3) AND key > ?4 ORDER BY key LIMIT ?5;";
+        const sql_without_cursor = "SELECT key, value FROM kvstore_entries WHERE (expires_at_ms IS NULL OR expires_at_ms > ?1) AND (?2 = 0 OR substr(key, 1, ?2) = ?3) ORDER BY key LIMIT ?4;";
+        const statement = if (has_cursor) try self.prepare(sql_with_cursor) else try self.prepare(sql_without_cursor);
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = sqlite.sqlite3_bind_int64(statement, 1, observed_at_ms);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement, 2, @intCast(prefix.len));
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = bindBlob(statement, 3, prefix);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        var parameter: c_int = 4;
+        if (cursor) |value| {
+            result = bindBlob(statement, parameter, value);
+            if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+            parameter += 1;
+        }
+        result = sqlite.sqlite3_bind_int64(statement, parameter, @intCast(limit + 1));
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+
+        var has_more = false;
+        while (true) {
+            result = sqlite.sqlite3_step(statement);
+            if (result == sqlite.SQLITE_DONE) break;
+            if (result != sqlite.SQLITE_ROW) return mapSqliteCode(result);
+            if (initialized == limit) {
+                has_more = true;
+                break;
+            }
+            const key = try copyColumn(allocator, statement, 0);
+            const value = copyColumn(allocator, statement, 1) catch |err| {
+                allocator.free(key);
+                return err;
+            };
+            entries[initialized] = .{ .key = key, .value = value };
+            initialized += 1;
+        }
+        var next_cursor: ?[]u8 = null;
+        if (has_more and initialized != 0) {
+            next_cursor = allocator.dupe(u8, entries[initialized - 1].key) catch return error.Sqlite;
+        }
+        return .{ .entries = entries[0..initialized], .cursor = next_cursor, .allocator = allocator, .storage = entries };
+    }
+
+    /// Delete at most `limit` rows expired at `observed_at_ms`, in key order.
+    pub fn cleanupExpired(self: *Store, observed_at_ms: i64, limit: usize) Error!usize {
+        if (limit == 0) return 0;
+        try self.beginWrite();
+        var committed = false;
+        defer if (!committed) self.rollbackWrite();
+        const db = try self.dbHandle();
+        const statement = try self.prepare("DELETE FROM kvstore_entries WHERE key IN (SELECT key FROM kvstore_entries WHERE expires_at_ms IS NOT NULL AND expires_at_ms <= ?1 ORDER BY key LIMIT ?2);");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = sqlite.sqlite3_bind_int64(statement, 1, observed_at_ms);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement, 2, @intCast(limit));
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+        const removed = sqlite.sqlite3_changes(db);
+        try self.commitWrite();
+        committed = true;
+        return @intCast(removed);
+    }
 
     /// Replace a complete value only when the stored version matches. A
     /// mismatch, including a missing key, returns false without mutation.
@@ -198,7 +329,7 @@ pub const Store = struct {
         var committed = false;
         defer if (!committed) self.rollbackWrite();
         for (operations) |operation| switch (operation) {
-            .put => |put_operation| try self.putInTransaction(put_operation.key, put_operation.value),
+            .put => |put_operation| try self.putInTransaction(put_operation.key, put_operation.value, null, nowMs()),
             .delete => |key| _ = try self.deleteInTransaction(key),
             .increment => |increment_operation| _ = try self.incrementInTransaction(increment_operation.key, increment_operation.amount),
             .compare_and_swap => |cas| {
@@ -213,8 +344,12 @@ pub const Store = struct {
 
     /// Return whether `key` has a stored value.
     pub fn exists(self: *Store, key: []const u8) Error!bool {
+        return self.existsAt(key, nowMs());
+    }
+
+    pub fn existsAt(self: *Store, key: []const u8, observed_at_ms: i64) Error!bool {
         const db = try self.dbHandle();
-        const sql = "SELECT 1 FROM kvstore_entries WHERE key = ?1;";
+        const sql = "SELECT 1 FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);";
         var statement: ?*sqlite.sqlite3_stmt = null;
         var sql_z: [sql.len + 1]u8 = undefined;
         @memcpy(sql_z[0..sql.len], sql);
@@ -224,6 +359,8 @@ pub const Store = struct {
         defer _ = sqlite.sqlite3_finalize(statement.?);
 
         result = bindBlob(statement.?, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement.?, 2, observed_at_ms);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = sqlite.sqlite3_step(statement.?);
         return switch (result) {
@@ -245,12 +382,18 @@ pub const Store = struct {
         try self.exec("PRAGMA journal_mode=WAL;");
         try self.exec("PRAGMA synchronous=FULL;");
         try self.exec("PRAGMA foreign_keys=ON;");
-        try self.exec("CREATE TABLE IF NOT EXISTS kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, version INTEGER NOT NULL DEFAULT 1, counter INTEGER) WITHOUT ROWID;");
+        try self.exec("CREATE TABLE IF NOT EXISTS kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, version INTEGER NOT NULL DEFAULT 1, counter INTEGER, expires_at_ms INTEGER, updated_at_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
         if (!(try self.hasColumn("kvstore_entries", "version"))) {
             try self.exec("ALTER TABLE kvstore_entries ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
         }
         if (!(try self.hasColumn("kvstore_entries", "counter"))) {
             try self.exec("ALTER TABLE kvstore_entries ADD COLUMN counter INTEGER;");
+        }
+        if (!(try self.hasColumn("kvstore_entries", "expires_at_ms"))) {
+            try self.exec("ALTER TABLE kvstore_entries ADD COLUMN expires_at_ms INTEGER;");
+        }
+        if (!(try self.hasColumn("kvstore_entries", "updated_at_ms"))) {
+            try self.exec("ALTER TABLE kvstore_entries ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0;");
         }
     }
 
@@ -277,12 +420,16 @@ pub const Store = struct {
         return statement.?;
     }
 
-    fn putInTransaction(self: *Store, key: []const u8, value: []const u8) Error!void {
-        const statement = try self.prepare("INSERT INTO kvstore_entries(key, value, version, counter) VALUES (?1, ?2, 1, NULL) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = kvstore_entries.version + 1, counter = NULL;");
+    fn putInTransaction(self: *Store, key: []const u8, value: []const u8, expires_at_ms: ?i64, updated_at_ms: i64) Error!void {
+        const statement = try self.prepare("INSERT INTO kvstore_entries(key, value, version, counter, expires_at_ms, updated_at_ms) VALUES (?1, ?2, 1, NULL, ?3, ?4) ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = kvstore_entries.version + 1, counter = NULL, expires_at_ms = excluded.expires_at_ms, updated_at_ms = excluded.updated_at_ms;");
         defer _ = sqlite.sqlite3_finalize(statement);
         var result = bindBlob(statement, 1, key);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = bindBlob(statement, 2, value);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = if (expires_at_ms) |expiry| sqlite.sqlite3_bind_int64(statement, 3, expiry) else sqlite.sqlite3_bind_null(statement, 3);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement, 4, updated_at_ms);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = sqlite.sqlite3_step(statement);
         if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
@@ -299,13 +446,17 @@ pub const Store = struct {
     }
 
     fn compareAndSwapInTransaction(self: *Store, key: []const u8, expected_version: u64, value: []const u8) Error!bool {
-        const statement = try self.prepare("UPDATE kvstore_entries SET value = ?2, version = version + 1, counter = NULL WHERE key = ?1 AND version = ?3;");
+        const statement = try self.prepare("UPDATE kvstore_entries SET value = ?2, version = version + 1, counter = NULL, expires_at_ms = NULL, updated_at_ms = ?4 WHERE key = ?1 AND version = ?3 AND (expires_at_ms IS NULL OR expires_at_ms > ?5);");
         defer _ = sqlite.sqlite3_finalize(statement);
         var result = bindBlob(statement, 1, key);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = bindBlob(statement, 2, value);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = sqlite.sqlite3_bind_int64(statement, 3, std.math.cast(i64, expected_version) orelse return false);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement, 4, nowMs());
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(statement, 5, nowMs());
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = sqlite.sqlite3_step(statement);
         if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
@@ -314,9 +465,12 @@ pub const Store = struct {
 
     fn incrementInTransaction(self: *Store, key: []const u8, amount: i64) Error!i64 {
         const db = try self.dbHandle();
-        const select = try self.prepare("SELECT counter, version FROM kvstore_entries WHERE key = ?1;");
+        const observation = nowMs();
+        const select = try self.prepare("SELECT counter, version FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);");
         defer _ = sqlite.sqlite3_finalize(select);
         var result = bindBlob(select, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_bind_int64(select, 2, observation);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         const step = sqlite.sqlite3_step(select);
         if (step != sqlite.SQLITE_ROW and step != sqlite.SQLITE_DONE) return mapSqliteCode(step);
@@ -331,7 +485,17 @@ pub const Store = struct {
         const new_value = std.math.add(i64, old, amount) catch return error.CounterOverflow;
         const bytes = encodeCounter(new_value);
         if (step == sqlite.SQLITE_DONE) {
-            const insert = try self.prepare("INSERT INTO kvstore_entries(key, value, version, counter) VALUES (?1, ?2, 1, ?3);");
+            // A physically retained expired row is logically missing, but
+            // must be removed before the insert can reuse its primary key.
+            const purge = try self.prepare("DELETE FROM kvstore_entries WHERE key = ?1 AND expires_at_ms IS NOT NULL AND expires_at_ms <= ?2;");
+            defer _ = sqlite.sqlite3_finalize(purge);
+            result = bindBlob(purge, 1, key);
+            if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+            result = sqlite.sqlite3_bind_int64(purge, 2, observation);
+            if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+            result = sqlite.sqlite3_step(purge);
+            if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+            const insert = try self.prepare("INSERT INTO kvstore_entries(key, value, version, counter, expires_at_ms, updated_at_ms) VALUES (?1, ?2, 1, ?3, NULL, ?4);");
             defer _ = sqlite.sqlite3_finalize(insert);
             result = bindBlob(insert, 1, key);
             if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
@@ -339,9 +503,11 @@ pub const Store = struct {
             if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
             result = sqlite.sqlite3_bind_int64(insert, 3, new_value);
             if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+            result = sqlite.sqlite3_bind_int64(insert, 4, observation);
+            if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
             result = sqlite.sqlite3_step(insert);
         } else {
-            const update = try self.prepare("UPDATE kvstore_entries SET value = ?2, version = ?3, counter = ?4 WHERE key = ?1;");
+            const update = try self.prepare("UPDATE kvstore_entries SET value = ?2, version = ?3, counter = ?4, expires_at_ms = NULL, updated_at_ms = ?5 WHERE key = ?1;");
             defer _ = sqlite.sqlite3_finalize(update);
             result = bindBlob(update, 1, key);
             if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
@@ -350,6 +516,8 @@ pub const Store = struct {
             result = sqlite.sqlite3_bind_int64(update, 3, version_value + 1);
             if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
             result = sqlite.sqlite3_bind_int64(update, 4, new_value);
+            if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+            result = sqlite.sqlite3_bind_int64(update, 5, observation);
             if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
             result = sqlite.sqlite3_step(update);
         }
@@ -428,6 +596,24 @@ fn blobPointer(bytes: []const u8) ?*const anyopaque {
     return if (bytes.len == 0) @ptrCast(&empty) else @ptrCast(bytes.ptr);
 }
 
+fn copyColumn(allocator: std.mem.Allocator, statement: *sqlite.sqlite3_stmt, column: c_int) Error![]u8 {
+    const length: usize = @intCast(sqlite.sqlite3_column_bytes(statement, column));
+    const result = allocator.alloc(u8, length) catch return error.Sqlite;
+    errdefer allocator.free(result);
+    if (length != 0) {
+        const blob = sqlite.sqlite3_column_blob(statement, column) orelse return error.Sqlite;
+        @memcpy(result, @as([*]const u8, @ptrCast(blob))[0..length]);
+    }
+    return result;
+}
+
+fn nowMs() i64 {
+    var timestamp: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.REALTIME, &timestamp) != 0) return 0;
+    const nanos = @as(i128, @intCast(timestamp.sec)) * std.time.ns_per_s + @as(i128, @intCast(timestamp.nsec));
+    return @intCast(@divFloor(nanos, std.time.ns_per_ms));
+}
+
 fn encodeCounter(value: i64) [8]u8 {
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(i64, &bytes, value, .big);
@@ -493,6 +679,8 @@ test "SQLite pragmas and close/reopen lifecycle" {
     store.close();
     try std.testing.expectError(error.Sqlite, store.exec("SELECT 1;"));
     try std.testing.expectError(error.Sqlite, store.version("closed"));
+    try std.testing.expectError(error.Sqlite, store.scan(std.testing.allocator, &.{}, null, 1, 0));
+    try std.testing.expectError(error.Sqlite, store.cleanupExpired(0, 1));
     try std.testing.expectError(error.Sqlite, store.compareAndSwap("closed", 1, "value"));
     try std.testing.expectError(error.Sqlite, store.increment("closed", 1));
     try std.testing.expectError(error.Sqlite, store.applyBatch(&.{.{ .put = .{ .key = "closed", .value = "value" } }}));
@@ -548,6 +736,63 @@ test "CRUD preserves binary data, overwrite, deletion, and reopen" {
     const reopened_empty = (try reopened.get(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(reopened_empty);
     try std.testing.expectEqual(@as(usize, 0), reopened_empty.len);
+}
+
+test "scans paginate binary prefixes and hide expired rows" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp, "scans-ttl.db");
+    defer std.testing.allocator.free(path);
+
+    var store = try Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+    try store.put(&.{ 0xff, 0x00 }, "first");
+    try store.put(&.{ 0xff, 0x01 }, "second");
+    try store.put(&.{ 0xfe, 0xff }, "other");
+    try store.putWithExpiry(&.{ 0xff, 0x02 }, "at-now", 100);
+    try store.putWithExpiry(&.{ 0xff, 0x03 }, "future", 200);
+
+    var first = try store.scan(std.testing.allocator, &.{0xff}, null, 1, 100);
+    defer first.deinit();
+    try std.testing.expectEqual(@as(usize, 1), first.entries.len);
+    try std.testing.expectEqualSlices(u8, &.{ 0xff, 0x00 }, first.entries[0].key);
+    try std.testing.expectEqualSlices(u8, "first", first.entries[0].value);
+    const cursor = first.cursor orelse return error.TestUnexpectedResult;
+
+    var second = try store.scan(std.testing.allocator, &.{0xff}, cursor, 2, 100);
+    defer second.deinit();
+    try std.testing.expectEqual(@as(usize, 2), second.entries.len);
+    try std.testing.expectEqualSlices(u8, &.{ 0xff, 0x01 }, second.entries[0].key);
+    try std.testing.expectEqualSlices(u8, &.{ 0xff, 0x03 }, second.entries[1].key);
+    try std.testing.expect(second.cursor == null);
+    try std.testing.expectError(error.InvalidCursor, store.scan(std.testing.allocator, &.{0xff}, &.{0xfe}, 1, 100));
+    try std.testing.expectError(error.InvalidLimit, store.scan(std.testing.allocator, &.{0xff}, null, 0, 100));
+    try std.testing.expectError(error.InvalidLimit, store.scan(std.testing.allocator, &.{0xff}, null, max_scan_limit + 1, 100));
+    var all = try store.scan(std.testing.allocator, &.{}, null, 5, 100);
+    defer all.deinit();
+    try std.testing.expectEqual(@as(usize, 4), all.entries.len);
+    var no_match = try store.scan(std.testing.allocator, &.{0xaa}, null, 1, 100);
+    defer no_match.deinit();
+    try std.testing.expectEqual(@as(usize, 0), no_match.entries.len);
+    try std.testing.expect(no_match.cursor == null);
+
+    try std.testing.expect(!(try store.existsAt(&.{ 0xff, 0x02 }, 100)));
+    try std.testing.expect((try store.getAt(std.testing.allocator, &.{ 0xff, 0x02 }, 100)) == null);
+    try std.testing.expect((try store.versionAt(&.{ 0xff, 0x02 }, 100)) == null);
+    try std.testing.expect(try store.existsAt(&.{ 0xff, 0x03 }, 100));
+    try std.testing.expectEqual(@as(usize, 1), try store.cleanupExpired(100, 1));
+    try std.testing.expectEqual(@as(usize, 0), try store.cleanupExpired(100, 1));
+    try std.testing.expectEqual(@as(usize, 1), try store.cleanupExpired(200, 1));
+    try std.testing.expect(try store.exists(&.{ 0xff, 0x00 }));
+    try store.putWithExpiry("expired-counter", "not-live", -1);
+    try std.testing.expectEqual(@as(i64, 3), try store.increment("expired-counter", 3));
+
+    try store.putWithExpiry("reopen", "durable", 500);
+    store.close();
+    var reopened = try Store.open(std.testing.allocator, path, &.{});
+    defer reopened.close();
+    try std.testing.expect(try reopened.existsAt("reopen", 499));
+    try std.testing.expect(!(try reopened.existsAt("reopen", 500)));
 }
 
 test "CRUD-era schema upgrades without losing rows or resetting versions" {
