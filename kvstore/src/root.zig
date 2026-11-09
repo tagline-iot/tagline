@@ -81,6 +81,101 @@ pub const Store = struct {
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
     }
 
+    /// Store a complete copy of `value` under `key`, replacing any existing
+    /// value. The input slices are borrowed only for the duration of this
+    /// call.
+    pub fn put(self: *Store, key: []const u8, value: []const u8) Error!void {
+        const db = try self.dbHandle();
+        const sql = "INSERT INTO kvstore_entries(key, value) VALUES (?1, ?2) " ++
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+        var statement: ?*sqlite.sqlite3_stmt = null;
+        var sql_z: [sql.len + 1]u8 = undefined;
+        @memcpy(sql_z[0..sql.len], sql);
+        sql_z[sql.len] = 0;
+        var result = sqlite.sqlite3_prepare_v2(db, &sql_z, @intCast(sql.len), &statement, null);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        defer _ = sqlite.sqlite3_finalize(statement.?);
+
+        result = bindBlob(statement.?, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = bindBlob(statement.?, 2, value);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement.?);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+    }
+
+    /// Return a newly allocated copy of the value, or `null` when `key` is
+    /// absent. The caller owns a non-null result and must free it with the
+    /// allocator passed to this method.
+    pub fn get(self: *Store, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
+        const db = try self.dbHandle();
+        const sql = "SELECT value FROM kvstore_entries WHERE key = ?1;";
+        var statement: ?*sqlite.sqlite3_stmt = null;
+        var sql_z: [sql.len + 1]u8 = undefined;
+        @memcpy(sql_z[0..sql.len], sql);
+        sql_z[sql.len] = 0;
+        var result = sqlite.sqlite3_prepare_v2(db, &sql_z, @intCast(sql.len), &statement, null);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        defer _ = sqlite.sqlite3_finalize(statement.?);
+
+        result = bindBlob(statement.?, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement.?);
+        if (result == sqlite.SQLITE_DONE) return null;
+        if (result != sqlite.SQLITE_ROW) return mapSqliteCode(result);
+
+        const length: usize = @intCast(sqlite.sqlite3_column_bytes(statement.?, 0));
+        const value = allocator.alloc(u8, length) catch return error.Sqlite;
+        errdefer allocator.free(value);
+        if (length != 0) {
+            const blob = sqlite.sqlite3_column_blob(statement.?, 0) orelse return error.Sqlite;
+            @memcpy(value, @as([*]const u8, @ptrCast(blob))[0..length]);
+        }
+        return value;
+    }
+
+    /// Remove `key`, returning whether a row was removed. An absent key is a
+    /// successful no-op and returns `false`.
+    pub fn delete(self: *Store, key: []const u8) Error!bool {
+        const db = try self.dbHandle();
+        const sql = "DELETE FROM kvstore_entries WHERE key = ?1;";
+        var statement: ?*sqlite.sqlite3_stmt = null;
+        var sql_z: [sql.len + 1]u8 = undefined;
+        @memcpy(sql_z[0..sql.len], sql);
+        sql_z[sql.len] = 0;
+        var result = sqlite.sqlite3_prepare_v2(db, &sql_z, @intCast(sql.len), &statement, null);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        defer _ = sqlite.sqlite3_finalize(statement.?);
+
+        result = bindBlob(statement.?, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement.?);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+        return sqlite.sqlite3_changes(db) != 0;
+    }
+
+    /// Return whether `key` has a stored value.
+    pub fn exists(self: *Store, key: []const u8) Error!bool {
+        const db = try self.dbHandle();
+        const sql = "SELECT 1 FROM kvstore_entries WHERE key = ?1;";
+        var statement: ?*sqlite.sqlite3_stmt = null;
+        var sql_z: [sql.len + 1]u8 = undefined;
+        @memcpy(sql_z[0..sql.len], sql);
+        sql_z[sql.len] = 0;
+        var result = sqlite.sqlite3_prepare_v2(db, &sql_z, @intCast(sql.len), &statement, null);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        defer _ = sqlite.sqlite3_finalize(statement.?);
+
+        result = bindBlob(statement.?, 1, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement.?);
+        return switch (result) {
+            sqlite.SQLITE_ROW => true,
+            sqlite.SQLITE_DONE => false,
+            else => mapSqliteCode(result),
+        };
+    }
+
     pub fn sqliteVersion() [*:0]const u8 {
         return sqlite.sqlite3_libversion();
     }
@@ -93,6 +188,7 @@ pub const Store = struct {
         try self.exec("PRAGMA journal_mode=WAL;");
         try self.exec("PRAGMA synchronous=FULL;");
         try self.exec("PRAGMA foreign_keys=ON;");
+        try self.exec("CREATE TABLE IF NOT EXISTS kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID;");
     }
 
     fn migrate(self: *Store, migrations: []const Migration) Error!void {
@@ -140,6 +236,12 @@ pub const Store = struct {
         return state.db orelse error.Sqlite;
     }
 };
+
+fn bindBlob(statement: *sqlite.sqlite3_stmt, index: c_int, bytes: []const u8) i32 {
+    var empty: u8 = 0;
+    const pointer: ?*const anyopaque = if (bytes.len == 0) @ptrCast(&empty) else @ptrCast(bytes.ptr);
+    return sqlite.sqlite3_bind_blob(statement, index, pointer, @intCast(bytes.len), null);
+}
 
 pub fn mapSqliteCode(code: i32) Error {
     const base = code & 0xff;
@@ -206,6 +308,51 @@ test "SQLite pragmas and close/reopen lifecycle" {
     try std.testing.expectEqual(@as(i64, 2), try pragmaInt(try reopened.dbHandle(), "synchronous"));
     try std.testing.expectEqual(@as(i64, 1), try pragmaInt(try reopened.dbHandle(), "foreign_keys"));
     try std.testing.expectEqual(@as(i64, busy_timeout_ms), try pragmaInt(try reopened.dbHandle(), "busy_timeout"));
+}
+
+test "CRUD preserves binary data, overwrite, deletion, and reopen" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp, "crud.db");
+    defer std.testing.allocator.free(path);
+
+    const key = &[_]u8{ 0, 0xff, 0x01, 0x80 };
+    const first_value = &[_]u8{ 0, 0xff, 0x02, 0x00 };
+    const replacement = &[_]u8{ 0x80, 0x00, 0xfe };
+
+    var store = try Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+    try std.testing.expect(!(try store.exists(key)));
+    try std.testing.expect(!(try store.delete(key)));
+    try std.testing.expect((try store.get(std.testing.allocator, key)) == null);
+
+    try store.put(key, first_value);
+    try std.testing.expect(try store.exists(key));
+    const first = (try store.get(std.testing.allocator, key)) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(first);
+    try std.testing.expectEqualSlices(u8, first_value, first);
+
+    try store.put(key, replacement);
+    const second = (try store.get(std.testing.allocator, key)) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(second);
+    try std.testing.expectEqualSlices(u8, replacement, second);
+
+    try std.testing.expect(try store.delete(key));
+    try std.testing.expect(!(try store.exists(key)));
+    try std.testing.expect(!(try store.delete(key)));
+
+    try store.put(&.{}, &.{});
+    const empty = (try store.get(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(empty);
+    try std.testing.expectEqual(@as(usize, 0), empty.len);
+    store.close();
+
+    var reopened = try Store.open(std.testing.allocator, path, &.{});
+    defer reopened.close();
+    try std.testing.expect(try reopened.exists(&.{}));
+    const reopened_empty = (try reopened.get(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(reopened_empty);
+    try std.testing.expectEqual(@as(usize, 0), reopened_empty.len);
 }
 
 var migration_order: [3]u8 = undefined;

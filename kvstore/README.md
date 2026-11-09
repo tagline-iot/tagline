@@ -19,6 +19,13 @@ return `error.Sqlite`. SQLite return codes are translated to the stable `Error`
 set exported from the package root; raw SQLite handles are private to the
 implementation.
 
+The synchronous CRUD API stores arbitrary bytes, including embedded zero bytes,
+non-UTF-8 data, and empty keys or values. `put` copies its borrowed inputs and
+replaces the complete value for an existing key. `get` returns `null` for a
+missing key or a newly allocated `[]u8`; the caller owns successful results and
+must free them with the allocator passed to `get`. `exists` returns `false` for
+a missing key, and `delete` returns `false` when it removes nothing.
+
 The package deliberately has no host-runtime, application, or protocol
 dependencies. SQLite is compiled from the package's declared amalgamation
-dependency; key/value operations are added in later slices.
+dependency.
