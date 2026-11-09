@@ -23,6 +23,10 @@ pub fn main() !void {
     defer app.deinit();
     server_mod.run(&app, &runtime_config, udp_health_port) catch |err| switch (err) {
         error.ServerStartupFailed => return,
+        error.TlsUnavailable => {
+            logger_mod.err("server", "tls_unavailable", "TLS was requested but OpenSSL is unavailable in this build", .{});
+            return;
+        },
         else => {
             logger_mod.err("server", "server_failed", "server terminated with an unrecoverable error", .{
                 .error_name = @errorName(err),

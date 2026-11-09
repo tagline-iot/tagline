@@ -7,7 +7,12 @@ pub const Error = error{
     ConnectionClosed,
     WouldBlock,
     Unexpected,
+    TlsUnavailable,
 };
+
+pub fn tlsAvailable() bool {
+    return lw.lw_tls_available() != 0;
+}
 
 pub const RunMode = enum(c.uv_run_mode) {
     default = c.UV_RUN_DEFAULT,
@@ -132,6 +137,18 @@ pub const TcpListener = struct {
 };
 
 pub fn listenIp4(loop: Loop, address: [:0]const u8, port: u16, backlog: c_int, comptime on_accept: fn (*Tcp, c_int) void) !TcpListener {
+    return listenIp4Tls(loop, address, port, backlog, null, null, on_accept);
+}
+
+pub fn listenIp4Tls(
+    loop: Loop,
+    address: [:0]const u8,
+    port: u16,
+    backlog: c_int,
+    tls_cert_path: ?[:0]const u8,
+    tls_key_path: ?[:0]const u8,
+    comptime on_accept: fn (*Tcp, c_int) void,
+) !TcpListener {
     const Callback = struct {
         fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
             if (raw_tcp) |handle| {
@@ -144,7 +161,17 @@ pub fn listenIp4(loop: Loop, address: [:0]const u8, port: u16, backlog: c_int, c
         }
     };
     var listener: ?*lw.lw_tcp_listener = null;
-    try check(lw.lw_tcp_listen_ipv4(@ptrCast(loop.handle), address.ptr, port, backlog, null, Callback.callback, &listener));
+    try check(lw.lw_tcp_listen_ipv4(
+        @ptrCast(loop.handle),
+        address.ptr,
+        port,
+        backlog,
+        if (tls_cert_path) |path| path.ptr else null,
+        if (tls_key_path) |path| path.ptr else null,
+        null,
+        Callback.callback,
+        &listener,
+    ));
     return .{ .handle = listener.? };
 }
 
@@ -329,6 +356,7 @@ pub fn check(code: c_int) !void {
         c.UV_EADDRINUSE => error.AddressInUse,
         c.UV_EPIPE, c.UV_ECONNRESET, c.UV_EOF => error.ConnectionClosed,
         c.UV_EAGAIN => error.WouldBlock,
+        c.UV_ENOTSUP => error.TlsUnavailable,
         else => error.Unexpected,
     };
 }
@@ -337,6 +365,7 @@ fn writeError(code: c_int) anyerror {
     return switch (code) {
         c.UV_EPIPE, c.UV_ECONNRESET, c.UV_EOF => error.ConnectionClosed,
         c.UV_EAGAIN => error.WouldBlock,
+        c.UV_ENOTSUP => error.TlsUnavailable,
         else => error.Unexpected,
     };
 }

@@ -9,6 +9,7 @@ pub fn build(b: *std.Build) void {
 
     const test_filter = b.option([]const u8, "test-filter", "Filter unit tests by name");
     const acceptance_source = b.option([]const u8, "acceptance-source", "Generated acceptance test source") orelse "tmp/generated_acceptance.zig";
+    const openssl = (b.option(bool, "openssl", "Enable native TLS when OpenSSL is available") orelse true) and detectOpenSSL(b);
 
     // Vendored SQLite (amalgamation) compiled from source. No system sqlite3
     // or pkg-config needed; cross-compiles for any target Zig supports.
@@ -73,7 +74,7 @@ pub fn build(b: *std.Build) void {
     });
     exe.linker_allow_shlib_undefined = true;
     exe.allow_so_scripts = true;
-    configureNativeDeps(b, exe, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule());
+    configureNativeDeps(b, exe, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -94,7 +95,7 @@ pub fn build(b: *std.Build) void {
     });
     unit_tests.linker_allow_shlib_undefined = true;
     unit_tests.allow_so_scripts = true;
-    configureNativeDeps(b, unit_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule());
+    configureNativeDeps(b, unit_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
 
     const run_unit_tests = b.addRunArtifact(unit_tests);
 
@@ -112,7 +113,7 @@ pub fn build(b: *std.Build) void {
     });
     acceptance_tests.linker_allow_shlib_undefined = true;
     acceptance_tests.allow_so_scripts = true;
-    configureNativeDeps(b, acceptance_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule());
+    configureNativeDeps(b, acceptance_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
     const app_module = b.createModule(.{
         .root_source_file = .{ .cwd_relative = b.fmt("{s}/app.zig", .{src_dir}) },
         .target = target,
@@ -137,6 +138,7 @@ fn configureNativeDeps(
     sqlite_c: *std.Build.Module,
     uv_c: *std.Build.Module,
     lw_uv_c: *std.Build.Module,
+    openssl: bool,
 ) void {
     const mod = compile.root_module;
 
@@ -144,6 +146,7 @@ fn configureNativeDeps(
     mod.addImport("uv_c", uv_c);
     mod.addImport("lw_uv_c", lw_uv_c);
     mod.addCSourceFile(.{ .file = b.path("src/cshim/lw_uv.c"), .flags = &.{} });
+    mod.addCMacro("TAGLINE_HAS_OPENSSL", if (openssl) "1" else "0");
     mod.addIncludePath(libuv_lib.getEmittedIncludeTree());
     mod.addIncludePath(b.path("src/cshim"));
     mod.linkLibrary(sqlite_lib);
@@ -155,4 +158,17 @@ fn configureNativeDeps(
     // linker flag. This also supplies Homebrew's library path on macOS while
     // retaining the Buildroot sysroot behavior for target builds.
     mod.linkSystemLibrary("libzmq", .{});
+    if (openssl) {
+        mod.linkSystemLibrary("ssl", .{});
+        mod.linkSystemLibrary("crypto", .{});
+    }
+}
+
+fn detectOpenSSL(b: *std.Build) bool {
+    // Keep the capability probe independent from the feature switch: an
+    // explicit -Dopenssl=true must not introduce OpenSSL requirements when
+    // the target cannot provide both its headers and libraries.
+    var exit_code: u8 = undefined;
+    _ = b.runAllowFail(&.{ "pkg-config", "--exists", "openssl" }, &exit_code, .ignore) catch return false;
+    return true;
 }

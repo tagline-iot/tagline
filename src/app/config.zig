@@ -17,6 +17,8 @@ pub const env_log_level = "TAGLINE_LOG_LEVEL";
 pub const env_log_dir = "TAGLINE_LOG_DIR";
 pub const env_log_cleanup_period = "TAGLINE_LOG_CLEANUP_PERIOD";
 pub const env_metrics_cleanup_period = "TAGLINE_METRICS_CLEANUP_PERIOD";
+pub const env_tls_cert = "TAGLINE_TLS_CERT";
+pub const env_tls_key = "TAGLINE_TLS_KEY";
 
 pub const default_udp_port: u16 = 1680;
 pub const default_mqtt_port: u16 = 1883;
@@ -57,6 +59,9 @@ pub const Config = struct {
     admin: AdminConfig,
     trusted_reverse_proxy: bool = false,
     admin_credentials_owned: bool = false,
+    tls_paths_owned: bool = false,
+    tls_cert_path: ?[:0]u8 = null,
+    tls_key_path: ?[:0]u8 = null,
 
     // TODO: rename to create
     pub fn init(
@@ -161,6 +166,11 @@ pub const Config = struct {
             if (cfg.admin.pass) |value| allocator.free(value);
         }
         cfg.trusted_reverse_proxy = try loadBoolFromEnvMap(env_map, env_trusted_reverse_proxy, false);
+        cfg.tls_cert_path = try loadOptionalSentinelStringFromEnvMap(allocator, env_map, env_tls_cert);
+        errdefer if (cfg.tls_cert_path) |value| allocator.free(value);
+        cfg.tls_key_path = try loadOptionalSentinelStringFromEnvMap(allocator, env_map, env_tls_key);
+        errdefer if (cfg.tls_key_path) |value| allocator.free(value);
+        cfg.tls_paths_owned = true;
 
         try cfg.validate();
         return cfg;
@@ -174,6 +184,10 @@ pub const Config = struct {
             if (self.admin.user) |value| self.allocator.free(value);
             if (self.admin.pass) |value| self.allocator.free(value);
         }
+        if (self.tls_paths_owned) {
+            if (self.tls_cert_path) |value| self.allocator.free(value);
+            if (self.tls_key_path) |value| self.allocator.free(value);
+        }
     }
 
     pub fn validate(self: *Config) !void {
@@ -182,6 +196,9 @@ pub const Config = struct {
                 .required_env = .{ env_admin_user, env_admin_pass },
             });
             return error.AdminAuthenticationRequired;
+        }
+        if ((self.tls_cert_path == null) != (self.tls_key_path == null)) {
+            return error.TlsCertificateAndKeyRequiredTogether;
         }
     }
 
@@ -346,6 +363,15 @@ fn loadOptionalStringFromEnvMap(allocator: std.mem.Allocator, env_map: *const st
     return try allocator.dupe(u8, value);
 }
 
+fn loadOptionalSentinelStringFromEnvMap(allocator: std.mem.Allocator, env_map: *const std.process.Environ.Map, name: []const u8) !?[:0]u8 {
+    const raw = env_map.get(name) orelse return null;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) {
+        return null;
+    }
+    return try allocator.dupeZ(u8, value);
+}
+
 test "validate accepts config even when frontend root is missing" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -463,4 +489,58 @@ test "trusted reverse proxy mode must be explicitly enabled" {
 
     try std.testing.expect(cfg.trusted_reverse_proxy);
     try std.testing.expectEqualStrings(default_udp_bind_address, cfg.httpBindAddress());
+}
+
+test "TLS is disabled by default and keeps the MQTT default port" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqual(default_mqtt_port, cfg.mqtt_port);
+    try std.testing.expect(cfg.tls_cert_path == null);
+    try std.testing.expect(cfg.tls_key_path == null);
+}
+
+test "TLS requires certificate and key together" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_tls_cert, "server.crt");
+
+    try std.testing.expectError(error.TlsCertificateAndKeyRequiredTogether, Config.loadFromEnvMap(std.testing.allocator, &env_map));
+}
+
+test "TLS paths are NUL terminated for the C transport boundary" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_tls_cert, "/tmp/nontrivial/server-certificate.pem");
+    try env_map.put(env_tls_key, "/tmp/nontrivial/server-private-key.pem");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+
+    try std.testing.expectEqual(@as(u8, 0), cfg.tls_cert_path.?[cfg.tls_cert_path.?.len]);
+    try std.testing.expectEqual(@as(u8, 0), cfg.tls_key_path.?[cfg.tls_key_path.?.len]);
+}
+
+test "TLS keeps both configured paths owned by the runtime config" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_tls_cert, "server.crt");
+    try env_map.put(env_tls_key, "server.key");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqualStrings("server.crt", cfg.tls_cert_path.?);
+    try std.testing.expectEqualStrings("server.key", cfg.tls_key_path.?);
+    try std.testing.expect(cfg.tls_paths_owned);
 }

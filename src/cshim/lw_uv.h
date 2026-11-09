@@ -28,12 +28,15 @@ typedef void (*lw_timer_close_cb)(void *context, lw_timer *timer, int status);
 
 lw_loop *lw_loop_default(void);
 int lw_loop_run(lw_loop *loop);
+int lw_tls_available(void);
 
 int lw_tcp_listen_ipv4(
     lw_loop *loop,
     const char *address,
     uint16_t port,
     int backlog,
+    const char *tls_cert_path,
+    const char *tls_key_path,
     void *context,
     lw_tcp_accept_cb on_accept,
     lw_tcp_listener **out_listener);

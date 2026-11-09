@@ -12,7 +12,7 @@ fn handleMqttData(connection: *tcp_mod.Connection, status: i64, data: []const u8
     mqtt_mod.handle(connection, status, data);
 }
 
-pub const StartupError = error{ServerStartupFailed};
+pub const StartupError = error{ ServerStartupFailed, TlsUnavailable };
 
 /// Runs the user-management HTTP API.
 pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u16) !void {
@@ -37,8 +37,13 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         loop,
         "0.0.0.0",
         runtime_config.mqtt_port,
+        runtime_config.tls_cert_path,
+        runtime_config.tls_key_path,
         handleMqttData,
-    ) catch return error.ServerStartupFailed;
+    ) catch |err| switch (err) {
+        error.TlsUnavailable => return error.TlsUnavailable,
+        else => return error.ServerStartupFailed,
+    };
     defer mqtt_listener.deinit();
     logger_mod.info("mqtt", "listener_started", "mqtt tcp listener started", .{
         .bind_address = "0.0.0.0",

@@ -21,4 +21,5 @@ tell what is current.
 ## Documents
 
 <!-- docs-list:start -->
+- [MQTT native TLS contract](mqtt-native-tls-contract.md)
 <!-- docs-list:end -->

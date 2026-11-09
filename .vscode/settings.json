@@ -19,5 +19,6 @@
     "test",
     "-Dsrc-dir=src",
     "-Dtest-filter=${filter}"
-  ]
+  ],
+  "cmake.sourceDirectory": "/Users/viktornareiko/Code/side/tagline/zig-pkg/N-V-__8AABtNRAB58M85Dm0p6z6iRHP3Zz3eyo08HU4EF5mq"
 }

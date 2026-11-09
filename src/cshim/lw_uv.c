@@ -1,9 +1,13 @@
 #include "lw_uv.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <uv.h>
+#if TAGLINE_HAS_OPENSSL
+#include <openssl/ssl.h>
+#endif
 
 struct lw_loop {};
 
@@ -16,6 +20,13 @@ struct lw_tcp {
     size_t read_capacity;
     void *close_context;
     lw_tcp_close_cb on_closed;
+#if TAGLINE_HAS_OPENSSL
+    SSL *ssl;
+    uint8_t *tls_output;
+    size_t tls_output_len;
+    size_t tls_output_capacity;
+    int tls_write_busy;
+#endif
 };
 
 struct lw_tcp_listener {
@@ -25,6 +36,9 @@ struct lw_tcp_listener {
     lw_tcp_accept_cb on_accept;
     void *close_context;
     lw_tcp_listener_close_cb on_closed;
+#if TAGLINE_HAS_OPENSSL
+    SSL_CTX *ssl_ctx;
+#endif
 };
 
 struct lw_write_request {
@@ -45,6 +59,10 @@ struct lw_timer {
     lw_timer_close_cb on_closed;
 };
 
+int lw_tls_available(void) {
+    return TAGLINE_HAS_OPENSSL;
+}
+
 static void tcp_alloc(uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf) {
     struct lw_tcp *tcp = handle->data;
     if (suggested_size > tcp->read_capacity) {
@@ -59,10 +77,87 @@ static void tcp_alloc(uv_handle_t *handle, size_t suggested_size, uv_buf_t *buf)
     *buf = uv_buf_init((char *)tcp->read_buffer, (unsigned int)tcp->read_capacity);
 }
 
+#if TAGLINE_HAS_OPENSSL
+static int tls_append_output(struct lw_tcp *tcp) {
+    uint8_t buffer[16384];
+    while (BIO_pending(SSL_get_wbio(tcp->ssl)) > 0) {
+        const int len = BIO_read(SSL_get_wbio(tcp->ssl), buffer, sizeof(buffer));
+        if (len <= 0) return UV_EIO;
+        if (tcp->tls_output_len + (size_t)len > tcp->tls_output_capacity) {
+            size_t capacity = tcp->tls_output_capacity == 0 ? 16384 : tcp->tls_output_capacity;
+            while (capacity < tcp->tls_output_len + (size_t)len) capacity *= 2;
+            uint8_t *replacement = realloc(tcp->tls_output, capacity);
+            if (replacement == NULL) return UV_ENOMEM;
+            tcp->tls_output = replacement;
+            tcp->tls_output_capacity = capacity;
+        }
+        memcpy(tcp->tls_output + tcp->tls_output_len, buffer, (size_t)len);
+        tcp->tls_output_len += (size_t)len;
+    }
+    return 0;
+}
+#endif
+
+#if TAGLINE_HAS_OPENSSL
+static void tcp_flush_tls(struct lw_tcp *tcp);
+#endif
+
 static void tcp_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     struct lw_tcp *tcp = stream->data;
     (void)buf;
+#if TAGLINE_HAS_OPENSSL
+    if (tcp->ssl != NULL && nread < 0) {
+        /* EOF or a read error during the handshake must release the TLS
+         * connection through the normal libuv close callback. */
+        lw_tcp_close(tcp, NULL, NULL);
+        return;
+    }
+    if (tcp->ssl != NULL && nread > 0) {
+        if (BIO_write(SSL_get_rbio(tcp->ssl), tcp->read_buffer, (int)nread) <= 0) {
+            lw_tcp_close(tcp, NULL, NULL);
+            return;
+        }
+        if (SSL_is_init_finished(tcp->ssl) == 0) {
+            const int result = SSL_do_handshake(tcp->ssl);
+            if (result <= 0) {
+                const int error = SSL_get_error(tcp->ssl, result);
+                if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+                    lw_tcp_close(tcp, NULL, NULL);
+                    return;
+                }
+            }
+        }
+        if (tls_append_output(tcp) != 0) {
+            lw_tcp_close(tcp, NULL, NULL);
+            return;
+        }
+        tcp_flush_tls(tcp);
+        if (SSL_is_init_finished(tcp->ssl) == 0) return;
+        uint8_t plaintext[16384];
+        for (;;) {
+            const int len = SSL_read(tcp->ssl, plaintext, sizeof(plaintext));
+            if (len > 0) {
+                if (tcp->on_read != NULL) tcp->on_read(tcp->read_context, tcp, plaintext, (size_t)len, len);
+                continue;
+            }
+            const int error = SSL_get_error(tcp->ssl, len);
+            if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) break;
+            lw_tcp_close(tcp, NULL, NULL);
+            return;
+        }
+        return;
+    }
+#else
+    if (nread < 0) {
+        lw_tcp_close(tcp, NULL, NULL);
+        return;
+    }
+#endif
+#if TAGLINE_HAS_OPENSSL
+    if (tcp->ssl == NULL && tcp->on_read != NULL) {
+#else
     if (tcp->on_read != NULL) {
+#endif
         const size_t len = nread > 0 ? (size_t)nread : 0;
         tcp->on_read(tcp->read_context, tcp, tcp->read_buffer, len, (int64_t)nread);
     }
@@ -70,11 +165,42 @@ static void tcp_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
 
 static void tcp_write_done(uv_write_t *request, int status) {
     struct lw_write_request *write = request->data;
+    struct lw_tcp *tcp = write->tcp;
     if (write->on_done != NULL) {
         write->on_done(write->context, write->tcp, status, write->len);
     }
     free(write);
+#if TAGLINE_HAS_OPENSSL
+    tcp->tls_write_busy = 0;
+    tcp_flush_tls(tcp);
+#endif
 }
+
+#if TAGLINE_HAS_OPENSSL
+static void tcp_flush_tls(struct lw_tcp *tcp) {
+    if (tcp->tls_write_busy || tcp->tls_output_len == 0 || uv_is_closing((uv_handle_t *)&tcp->handle)) return;
+    struct lw_write_request *write = malloc(sizeof(*write) + tcp->tls_output_len);
+    if (write == NULL) {
+        lw_tcp_close(tcp, NULL, NULL);
+        return;
+    }
+    write->tcp = tcp;
+    write->context = NULL;
+    write->on_done = NULL;
+    write->len = tcp->tls_output_len;
+    memcpy(write->data, tcp->tls_output, tcp->tls_output_len);
+    write->request.data = write;
+    const uv_buf_t buffer = uv_buf_init((char *)write->data, (unsigned int)write->len);
+    const int status = uv_write(&write->request, (uv_stream_t *)&tcp->handle, &buffer, 1, tcp_write_done);
+    if (status < 0) {
+        free(write);
+        lw_tcp_close(tcp, NULL, NULL);
+        return;
+    }
+    tcp->tls_output_len = 0;
+    tcp->tls_write_busy = 1;
+}
+#endif
 
 static void tcp_closed(uv_handle_t *handle) {
     struct lw_tcp *tcp = handle->data;
@@ -82,6 +208,10 @@ static void tcp_closed(uv_handle_t *handle) {
         tcp->on_closed(tcp->close_context, tcp, 0);
     }
     free(tcp->read_buffer);
+#if TAGLINE_HAS_OPENSSL
+    if (tcp->ssl != NULL) SSL_free(tcp->ssl);
+    free(tcp->tls_output);
+#endif
     free(tcp);
 }
 
@@ -90,6 +220,9 @@ static void listener_closed(uv_handle_t *handle) {
     if (listener->on_closed != NULL) {
         listener->on_closed(listener->close_context, listener, 0);
     }
+#if TAGLINE_HAS_OPENSSL
+    if (listener->ssl_ctx != NULL) SSL_CTX_free(listener->ssl_ctx);
+#endif
     free(listener);
 }
 
@@ -113,6 +246,29 @@ static void tcp_accept(uv_stream_t *stream, int status) {
     }
     client->handle.data = client;
     client->data = listener->data;
+#if TAGLINE_HAS_OPENSSL
+    if (listener->ssl_ctx != NULL) {
+        client->ssl = SSL_new(listener->ssl_ctx);
+        if (client->ssl == NULL) {
+            uv_close((uv_handle_t *)&client->handle, tcp_closed);
+            listener->on_accept(listener->accept_context, NULL, UV_EPROTO);
+            return;
+        }
+        BIO *read_bio = BIO_new(BIO_s_mem());
+        BIO *write_bio = BIO_new(BIO_s_mem());
+        if (read_bio == NULL || write_bio == NULL) {
+            BIO_free(read_bio);
+            BIO_free(write_bio);
+            SSL_free(client->ssl);
+            client->ssl = NULL;
+            uv_close((uv_handle_t *)&client->handle, tcp_closed);
+            listener->on_accept(listener->accept_context, NULL, UV_ENOMEM);
+            return;
+        }
+        SSL_set_accept_state(client->ssl);
+        SSL_set_bio(client->ssl, read_bio, write_bio);
+    }
+#endif
     const int accept_status = uv_accept(stream, (uv_stream_t *)&client->handle);
     if (accept_status < 0) {
         uv_close((uv_handle_t *)&client->handle, tcp_closed);
@@ -135,9 +291,14 @@ int lw_tcp_listen_ipv4(
     const char *address,
     uint16_t port,
     int backlog,
+    const char *tls_cert_path,
+    const char *tls_key_path,
     void *context,
     lw_tcp_accept_cb on_accept,
     lw_tcp_listener **out_listener) {
+#if !TAGLINE_HAS_OPENSSL
+    if (tls_cert_path != NULL || tls_key_path != NULL) return UV_ENOTSUP;
+#endif
     struct lw_tcp_listener *listener = calloc(1, sizeof(*listener));
     if (listener == NULL) return UV_ENOMEM;
 
@@ -146,6 +307,24 @@ int lw_tcp_listen_ipv4(
     listener->handle.data = listener;
     listener->accept_context = context;
     listener->on_accept = on_accept;
+#if TAGLINE_HAS_OPENSSL
+    if (tls_cert_path != NULL && tls_key_path != NULL) {
+        listener->ssl_ctx = SSL_CTX_new(TLS_server_method());
+        if (listener->ssl_ctx == NULL ||
+            SSL_CTX_use_certificate_file(listener->ssl_ctx, tls_cert_path, SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_use_PrivateKey_file(listener->ssl_ctx, tls_key_path, SSL_FILETYPE_PEM) != 1 ||
+            SSL_CTX_check_private_key(listener->ssl_ctx) != 1) {
+            if (listener->handle.loop != NULL) {
+                uv_close((uv_handle_t *)&listener->handle, listener_closed);
+            } else {
+                if (listener->ssl_ctx != NULL) SSL_CTX_free(listener->ssl_ctx);
+            listener->ssl_ctx = NULL;
+                free(listener);
+            }
+            return UV_EINVAL;
+        }
+    }
+#endif
 
     struct sockaddr_in addr;
     status = uv_ip4_addr(address, port, &addr);
@@ -158,6 +337,12 @@ int lw_tcp_listen_ipv4(
     return 0;
 
 fail:
+#if TAGLINE_HAS_OPENSSL
+    if (listener->ssl_ctx != NULL) {
+        SSL_CTX_free(listener->ssl_ctx);
+        listener->ssl_ctx = NULL;
+    }
+#endif
     if (!uv_is_closing((uv_handle_t *)&listener->handle) && listener->handle.loop != NULL) {
         uv_close((uv_handle_t *)&listener->handle, listener_closed);
     } else {
@@ -205,6 +390,26 @@ int lw_tcp_write_copy(
     size_t len,
     void *context,
     lw_tcp_done_cb on_done) {
+#if TAGLINE_HAS_OPENSSL
+    if (tcp->ssl != NULL) {
+        size_t offset = 0;
+        while (offset < len) {
+            const size_t remaining = len - offset;
+            const int chunk = remaining > INT_MAX ? INT_MAX : (int)remaining;
+            const int written = SSL_write(tcp->ssl, (const uint8_t *)data + offset, chunk);
+            if (written <= 0) {
+                const int error = SSL_get_error(tcp->ssl, written);
+                if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) return UV_EAGAIN;
+                return UV_EPIPE;
+            }
+            offset += (size_t)written;
+        }
+        if (tls_append_output(tcp) != 0) return UV_ENOMEM;
+        tcp_flush_tls(tcp);
+        if (on_done != NULL) on_done(context, tcp, 0, len);
+        return 0;
+    }
+#endif
     struct lw_write_request *write = malloc(sizeof(*write) + len);
     if (write == NULL) return UV_ENOMEM;
     write->tcp = tcp;

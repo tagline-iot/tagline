@@ -127,6 +127,22 @@ Path: `docs/plans/README.md`
 - [What does not](plans/README.md#what-does-not)
 - [Documents](plans/README.md#documents)
 
+### [MQTT native TLS contract](plans/mqtt-native-tls-contract.md)
+
+Path: `docs/plans/mqtt-native-tls-contract.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Goal](plans/mqtt-native-tls-contract.md#goal)
+- [Scope](plans/mqtt-native-tls-contract.md#scope)
+- [Phases](plans/mqtt-native-tls-contract.md#phases)
+- [Slices](plans/mqtt-native-tls-contract.md#slices)
+- [Risks](plans/mqtt-native-tls-contract.md#risks)
+- [Done when](plans/mqtt-native-tls-contract.md#done-when)
+
+</details>
+
 ## docs/reference
 
 ### [Reference](reference/README.md)
