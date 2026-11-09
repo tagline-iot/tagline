@@ -45,18 +45,18 @@ pub fn build(b: *std.Build) void {
     });
     async_kvstore.addImport("kvstore", kvstore);
 
-    const smoke_tests = b.addTest(.{
+    const root_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/smoke_test.zig"),
+            .root_source_file = b.path("src/root_test.zig"),
             .target = target,
             .optimize = optimize,
         }),
     });
-    smoke_tests.root_module.addImport("kvstore", kvstore);
-    smoke_tests.root_module.linkLibrary(sqlite_lib);
+    root_tests.root_module.addImport("kvstore", kvstore);
+    root_tests.root_module.linkLibrary(sqlite_lib);
 
-    const test_step = b.step("test", "Run the standalone kvstore smoke test");
-    test_step.dependOn(&b.addRunArtifact(smoke_tests).step);
+    const test_step = b.step("test", "Run the standalone kvstore root tests");
+    test_step.dependOn(&b.addRunArtifact(root_tests).step);
 
     const lifecycle_tests = b.addTest(.{
         .root_module = b.createModule(.{
