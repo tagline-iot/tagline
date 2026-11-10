@@ -104,7 +104,29 @@ posted completions are owned by the host poster after `post` returns `true`,
 the poster must drain or cancel them according to its own host-loop lifetime
 before releasing callback context. `AsyncStore` deliberately has no libuv
 dependency; an application can implement `post` with `uv_async_send` and a
-host-owned completion queue.
+host-owned completion queue. For a reusable host-neutral queue, initialize
+`CompletionQueue` on the host-loop thread with a fixed capacity and pass
+`CompletionQueue.post` plus `&queue` to `AsyncStore.init`:
+
+```zig
+var completions = try async_kvstore.CompletionQueue.init(allocator, 16);
+defer completions.deinit();
+var store = try async_kvstore.AsyncStore.init(
+    allocator, path, migrations,
+    async_kvstore.CompletionQueue.post, &completions, 16,
+);
+defer store.deinit();
+```
+
+The host-loop callback calls `completions.drain()` on the same owner thread;
+`post` only enqueues and never invokes application callbacks. A successful
+post transfers the `Completion` to the queue. A full or closed queue returns
+`false` without retaining it, so `AsyncStore` records it for
+`store.drainDropped()` on the owner thread. During shutdown, stop the store,
+drain accepted completions, drain dropped completions, join/deinitialize the
+store, and only then deinitialize the completion queue. Keep both objects
+alive until all accepted completions have been delivered; queue deinitialization
+releases any accepted completions that remain undrained.
 
 ## QuickJS collections
 

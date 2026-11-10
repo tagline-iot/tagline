@@ -55,6 +55,159 @@ const Poster = struct {
     }
 };
 
+const QueueProbe = struct {
+    callbacks: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    owner_thread: usize,
+    wrong_thread: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+
+    fn callback(context: ?*anyopaque, completion: *const async_kvstore.Completion) void {
+        _ = completion;
+        const self: *QueueProbe = @ptrCast(@alignCast(context.?));
+        if (std.Thread.getCurrentId() != self.owner_thread) self.wrong_thread.store(true, .release);
+        _ = self.callbacks.fetchAdd(1, .monotonic);
+    }
+};
+
+fn testCompletion(allocator: std.mem.Allocator, callback: async_kvstore.CompletionFn, context: ?*anyopaque) async_kvstore.Completion {
+    return .{
+        .kind = .put,
+        .callback = callback,
+        .context = context,
+        .result = .{ .ok = {} },
+        .allocator = allocator,
+    };
+}
+
+test "completion queue bounds posts and drains only on its owner" {
+    var queue = try async_kvstore.CompletionQueue.init(std.testing.allocator, 1);
+    defer queue.deinit();
+    var probe = QueueProbe{ .owner_thread = std.Thread.getCurrentId() };
+
+    try std.testing.expect(async_kvstore.CompletionQueue.post(&queue, testCompletion(std.testing.allocator, QueueProbe.callback, &probe)));
+    try std.testing.expectEqual(@as(usize, 0), probe.callbacks.load(.monotonic));
+    var rejected = testCompletion(std.testing.allocator, QueueProbe.callback, &probe);
+    try std.testing.expect(!async_kvstore.CompletionQueue.post(&queue, rejected));
+    rejected.deinit();
+    queue.drain();
+    try std.testing.expectEqual(@as(usize, 1), probe.callbacks.load(.monotonic));
+    try std.testing.expect(!probe.wrong_thread.load(.acquire));
+    queue.drain();
+}
+
+test "completion queue concurrently accepts posts and deinit releases undrained work" {
+    var queue = try async_kvstore.CompletionQueue.init(std.testing.allocator, 32);
+    var probe = QueueProbe{ .owner_thread = std.Thread.getCurrentId() };
+    const Worker = struct {
+        queue: *async_kvstore.CompletionQueue,
+        probe: *QueueProbe,
+
+        fn run(self: *@This()) void {
+            var index: usize = 0;
+            while (index < 8) : (index += 1) {
+                const completion = testCompletion(std.testing.allocator, QueueProbe.callback, self.probe);
+                while (!async_kvstore.CompletionQueue.post(self.queue, completion)) std.Thread.yield() catch {};
+            }
+        }
+    };
+    var workers: [4]std.Thread = undefined;
+    var worker_state: [4]Worker = undefined;
+    for (&worker_state, 0..) |*state, index| {
+        state.* = .{ .queue = &queue, .probe = &probe };
+        workers[index] = try std.Thread.spawn(.{}, Worker.run, .{state});
+    }
+    while (probe.callbacks.load(.acquire) < 32) {
+        queue.drain();
+        std.Thread.yield() catch {};
+    }
+    for (workers) |worker| worker.join();
+    queue.drain();
+    try std.testing.expectEqual(@as(usize, 32), probe.callbacks.load(.monotonic));
+    queue.deinit();
+    queue.deinit();
+
+    var gpa = std.heap.DebugAllocator(.{}){};
+    var cleanup_queue = try async_kvstore.CompletionQueue.init(gpa.allocator(), 1);
+    const result = try gpa.allocator().dupe(u8, "undrained");
+    const undrained = async_kvstore.Completion{
+        .kind = .get,
+        .callback = QueueProbe.callback,
+        .context = &probe,
+        .result = .{ .value = result },
+        .allocator = gpa.allocator(),
+    };
+    try std.testing.expect(async_kvstore.CompletionQueue.post(&cleanup_queue, undrained));
+    cleanup_queue.deinit();
+    cleanup_queue.deinit();
+    try std.testing.expectEqual(std.heap.Check.ok, gpa.deinit());
+}
+
+test "completion queue rejects closed posts without taking ownership" {
+    try std.testing.expectError(
+        error.InvalidLimit,
+        async_kvstore.CompletionQueue.init(std.testing.allocator, 0),
+    );
+
+    var gpa = std.heap.DebugAllocator(.{}){};
+    var queue = try async_kvstore.CompletionQueue.init(gpa.allocator(), 1);
+    var probe = QueueProbe{ .owner_thread = std.Thread.getCurrentId() };
+
+    const accepted_result = try gpa.allocator().dupe(u8, "accepted");
+    const accepted = async_kvstore.Completion{
+        .kind = .get,
+        .callback = QueueProbe.callback,
+        .context = &probe,
+        .result = .{ .value = accepted_result },
+        .allocator = gpa.allocator(),
+    };
+    try std.testing.expect(async_kvstore.CompletionQueue.post(&queue, accepted));
+    queue.deinit();
+
+    const rejected_result = try gpa.allocator().dupe(u8, "rejected");
+    var rejected = async_kvstore.Completion{
+        .kind = .get,
+        .callback = QueueProbe.callback,
+        .context = &probe,
+        .result = .{ .value = rejected_result },
+        .allocator = gpa.allocator(),
+    };
+    try std.testing.expect(!async_kvstore.CompletionQueue.post(&queue, rejected));
+    try std.testing.expectEqual(@as(usize, 0), probe.callbacks.load(.monotonic));
+    rejected.deinit();
+    queue.deinit();
+
+    try std.testing.expectEqual(std.heap.Check.ok, gpa.deinit());
+}
+
+test "completion queue integrates AsyncStore accepted and rejected delivery" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var queue = try async_kvstore.CompletionQueue.init(std.testing.allocator, 1);
+    var probe = QueueProbe{ .owner_thread = std.Thread.getCurrentId() };
+    var store = try async_kvstore.AsyncStore.init(
+        std.testing.allocator,
+        path,
+        &.{},
+        async_kvstore.CompletionQueue.post,
+        &queue,
+        2,
+    );
+
+    try store.submitPut("accepted", "value", QueueProbe.callback, &probe);
+    try store.submitPut("rejected", "value", QueueProbe.callback, &probe);
+    while (probe.callbacks.load(.acquire) == 0) {
+        store.drainDropped();
+        std.Thread.yield() catch {};
+    }
+    queue.drain();
+    store.drainDropped();
+    store.deinit();
+    queue.deinit();
+    try std.testing.expectEqual(@as(usize, 2), probe.callbacks.load(.monotonic));
+    try std.testing.expect(!probe.wrong_thread.load(.acquire));
+}
+
 fn databasePath(tmp: *std.testing.TmpDir) ![]u8 {
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
     defer std.testing.allocator.free(directory);

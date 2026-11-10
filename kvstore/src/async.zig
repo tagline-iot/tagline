@@ -77,6 +77,88 @@ pub const PostFn = *const fn (?*anyopaque, Completion) bool;
 pub const WorkerHook = *const fn (?*anyopaque, CompletionKind) void;
 pub const WorkerFaultHook = *const fn (?*anyopaque, CompletionKind) bool;
 
+/// A bounded, host-neutral completion handoff for an owner thread.
+///
+/// `post` is safe to call from worker threads and never invokes a completion
+/// callback. The thread which calls `init` owns `drain` and `deinit`; it must
+/// keep the queue alive until every accepted completion has been drained or
+/// cancelled. A rejected completion remains owned by its caller.
+pub const CompletionQueue = struct {
+    allocator: std.mem.Allocator,
+    storage: []Completion,
+    owner_thread: usize,
+    mutex: std.atomic.Mutex = .unlocked,
+    closed: bool = false,
+    released: bool = false,
+    head: usize = 0,
+    tail: usize = 0,
+    count: usize = 0,
+
+    pub const InitError = error{ InvalidLimit, OutOfMemory };
+
+    pub fn init(allocator: std.mem.Allocator, capacity: usize) InitError!CompletionQueue {
+        if (capacity == 0) return error.InvalidLimit;
+        return .{
+            .allocator = allocator,
+            .storage = allocator.alloc(Completion, capacity) catch return error.OutOfMemory,
+            .owner_thread = std.Thread.getCurrentId(),
+        };
+    }
+
+    /// A `PostFn`-compatible callback. On success, ownership of `completion`
+    /// transfers to the queue. On rejection, the caller retains ownership.
+    pub fn post(context: ?*anyopaque, completion: Completion) bool {
+        const self: *CompletionQueue = @ptrCast(@alignCast(context.?));
+        lock(&self.mutex);
+        defer unlock(&self.mutex);
+        if (self.closed or self.count == self.storage.len) return false;
+        self.storage[self.tail] = completion;
+        self.tail = (self.tail + 1) % self.storage.len;
+        self.count += 1;
+        return true;
+    }
+
+    /// Delivers all currently queued completions on the owner thread.
+    pub fn drain(self: *CompletionQueue) void {
+        std.debug.assert(std.Thread.getCurrentId() == self.owner_thread);
+        while (true) {
+            lock(&self.mutex);
+            if (self.count == 0) {
+                unlock(&self.mutex);
+                return;
+            }
+            var completion = self.storage[self.head];
+            self.head = (self.head + 1) % self.storage.len;
+            self.count -= 1;
+            unlock(&self.mutex);
+            completion.deliver();
+        }
+    }
+
+    /// Rejects future posts and releases accepted completions not yet drained.
+    /// Repeated calls are safe. Concurrent posts are serialized with shutdown.
+    pub fn deinit(self: *CompletionQueue) void {
+        std.debug.assert(std.Thread.getCurrentId() == self.owner_thread);
+        lock(&self.mutex);
+        if (self.released) {
+            unlock(&self.mutex);
+            return;
+        }
+        self.closed = true;
+        while (self.count != 0) {
+            var completion = self.storage[self.head];
+            self.head = (self.head + 1) % self.storage.len;
+            self.count -= 1;
+            completion.deinit();
+        }
+        const storage = self.storage;
+        self.storage = &.{};
+        self.released = true;
+        unlock(&self.mutex);
+        self.allocator.free(storage);
+    }
+};
+
 pub const SubmitError = error{ QueueFull, QueuedBytesFull, Closed, OutOfMemory };
 
 pub const QueueBudget = struct {
