@@ -17,6 +17,8 @@ pub const Completion = struct {
     context: ?*anyopaque,
     result: Result,
     allocator: std.mem.Allocator,
+    delivery: Delivery = .posted,
+    pub const Delivery = enum { posted, dropped };
     pub const Result = union(enum) {
         ok: void,
         value: ?[]u8,
@@ -28,6 +30,16 @@ pub const Completion = struct {
     /// Called by the host-loop adapter exactly once after it has dequeued the
     /// completion. The result is released after the callback returns.
     pub fn deliver(self: *Completion) void {
+        self.delivery = .posted;
+        self.callback(self.context, self);
+        self.deinit();
+    }
+
+    /// Delivers a completion rejected by the host poster on the owner thread.
+    /// The callback may use host/runtime state; it is never called by the
+    /// storage worker for a dropped completion.
+    pub fn deliverDropped(self: *Completion) void {
+        self.delivery = .dropped;
         self.callback(self.context, self);
         self.deinit();
     }
@@ -45,6 +57,7 @@ pub const Completion = struct {
 
 pub const CompletionFn = *const fn (?*anyopaque, *const Completion) void;
 pub const PostFn = *const fn (?*anyopaque, Completion) bool;
+pub const WorkerHook = *const fn (?*anyopaque, CompletionKind) void;
 
 pub const SubmitError = error{ QueueFull, Closed, OutOfMemory };
 
@@ -88,7 +101,11 @@ pub const AsyncStore = struct {
     migrations: []kvstore.Migration,
     post: PostFn,
     post_context: ?*anyopaque,
+    worker_hook: ?WorkerHook = null,
+    worker_hook_context: ?*anyopaque = null,
     queue: []Queued,
+    dropped: []Completion,
+    dropped_count: usize = 0,
     head: usize = 0,
     tail: usize = 0,
     count: usize = 0,
@@ -109,6 +126,22 @@ pub const AsyncStore = struct {
         post_context: ?*anyopaque,
         capacity: usize,
     ) kvstore.Error!*AsyncStore {
+        return initWithWorkerHook(allocator, path, migrations, post, post_context, capacity, null, null);
+    }
+
+    /// Variant used by host integrations that need to observe worker ownership
+    /// transitions. The hook runs on the worker after dequeue and before the
+    /// storage operation; it must not call back into the host runtime.
+    pub fn initWithWorkerHook(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const kvstore.Migration,
+        post: PostFn,
+        post_context: ?*anyopaque,
+        capacity: usize,
+        worker_hook: ?WorkerHook,
+        worker_hook_context: ?*anyopaque,
+    ) kvstore.Error!*AsyncStore {
         if (capacity == 0) return error.InvalidLimit;
         const owned_path = allocator.dupe(u8, path) catch return error.Sqlite;
         const owned_migrations = allocator.dupe(kvstore.Migration, migrations) catch {
@@ -120,8 +153,15 @@ pub const AsyncStore = struct {
             allocator.free(owned_path);
             return error.Sqlite;
         };
+        const dropped = allocator.alloc(Completion, capacity + 1) catch {
+            allocator.free(queue);
+            allocator.free(owned_migrations);
+            allocator.free(owned_path);
+            return error.Sqlite;
+        };
 
         const self = allocator.create(AsyncStore) catch {
+            allocator.free(dropped);
             allocator.free(queue);
             allocator.free(owned_migrations);
             allocator.free(owned_path);
@@ -133,7 +173,10 @@ pub const AsyncStore = struct {
             .migrations = owned_migrations,
             .post = post,
             .post_context = post_context,
+            .worker_hook = worker_hook,
+            .worker_hook_context = worker_hook_context,
             .queue = queue,
+            .dropped = dropped,
             .thread = undefined,
         };
         self.thread = std.Thread.spawn(.{}, workerMain, .{self}) catch {
@@ -173,6 +216,10 @@ pub const AsyncStore = struct {
             self.count -= 1;
             item.request.deinit(self.allocator);
         }
+        while (self.dropped_count != 0) {
+            self.dropped_count -= 1;
+            self.dropped[self.dropped_count].deinit();
+        }
         unlock(&self.mutex);
         self.releaseStorage();
     }
@@ -180,10 +227,27 @@ pub const AsyncStore = struct {
     fn releaseStorage(self: *AsyncStore) void {
         const allocator = self.allocator;
         allocator.free(self.queue);
+        allocator.free(self.dropped);
         allocator.free(self.migrations);
         allocator.free(self.path);
         self.* = undefined;
         allocator.destroy(self);
+    }
+
+    /// Delivers completions whose host post was rejected. Call this from the
+    /// host/runtime owner thread before draining or destroying the store.
+    pub fn drainDropped(self: *AsyncStore) void {
+        while (true) {
+            lock(&self.mutex);
+            if (self.dropped_count == 0) {
+                unlock(&self.mutex);
+                return;
+            }
+            self.dropped_count -= 1;
+            var completion = self.dropped[self.dropped_count];
+            unlock(&self.mutex);
+            completion.deliverDropped();
+        }
     }
 
     pub fn submitPut(self: *AsyncStore, key: []const u8, value: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
@@ -260,6 +324,7 @@ fn workerMain(self: *AsyncStore) void {
         self.head = (self.head + 1) % self.queue.len;
         self.count -= 1;
         unlock(&self.mutex);
+        if (self.worker_hook) |hook| hook(self.worker_hook_context, item.kind);
         execute(self, &store, &item);
     }
 }
@@ -289,7 +354,15 @@ fn execute(self: *AsyncStore, store: *kvstore.Store, item: *Queued) void {
         // of completions. Make the adapter terminal before accepting more
         // work; queued requests still drain and are released by the worker.
         self.close();
-        completion.deinit();
+        lock(&self.mutex);
+        if (self.dropped_count == self.dropped.len) {
+            unlock(&self.mutex);
+            completion.deinit();
+            return;
+        }
+        self.dropped[self.dropped_count] = completion;
+        self.dropped_count += 1;
+        unlock(&self.mutex);
     }
 }
 

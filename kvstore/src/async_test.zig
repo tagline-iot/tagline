@@ -240,7 +240,7 @@ test "async completions deliver owned get and scan results on the host thread" {
     defer std.testing.allocator.free(path);
     var poster = Poster{ .allocator = std.testing.allocator };
     defer poster.deinit();
-    var store = try async_kvstore.AsyncStore.init(std.testing.allocator, path, &.{}, Poster.post, &poster, 4);
+    var store = try async_kvstore.AsyncStore.init(std.testing.allocator, path, &.{}, Poster.post, &poster, 8);
     defer store.deinit();
 
     var probe = ResultProbe{};

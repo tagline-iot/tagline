@@ -105,3 +105,44 @@ the poster must drain or cancel them according to its own host-loop lifetime
 before releasing callback context. `AsyncStore` deliberately has no libuv
 dependency; an application can implement `post` with `uv_async_send` and a
 host-owned completion queue.
+
+## QuickJS collections
+
+`src/quickjs.zig` is the concrete QuickJS-ng binding above `AsyncStore`.
+The host creates a `Capability` from a non-empty opaque token and a fixed
+collection name, then creates a `Runtime` and hands JavaScript only the value
+returned by `Runtime.collection()`. The binding never accepts SQL, a SQLite
+pointer, a tenant lookup, or a mutable global capability registry. Keys are
+stored under an injective private collection prefix, so a collection cannot
+address another collection through its methods. Collection names must be
+non-empty, at most 128 bytes, and must not contain NUL bytes; this prevents a
+delimiter collision between capabilities.
+
+The JavaScript operations are `put(key, value)`, `get(key)`,
+`delete(key)`, and `scan(prefix, limit)`. Each returns a native Promise.
+Keys and scan prefixes accept either strings or `Uint8Array` values. Strings
+are converted to their QuickJS byte representation; `Uint8Array` keys are
+copied byte-for-byte, including empty, embedded-zero, and non-UTF-8 keys.
+Scan entries always expose their `key` as a fresh `Uint8Array`, preserving the
+full key bytes regardless of how the key was submitted.
+JSON-compatible values are serialized with `JSON.stringify`; `Uint8Array`
+values preserve arbitrary bytes, including empty values and embedded zeros.
+Stored values carry a private one-byte type tag that is removed before
+delivery.
+
+The embedding must deliver completions on its runtime thread. Promise resolver
+functions remain rooted in `Runtime` pending state until completion or failed
+post. If the host poster rejects a completion, `AsyncStore` retains it in its
+dropped-completion queue; the owner must call `store.drainDropped()` on the
+runtime thread so the adapter can reject that Promise exactly once. Shutdown
+is owner-controlled: call `Runtime.close`, deliver or cancel every completion
+accepted by the host poster, call `store.drainDropped()`, join the
+`AsyncStore`, then call `Runtime.deinit`. To cancel an accepted completion that
+will not be delivered, remove it from the host queue and pass it to
+`Runtime.cancelCompletion` on the runtime thread; this rejects its Promise and
+releases its result exactly once. Repeated close and deinit are safe; late
+completions are discarded without dereferencing a freed QuickJS runtime. A
+collection object may outlive `Runtime.deinit`; its finalizer releases the
+deferred binding state, and methods after close reject.
+The package pins QuickJS-ng in `build.zig.zon` and builds its engine sources
+plus the small C value-conversion shim.

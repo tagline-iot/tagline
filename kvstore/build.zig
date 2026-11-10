@@ -4,6 +4,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const sqlite_dep = b.dependency("sqlite", .{});
+    const quickjs_dep = b.dependency("quickjs", .{});
 
     const sqlite_lib = b.addLibrary(.{
         .name = "sqlite3",
@@ -45,6 +46,15 @@ pub fn build(b: *std.Build) void {
     });
     async_kvstore.addImport("kvstore", kvstore);
 
+    const quickjs_kvstore = b.createModule(.{
+        .root_source_file = b.path("src/quickjs.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    quickjs_kvstore.addIncludePath(quickjs_dep.path("."));
+    quickjs_kvstore.addImport("kvstore_async", async_kvstore);
+    quickjs_kvstore.addImport("kvstore", kvstore);
+
     const root_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/root_test.zig"),
@@ -80,4 +90,34 @@ pub fn build(b: *std.Build) void {
     async_tests.root_module.addImport("kvstore", kvstore);
     async_tests.root_module.linkLibrary(sqlite_lib);
     test_step.dependOn(&b.addRunArtifact(async_tests).step);
+
+    const quickjs_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/quickjs.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    quickjs_tests.root_module.addIncludePath(quickjs_dep.path("."));
+    quickjs_tests.root_module.addImport("kvstore_async", async_kvstore);
+    quickjs_tests.root_module.addImport("kvstore", kvstore);
+    quickjs_tests.root_module.linkLibrary(sqlite_lib);
+    const quickjs_lib = b.addLibrary(.{
+        .name = "quickjs",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    quickjs_lib.root_module.addIncludePath(quickjs_dep.path("."));
+    inline for (.{ "cutils.c", "dtoa.c", "libregexp.c", "libunicode.c", "quickjs.c" }) |source| {
+        quickjs_lib.root_module.addCSourceFile(.{ .file = quickjs_dep.path(source), .flags = &.{"-D_GNU_SOURCE"} });
+    }
+    quickjs_lib.root_module.addCSourceFile(.{ .file = b.path("src/cshim/quickjs_shim.c") });
+    quickjs_tests.root_module.linkLibrary(quickjs_lib);
+    test_step.dependOn(&b.addRunArtifact(quickjs_tests).step);
+    const quickjs_test_step = b.step("quickjs-test", "Run the QuickJS binding tests");
+    quickjs_test_step.dependOn(&b.addRunArtifact(quickjs_tests).step);
 }

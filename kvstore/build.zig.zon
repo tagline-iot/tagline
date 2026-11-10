@@ -8,6 +8,10 @@
             .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip",
             .hash = "N-V-__8AAGVtrgCcOcmjrOJnagmnRyMrcKaOo09KbU-vu8w8",
         },
+        .quickjs = .{
+            .url = "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.11.0.tar.gz",
+            .hash = "N-V-__8AANwwPADifZgLM5c0bdNEmVNBWEFypTxHDKvgF4c5",
+        },
     },
     .paths = .{
         "build.zig",
