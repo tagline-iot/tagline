@@ -18,4 +18,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | --- | --- | --- |
 | [ADR-0001](0001-keep-project-knowledge-in-markdown.md) | Accepted | Keep project knowledge in Markdown under docs/ |
 | [ADR-0002](0002-sqlite-kvstore.md) | Proposed | Shared SQLite Key-Value Storage Engine for Zig, LoRaWAN, MQTT, and QuickJS |
+| [ADR-0003](0003-transactional-outbox.md) | Proposed | Transactional Outbox for Zig Key-Value Storage |
 <!-- adr-index:end -->

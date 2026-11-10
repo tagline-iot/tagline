@@ -96,6 +96,20 @@ Path: `docs/adr/0002-sqlite-kvstore.md`
 
 </details>
 
+### [ADR-003: Transactional Outbox for Zig Key-Value Storage](adr/0003-transactional-outbox.md)
+
+Path: `docs/adr/0003-transactional-outbox.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Decision](adr/0003-transactional-outbox.md#decision)
+- [Storage model](adr/0003-transactional-outbox.md#storage-model)
+- [Public boundary](adr/0003-transactional-outbox.md#public-boundary)
+- [Implementation slices](adr/0003-transactional-outbox.md#implementation-slices)
+
+</details>
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -127,6 +141,8 @@ Path: `docs/guides/README.md`
 ### [zig-kvstore implementation slices](implementation/SLICES.md)
 
 Path: `docs/implementation/SLICES.md`
+
+- [Transactional outbox (ADR-003)](implementation/SLICES.md#transactional-outbox-adr-003)
 
 ## docs/memory
 

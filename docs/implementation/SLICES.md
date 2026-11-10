@@ -16,3 +16,15 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - kvstore-quickjs: Implement capability-scoped QuickJS collections, Promises, JSON/bytes conversion, and GC-safe lifecycle [ADR-002 §7, S07] (after: kvstore-async-worker)
 - kvstore-isolation: Implement tenant/collection capabilities, quotas, queue-memory limits, and denial tests [ADR-002 §10, S08] (after: kvstore-quickjs)
 - kvstore-recovery-benchmark: Add crash/restart and WAL recovery tests plus documented throughput and latency benchmarks [ADR-002 §16, §17, S10]
+
+## Transactional outbox (ADR-003)
+
+- outbox-schema-migration: Add the SQLite outbox schema, indexes, pragmas, migration, and migration/restart tests [ADR-003 Storage model, slice 1]
+- outbox-transaction-api: Add same-connection transaction APIs for KV mutation plus outbox enqueue, commit/rollback, ownership, and failure-injection tests [ADR-003 Public boundary, slice 2] (after: outbox-schema-migration)
+- outbox-relay-claims: Add bounded ready-batch claims, lease tokens, conditional delivery acknowledgements, and expired-lease recovery [ADR-003 Relay flow, slice 3] (after: outbox-transaction-api)
+- outbox-transport-adapters: Define publish-result semantics and implement mock, MQTT, and HTTP transport adapters [ADR-003 Relay flow, slice 4] (after: outbox-relay-claims)
+- outbox-libuv-relay: Add libuv wakeups and periodic scans while keeping SQLite work off the event-loop thread [ADR-003 Relay flow, slice 5] (after: outbox-transport-adapters)
+- outbox-retries-operations: Add exponential backoff/jitter, dead-letter transitions/replay, retention, metrics, and backpressure limits [ADR-003 Relay flow, slice 6] (after: outbox-libuv-relay)
+- outbox-quickjs-bridge: Expose authorized bounded transaction/enqueue commands to QuickJS with quotas and buffer ownership tests [ADR-003 Public boundary, slice 7] (after: outbox-transaction-api)
+- outbox-fault-tests: Add crash-point, restart, duplicate-delivery, stale-worker, and idempotency fault tests [ADR-003 Decision/Acceptance criteria, slice 8] (after: outbox-retries-operations)
+- outbox-load-tests: Benchmark queue depth, writer contention, delivery rate, latency, and multi-tenant fairness [ADR-003 Consequences/Acceptance criteria, slice 9] (after: outbox-fault-tests)
