@@ -159,3 +159,56 @@ collection object may outlive `Runtime.deinit`; its finalizer releases the
 deferred binding state, and methods after close reject.
 The package pins QuickJS-ng in `build.zig.zon` and builds its engine sources
 plus the small C value-conversion shim.
+
+## Recovery and performance validation
+
+The package has separate validation commands for the durability boundary and
+the single-writer performance characteristic:
+
+```sh
+cd kvstore
+zig build recovery-test --global-cache-dir /tmp/tagline-kvstore-recovery --summary all
+zig build bench --global-cache-dir /tmp/tagline-kvstore-bench --summary all
+# Optional reproducibility controls:
+zig build bench -- --iterations 2000 --warmup 100
+```
+
+`recovery-test` starts a child process against an isolated database, commits a
+row and an atomic counter, begins a second transaction, then terminates the
+child before `Store.close`. The parent reopens the same file and verifies WAL
+replay, exact committed versions/counters, invisibility of the incomplete row,
+`wal_checkpoint(TRUNCATE)`, and removal of `-wal`/`-shm` sidecars. It also
+verifies that a failed migration leaves the database reopenable. This is a
+controlled process-termination test of SQLite WAL recovery; it does not claim
+recovery from arbitrary filesystem corruption, power loss, or hardware failure.
+
+The benchmark uses the public synchronous API with one writer. It runs empty,
+binary (5-byte), representative (22-byte), and transactional (two puts in one
+`applyBatch`) workloads. `--iterations N` and `--warmup N` select the measured
+and warm-up counts; defaults are 2,000 and 100. Each workload reports one
+monotonic-clock sample per operation and includes its payload size, sample
+count, throughput, and p50/p95/p99 latency. One measured default run on
+2026-11-10 used Zig 0.16.0 on Darwin arm64 in Debug mode and reported:
+
+```text
+benchmark=kvstore compiler=0.16.0 os=macos arch=aarch64 build=Debug date=2026-11-10 iterations=2000 warmup=100
+workload=empty payload_bytes=0 transactional=false samples=2000 throughput_ops_per_sec=9909.58 p50_ns=95000 p95_ns=127000 p99_ns=180000
+workload=binary payload_bytes=5 transactional=false samples=2000 throughput_ops_per_sec=10445.34 p50_ns=91000 p95_ns=120000 p99_ns=149000
+workload=representative payload_bytes=22 transactional=false samples=2000 throughput_ops_per_sec=10537.85 p50_ns=89000 p95_ns=122000 p99_ns=183000
+workload=transactional payload_bytes=22 transactional=true samples=2000 throughput_ops_per_sec=10399.28 p50_ns=91000 p95_ns=121000 p99_ns=146000
+```
+
+The recovery executable also injects migration and ordinary transaction commit
+failures, and uses CAS failure in an atomic batch, proving that failed work is
+rolled back before a reopen. The async suite injects a failure immediately
+after dequeue and verifies terminal admission shutdown, request cleanup, and
+an error completion; it also covers worker startup failure, queue shutdown,
+rejected host posts, allocation failure, and queued or in-flight completion
+cleanup (see the corresponding tests in `src/async_test.zig`). These hooks are
+deterministic test seams; normal callers use `Store.open` and the standard
+async initializer without fault injection.
+
+The values are machine- and build-environment-specific evidence, not an SLO or
+a performance threshold. Rerun `bench` under comparable compiler, build mode,
+hardware, and workload conditions before comparing changes or considering read
+pools or another backend.

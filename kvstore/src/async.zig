@@ -75,6 +75,7 @@ pub const Completion = struct {
 pub const CompletionFn = *const fn (?*anyopaque, *const Completion) void;
 pub const PostFn = *const fn (?*anyopaque, Completion) bool;
 pub const WorkerHook = *const fn (?*anyopaque, CompletionKind) void;
+pub const WorkerFaultHook = *const fn (?*anyopaque, CompletionKind) bool;
 
 pub const SubmitError = error{ QueueFull, QueuedBytesFull, Closed, OutOfMemory };
 
@@ -146,6 +147,8 @@ pub const AsyncStore = struct {
     post_context: ?*anyopaque,
     worker_hook: ?WorkerHook = null,
     worker_hook_context: ?*anyopaque = null,
+    worker_fault_hook: ?WorkerFaultHook = null,
+    worker_fault_context: ?*anyopaque = null,
     queue: []Queued,
     dropped: []Completion,
     dropped_count: usize = 0,
@@ -218,6 +221,38 @@ pub const AsyncStore = struct {
         worker_hook: ?WorkerHook,
         worker_hook_context: ?*anyopaque,
     ) kvstore.Error!*AsyncStore {
+        return initWithHooksAndLimits(allocator, path, migrations, post, post_context, capacity, max_queued_bytes, worker_hook, worker_hook_context, null, null);
+    }
+
+    /// Variant used by deterministic failure tests. A hook returning true
+    /// after dequeue produces an error completion and releases the request
+    /// without touching SQLite.
+    pub fn initWithWorkerFaultHook(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const kvstore.Migration,
+        post: PostFn,
+        post_context: ?*anyopaque,
+        capacity: usize,
+        worker_fault_hook: ?WorkerFaultHook,
+        worker_fault_context: ?*anyopaque,
+    ) kvstore.Error!*AsyncStore {
+        return initWithHooksAndLimits(allocator, path, migrations, post, post_context, capacity, std.math.maxInt(usize), null, null, worker_fault_hook, worker_fault_context);
+    }
+
+    fn initWithHooksAndLimits(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const kvstore.Migration,
+        post: PostFn,
+        post_context: ?*anyopaque,
+        capacity: usize,
+        max_queued_bytes: usize,
+        worker_hook: ?WorkerHook,
+        worker_hook_context: ?*anyopaque,
+        worker_fault_hook: ?WorkerFaultHook,
+        worker_fault_context: ?*anyopaque,
+    ) kvstore.Error!*AsyncStore {
         if (capacity == 0) return error.InvalidLimit;
         const owned_path = allocator.dupe(u8, path) catch return error.Sqlite;
         const owned_migrations = allocator.dupe(kvstore.Migration, migrations) catch {
@@ -254,6 +289,8 @@ pub const AsyncStore = struct {
             .post_context = post_context,
             .worker_hook = worker_hook,
             .worker_hook_context = worker_hook_context,
+            .worker_fault_hook = worker_fault_hook,
+            .worker_fault_context = worker_fault_context,
             .max_queued_bytes = max_queued_bytes,
             .queue = queue,
             .dropped = dropped,
@@ -455,16 +492,20 @@ fn workerMain(self: *AsyncStore) void {
         self.count -= 1;
         unlock(&self.mutex);
         if (self.worker_hook) |hook| hook(self.worker_hook_context, item.kind);
-        execute(self, &store, &item);
+        const injected = if (self.worker_fault_hook) |hook| hook(self.worker_fault_context, item.kind) else false;
+        if (injected) self.close();
+        execute(self, &store, &item, if (injected) error.WorkerFailure else null);
     }
 }
 
-fn execute(self: *AsyncStore, store: *kvstore.Store, item: *Queued) void {
+fn execute(self: *AsyncStore, store: *kvstore.Store, item: *Queued, forced_error: ?kvstore.Error) void {
     lock(&self.mutex);
     self.active_completions += 1;
     unlock(&self.mutex);
     var completion = Completion{ .kind = item.kind, .callback = item.callback, .context = item.context, .result = undefined, .allocator = self.allocator, .accounting = self, .reserved_bytes = item.reserved_bytes, .budget = item.budget };
-    switch (item.request) {
+    if (forced_error) |err| {
+        completion.result = .{ .err = err };
+    } else switch (item.request) {
         .put => |put| {
             completion.result = if (store.put(put.key, put.value)) |_| .{ .ok = {} } else |err| .{ .err = err };
         },

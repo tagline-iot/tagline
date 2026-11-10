@@ -120,4 +120,34 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(quickjs_tests).step);
     const quickjs_test_step = b.step("quickjs-test", "Run the QuickJS binding tests");
     quickjs_test_step.dependOn(&b.addRunArtifact(quickjs_tests).step);
+
+    const recovery = b.addExecutable(.{
+        .name = "kvstore-recovery-test",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/recovery_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    recovery.root_module.addImport("kvstore", kvstore);
+    recovery.root_module.linkLibrary(sqlite_lib);
+    const recovery_step = b.step("recovery-test", "Run crash/restart and WAL recovery checks");
+    recovery_step.dependOn(&b.addRunArtifact(recovery).step);
+
+    const benchmark = b.addExecutable(.{
+        .name = "kvstore-benchmark",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/benchmark.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    benchmark.root_module.addImport("kvstore", kvstore);
+    benchmark.root_module.linkLibrary(sqlite_lib);
+    const benchmark_step = b.step("bench", "Run reproducible kvstore throughput and latency benchmark");
+    const benchmark_run = b.addRunArtifact(benchmark);
+    if (b.args) |args| benchmark_run.addArgs(args);
+    benchmark_step.dependOn(&benchmark_run.step);
 }

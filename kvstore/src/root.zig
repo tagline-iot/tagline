@@ -18,6 +18,8 @@ pub const Error = error{
     InvalidMigration,
     InvalidLimit,
     InvalidCursor,
+    FaultInjected,
+    WorkerFailure,
 };
 
 pub const max_scan_limit: usize = 1_024;
@@ -49,6 +51,9 @@ pub const Migration = struct {
     apply: *const fn (*Store) anyerror!void,
 };
 
+pub const FaultPoint = enum { commit };
+pub const FaultHook = *const fn (?*anyopaque, FaultPoint) Error!void;
+
 pub const BatchOperation = union(enum) {
     put: struct { key: []const u8, value: []const u8 },
     delete: []const u8,
@@ -63,8 +68,24 @@ const StoreState = struct {
 pub const Store = struct {
     allocator: std.mem.Allocator,
     state: ?*anyopaque,
+    fault_hook: ?FaultHook = null,
+    fault_context: ?*anyopaque = null,
 
     pub fn open(allocator: std.mem.Allocator, path: []const u8, migrations: []const Migration) Error!Store {
+        return openWithFaultHook(allocator, path, migrations, null, null);
+    }
+
+    /// Opens a store with an optional deterministic test fault hook. The hook
+    /// is called immediately before each ordinary data transaction commit.
+    /// Production callers should use `open`; this seam keeps failure tests
+    /// independent of SQLite timing or filesystem faults.
+    pub fn openWithFaultHook(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const Migration,
+        fault_hook: ?FaultHook,
+        fault_context: ?*anyopaque,
+    ) Error!Store {
         const ordered_migrations = try prepareMigrations(allocator, migrations);
         defer allocator.free(ordered_migrations);
 
@@ -83,7 +104,7 @@ pub const Store = struct {
             return error.Sqlite;
         };
         state.* = .{ .db = db };
-        var store = Store{ .allocator = allocator, .state = state };
+        var store = Store{ .allocator = allocator, .state = state, .fault_hook = fault_hook, .fault_context = fault_context };
         errdefer store.close();
         try store.initialize();
         try store.migrate(ordered_migrations);
@@ -402,6 +423,7 @@ pub const Store = struct {
     }
 
     fn commitWrite(self: *Store) Error!void {
+        if (self.fault_hook) |hook| try hook(self.fault_context, .commit);
         try self.exec("COMMIT;");
     }
 

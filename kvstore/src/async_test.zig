@@ -181,6 +181,63 @@ test "async worker reports operation errors exactly once" {
     }
 }
 
+test "async worker fault after dequeue is terminal and releases the request" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+
+    const Fault = struct {
+        calls: usize = 0,
+        fn inject(context: ?*anyopaque, kind: async_kvstore.CompletionKind) bool {
+            _ = kind;
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.calls += 1;
+            return self.calls == 1;
+        }
+    };
+    const Probe = struct {
+        calls: usize = 0,
+        saw_failure: bool = false,
+        fn callback(context: ?*anyopaque, completion: *const async_kvstore.Completion) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.calls += 1;
+            self.saw_failure = switch (completion.result) {
+                .err => |err| err == error.WorkerFailure,
+                else => false,
+            };
+        }
+    };
+    var fault = Fault{};
+    var probe = Probe{};
+    var store = try async_kvstore.AsyncStore.initWithWorkerFaultHook(
+        std.testing.allocator,
+        path,
+        &.{},
+        Poster.post,
+        &poster,
+        2,
+        Fault.inject,
+        &fault,
+    );
+    defer store.deinit();
+
+    try store.submitPut("discarded", "value", Probe.callback, &probe);
+    while (probe.calls == 0) {
+        poster.drain();
+        std.Thread.yield() catch {};
+    }
+    poster.drain();
+    try std.testing.expect(probe.saw_failure);
+    try std.testing.expectEqual(@as(usize, 1), fault.calls);
+    try std.testing.expectError(error.Closed, store.submitPut("rejected", "value", Probe.callback, &probe));
+    var reopened = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer reopened.close();
+    try std.testing.expect(!(try reopened.exists("discarded")));
+}
+
 test "async worker continues after an operation error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
