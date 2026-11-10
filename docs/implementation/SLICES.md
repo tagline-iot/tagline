@@ -15,5 +15,4 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - kvstore-async-worker: Implement the bounded storage worker, ownership rules, lifecycle, and libuv completion delivery [ADR-002 §3, §6, S06] (after: kvstore-scans-ttl)
 - kvstore-quickjs: Implement capability-scoped QuickJS collections, Promises, JSON/bytes conversion, and GC-safe lifecycle [ADR-002 §7, S07] (after: kvstore-async-worker)
 - kvstore-isolation: Implement tenant/collection capabilities, quotas, queue-memory limits, and denial tests [ADR-002 §10, S08] (after: kvstore-quickjs)
-- kvstore-protocol-adapters: Integrate durable LoRaWAN counters/sessions and MQTT retained/session/QoS persistence [ADR-002 §9, S09] (after: kvstore-isolation)
-- kvstore-recovery-benchmark: Add crash/restart and WAL recovery tests plus documented throughput and latency benchmarks [ADR-002 §16, §17, S10] (after: kvstore-protocol-adapters)
+- kvstore-recovery-benchmark: Add crash/restart and WAL recovery tests plus documented throughput and latency benchmarks [ADR-002 §16, §17, S10]
