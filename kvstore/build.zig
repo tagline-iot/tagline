@@ -55,6 +55,20 @@ pub fn build(b: *std.Build) void {
     quickjs_kvstore.addImport("kvstore_async", async_kvstore);
     quickjs_kvstore.addImport("kvstore", kvstore);
 
+    const quickjs_example_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/quickjs_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    quickjs_example_tests.root_module.addIncludePath(quickjs_dep.path("."));
+    quickjs_example_tests.root_module.addImport("kvstore_async", async_kvstore);
+    quickjs_example_tests.root_module.addImport("kvstore_quickjs", quickjs_kvstore);
+    const example_options = b.addOptions();
+    example_options.addOption([]const u8, "script", b.build_root.handle.readFileAlloc(b.graph.io, "examples/storage.js", std.heap.page_allocator, .limited(64 * 1024)) catch @panic("unable to read QuickJS example"));
+    quickjs_example_tests.root_module.addOptions("build_options", example_options);
+
     const root_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/root_test.zig"),
@@ -120,6 +134,10 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(quickjs_tests).step);
     const quickjs_test_step = b.step("quickjs-test", "Run the QuickJS binding tests");
     quickjs_test_step.dependOn(&b.addRunArtifact(quickjs_tests).step);
+    quickjs_example_tests.root_module.linkLibrary(sqlite_lib);
+    quickjs_example_tests.root_module.linkLibrary(quickjs_lib);
+    const quickjs_example_step = b.step("quickjs-example-test", "Run the checked-in QuickJS storage example");
+    quickjs_example_step.dependOn(&b.addRunArtifact(quickjs_example_tests).step);
 
     const recovery = b.addExecutable(.{
         .name = "kvstore-recovery-test",

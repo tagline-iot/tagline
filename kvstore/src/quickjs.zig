@@ -11,6 +11,10 @@ const qjs = @cImport({
     @cInclude("quickjs.h");
 });
 
+/// Shared C API types for host integrations that must pass QuickJS values to
+/// this binding without creating a second, incompatible translate-c module.
+pub const c_api = qjs;
+
 extern fn kvstore_js_undefined() qjs.JSValue;
 extern fn kvstore_js_null() qjs.JSValue;
 extern fn kvstore_js_exception() qjs.JSValue;

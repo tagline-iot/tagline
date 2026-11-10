@@ -160,6 +160,30 @@ deferred binding state, and methods after close reject.
 The package pins QuickJS-ng in `build.zig.zon` and builds its engine sources
 plus the small C value-conversion shim.
 
+### QuickJS integration example
+
+The checked-in [`examples/storage.js`](examples/storage.js) script demonstrates
+the capability-scoped collection API with awaited `put`, `get`, `scan`, and
+`delete` calls. A Zig host supplies the collection and a copied `console.log`
+sink, then pumps storage completions and QuickJS jobs until the script settles.
+Run the executable integration test with:
+
+```sh
+zig build quickjs-example-test
+```
+
+The test asserts this deterministic transcript (the scan key is the JSON form
+of the returned `Uint8Array`):
+
+```text
+profile {"name":"Ada","active":true}
+missing null
+scan [{"key":{"0":112,"1":114,"2":111,"3":102,"4":105,"5":108,"6":101},"value":{"name":"Ada","active":true}}]
+deleted true
+after-delete null
+undefined undefined
+```
+
 ## Recovery and performance validation
 
 The package has separate validation commands for the durability boundary and
