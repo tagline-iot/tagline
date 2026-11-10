@@ -17,19 +17,44 @@ extern fn kvstore_js_exception() qjs.JSValue;
 extern fn kvstore_copy_bytes(dst: [*]u8, src: [*]const u8, len: usize) void;
 extern fn kvstore_to_bytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, dst: [*]u8, capacity: usize) c_int;
 
-pub const Error = error{ InvalidCapability, InvalidCollection, InvalidValue, Closed, QueueFull, OutOfMemory, Storage };
+pub const Error = error{ InvalidCapability, InvalidCollection, InvalidValue, Closed, QueueFull, QuotaExceeded, OutOfMemory, Storage };
 pub const max_collection_name = 128;
+pub const max_tenant_name = 128;
+
+pub const QuotaPolicy = struct {
+    max_key_bytes: usize = 1024,
+    max_value_bytes: usize = 64 * 1024,
+    max_request_bytes: usize = 65 * 1024,
+    max_queued_bytes: usize = 65 * 1024,
+};
 
 pub const Capability = struct {
+    tenant: [max_tenant_name]u8 = undefined,
+    tenant_len: usize = 0,
     token: []const u8,
-    collection: []const u8,
+    collection: [max_collection_name]u8 = undefined,
+    collection_len: usize = 0,
 
-    pub fn init(token: []const u8, collection: []const u8) Error!Capability {
+    pub fn init(tenant: []const u8, token: []const u8, collection: []const u8) Error!Capability {
+        if (tenant.len == 0 or tenant.len > max_tenant_name or std.mem.findScalar(u8, tenant, 0) != null) return error.InvalidCapability;
         if (token.len == 0) return error.InvalidCapability;
-        if (collection.len == 0 or collection.len > max_collection_name or std.mem.indexOfScalar(u8, collection, 0) != null) {
+        if (collection.len == 0 or collection.len > max_collection_name or std.mem.findScalar(u8, collection, 0) != null) {
             return error.InvalidCollection;
         }
-        return .{ .token = token, .collection = collection };
+        var capability = Capability{ .token = token };
+        @memcpy(capability.tenant[0..tenant.len], tenant);
+        capability.tenant_len = tenant.len;
+        @memcpy(capability.collection[0..collection.len], collection);
+        capability.collection_len = collection.len;
+        return capability;
+    }
+
+    fn tenantBytes(self: *const Capability) []const u8 {
+        return self.tenant[0..self.tenant_len];
+    }
+
+    fn collectionBytes(self: *const Capability) []const u8 {
+        return self.collection[0..self.collection_len];
     }
 };
 
@@ -46,6 +71,8 @@ const State = struct {
     ctx: *qjs.JSContext,
     store: *async_kvstore.AsyncStore,
     prefix: []u8,
+    policy: QuotaPolicy,
+    queued_budget: async_kvstore.QueueBudget,
     pending: std.AutoHashMapUnmanaged(*Pending, void) = .empty,
     class_id: qjs.JSClassID = 0,
     closed: bool = false,
@@ -53,14 +80,20 @@ const State = struct {
     destroyed: bool = false,
     collection_refs: usize = 0,
 
-    fn init(allocator: std.mem.Allocator, ctx: *qjs.JSContext, store: *async_kvstore.AsyncStore, capability: Capability) Error!*State {
+    fn init(allocator: std.mem.Allocator, ctx: *qjs.JSContext, store: *async_kvstore.AsyncStore, capability: Capability, policy: QuotaPolicy) Error!*State {
         const self = allocator.create(State) catch return error.OutOfMemory;
         errdefer allocator.destroy(self);
-        const prefix = allocator.alloc(u8, capability.collection.len + 1) catch return error.OutOfMemory;
-        @memcpy(prefix[0..capability.collection.len], capability.collection);
-        prefix[capability.collection.len] = 0;
+        const tenant = capability.tenantBytes();
+        const collection_name = capability.collectionBytes();
+        const prefix_len = 8 + tenant.len + collection_name.len;
+        const prefix = allocator.alloc(u8, prefix_len) catch return error.OutOfMemory;
+        writeU32(prefix[0..4], @intCast(tenant.len));
+        @memcpy(prefix[4 .. 4 + tenant.len], tenant);
+        const collection_offset = 4 + tenant.len;
+        writeU32(prefix[collection_offset .. collection_offset + 4], @intCast(collection_name.len));
+        @memcpy(prefix[collection_offset + 4 ..], collection_name);
         errdefer allocator.free(prefix);
-        self.* = .{ .allocator = allocator, .ctx = ctx, .store = store, .prefix = prefix };
+        self.* = .{ .allocator = allocator, .ctx = ctx, .store = store, .prefix = prefix, .policy = policy, .queued_budget = .init(policy.max_queued_bytes) };
         const runtime = qjs.JS_GetRuntime(ctx);
         _ = qjs.JS_NewClassID(runtime, &self.class_id);
         if (qjs.JS_NewClass(runtime, self.class_id, &class_def) < 0) {
@@ -144,7 +177,11 @@ pub const Runtime = struct {
     state: ?*State,
 
     pub fn init(allocator: std.mem.Allocator, ctx: *qjs.JSContext, store: *async_kvstore.AsyncStore, capability: Capability) Error!Runtime {
-        return .{ .state = try State.init(allocator, ctx, store, capability) };
+        return initWithPolicy(allocator, ctx, store, capability, .{});
+    }
+
+    pub fn initWithPolicy(allocator: std.mem.Allocator, ctx: *qjs.JSContext, store: *async_kvstore.AsyncStore, capability: Capability, policy: QuotaPolicy) Error!Runtime {
+        return .{ .state = try State.init(allocator, ctx, store, capability, policy) };
     }
 
     pub fn collection(self: *Runtime) qjs.JSValue {
@@ -269,8 +306,14 @@ fn submitError(self: *State, pending: *Pending, err: anyerror) qjs.JSValue {
     return switch (err) {
         error.Closed => qjs.JS_ThrowTypeError(self.ctx, "storage is closed"),
         error.QueueFull => qjs.JS_ThrowInternalError(self.ctx, "storage queue is full"),
+        error.QueuedBytesFull, error.QuotaExceeded => qjs.JS_ThrowRangeError(self.ctx, "storage quota exceeded"),
         else => qjs.JS_ThrowInternalError(self.ctx, "storage submission failed"),
     };
+}
+
+fn checkQuota(self: *State, key_len: usize, value_len: usize) Error!void {
+    if (key_len > self.policy.max_key_bytes or value_len > self.policy.max_value_bytes) return error.QuotaExceeded;
+    if (self.prefix.len + key_len + value_len > self.policy.max_request_bytes) return error.QuotaExceeded;
 }
 
 fn put(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, argv: [*c]qjs.JSValue) callconv(.c) qjs.JSValue {
@@ -282,10 +325,11 @@ fn put(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, argv
     defer self.allocator.free(key);
     const value = encodedValue(ctx, argv[1], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "value must be JSON-compatible or Uint8Array");
     defer self.allocator.free(value);
+    checkQuota(self, key.len, value.len) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     const scoped = scopedKey(self, key) catch return qjs.JS_ThrowOutOfMemory(ctx);
     defer self.allocator.free(scoped);
     const pending = newPending(self) catch return qjs.JS_ThrowOutOfMemory(ctx);
-    self.store.submitPut(scoped, value, completion, pending) catch |err| return submitError(self, pending, err);
+    self.store.submitPutWithBudget(scoped, value, completion, pending, &self.queued_budget) catch |err| return submitError(self, pending, err);
     return qjs.JS_DupValue(ctx, pending.promise);
 }
 
@@ -296,10 +340,11 @@ fn get(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, argv
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
     const key = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
     defer self.allocator.free(key);
+    checkQuota(self, key.len, 0) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     const scoped = scopedKey(self, key) catch return qjs.JS_ThrowOutOfMemory(ctx);
     defer self.allocator.free(scoped);
     const pending = newPending(self) catch return qjs.JS_ThrowOutOfMemory(ctx);
-    self.store.submitGet(scoped, completion, pending) catch |err| return submitError(self, pending, err);
+    self.store.submitGetWithBudget(scoped, completion, pending, &self.queued_budget) catch |err| return submitError(self, pending, err);
     return qjs.JS_DupValue(ctx, pending.promise);
 }
 
@@ -310,10 +355,11 @@ fn delete(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, a
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
     const key = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
     defer self.allocator.free(key);
+    checkQuota(self, key.len, 0) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     const scoped = scopedKey(self, key) catch return qjs.JS_ThrowOutOfMemory(ctx);
     defer self.allocator.free(scoped);
     const pending = newPending(self) catch return qjs.JS_ThrowOutOfMemory(ctx);
-    self.store.submitDelete(scoped, completion, pending) catch |err| return submitError(self, pending, err);
+    self.store.submitDeleteWithBudget(scoped, completion, pending, &self.queued_budget) catch |err| return submitError(self, pending, err);
     return qjs.JS_DupValue(ctx, pending.promise);
 }
 
@@ -324,6 +370,7 @@ fn scan(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, arg
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
     const prefix = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "prefix must be string-like");
     defer self.allocator.free(prefix);
+    checkQuota(self, prefix.len, 0) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     var limit: usize = 128;
     if (argc == 2) {
         var number: i32 = 0;
@@ -333,7 +380,7 @@ fn scan(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, arg
     const scoped = scopedKey(self, prefix) catch return qjs.JS_ThrowOutOfMemory(ctx);
     defer self.allocator.free(scoped);
     const pending = newPending(self) catch return qjs.JS_ThrowOutOfMemory(ctx);
-    self.store.submitScan(scoped, null, limit, 0, completion, pending) catch |err| return submitError(self, pending, err);
+    self.store.submitScanWithBudget(scoped, null, limit, 0, completion, pending, &self.queued_budget) catch |err| return submitError(self, pending, err);
     return qjs.JS_DupValue(ctx, pending.promise);
 }
 
@@ -347,6 +394,13 @@ fn rejectClosed(self: *State, pending: *Pending) void {
 
 fn undefinedValue() qjs.JSValue {
     return kvstore_js_undefined();
+}
+
+fn writeU32(dst: []u8, value: u32) void {
+    dst[0] = @intCast(value >> 24);
+    dst[1] = @intCast(value >> 16);
+    dst[2] = @intCast(value >> 8);
+    dst[3] = @intCast(value);
 }
 
 fn resolvePending(pending: *Pending, value: qjs.JSValue) void {
@@ -483,9 +537,20 @@ fn completion(context: ?*anyopaque, result: *const async_kvstore.Completion) voi
 }
 
 test "capability rejects empty authority and collection" {
-    try std.testing.expectError(error.InvalidCapability, Capability.init("", "c"));
-    try std.testing.expectError(error.InvalidCollection, Capability.init("t", ""));
-    try std.testing.expectError(error.InvalidCollection, Capability.init("t", "a\x00"));
+    try std.testing.expectError(error.InvalidCapability, Capability.init("", "opaque", "c"));
+    try std.testing.expectError(error.InvalidCollection, Capability.init("tenant", "opaque", ""));
+    try std.testing.expectError(error.InvalidCollection, Capability.init("tenant", "opaque", "a\x00"));
+}
+
+test "capability copies tenant and collection identity before binding" {
+    var tenant = [_]u8{ 't', 'e', 'n', 'a', 'n', 't' };
+    var collection = [_]u8{ 'c', 'o', 'l', 'l', 'e', 'c', 't', 'i', 'o', 'n' };
+    const capability = try Capability.init(&tenant, "opaque", &collection);
+    @memset(&tenant, 'x');
+    @memset(&collection, 'y');
+
+    try std.testing.expectEqualStrings("tenant", capability.tenantBytes());
+    try std.testing.expectEqualStrings("collection", capability.collectionBytes());
 }
 
 const TestPoster = struct {
@@ -583,7 +648,7 @@ fn evalIsException(ctx: *qjs.JSContext, source: [:0]const u8) bool {
 }
 
 fn installCollectionAfterOwnerScope(ctx: *qjs.JSContext, store: *async_kvstore.AsyncStore) !void {
-    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("opaque", "outlives-owner"));
+    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "outlives-owner"));
     const object = binding.collection();
     const global = qjs.JS_GetGlobalObject(ctx);
     try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
@@ -621,7 +686,7 @@ test "quickjs promises preserve JSON and Uint8Array values" {
 
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    const capability = try Capability.init("opaque", "alpha");
+    const capability = try Capability.init("tenant-a", "opaque", "alpha");
     var binding = try Runtime.init(std.testing.allocator, ctx, store, capability);
     const object = binding.collection();
     try std.testing.expect(!qjs.JS_IsException(object));
@@ -678,7 +743,7 @@ test "quickjs collection is capability scoped and close is GC safe" {
     defer store.deinit();
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("opaque", "one"));
+    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "one"));
     const object = binding.collection();
     const global = qjs.JS_GetGlobalObject(ctx);
     try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
@@ -747,7 +812,7 @@ test "quickjs close settles queued and worker-in-flight operations" {
     defer store.deinit();
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("opaque", "shutdown"));
+    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "shutdown"));
     const object = binding.collection();
     const global = qjs.JS_GetGlobalObject(ctx);
     try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
@@ -790,7 +855,7 @@ test "quickjs collections scan, delete, isolate prefixes, and reject unsupported
     defer std.testing.allocator.free(path);
     var seed = try kvstore.Store.open(std.testing.allocator, path, &.{});
     defer seed.close();
-    const malformed_key = [_]u8{ 'a', 'l', 'p', 'h', 'a', 0, 'z' };
+    const malformed_key = [_]u8{ 0, 0, 0, 6, 't', 'e', 'n', 'a', 'n', 't', 0, 0, 0, 5, 'a', 'l', 'p', 'h', 'a', 'z' };
     try seed.put(&malformed_key, &.{9});
     seed.close();
     var poster = TestPoster{ .allocator = std.testing.allocator };
@@ -799,7 +864,7 @@ test "quickjs collections scan, delete, isolate prefixes, and reject unsupported
     defer store.deinit();
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("opaque", "alpha"));
+    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "alpha"));
     const object = binding.collection();
     const global = qjs.JS_GetGlobalObject(ctx);
     try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
@@ -885,12 +950,117 @@ test "quickjs collections scan, delete, isolate prefixes, and reject unsupported
     try std.testing.expect(evalIsException(ctx, "collection.put('fn', function(){})"));
     try std.testing.expect(evalIsException(ctx, "const x={}; x.self=x; collection.put('cycle',x)"));
     try std.testing.expect(evalIsException(ctx, "collection.put.call({}, 'wrong', 1)"));
+    try std.testing.expect(evalIsException(ctx, "collection.get.call({}, 'wrong')"));
+    try std.testing.expect(evalIsException(ctx, "collection.delete.call({}, 'wrong')"));
+    try std.testing.expect(evalIsException(ctx, "collection.scan.call({}, '')"));
 
     const malformed = try eval(ctx, "collection.scan('')");
     waitForPromise(ctx, &poster, malformed);
     try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, malformed));
     qjs.JS_FreeValue(ctx, malformed);
 
+    const cleanup = qjs.JS_GetGlobalObject(ctx);
+    _ = qjs.JS_SetPropertyStr(ctx, cleanup, "collection", undefinedValue());
+    qjs.JS_FreeValue(ctx, cleanup);
+    qjs.JS_RunGC(runtime);
+    binding.deinit();
+    qjs.JS_FreeContext(ctx);
+    qjs.JS_FreeRuntime(runtime);
+}
+
+test "quickjs tenant and quota capabilities deny consistently before admission" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = TestPoster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, TestPoster.post, &poster, 4, 64);
+    defer store.deinit();
+    const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
+    var binding = try Runtime.initWithPolicy(std.testing.allocator, ctx, store, try Capability.init("tenant-a", "opaque", "alpha"), .{ .max_key_bytes = 6, .max_value_bytes = 4, .max_request_bytes = 64 });
+    const object = binding.collection();
+    const global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
+    qjs.JS_FreeValue(ctx, global);
+
+    try std.testing.expect(evalIsException(ctx, "collection.put('long-key', 1)"));
+    try std.testing.expect(evalIsException(ctx, "collection.get('long-key')"));
+    try std.testing.expect(evalIsException(ctx, "collection.delete('long-key')"));
+    try std.testing.expect(evalIsException(ctx, "collection.scan('long-key')"));
+    try std.testing.expect(evalIsException(ctx, "collection.put('ok', 'long-value')"));
+
+    const accepted = try eval(ctx, "collection.put('ok', 1)");
+    waitForPromise(ctx, &poster, accepted);
+    qjs.JS_FreeValue(ctx, accepted);
+
+    var same_tenant_other_collection = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant-a", "opaque", "beta"));
+    const beta_object = same_tenant_other_collection.collection();
+    const beta_global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, beta_global, "beta", beta_object) >= 0);
+    qjs.JS_FreeValue(ctx, beta_global);
+    const beta_put = try eval(ctx, "beta.put('shared', 22)");
+    waitForPromise(ctx, &poster, beta_put);
+    qjs.JS_FreeValue(ctx, beta_put);
+    const alpha_scan = try eval(ctx, "collection.scan('')");
+    waitForPromise(ctx, &poster, alpha_scan);
+    var alpha_entries: i64 = 0;
+    const alpha_scan_result = qjs.JS_PromiseResult(ctx, alpha_scan);
+    try std.testing.expect(qjs.JS_GetLength(ctx, alpha_scan_result, &alpha_entries) >= 0);
+    try std.testing.expectEqual(@as(i64, 1), alpha_entries);
+    qjs.JS_FreeValue(ctx, alpha_scan_result);
+    qjs.JS_FreeValue(ctx, alpha_scan);
+    const beta_scan = try eval(ctx, "beta.scan('')");
+    waitForPromise(ctx, &poster, beta_scan);
+    var beta_entries: i64 = 0;
+    const beta_scan_result = qjs.JS_PromiseResult(ctx, beta_scan);
+    try std.testing.expect(qjs.JS_GetLength(ctx, beta_scan_result, &beta_entries) >= 0);
+    try std.testing.expectEqual(@as(i64, 1), beta_entries);
+    qjs.JS_FreeValue(ctx, beta_scan_result);
+    qjs.JS_FreeValue(ctx, beta_scan);
+    const alpha_missing = try eval(ctx, "collection.get('shared')");
+    waitForPromise(ctx, &poster, alpha_missing);
+    const alpha_missing_result = qjs.JS_PromiseResult(ctx, alpha_missing);
+    try std.testing.expect(qjs.JS_IsNull(alpha_missing_result));
+    qjs.JS_FreeValue(ctx, alpha_missing_result);
+    qjs.JS_FreeValue(ctx, alpha_missing);
+    const alpha_delete = try eval(ctx, "collection.delete('shared')");
+    waitForPromise(ctx, &poster, alpha_delete);
+    const alpha_delete_result = qjs.JS_PromiseResult(ctx, alpha_delete);
+    try std.testing.expect(qjs.JS_ToBool(ctx, alpha_delete_result) == 0);
+    qjs.JS_FreeValue(ctx, alpha_delete_result);
+    qjs.JS_FreeValue(ctx, alpha_delete);
+    const beta_still_present = try eval(ctx, "beta.get('shared')");
+    waitForPromise(ctx, &poster, beta_still_present);
+    var beta_value: i32 = 0;
+    const beta_value_result = qjs.JS_PromiseResult(ctx, beta_still_present);
+    try std.testing.expect(qjs.JS_ToInt32(ctx, &beta_value, beta_value_result) >= 0 and beta_value == 22);
+    qjs.JS_FreeValue(ctx, beta_value_result);
+    qjs.JS_FreeValue(ctx, beta_still_present);
+    const beta_cleanup = qjs.JS_GetGlobalObject(ctx);
+    _ = qjs.JS_SetPropertyStr(ctx, beta_cleanup, "beta", undefinedValue());
+    qjs.JS_FreeValue(ctx, beta_cleanup);
+    qjs.JS_RunGC(runtime);
+
+    var other_binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant-b", "opaque", "alpha"));
+    const other_object = other_binding.collection();
+    const other_global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, other_global, "other", other_object) >= 0);
+    qjs.JS_FreeValue(ctx, other_global);
+    const cross_tenant = try eval(ctx, "other.get('ok')");
+    waitForPromise(ctx, &poster, cross_tenant);
+    const cross_value = qjs.JS_PromiseResult(ctx, cross_tenant);
+    try std.testing.expect(qjs.JS_IsNull(cross_value));
+    qjs.JS_FreeValue(ctx, cross_value);
+    qjs.JS_FreeValue(ctx, cross_tenant);
+    other_binding.close();
+    const other_cleanup = qjs.JS_GetGlobalObject(ctx);
+    _ = qjs.JS_SetPropertyStr(ctx, other_cleanup, "other", undefinedValue());
+    qjs.JS_FreeValue(ctx, other_cleanup);
+    qjs.JS_RunGC(runtime);
+    other_binding.deinit();
+    same_tenant_other_collection.deinit();
     const cleanup = qjs.JS_GetGlobalObject(ctx);
     _ = qjs.JS_SetPropertyStr(ctx, cleanup, "collection", undefinedValue());
     qjs.JS_FreeValue(ctx, cleanup);
@@ -911,7 +1081,7 @@ test "quickjs failed host post rejects on owner thread" {
     defer store.deinit();
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("opaque", "fail"));
+    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "fail"));
     const object = binding.collection();
     const global = qjs.JS_GetGlobalObject(ctx);
     try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
@@ -949,7 +1119,7 @@ test "quickjs owner cancels posted completion and keeps deinit idempotent" {
     defer store.deinit();
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("opaque", "cancel"));
+    var binding = try Runtime.init(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "cancel"));
     const object = binding.collection();
     const global = qjs.JS_GetGlobalObject(ctx);
     try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
@@ -979,6 +1149,41 @@ test "quickjs owner cancels posted completion and keeps deinit idempotent" {
     qjs.JS_FreeValue(ctx, cleanup);
     qjs.JS_RunGC(runtime);
     binding.deinit();
+    qjs.JS_FreeContext(ctx);
+    qjs.JS_FreeRuntime(runtime);
+}
+
+test "quickjs final completion releases accounting before state destruction" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = TestPoster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.init(std.testing.allocator, path, &.{}, TestPoster.post, &poster, 2);
+    defer store.deinit();
+    const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
+    var binding = try Runtime.initWithPolicy(std.testing.allocator, ctx, store, try Capability.init("tenant", "opaque", "lifetime"), .{ .max_queued_bytes = 100 });
+    const object = binding.collection();
+    const global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "collection", object) >= 0);
+    qjs.JS_FreeValue(ctx, global);
+
+    const promise = try eval(ctx, "collection.put('x', 1)");
+    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+
+    // Drop both owner references before delivering the final completion. The
+    // callback removes the pending entry and may therefore destroy State.
+    binding.deinit();
+    const cleanup = qjs.JS_GetGlobalObject(ctx);
+    _ = qjs.JS_SetPropertyStr(ctx, cleanup, "collection", undefinedValue());
+    qjs.JS_FreeValue(ctx, cleanup);
+    qjs.JS_RunGC(runtime);
+
+    pump(ctx, &poster);
+    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
+    qjs.JS_FreeValue(ctx, promise);
     qjs.JS_FreeContext(ctx);
     qjs.JS_FreeRuntime(runtime);
 }

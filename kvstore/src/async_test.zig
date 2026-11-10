@@ -47,6 +47,12 @@ const Poster = struct {
         self.drain();
         self.completions.deinit(self.allocator);
     }
+
+    fn hasCompletions(self: *Poster) bool {
+        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        defer self.mutex.unlock();
+        return self.completions.items.len != 0;
+    }
 };
 
 fn databasePath(tmp: *std.testing.TmpDir) ![]u8 {
@@ -101,6 +107,27 @@ test "async worker rejects full and closed queues and drains on deinit" {
     try std.testing.expectEqual(@as(usize, 2), poster.completions.items.len);
     poster.drain();
     try std.testing.expectEqual(@as(usize, 2), poster.callback_count.load(.monotonic));
+}
+
+test "async worker releases queued byte reservations after completion" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, Poster.post, &poster, 2, 4);
+    defer store.deinit();
+
+    try store.submitPut("a", "123", Poster.callback, &poster);
+    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    try std.testing.expectError(error.QueuedBytesFull, store.submitPut("b", "12", Poster.callback, &poster));
+    poster.drain();
+    try store.submitPut("b", "12", Poster.callback, &poster);
+    while (poster.callback_count.load(.monotonic) < 2) {
+        poster.drain();
+        std.Thread.yield() catch {};
+    }
 }
 
 test "async batch copies every operation payload" {
@@ -318,6 +345,130 @@ test "rejected host post drains queued work without reopening admission" {
     try std.testing.expectEqual(@as(usize, 2), poster.calls.load(.monotonic));
 }
 
+test "rejected host post releases its queued-byte reservation" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var rejecting = RejectingPoster{};
+    var callback_owner = Poster{ .allocator = std.testing.allocator };
+    defer callback_owner.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(
+        std.testing.allocator,
+        path,
+        &.{},
+        RejectingPoster.post,
+        &rejecting,
+        2,
+        5,
+    );
+
+    try store.submitPut("k", "1234", Poster.callback, &callback_owner);
+    while (true) {
+        while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
+        const dropped = store.dropped_count != 0;
+        store.mutex.unlock();
+        if (dropped) break;
+        std.Thread.yield() catch {};
+    }
+    while (true) {
+        while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
+        const reserved = store.queued_bytes;
+        store.mutex.unlock();
+        if (reserved == 5) break;
+        std.Thread.yield() catch {};
+    }
+    store.drainDropped();
+    while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
+    const remaining = store.queued_bytes;
+    store.mutex.unlock();
+    try std.testing.expectEqual(@as(usize, 0), remaining);
+    store.deinit();
+}
+
+test "cancelling an accepted completion releases bytes for later work" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, Poster.post, &poster, 2, 5);
+    defer store.deinit();
+
+    try store.submitPut("k", "1234", Poster.callback, &poster);
+    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
+    const reserved_before_cancel = store.queued_bytes;
+    store.mutex.unlock();
+    try std.testing.expectEqual(@as(usize, 5), reserved_before_cancel);
+
+    while (!poster.mutex.tryLock()) std.atomic.spinLoopHint();
+    var completion = poster.completions.orderedRemove(0);
+    poster.mutex.unlock();
+    completion.deinit();
+
+    while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
+    const remaining = store.queued_bytes;
+    store.mutex.unlock();
+    try std.testing.expectEqual(@as(usize, 0), remaining);
+    try store.submitPut("z", "1234", Poster.callback, &poster);
+}
+
+test "deinit defers storage release until accepted completion is released" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, Poster.post, &poster, 1, 5);
+
+    try store.submitPut("k", "1234", Poster.callback, &poster);
+    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+
+    store.deinit();
+    try std.testing.expectEqual(@as(usize, 1), poster.completions.items.len);
+    poster.drain();
+    store.deinit();
+}
+
+test "batch payloads consume and release queued-byte reservations" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, Poster.post, &poster, 2, 3);
+    defer store.deinit();
+
+    try store.submitBatch(&.{.{ .put = .{ .key = "a", .value = "12" } }}, Poster.callback, &poster);
+    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    try std.testing.expectError(
+        error.QueuedBytesFull,
+        store.submitBatch(&.{.{ .put = .{ .key = "ab", .value = "12" } }}, Poster.callback, &poster),
+    );
+    poster.drain();
+    try store.submitBatch(&.{.{ .put = .{ .key = "ab", .value = "1" } }}, Poster.callback, &poster);
+    while (poster.callback_count.load(.monotonic) < 2) {
+        poster.drain();
+        std.Thread.yield() catch {};
+    }
+}
+
+test "async store deinit is idempotent" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.init(std.testing.allocator, path, &.{}, Poster.post, &poster, 1);
+    store.deinit();
+    store.deinit();
+}
+
 test "async worker rejects startup failure without accepting work" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -392,4 +543,49 @@ test "async worker close is idempotent before deinit" {
     store.close();
     try std.testing.expectError(error.Closed, store.submitPut("key", "value", Poster.callback, &poster));
     store.deinit();
+}
+
+test "async queued byte budgets are independent and reusable" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+    var store = try async_kvstore.AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, Poster.post, &poster, 4, 64);
+    defer store.deinit();
+    var tenant_a = async_kvstore.QueueBudget.init(3);
+    var tenant_b = async_kvstore.QueueBudget.init(3);
+
+    poster.hold_post.store(true, .release);
+    try store.submitPutWithBudget("a", "x", Poster.callback, &poster, &tenant_a);
+    while (!poster.post_entered.load(.acquire)) std.Thread.yield() catch {};
+    try std.testing.expectError(error.QueuedBytesFull, store.submitPutWithBudget("b", "x", Poster.callback, &poster, &tenant_a));
+    try store.submitPutWithBudget("b", "x", Poster.callback, &poster, &tenant_b);
+    poster.hold_post.store(false, .release);
+    while (poster.callback_count.load(.monotonic) < 2) {
+        poster.drain();
+        std.Thread.yield() catch {};
+    }
+    try store.submitPutWithBudget("c", "x", Poster.callback, &poster, &tenant_a);
+    while (poster.callback_count.load(.monotonic) < 3) {
+        poster.drain();
+        std.Thread.yield() catch {};
+    }
+}
+
+test "async store repeated deinit remains safe beyond tombstone capacity" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try databasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var poster = Poster{ .allocator = std.testing.allocator };
+    defer poster.deinit();
+
+    var index: usize = 0;
+    while (index < 4100) : (index += 1) {
+        var store = try async_kvstore.AsyncStore.init(std.testing.allocator, path, &.{}, Poster.post, &poster, 1);
+        store.deinit();
+        store.deinit();
+    }
 }

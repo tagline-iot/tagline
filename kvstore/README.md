@@ -109,14 +109,25 @@ host-owned completion queue.
 ## QuickJS collections
 
 `src/quickjs.zig` is the concrete QuickJS-ng binding above `AsyncStore`.
-The host creates a `Capability` from a non-empty opaque token and a fixed
-collection name, then creates a `Runtime` and hands JavaScript only the value
-returned by `Runtime.collection()`. The binding never accepts SQL, a SQLite
-pointer, a tenant lookup, or a mutable global capability registry. Keys are
-stored under an injective private collection prefix, so a collection cannot
-address another collection through its methods. Collection names must be
-non-empty, at most 128 bytes, and must not contain NUL bytes; this prevents a
-delimiter collision between capabilities.
+The host creates a `Capability` from a non-empty tenant, opaque token, and
+fixed collection name, then creates a `Runtime` and hands JavaScript only the
+value returned by `Runtime.collection()`. Tenant and collection identity are
+copied into an injective private prefix before JavaScript receives the object;
+script input cannot select either identity. The binding never accepts SQL, a
+SQLite pointer, a tenant lookup, or a mutable global capability registry.
+Tenant and collection names must be non-empty, at most 128 bytes, and must not
+contain NUL bytes.
+
+`Runtime.initWithPolicy` accepts a configurable `QuotaPolicy`. Its defaults
+bound keys to 1 KiB, encoded values to 64 KiB, one copied request to 65 KiB,
+and aggregate queued bytes for that capability to 65 KiB. The capability
+budget is independent for each host-issued tenant/collection binding.
+`AsyncStore.initWithLimits` additionally bounds aggregate copied request bytes
+for the shared worker; `QueuedBytesFull` is distinct from a count-based
+`QueueFull`. A reservation is released exactly once when the completion is
+delivered, dropped, cancelled, or released during queue shutdown. Quota
+failures are reported to JavaScript as a stable `RangeError` with `storage
+quota exceeded`, before queue admission or SQLite work.
 
 The JavaScript operations are `put(key, value)`, `get(key)`,
 `delete(key)`, and `scan(prefix, limit)`. Each returns a native Promise.
@@ -140,7 +151,9 @@ accepted by the host poster, call `store.drainDropped()`, join the
 `AsyncStore`, then call `Runtime.deinit`. To cancel an accepted completion that
 will not be delivered, remove it from the host queue and pass it to
 `Runtime.cancelCompletion` on the runtime thread; this rejects its Promise and
-releases its result exactly once. Repeated close and deinit are safe; late
+releases its result exactly once. Repeated close and deinit are safe; the small
+`AsyncStore` lifecycle handle is retained after its owned queue and worker state
+are released, so stale repeated calls cannot dereference freed storage. Late
 completions are discarded without dereferencing a freed QuickJS runtime. A
 collection object may outlive `Runtime.deinit`; its finalizer releases the
 deferred binding state, and methods after close reject.

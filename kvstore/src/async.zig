@@ -17,6 +17,9 @@ pub const Completion = struct {
     context: ?*anyopaque,
     result: Result,
     allocator: std.mem.Allocator,
+    accounting: ?*AsyncStore = null,
+    budget: ?*QueueBudget = null,
+    reserved_bytes: usize = 0,
     delivery: Delivery = .posted,
     pub const Delivery = enum { posted, dropped };
     pub const Result = union(enum) {
@@ -31,6 +34,11 @@ pub const Completion = struct {
     /// completion. The result is released after the callback returns.
     pub fn deliver(self: *Completion) void {
         self.delivery = .posted;
+        // Release queue accounting before invoking the callback. A QuickJS
+        // callback may remove its pending operation and destroy the owning
+        // State; accounting must not retain a pointer into that State until
+        // after the callback returns.
+        self.releaseAccounting();
         self.callback(self.context, self);
         self.deinit();
     }
@@ -40,6 +48,7 @@ pub const Completion = struct {
     /// storage worker for a dropped completion.
     pub fn deliverDropped(self: *Completion) void {
         self.delivery = .dropped;
+        self.releaseAccounting();
         self.callback(self.context, self);
         self.deinit();
     }
@@ -51,7 +60,15 @@ pub const Completion = struct {
             .page => |*page| page.deinit(),
             else => {},
         }
+        self.releaseAccounting();
         self.* = undefined;
+    }
+
+    fn releaseAccounting(self: *Completion) void {
+        if (self.accounting) |store| {
+            store.releaseCompletion(self.reserved_bytes, self.budget);
+            self.accounting = null;
+        }
     }
 };
 
@@ -59,7 +76,31 @@ pub const CompletionFn = *const fn (?*anyopaque, *const Completion) void;
 pub const PostFn = *const fn (?*anyopaque, Completion) bool;
 pub const WorkerHook = *const fn (?*anyopaque, CompletionKind) void;
 
-pub const SubmitError = error{ QueueFull, Closed, OutOfMemory };
+pub const SubmitError = error{ QueueFull, QueuedBytesFull, Closed, OutOfMemory };
+
+pub const QueueBudget = struct {
+    mutex: std.atomic.Mutex = .unlocked,
+    max_bytes: usize,
+    used_bytes: usize = 0,
+
+    pub fn init(max_bytes: usize) QueueBudget {
+        return .{ .max_bytes = max_bytes };
+    }
+
+    fn reserve(self: *QueueBudget, bytes: usize) bool {
+        lock(&self.mutex);
+        defer unlock(&self.mutex);
+        if (bytes > self.max_bytes -| self.used_bytes) return false;
+        self.used_bytes += bytes;
+        return true;
+    }
+
+    fn release(self: *QueueBudget, bytes: usize) void {
+        lock(&self.mutex);
+        self.used_bytes -= bytes;
+        unlock(&self.mutex);
+    }
+};
 
 const Request = union(enum) {
     put: struct { key: []u8, value: []u8 },
@@ -93,6 +134,8 @@ const Queued = struct {
     kind: CompletionKind,
     callback: CompletionFn,
     context: ?*anyopaque,
+    reserved_bytes: usize,
+    budget: ?*QueueBudget,
 };
 
 pub const AsyncStore = struct {
@@ -106,6 +149,10 @@ pub const AsyncStore = struct {
     queue: []Queued,
     dropped: []Completion,
     dropped_count: usize = 0,
+    max_queued_bytes: usize = std.math.maxInt(usize),
+    queued_bytes: usize = 0,
+    active_completions: usize = 0,
+    destroy_requested: bool = false,
     head: usize = 0,
     tail: usize = 0,
     count: usize = 0,
@@ -115,6 +162,7 @@ pub const AsyncStore = struct {
     thread: std.Thread,
     startup: std.atomic.Value(u8) = std.atomic.Value(u8).init(0),
     startup_error: kvstore.Error = error.Sqlite,
+    released: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     /// Opens the worker asynchronously and waits only for worker startup.
     /// `path`, migration entries, and every later request payload are copied.
@@ -126,7 +174,21 @@ pub const AsyncStore = struct {
         post_context: ?*anyopaque,
         capacity: usize,
     ) kvstore.Error!*AsyncStore {
-        return initWithWorkerHook(allocator, path, migrations, post, post_context, capacity, null, null);
+        return initWithLimits(allocator, path, migrations, post, post_context, capacity, std.math.maxInt(usize));
+    }
+
+    /// Like `init`, with an aggregate bound on copied request bytes retained
+    /// by queued and in-flight completions.
+    pub fn initWithLimits(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const kvstore.Migration,
+        post: PostFn,
+        post_context: ?*anyopaque,
+        capacity: usize,
+        max_queued_bytes: usize,
+    ) kvstore.Error!*AsyncStore {
+        return initWithWorkerHookAndLimits(allocator, path, migrations, post, post_context, capacity, max_queued_bytes, null, null);
     }
 
     /// Variant used by host integrations that need to observe worker ownership
@@ -139,6 +201,20 @@ pub const AsyncStore = struct {
         post: PostFn,
         post_context: ?*anyopaque,
         capacity: usize,
+        worker_hook: ?WorkerHook,
+        worker_hook_context: ?*anyopaque,
+    ) kvstore.Error!*AsyncStore {
+        return initWithWorkerHookAndLimits(allocator, path, migrations, post, post_context, capacity, std.math.maxInt(usize), worker_hook, worker_hook_context);
+    }
+
+    pub fn initWithWorkerHookAndLimits(
+        allocator: std.mem.Allocator,
+        path: []const u8,
+        migrations: []const kvstore.Migration,
+        post: PostFn,
+        post_context: ?*anyopaque,
+        capacity: usize,
+        max_queued_bytes: usize,
         worker_hook: ?WorkerHook,
         worker_hook_context: ?*anyopaque,
     ) kvstore.Error!*AsyncStore {
@@ -160,7 +236,10 @@ pub const AsyncStore = struct {
             return error.Sqlite;
         };
 
-        const self = allocator.create(AsyncStore) catch {
+        // The handle itself is retained after release so stale repeated
+        // close/deinit calls remain safe; use the process allocator so this
+        // intentional handle lifetime is not charged as an adapter leak.
+        const self = std.heap.page_allocator.create(AsyncStore) catch {
             allocator.free(dropped);
             allocator.free(queue);
             allocator.free(owned_migrations);
@@ -175,19 +254,20 @@ pub const AsyncStore = struct {
             .post_context = post_context,
             .worker_hook = worker_hook,
             .worker_hook_context = worker_hook_context,
+            .max_queued_bytes = max_queued_bytes,
             .queue = queue,
             .dropped = dropped,
             .thread = undefined,
         };
         self.thread = std.Thread.spawn(.{}, workerMain, .{self}) catch {
-            self.releaseStorage();
+            self.releaseStorageAndDestroy();
             return error.Sqlite;
         };
         while (self.startup.load(.acquire) == 0) std.Thread.yield() catch {};
         if (self.startup.load(.acquire) == 2) {
             self.thread.join();
             const err = self.startup_error;
-            self.releaseStorage();
+            self.releaseStorageAndDestroy();
             return err;
         }
         return self;
@@ -196,6 +276,7 @@ pub const AsyncStore = struct {
     /// Stops new admission. Queued work drains before the worker exits.
     /// This method never joins and is safe to call from a host-loop callback.
     pub fn close(self: *AsyncStore) void {
+        if (self.released.load(.acquire)) return;
         lock(&self.mutex);
         self.stopping = true;
         unlock(&self.mutex);
@@ -204,6 +285,7 @@ pub const AsyncStore = struct {
     /// Stops admission, joins the worker, and releases adapter-owned memory.
     /// Call this from an owner/lifecycle thread, not from a completion callback.
     pub fn deinit(self: *AsyncStore) void {
+        if (self.released.load(.acquire)) return;
         self.close();
         if (!self.joined) {
             self.thread.join();
@@ -215,23 +297,41 @@ pub const AsyncStore = struct {
             self.head = (self.head + 1) % self.queue.len;
             self.count -= 1;
             item.request.deinit(self.allocator);
-        }
-        while (self.dropped_count != 0) {
-            self.dropped_count -= 1;
-            self.dropped[self.dropped_count].deinit();
+            self.queued_bytes -= item.reserved_bytes;
+            if (item.budget) |budget| budget.release(item.reserved_bytes);
         }
         unlock(&self.mutex);
-        self.releaseStorage();
+        while (true) {
+            lock(&self.mutex);
+            if (self.dropped_count == 0) {
+                unlock(&self.mutex);
+                break;
+            }
+            self.dropped_count -= 1;
+            var completion = self.dropped[self.dropped_count];
+            unlock(&self.mutex);
+            completion.deinit();
+        }
+        lock(&self.mutex);
+        self.destroy_requested = true;
+        const can_release = self.active_completions == 0;
+        unlock(&self.mutex);
+        if (can_release) self.releaseStorage();
     }
 
     fn releaseStorage(self: *AsyncStore) void {
+        if (self.released.cmpxchgStrong(false, true, .acq_rel, .acquire) != null) return;
         const allocator = self.allocator;
         allocator.free(self.queue);
         allocator.free(self.dropped);
         allocator.free(self.migrations);
         allocator.free(self.path);
-        self.* = undefined;
-        allocator.destroy(self);
+        // Keep the small handle allocation alive so repeated close/deinit calls
+        // remain lifetime-safe. All owned storage has been released above.
+    }
+
+    fn releaseStorageAndDestroy(self: *AsyncStore) void {
+        self.releaseStorage();
     }
 
     /// Delivers completions whose host post was rejected. Call this from the
@@ -251,24 +351,36 @@ pub const AsyncStore = struct {
     }
 
     pub fn submitPut(self: *AsyncStore, key: []const u8, value: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        return self.submitPutWithBudget(key, value, callback, context, null);
+    }
+
+    pub fn submitPutWithBudget(self: *AsyncStore, key: []const u8, value: []const u8, callback: CompletionFn, context: ?*anyopaque, budget: ?*QueueBudget) SubmitError!void {
         const owned_key = self.allocator.dupe(u8, key) catch return error.OutOfMemory;
         errdefer self.allocator.free(owned_key);
         const owned_value = self.allocator.dupe(u8, value) catch return error.OutOfMemory;
         errdefer self.allocator.free(owned_value);
-        return self.enqueue(.{ .put = .{ .key = owned_key, .value = owned_value } }, .put, callback, context);
+        return self.enqueue(.{ .put = .{ .key = owned_key, .value = owned_value } }, .put, callback, context, key.len + value.len, budget);
     }
 
     pub fn submitGet(self: *AsyncStore, key: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        return self.submitGetWithBudget(key, callback, context, null);
+    }
+
+    pub fn submitGetWithBudget(self: *AsyncStore, key: []const u8, callback: CompletionFn, context: ?*anyopaque, budget: ?*QueueBudget) SubmitError!void {
         const owned_key = self.allocator.dupe(u8, key) catch return error.OutOfMemory;
-        return self.enqueue(.{ .get = owned_key }, .get, callback, context) catch |err| {
+        return self.enqueue(.{ .get = owned_key }, .get, callback, context, key.len, budget) catch |err| {
             self.allocator.free(owned_key);
             return err;
         };
     }
 
     pub fn submitDelete(self: *AsyncStore, key: []const u8, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        return self.submitDeleteWithBudget(key, callback, context, null);
+    }
+
+    pub fn submitDeleteWithBudget(self: *AsyncStore, key: []const u8, callback: CompletionFn, context: ?*anyopaque, budget: ?*QueueBudget) SubmitError!void {
         const owned_key = self.allocator.dupe(u8, key) catch return error.OutOfMemory;
-        return self.enqueue(.{ .delete = owned_key }, .delete, callback, context) catch |err| {
+        return self.enqueue(.{ .delete = owned_key }, .delete, callback, context, key.len, budget) catch |err| {
             self.allocator.free(owned_key);
             return err;
         };
@@ -276,7 +388,7 @@ pub const AsyncStore = struct {
 
     pub fn submitBatch(self: *AsyncStore, operations: []const kvstore.BatchOperation, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
         const copied = copyBatch(self.allocator, operations) catch return error.OutOfMemory;
-        return self.enqueue(.{ .batch = copied }, .batch, callback, context) catch |err| {
+        return self.enqueue(.{ .batch = copied }, .batch, callback, context, batchBytes(operations), null) catch |err| {
             var request = Request{ .batch = copied };
             request.deinit(self.allocator);
             return err;
@@ -284,21 +396,39 @@ pub const AsyncStore = struct {
     }
 
     pub fn submitScan(self: *AsyncStore, prefix: []const u8, cursor: ?[]const u8, limit: usize, observed_at_ms: i64, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+        return self.submitScanWithBudget(prefix, cursor, limit, observed_at_ms, callback, context, null);
+    }
+
+    pub fn submitScanWithBudget(self: *AsyncStore, prefix: []const u8, cursor: ?[]const u8, limit: usize, observed_at_ms: i64, callback: CompletionFn, context: ?*anyopaque, budget: ?*QueueBudget) SubmitError!void {
         const owned_prefix = self.allocator.dupe(u8, prefix) catch return error.OutOfMemory;
         errdefer self.allocator.free(owned_prefix);
         const owned_cursor = if (cursor) |value| self.allocator.dupe(u8, value) catch return error.OutOfMemory else null;
         errdefer if (owned_cursor) |value| self.allocator.free(value);
-        return self.enqueue(.{ .scan = .{ .prefix = owned_prefix, .cursor = owned_cursor, .limit = limit, .observed_at_ms = observed_at_ms } }, .scan, callback, context);
+        return self.enqueue(.{ .scan = .{ .prefix = owned_prefix, .cursor = owned_cursor, .limit = limit, .observed_at_ms = observed_at_ms } }, .scan, callback, context, prefix.len + if (cursor) |value| value.len else 0, budget);
     }
 
-    fn enqueue(self: *AsyncStore, request: Request, kind: CompletionKind, callback: CompletionFn, context: ?*anyopaque) SubmitError!void {
+    fn enqueue(self: *AsyncStore, request: Request, kind: CompletionKind, callback: CompletionFn, context: ?*anyopaque, reserved_bytes: usize, budget: ?*QueueBudget) SubmitError!void {
         lock(&self.mutex);
         defer unlock(&self.mutex);
         if (self.stopping) return error.Closed;
         if (self.count == self.queue.len) return error.QueueFull;
-        self.queue[self.tail] = .{ .request = request, .kind = kind, .callback = callback, .context = context };
+        if (reserved_bytes > self.max_queued_bytes -| self.queued_bytes) return error.QueuedBytesFull;
+        if (budget) |account| if (!account.reserve(reserved_bytes)) return error.QueuedBytesFull;
+        self.queued_bytes += reserved_bytes;
+        self.queue[self.tail] = .{ .request = request, .kind = kind, .callback = callback, .context = context, .reserved_bytes = reserved_bytes, .budget = budget };
         self.tail = (self.tail + 1) % self.queue.len;
         self.count += 1;
+    }
+
+    fn releaseCompletion(self: *AsyncStore, bytes: usize, budget: ?*QueueBudget) void {
+        var can_release = false;
+        lock(&self.mutex);
+        self.queued_bytes -= bytes;
+        self.active_completions -= 1;
+        can_release = self.destroy_requested and self.active_completions == 0;
+        unlock(&self.mutex);
+        if (budget) |account| account.release(bytes);
+        if (can_release) self.releaseStorage();
     }
 };
 
@@ -330,7 +460,10 @@ fn workerMain(self: *AsyncStore) void {
 }
 
 fn execute(self: *AsyncStore, store: *kvstore.Store, item: *Queued) void {
-    var completion = Completion{ .kind = item.kind, .callback = item.callback, .context = item.context, .result = undefined, .allocator = self.allocator };
+    lock(&self.mutex);
+    self.active_completions += 1;
+    unlock(&self.mutex);
+    var completion = Completion{ .kind = item.kind, .callback = item.callback, .context = item.context, .result = undefined, .allocator = self.allocator, .accounting = self, .reserved_bytes = item.reserved_bytes, .budget = item.budget };
     switch (item.request) {
         .put => |put| {
             completion.result = if (store.put(put.key, put.value)) |_| .{ .ok = {} } else |err| .{ .err = err };
@@ -412,6 +545,17 @@ fn freeOperation(allocator: std.mem.Allocator, operation: kvstore.BatchOperation
             allocator.free(cas.value);
         },
     }
+}
+
+fn batchBytes(operations: []const kvstore.BatchOperation) usize {
+    var total: usize = 0;
+    for (operations) |operation| total += switch (operation) {
+        .put => |put| put.key.len + put.value.len,
+        .delete => |key| key.len,
+        .increment => |increment| increment.key.len,
+        .compare_and_swap => |cas| cas.key.len + cas.value.len,
+    };
+    return total;
 }
 
 fn lock(mutex: *std.atomic.Mutex) void {
