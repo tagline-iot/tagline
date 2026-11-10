@@ -1,6 +1,7 @@
 const std = @import("std");
 const async_kvstore = @import("kvstore_async");
 const quickjs_kvstore = @import("kvstore_quickjs");
+const quickjs = @import("quickjs");
 const qjs = quickjs_kvstore.c_api;
 extern fn kvstore_js_undefined() qjs.JSValue;
 
@@ -178,10 +179,10 @@ fn runExample() !void {
             store_released = true;
         }
     }
-    const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
-    defer qjs.JS_FreeRuntime(runtime);
-    const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    defer qjs.JS_FreeContext(ctx);
+    var engine = try quickjs.OwnedRuntime.init();
+    defer engine.deinit();
+    const runtime = engine.runtime();
+    const ctx = engine.context();
     try installConsole(ctx, &logs);
     var binding = try quickjs_kvstore.Runtime.init(allocator, ctx, store, try quickjs_kvstore.Capability.init("example-tenant", "host-token", "examples"));
     defer {
@@ -245,10 +246,9 @@ test "checked-in QuickJS storage example is isolated across runs" {
 }
 
 test "QuickJS example diagnostics retain the script source name" {
-    const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
-    defer qjs.JS_FreeRuntime(runtime);
-    const ctx = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
-    defer qjs.JS_FreeContext(ctx);
+    var engine = try quickjs.OwnedRuntime.init();
+    defer engine.deinit();
+    const ctx = engine.context();
 
     const parse_result = qjs.JS_Eval(ctx, "(() => {".ptr, "(() => {".len, "storage.js", qjs.JS_EVAL_TYPE_GLOBAL);
     try std.testing.expect(qjs.JS_IsException(parse_result));

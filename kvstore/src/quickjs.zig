@@ -7,19 +7,12 @@
 const std = @import("std");
 const async_kvstore = @import("kvstore_async");
 const kvstore = @import("kvstore");
-const qjs = @cImport({
-    @cInclude("quickjs.h");
-});
+const quickjs = @import("quickjs");
+const qjs = quickjs.c_api;
 
-/// Shared C API types for host integrations that must pass QuickJS values to
-/// this binding without creating a second, incompatible translate-c module.
-pub const c_api = qjs;
-
-extern fn kvstore_js_undefined() qjs.JSValue;
-extern fn kvstore_js_null() qjs.JSValue;
-extern fn kvstore_js_exception() qjs.JSValue;
-extern fn kvstore_copy_bytes(dst: [*]u8, src: [*]const u8, len: usize) void;
-extern fn kvstore_to_bytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, dst: [*]u8, capacity: usize) c_int;
+/// Compatibility export for existing hosts; the translated API is owned by
+/// the standalone `quickjs` module.
+pub const c_api = quickjs.c_api;
 
 pub const Error = error{ InvalidCapability, InvalidCollection, InvalidValue, Closed, QueueFull, QuotaExceeded, OutOfMemory, Storage };
 pub const max_collection_name = 128;
@@ -123,7 +116,7 @@ const State = struct {
             if (qjs.JS_IsException(function) or qjs.JS_SetPropertyStr(self.ctx, object, method.name, function) < 0) {
                 self.releaseCollection();
                 qjs.JS_FreeValue(self.ctx, object);
-                return kvstore_js_exception();
+                return quickjs.exceptionValue();
             }
         }
         return object;
@@ -229,7 +222,7 @@ fn keyBytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.All
     const array_ptr = qjs.JS_GetUint8Array(ctx, &array_length, value);
     if (array_ptr != null) {
         const result = allocator.alloc(u8, array_length) catch return error.OutOfMemory;
-        if (array_length != 0) kvstore_copy_bytes(result.ptr, array_ptr.?, array_length);
+        if (array_length != 0) quickjs.copyBytes(result.ptr, array_ptr.?, array_length);
         return result;
     }
     clearException(ctx);
@@ -238,7 +231,7 @@ fn keyBytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.All
     const text = qjs.JS_ToCStringLen2(ctx, &length, value, false) orelse return error.InvalidValue;
     qjs.JS_FreeCString(ctx, text);
     const result = allocator.alloc(u8, length) catch return error.OutOfMemory;
-    if (kvstore_to_bytes(ctx, value, result.ptr, length) != length) {
+    if (quickjs.toBytes(ctx, value, result.ptr, length) != length) {
         allocator.free(result);
         return error.InvalidValue;
     }
@@ -251,7 +244,7 @@ fn encodedValue(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem
     if (array_ptr != null) {
         const result = try allocator.alloc(u8, array_length + 1);
         result[0] = 2;
-        kvstore_copy_bytes(result.ptr + 1, array_ptr.?, array_length);
+        quickjs.copyBytes(result.ptr + 1, array_ptr.?, array_length);
         return result;
     }
     qjs.JS_FreeValue(ctx, qjs.JS_GetException(ctx));
@@ -264,7 +257,7 @@ fn encodedValue(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem
     qjs.JS_FreeCString(ctx, text);
     const result = try allocator.alloc(u8, length + 1);
     result[0] = 1;
-    if (kvstore_to_bytes(ctx, json, result.ptr + 1, length) != length) {
+    if (quickjs.toBytes(ctx, json, result.ptr + 1, length) != length) {
         allocator.free(result);
         return error.InvalidValue;
     }
@@ -397,7 +390,7 @@ fn rejectClosed(self: *State, pending: *Pending) void {
 }
 
 fn undefinedValue() qjs.JSValue {
-    return kvstore_js_undefined();
+    return quickjs.undefinedValue();
 }
 
 fn writeU32(dst: []u8, value: u32) void {
@@ -512,7 +505,7 @@ fn completion(context: ?*anyopaque, result: *const async_kvstore.Completion) voi
                 return;
             };
             resolvePending(pending, converted);
-        } else resolvePending(pending, kvstore_js_null()),
+        } else resolvePending(pending, quickjs.nullValue()),
         .page => |page| {
             const array = qjs.JS_NewArray(self.ctx);
             if (qjs.JS_IsException(array)) {

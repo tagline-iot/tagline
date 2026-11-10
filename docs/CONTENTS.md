@@ -189,3 +189,9 @@ Path: `kvstore/README.md`
 - [Recovery and performance validation](../kvstore/README.md#recovery-and-performance-validation)
 
 </details>
+
+## kvstore/quickjs
+
+### [Standalone QuickJS FFI module](../kvstore/quickjs/README.md)
+
+Path: `kvstore/quickjs/README.md`

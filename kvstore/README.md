@@ -130,7 +130,18 @@ releases any accepted completions that remain undrained.
 
 ## QuickJS collections
 
-`src/quickjs.zig` is the concrete QuickJS-ng binding above `AsyncStore`.
+The standalone [`quickjs/`](quickjs/README.md) module owns the reusable
+QuickJS-ng FFI and C shim, plus `OwnedRuntime` (runtime/context allocation,
+pending-job execution, GC, and idempotent teardown) and `RootedValue` (a
+context-bound value root). `src/quickjs.zig` is the concrete capability and
+storage adapter above `AsyncStore`; it imports the standalone module and does
+not translate QuickJS headers itself. The core `kvstore` and `kvstore_async`
+modules do not depend on either QuickJS module. Hosts that already own a
+QuickJS engine may pass its context to the adapter; hosts using the standalone
+owner must release adapter values/completions before calling `OwnedRuntime.deinit`.
+To run only the core targets without resolving or compiling QuickJS, use
+`zig build core-test -Dwith-quickjs=false`. The default `zig build test` also
+runs the adapter tests when QuickJS is enabled.
 The host creates a `Capability` from a non-empty tenant, opaque token, and
 fixed collection name, then creates a `Runtime` and hands JavaScript only the
 value returned by `Runtime.collection()`. Tenant and collection identity are
