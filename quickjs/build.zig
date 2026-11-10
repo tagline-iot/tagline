@@ -1,0 +1,87 @@
+const std = @import("std");
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const quickjs_dep = b.dependency("quickjs", .{});
+    const kvstore_dep = b.dependency("kvstore", .{ .target = target, .optimize = optimize });
+    const kvstore = kvstore_dep.module("kvstore");
+    const async_kvstore = kvstore_dep.module("kvstore_async");
+    const sqlite_lib = kvstore_dep.artifact("sqlite3");
+
+    const quickjs_runtime = b.addModule("quickjs", .{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    quickjs_runtime.addIncludePath(quickjs_dep.path("."));
+
+    const quickjs_lib = b.addLibrary(.{
+        .name = "quickjs",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    quickjs_lib.root_module.addIncludePath(quickjs_dep.path("."));
+    inline for (.{ "cutils.c", "dtoa.c", "libregexp.c", "libunicode.c", "quickjs.c" }) |source| {
+        quickjs_lib.root_module.addCSourceFile(.{ .file = quickjs_dep.path(source), .flags = &.{"-D_GNU_SOURCE"} });
+    }
+    quickjs_lib.root_module.addCSourceFile(.{ .file = b.path("src/cshim/quickjs_shim.c") });
+
+    const adapter = b.addModule("kvstore_quickjs", .{
+        .root_source_file = b.path("src/kvstore.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    adapter.addImport("quickjs", quickjs_runtime);
+    adapter.addImport("kvstore_async", async_kvstore);
+    adapter.addImport("kvstore", kvstore);
+
+    const ffi_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    ffi_tests.root_module.addIncludePath(quickjs_dep.path("."));
+    ffi_tests.root_module.linkLibrary(quickjs_lib);
+    const ffi_run = b.addRunArtifact(ffi_tests);
+    const ffi_step = b.step("quickjs-ffi-test", "Run standalone QuickJS FFI tests");
+    ffi_step.dependOn(&ffi_run.step);
+
+    const adapter_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/kvstore.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    adapter_tests.root_module.addImport("quickjs", quickjs_runtime);
+    adapter_tests.root_module.addImport("kvstore_async", async_kvstore);
+    adapter_tests.root_module.addImport("kvstore", kvstore);
+    adapter_tests.root_module.linkLibrary(sqlite_lib);
+    adapter_tests.root_module.linkLibrary(quickjs_lib);
+    const adapter_run = b.addRunArtifact(adapter_tests);
+    const adapter_step = b.step("quickjs-test", "Run QuickJS collection adapter tests");
+    adapter_step.dependOn(&adapter_run.step);
+
+    const test_step = b.step("test", "Run standalone FFI and QuickJS adapter tests");
+    test_step.dependOn(&ffi_run.step);
+    test_step.dependOn(&adapter_run.step);
+
+    const example_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/quickjs_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    example_tests.root_module.addImport("quickjs", quickjs_runtime);
+    example_tests.root_module.addImport("kvstore_async", async_kvstore);
+    example_tests.root_module.addImport("kvstore_quickjs", adapter);
+    const example_options = b.addOptions();
+    example_options.addOption([]const u8, "script", b.build_root.handle.readFileAlloc(b.graph.io, "examples/storage.js", std.heap.page_allocator, .limited(64 * 1024)) catch @panic("unable to read QuickJS example"));
+    example_tests.root_module.addOptions("build_options", example_options);
+    example_tests.root_module.linkLibrary(sqlite_lib);
+    example_tests.root_module.linkLibrary(quickjs_lib);
+    const example_step = b.step("quickjs-example-test", "Run the checked-in QuickJS storage example");
+    example_step.dependOn(&b.addRunArtifact(example_tests).step);
+}

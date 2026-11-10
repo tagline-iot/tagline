@@ -185,13 +185,13 @@ Path: `kvstore/README.md`
 
 - [Expiry and scans](../kvstore/README.md#expiry-and-scans)
 - [Asynchronous worker](../kvstore/README.md#asynchronous-worker)
-- [QuickJS collections](../kvstore/README.md#quickjs-collections)
+- [QuickJS integration](../kvstore/README.md#quickjs-integration)
 - [Recovery and performance validation](../kvstore/README.md#recovery-and-performance-validation)
 
 </details>
 
-## kvstore/quickjs
+## quickjs
 
-### [Standalone QuickJS FFI module](../kvstore/quickjs/README.md)
+### [Standalone QuickJS adapter](../quickjs/README.md)
 
-Path: `kvstore/quickjs/README.md`
+Path: `quickjs/README.md`

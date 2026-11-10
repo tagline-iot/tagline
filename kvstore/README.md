@@ -128,20 +128,16 @@ store, and only then deinitialize the completion queue. Keep both objects
 alive until all accepted completions have been delivered; queue deinitialization
 releases any accepted completions that remain undrained.
 
-## QuickJS collections
+## QuickJS integration
 
-The standalone [`quickjs/`](quickjs/README.md) module owns the reusable
-QuickJS-ng FFI and C shim, plus `OwnedRuntime` (runtime/context allocation,
-pending-job execution, GC, and idempotent teardown) and `RootedValue` (a
-context-bound value root). `src/quickjs.zig` is the concrete capability and
-storage adapter above `AsyncStore`; it imports the standalone module and does
-not translate QuickJS headers itself. The core `kvstore` and `kvstore_async`
-modules do not depend on either QuickJS module. Hosts that already own a
-QuickJS engine may pass its context to the adapter; hosts using the standalone
-owner must release adapter values/completions before calling `OwnedRuntime.deinit`.
-To run only the core targets without resolving or compiling QuickJS, use
-`zig build core-test -Dwith-quickjs=false`. The default `zig build test` also
-runs the adapter tests when QuickJS is enabled.
+The root-level [`quickjs`](../quickjs/README.md) package owns the reusable
+QuickJS-ng FFI, C shim, runtime/value lifecycle helpers, and the concrete
+capability and storage adapter. It consumes the public `kvstore` and
+`kvstore_async` modules through a local `../kvstore` package dependency. The
+core package has no QuickJS dependency, source path, option, or test target;
+`cd kvstore && zig build test` always runs only core and async tests. Hosts
+using QuickJS must run the standalone package and release adapter
+values/completions before releasing its runtime owner.
 The host creates a `Capability` from a non-empty tenant, opaque token, and
 fixed collection name, then creates a `Runtime` and hands JavaScript only the
 value returned by `Runtime.collection()`. Tenant and collection identity are
@@ -195,13 +191,14 @@ plus the small C value-conversion shim.
 
 ### QuickJS integration example
 
-The checked-in [`examples/storage.js`](examples/storage.js) script demonstrates
+The checked-in [`examples/storage.js`](../quickjs/examples/storage.js) script demonstrates
 the capability-scoped collection API with awaited `put`, `get`, `scan`, and
 `delete` calls. A Zig host supplies the collection and a copied `console.log`
 sink, then pumps storage completions and QuickJS jobs until the script settles.
 Run the executable integration test with:
 
 ```sh
+cd ../quickjs
 zig build quickjs-example-test
 ```
 
