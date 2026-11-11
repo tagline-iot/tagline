@@ -2,6 +2,8 @@ const app_mod = @import("../app.zig");
 const http_mod = @import("../lib/http/server.zig");
 const logger_mod = @import("../lib/logger.zig");
 const mqtt_mod = @import("mqtt/handler.zig");
+const mqtt_outbox_mod = @import("outbox/mqtt.zig");
+const relay_mod = @import("outbox/relay.zig");
 const tcp_mod = @import("../lib/tcp.zig");
 const udp_mod = @import("../lib/udp.zig");
 const lorawan_mod = @import("lorawan/handler.zig");
@@ -18,6 +20,19 @@ pub const StartupError = error{ ServerStartupFailed, TlsUnavailable };
 pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u16) !void {
     const loop = uv_mod.Loop.default() catch return error.ServerStartupFailed;
     defer drainClosedHandles(loop);
+
+    var broker = mqtt_outbox_mod.Broker{
+        .allocator = app.allocator,
+        .host = runtime_config.mqtt_broker_host,
+        .port = runtime_config.mqtt_broker_port,
+    };
+    var publisher = mqtt_outbox_mod.Publisher{
+        .factory = mqtt_outbox_mod.socketFactory,
+        .factory_context = &broker,
+    };
+    var relay = relay_mod.Relay.init(app.allocator, loop, app.db(), publisher.transport(), .{}) catch return error.ServerStartupFailed;
+    defer relay.deinit();
+    relay.start() catch return error.ServerStartupFailed;
 
     const udp_listener = udp_mod.Listener.init(
         app.allocator,

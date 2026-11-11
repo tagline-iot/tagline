@@ -5,6 +5,9 @@ const logger_mod = @import("../lib/logger.zig");
 
 pub const env_udp_port = "TAGLINE_UDP_PORT";
 pub const env_mqtt_port = "TAGLINE_MQTT_PORT";
+/// Outbound relay broker endpoint; TAGLINE_MQTT_PORT remains the inbound app listener.
+pub const env_mqtt_broker_host = "TAGLINE_MQTT_BROKER_HOST";
+pub const env_mqtt_broker_port = "TAGLINE_MQTT_BROKER_PORT";
 pub const env_http_port = "TAGLINE_HTTP_PORT";
 /// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
 /// Without this setting the HTTP listener is restricted to loopback.
@@ -22,6 +25,8 @@ pub const env_tls_key = "TAGLINE_TLS_KEY";
 
 pub const default_udp_port: u16 = 1680;
 pub const default_mqtt_port: u16 = 1883;
+pub const default_mqtt_broker_host = "127.0.0.1";
+pub const default_mqtt_broker_port: u16 = 1883;
 pub const default_http_port: u16 = 8080;
 pub const default_udp_bind_address = "0.0.0.0";
 pub const default_http_bind_address = "127.0.0.1";
@@ -49,6 +54,9 @@ pub const Config = struct {
     bind_address: []const u8,
     udp_port: u16,
     mqtt_port: u16 = default_mqtt_port,
+    /// Endpoint used by the transactional outbox MQTT relay.
+    mqtt_broker_host: []const u8 = default_mqtt_broker_host,
+    mqtt_broker_port: u16 = default_mqtt_broker_port,
     http_port: u16,
     db_path: []u8,
     frontend_path: []u8,
@@ -60,6 +68,7 @@ pub const Config = struct {
     trusted_reverse_proxy: bool = false,
     admin_credentials_owned: bool = false,
     tls_paths_owned: bool = false,
+    mqtt_broker_host_owned: bool = false,
     tls_cert_path: ?[:0]u8 = null,
     tls_key_path: ?[:0]u8 = null,
 
@@ -160,6 +169,10 @@ pub const Config = struct {
             ),
         );
         cfg.mqtt_port = try loadPortFromEnvMap(env_map, env_mqtt_port, default_mqtt_port);
+        cfg.mqtt_broker_host = try loadOwnedStringFromEnvMap(allocator, env_map, env_mqtt_broker_host, default_mqtt_broker_host);
+        errdefer allocator.free(cfg.mqtt_broker_host);
+        cfg.mqtt_broker_port = try loadPortFromEnvMap(env_map, env_mqtt_broker_port, default_mqtt_broker_port);
+        cfg.mqtt_broker_host_owned = true;
         cfg.admin_credentials_owned = true;
         errdefer {
             if (cfg.admin.user) |value| allocator.free(value);
@@ -188,6 +201,7 @@ pub const Config = struct {
             if (self.tls_cert_path) |value| self.allocator.free(value);
             if (self.tls_key_path) |value| self.allocator.free(value);
         }
+        if (self.mqtt_broker_host_owned) self.allocator.free(self.mqtt_broker_host);
     }
 
     pub fn validate(self: *Config) !void {
@@ -500,8 +514,26 @@ test "TLS is disabled by default and keeps the MQTT default port" {
     var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
     defer cfg.deinit();
     try std.testing.expectEqual(default_mqtt_port, cfg.mqtt_port);
+    try std.testing.expectEqualStrings(default_mqtt_broker_host, cfg.mqtt_broker_host);
+    try std.testing.expectEqual(default_mqtt_broker_port, cfg.mqtt_broker_port);
     try std.testing.expect(cfg.tls_cert_path == null);
     try std.testing.expect(cfg.tls_key_path == null);
+}
+
+test "outbound MQTT broker endpoint is configurable independently from inbound listener" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_mqtt_port, "1884");
+    try env_map.put(env_mqtt_broker_host, "broker.internal");
+    try env_map.put(env_mqtt_broker_port, "2883");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqual(@as(u16, 1884), cfg.mqtt_port);
+    try std.testing.expectEqualStrings("broker.internal", cfg.mqtt_broker_host);
+    try std.testing.expectEqual(@as(u16, 2883), cfg.mqtt_broker_port);
 }
 
 test "TLS requires certificate and key together" {

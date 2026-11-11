@@ -1,4 +1,5 @@
 const std = @import("std");
+const net = std.Io.net;
 const outbox = @import("../repository/impl/outbox_repository.zig");
 const transport_mod = @import("transport.zig");
 
@@ -62,6 +63,65 @@ pub const Publisher = struct {
         return .acknowledged;
     }
 };
+
+/// Production connector for the outbound relay. The relay invokes this from
+/// its worker thread, so blocking DNS/connect/read/write never runs on the
+/// application event loop.
+pub const Broker = struct {
+    allocator: std.mem.Allocator,
+    host: []const u8,
+    port: u16,
+};
+
+const SocketState = struct {
+    allocator: std.mem.Allocator,
+    io_backend: std.Io.Threaded,
+    stream: net.Stream,
+    reader: net.Stream.Reader,
+    writer: net.Stream.Writer,
+    read_buffer: [8 * 1024]u8 = undefined,
+    write_buffer: [8 * 1024]u8 = undefined,
+};
+
+pub fn socketFactory(context: *anyopaque) anyerror!transport_mod.Stream {
+    const broker: *Broker = @ptrCast(@alignCast(context));
+    const state = try broker.allocator.create(SocketState);
+    state.* = .{
+        .allocator = broker.allocator,
+        .io_backend = std.Io.Threaded.init(broker.allocator, .{}),
+        .stream = undefined,
+        .reader = undefined,
+        .writer = undefined,
+    };
+    errdefer {
+        state.io_backend.deinit();
+        broker.allocator.destroy(state);
+    }
+    const io = state.io_backend.io();
+    const address = try net.IpAddress.resolve(io, broker.host, broker.port);
+    state.stream = try address.connect(io, .{ .mode = .stream });
+    state.reader = net.Stream.reader(state.stream, io, &state.read_buffer);
+    state.writer = net.Stream.writer(state.stream, io, &state.write_buffer);
+    return .{ .context = state, .read_fn = socketRead, .write_fn = socketWrite, .close_fn = socketClose };
+}
+
+fn socketRead(context: *anyopaque, buffer: []u8) anyerror!usize {
+    const state: *SocketState = @ptrCast(@alignCast(context));
+    return state.reader.interface.readSliceShort(buffer);
+}
+
+fn socketWrite(context: *anyopaque, bytes: []const u8) anyerror!usize {
+    const state: *SocketState = @ptrCast(@alignCast(context));
+    try state.writer.interface.writeAll(bytes);
+    return bytes.len;
+}
+
+fn socketClose(context: *anyopaque) void {
+    const state: *SocketState = @ptrCast(@alignCast(context));
+    state.stream.close(state.io_backend.io());
+    state.io_backend.deinit();
+    state.allocator.destroy(state);
+}
 
 fn validTopic(topic: []const u8) bool {
     if (topic.len == 0 or topic.len > 65_535) return false;

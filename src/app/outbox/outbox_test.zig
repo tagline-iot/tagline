@@ -1,8 +1,16 @@
 const std = @import("std");
+const app_mod = @import("../../app.zig");
 const http = @import("http.zig");
 const mqtt = @import("mqtt.zig");
 const mock = @import("mock.zig");
+const relay_mod = @import("relay.zig");
 const transport = @import("transport.zig");
+const uv_mod = @import("../../lib/uv.zig");
+
+fn sleepOneMillisecond() void {
+    var remaining: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
+}
 
 const Scripted = struct {
     response: []const u8,
@@ -65,6 +73,18 @@ fn mqttFactory(context: *anyopaque) anyerror!transport.Stream {
     return (@as(*Scripted, @ptrCast(@alignCast(context)))).stream();
 }
 
+const RetryScripts = struct {
+    first: Scripted,
+    second: Scripted,
+    calls: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+
+    fn factory(context: *anyopaque) anyerror!transport.Stream {
+        const self: *RetryScripts = @ptrCast(@alignCast(context));
+        const call = self.calls.fetchAdd(1, .acq_rel);
+        return if (call == 0) self.first.stream() else self.second.stream();
+    }
+};
+
 fn event() std.mem.Allocator.Error!@import("../repository/impl/outbox_repository.zig").Event {
     return transport.testEvent();
 }
@@ -82,6 +102,166 @@ test "MQTT accepts fragmented wire I/O only after matching PUBACK" {
     try std.testing.expect(scripted.closed);
     try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, "MQTT") != null);
     try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, &[_]u8{ 1, 2, 0 }) != null);
+}
+
+test "application outbox relay delivers a committed MQTT event after PUBACK" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "integration.db" });
+    defer std.testing.allocator.free(path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
+    defer app.deinit();
+
+    const insert = try app.db().prepare(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('mqtt-integration-event', 'devices/one', 'updated', 'aggregate', X'000102', 0, 0);",
+    );
+    defer insert.deinit();
+    try insert.expectDone();
+
+    var scripted = Scripted.init("\x20\x02\x00\x00\x40\x02\x00\x01");
+    defer scripted.deinit();
+    var publisher = mqtt.Publisher{ .factory = mqttFactory, .factory_context = &scripted };
+    const loop = try uv_mod.Loop.default();
+    var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .scan_interval_ms = 2,
+        .batch_limit = 1,
+        .lease_duration_ms = 1_000,
+    });
+    defer relay.deinit();
+    try relay.start();
+    relay.wake();
+
+    for (0..200) |_| {
+        try loop.run(.nowait);
+        var delivered = false;
+        {
+            const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-integration-event';");
+            defer state.deinit();
+            try state.expectRow();
+            delivered = std.mem.eql(u8, state.readText(0).?, "delivered");
+        }
+        if (delivered) break;
+        sleepOneMillisecond();
+    }
+
+    const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-integration-event';");
+    defer state.deinit();
+    try state.expectRow();
+    try std.testing.expectEqualStrings("delivered", state.readText(0).?);
+    try std.testing.expectEqual(@as(u64, 1), relay.metrics().acknowledgements);
+    try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, &[_]u8{ 0, 1, 2 }) != null);
+}
+
+test "MQTT relay retry preserves event payload and identity" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "retry.db" });
+    defer std.testing.allocator.free(path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
+    defer app.deinit();
+
+    const insert = try app.db().prepare(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('mqtt-retry-event', 'devices/retry', 'updated', 'aggregate', X'000102', 0, 0);",
+    );
+    defer insert.deinit();
+    try insert.expectDone();
+
+    var scripts = RetryScripts{
+        .first = Scripted.init("\x20\x02\x00\x00"),
+        .second = Scripted.init("\x20\x02\x00\x00\x40\x02\x00\x01"),
+    };
+    defer scripts.first.deinit();
+    defer scripts.second.deinit();
+    var publisher = mqtt.Publisher{ .factory = RetryScripts.factory, .factory_context = &scripts };
+    const loop = try uv_mod.Loop.default();
+    var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .scan_interval_ms = 1,
+        .batch_limit = 1,
+        .lease_duration_ms = 1_000,
+        .retry_base_delay_ms = 1,
+        .retry_max_delay_ms = 1,
+        .retry_jitter_ms = 0,
+    });
+    defer relay.deinit();
+    try relay.start();
+    relay.wake();
+
+    for (0..500) |_| {
+        try loop.run(.nowait);
+        const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-retry-event';");
+        defer state.deinit();
+        try state.expectRow();
+        if (std.mem.eql(u8, state.readText(0).?, "delivered")) break;
+        sleepOneMillisecond();
+    }
+
+    const row = try app.db().prepare("SELECT event_id, state, attempts, payload FROM outbox WHERE event_id = 'mqtt-retry-event';");
+    defer row.deinit();
+    try row.expectRow();
+    try std.testing.expectEqualStrings("mqtt-retry-event", row.readText(0).?);
+    try std.testing.expectEqualStrings("delivered", row.readText(1).?);
+    try std.testing.expectEqual(@as(i64, 2), row.readInt64(2));
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 1, 2 }, row.readBlob(3).?);
+    try std.testing.expectEqual(@as(usize, 2), scripts.calls.load(.acquire));
+    try std.testing.expect(std.mem.indexOf(u8, scripts.first.written.items, &[_]u8{ 0, 1, 2 }) != null);
+    try std.testing.expect(std.mem.indexOf(u8, scripts.second.written.items, &[_]u8{ 0, 1, 2 }) != null);
+    try std.testing.expectEqual(@as(u64, 1), relay.metrics().retryable_failures);
+    try std.testing.expectEqual(@as(u64, 1), relay.metrics().acknowledgements);
+}
+
+test "MQTT relay permanently dead-letters an invalid destination before opening a stream" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "invalid-destination.db" });
+    defer std.testing.allocator.free(path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
+    defer app.deinit();
+
+    const insert = try app.db().prepare(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('mqtt-invalid-event', 'devices/#', 'updated', 'aggregate', X'01', 0, 0);",
+    );
+    defer insert.deinit();
+    try insert.expectDone();
+
+    var scripted = Scripted.init("");
+    defer scripted.deinit();
+    var publisher = mqtt.Publisher{ .factory = mqttFactory, .factory_context = &scripted };
+    const loop = try uv_mod.Loop.default();
+    var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .scan_interval_ms = 1,
+        .batch_limit = 1,
+        .lease_duration_ms = 1_000,
+    });
+    defer relay.deinit();
+    try relay.start();
+    relay.wake();
+
+    for (0..200) |_| {
+        try loop.run(.nowait);
+        const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-invalid-event';");
+        defer state.deinit();
+        try state.expectRow();
+        if (std.mem.eql(u8, state.readText(0).?, "dead")) break;
+        sleepOneMillisecond();
+    }
+
+    const row = try app.db().prepare("SELECT state, last_error FROM outbox WHERE event_id = 'mqtt-invalid-event';");
+    defer row.deinit();
+    try row.expectRow();
+    try std.testing.expectEqualStrings("dead", row.readText(0).?);
+    try std.testing.expectEqualStrings("permanent publish failure", row.readText(1).?);
+    try std.testing.expect(!scripted.closed);
+    try std.testing.expectEqual(@as(usize, 0), scripted.written.items.len);
+    try std.testing.expectEqual(@as(u64, 1), relay.metrics().permanent_failures);
 }
 
 test "MQTT rejects mismatched PUBACK and closes on truncated response" {
