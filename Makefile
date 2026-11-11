@@ -22,7 +22,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-ui-build tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-watch
+.PHONY: clean cleanup ci tagline-ui-build tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch
 
 cleanup:
 	@rm -rf \
@@ -81,6 +81,11 @@ tagline-host-test: tagline-host-check-deps
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		$(ZIG_BUILD) test -Doptimize=Debug \
 			$(if $(TAGLINE_TEST_FILTER),-Dtest-filter="$(TAGLINE_TEST_FILTER)")
+
+tagline-host-outbox-bench: tagline-host-check-deps
+	@cd "$(TAGLINE_DIR)" && \
+		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
+		$(ZIG_BUILD) outbox-bench -Doptimize=ReleaseSafe -- $(TAGLINE_OUTBOX_BENCH_ARGS)
 
 ci: tagline-host-ci
 

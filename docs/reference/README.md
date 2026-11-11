@@ -21,4 +21,5 @@ Complete and dry; no tutorials and no opinions.
 ## Documents
 
 <!-- docs-list:start -->
+- [Outbox load benchmark](outbox-load-benchmark.md)
 <!-- docs-list:end -->

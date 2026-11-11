@@ -190,6 +190,14 @@ Path: `docs/reference/README.md`
 - [What does not](reference/README.md#what-does-not)
 - [Documents](reference/README.md#documents)
 
+### [Outbox load benchmark](reference/outbox-load-benchmark.md)
+
+Path: `docs/reference/outbox-load-benchmark.md`
+
+- [Command](reference/outbox-load-benchmark.md#command)
+- [Environment and workload](reference/outbox-load-benchmark.md#environment-and-workload)
+- [Observed runs](reference/outbox-load-benchmark.md#observed-runs)
+
 ## kvstore
 
 ### [zig-kvstore](../kvstore/README.md)

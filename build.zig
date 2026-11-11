@@ -127,6 +127,21 @@ pub fn build(b: *std.Build) void {
     const run_acceptance_tests = b.addRunArtifact(acceptance_tests);
     const acceptance_step = b.step("acceptance", "Run generated Gherkin acceptance tests");
     acceptance_step.dependOn(&run_acceptance_tests.step);
+
+    const outbox_benchmark = b.addExecutable(.{
+        .name = "tagline-outbox-benchmark",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/outbox_benchmark_main.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+    });
+    configureNativeDeps(b, outbox_benchmark, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
+    const outbox_benchmark_run = b.addRunArtifact(outbox_benchmark);
+    if (b.args) |args| outbox_benchmark_run.addArgs(args);
+    const outbox_benchmark_step = b.step("outbox-bench", "Run the opt-in sustained outbox benchmark");
+    outbox_benchmark_step.dependOn(&outbox_benchmark_run.step);
 }
 
 /// Link the vendored libraries and their translate-c generated Zig modules.
