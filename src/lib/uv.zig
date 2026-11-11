@@ -281,6 +281,10 @@ pub const Timer = struct {
         closeHandle(self.asHandle(), null);
     }
 
+    pub fn closeWith(self: Timer, comptime cb: c.uv_close_cb) void {
+        closeHandle(self.asHandle(), cb);
+    }
+
     pub fn setData(self: Timer, data: ?*anyopaque) void {
         self.handle.data = data;
     }
@@ -298,6 +302,44 @@ pub const Timer = struct {
         };
 
         try check(c.uv_timer_start(self.handle, Wrapper.callback, timeout_ms, repeat_ms));
+    }
+};
+
+/// Thread-safe wakeup handle. The callback always runs on the owning loop;
+/// callers may invoke send from another thread.
+pub const Async = struct {
+    handle: *c.uv_async_t,
+
+    pub fn init(handle: *c.uv_async_t, loop: Loop, comptime cb: fn (*Async) void) !Async {
+        const Wrapper = struct {
+            fn callback(raw_handle: ?*c.uv_async_t) callconv(.c) void {
+                var async_handle = Async{ .handle = raw_handle.? };
+                cb(&async_handle);
+            }
+        };
+
+        try check(c.uv_async_init(loop.handle, handle, Wrapper.callback));
+        return .{ .handle = handle };
+    }
+
+    pub fn asHandle(self: Async) *c.uv_handle_t {
+        return @ptrCast(self.handle);
+    }
+
+    pub fn send(self: Async) !void {
+        try check(c.uv_async_send(self.handle));
+    }
+
+    pub fn close(self: Async, comptime cb: c.uv_close_cb) void {
+        closeHandle(self.asHandle(), cb);
+    }
+
+    pub fn setData(self: Async, data: ?*anyopaque) void {
+        self.handle.*.data = data;
+    }
+
+    pub fn getData(self: Async, comptime T: type) ?*T {
+        return if (self.handle.*.data) |ptr| @ptrCast(@alignCast(ptr)) else null;
     }
 };
 

@@ -35,4 +35,6 @@ test {
     _ = @import("app/outbox/mqtt.zig");
     _ = @import("app/outbox/http.zig");
     _ = @import("app/outbox/outbox_test.zig");
+    _ = @import("app/outbox/relay.zig");
+    _ = @import("app/outbox/relay_test.zig");
 }
