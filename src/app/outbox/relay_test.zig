@@ -27,6 +27,48 @@ const Publisher = struct {
     }
 };
 
+const IdempotentRecorder = struct {
+    calls: usize = 0,
+    unique_events: usize = 0,
+    event_id: ?[]u8 = null,
+    payload: ?[]u8 = null,
+
+    fn deinit(self: *IdempotentRecorder) void {
+        if (self.event_id) |value| std.testing.allocator.free(value);
+        if (self.payload) |value| std.testing.allocator.free(value);
+        self.* = .{};
+    }
+
+    fn transport(self: *IdempotentRecorder) transport_mod.Transport {
+        return .{ .context = self, .publish_fn = publish };
+    }
+
+    fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
+        const self: *IdempotentRecorder = @ptrCast(@alignCast(context));
+        self.calls += 1;
+        if (self.event_id) |first_id| {
+            if (std.mem.eql(u8, first_id, event.event_id) and std.mem.eql(u8, self.payload.?, event.payload)) return .acknowledged;
+            return .permanent;
+        }
+        self.event_id = std.testing.allocator.dupe(u8, event.event_id) catch return .retryable;
+        self.payload = std.testing.allocator.dupe(u8, event.payload) catch return .retryable;
+        self.unique_events = 1;
+        return .acknowledged;
+    }
+};
+
+const CommitFault = struct {
+    calls: usize = 0,
+
+    fn inject(context: ?*anyopaque, point: db_mod.FaultPoint) !void {
+        const self: *@This() = @ptrCast(@alignCast(context.?));
+        if (point == .commit) {
+            self.calls += 1;
+            return error.FaultInjected;
+        }
+    }
+};
+
 fn insertEvent(app: *app_mod.App, id: []const u8) !void {
     const stmt = try app.db().prepare(
         "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
@@ -34,6 +76,25 @@ fn insertEvent(app: *app_mod.App, id: []const u8) !void {
     );
     defer stmt.deinit();
     stmt.bindText(1, id);
+    try stmt.expectDone();
+}
+
+fn insertBinaryEvent(app: *app_mod.App, id: []const u8, payload: []const u8) !void {
+    const digits = "0123456789ABCDEF";
+    const hex = try std.testing.allocator.alloc(u8, payload.len * 2);
+    defer std.testing.allocator.free(hex);
+    for (payload, 0..) |byte, index| {
+        hex[index * 2] = digits[byte >> 4];
+        hex[index * 2 + 1] = digits[byte & 0x0f];
+    }
+    const sql = try std.fmt.allocPrint(
+        std.testing.allocator,
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('{s}', 'topic', 'updated', 'aggregate', X'{s}', 0, 0);",
+        .{ id, hex },
+    );
+    defer std.testing.allocator.free(sql);
+    const stmt = try app.db().prepare(sql);
+    defer stmt.deinit();
     try stmt.expectDone();
 }
 
@@ -443,4 +504,123 @@ test "relay dead-letters a retryable result at the attempt limit" {
     try row.expectRow();
     try std.testing.expectEqualStrings("dead", row.readText(0).?);
     try std.testing.expectEqualStrings("maximum retry attempts exceeded", row.readText(1).?);
+}
+
+test "outbox crash before publish recovers the committed event unchanged" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "fault-before-publish.db" });
+    defer std.testing.allocator.free(path);
+    const payload = [_]u8{ 0, 0xff, 0x10, 0x80 };
+
+    {
+        var app = try app_mod.App.init(std.testing.allocator, path);
+        defer app.deinit();
+        try insertBinaryEvent(&app, "fault-event", &payload);
+        var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, 0, 1, 10);
+        defer first.deinit(std.testing.allocator);
+        try std.testing.expectEqual(@as(usize, 1), first.events.len);
+        try std.testing.expectEqualSlices(u8, &payload, first.events[0].payload);
+    }
+
+    var reopened = try app_mod.App.init(std.testing.allocator, path);
+    defer reopened.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired(10));
+    var recovered = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, 10, 1, 10);
+    defer recovered.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("fault-event", recovered.events[0].event_id);
+    try std.testing.expectEqualSlices(u8, &payload, recovered.events[0].payload);
+}
+
+test "outbox fault before and after commit preserve atomic outcomes" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "fault-commit.db" });
+    defer std.testing.allocator.free(path);
+    const payload = [_]u8{ 0, 0xff, 0x20, 0x80 };
+
+    var fault = CommitFault{};
+    {
+        var app = try app_mod.App.init(std.testing.allocator, path);
+        defer app.deinit();
+
+        var before_commit = try app.db().beginTransaction();
+        const before_db = before_commit.db();
+        try before_db.exec(
+            "INSERT INTO users(name, password_hash) VALUES('fault-before-commit', 'hash');" ++
+                "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('fault-before-commit', 'topic', 'updated', 'aggregate', X'00FF2080', 0, 0);",
+        );
+        try std.testing.expectError(error.FaultInjected, before_commit.commitWithFault(CommitFault.inject, &fault));
+        try std.testing.expectEqual(@as(usize, 1), fault.calls);
+
+        const absent = try app.db().prepare("SELECT COUNT(*) FROM outbox WHERE event_id = 'fault-before-commit';");
+        defer absent.deinit();
+        try absent.expectRow();
+        try std.testing.expectEqual(@as(i64, 0), absent.readInt64(0));
+
+        var after_commit = try app.db().beginTransaction();
+        const after_db = after_commit.db();
+        try after_db.exec(
+            "INSERT INTO users(name, password_hash) VALUES('fault-after-commit', 'hash');" ++
+                "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('fault-after-commit', 'topic', 'updated', 'aggregate', X'00FF2080', 0, 0);",
+        );
+        try after_commit.commit();
+    }
+
+    var reopened = try app_mod.App.init(std.testing.allocator, path);
+    defer reopened.deinit();
+    const durable = try reopened.db().prepare(
+        "SELECT users.name, outbox.payload FROM users JOIN outbox ON outbox.aggregate_id = 'aggregate' WHERE outbox.event_id = 'fault-after-commit';",
+    );
+    defer durable.deinit();
+    try durable.expectRow();
+    try std.testing.expectEqualStrings("fault-after-commit", durable.readText(0).?);
+    try std.testing.expectEqualSlices(u8, &payload, durable.readBlob(1).?);
+    try std.testing.expect(durable.step() == .done);
+}
+
+test "outbox crash after transport acknowledgement safely republishes duplicate" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "fault-after-ack.db" });
+    defer std.testing.allocator.free(path);
+    const payload = [_]u8{ 0x01, 0, 0xfe, 0x7f };
+
+    var recorder = IdempotentRecorder{};
+    defer recorder.deinit();
+    {
+        var app = try app_mod.App.init(std.testing.allocator, path);
+        defer app.deinit();
+        try insertBinaryEvent(&app, "duplicate-event", &payload);
+        var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, 0, 1, 10);
+        defer first.deinit(std.testing.allocator);
+        try std.testing.expectEqual(.acknowledged, recorder.transport().publish(first.events[0]));
+        // The simulated stop is after the transport accepted the event and before
+        // the conditional delivered-state transaction is attempted.
+    }
+
+    var reopened = try app_mod.App.init(std.testing.allocator, path);
+    defer reopened.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired(10));
+    var second = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, 10, 1, 10);
+    defer second.deinit(std.testing.allocator);
+    try std.testing.expectEqual(.acknowledged, recorder.transport().publish(second.events[0]));
+    try std.testing.expectEqual(@as(usize, 2), recorder.calls);
+    try std.testing.expectEqual(@as(usize, 1), recorder.unique_events);
+    try std.testing.expectEqualSlices(u8, &payload, recorder.payload.?);
+    try std.testing.expect(try outbox.Repository.init(reopened.db()).acknowledgeDelivered(
+        second.events[0].event_id,
+        second.events[0].lease_token,
+        11,
+    ));
+    const state = try reopened.db().prepare("SELECT state FROM outbox WHERE event_id = 'duplicate-event';");
+    defer state.deinit();
+    try state.expectRow();
+    try std.testing.expectEqualStrings("delivered", state.readText(0).?);
 }

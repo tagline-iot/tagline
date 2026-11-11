@@ -112,6 +112,11 @@ pub fn changes(db: *c.sqlite3) i64 {
     return c.sqlite3_changes(db);
 }
 
+/// Deterministic transaction fault points used by failure-injection tests.
+/// Normal callers use `Transaction.commit`, which never invokes a hook.
+pub const FaultPoint = enum { commit };
+pub const FaultHook = *const fn (?*anyopaque, FaultPoint) anyerror!void;
+
 /// Runtime storage interface. Concrete implementations embed this field and
 /// application code only receives a pointer to it.
 pub const Db = struct {
@@ -188,6 +193,26 @@ pub const Transaction = struct {
 
     pub fn commit(self: *Transaction) !void {
         if (!self.active) return error.TransactionNotActive;
+        try executeStatement(&self.interface, "COMMIT;");
+        self.active = false;
+        self.parent.unlock();
+    }
+
+    /// Commit with an optional deterministic test fault immediately before
+    /// SQLite receives COMMIT. An injected failure rolls the transaction back
+    /// and releases the parent connection just like a failed commit.
+    pub fn commitWithFault(
+        self: *Transaction,
+        hook: ?FaultHook,
+        context: ?*anyopaque,
+    ) !void {
+        if (!self.active) return error.TransactionNotActive;
+        if (hook) |fault| {
+            fault(context, .commit) catch |err| {
+                self.rollback();
+                return err;
+            };
+        }
         try executeStatement(&self.interface, "COMMIT;");
         self.active = false;
         self.parent.unlock();
