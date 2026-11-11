@@ -30,4 +30,9 @@ test {
     _ = @import("app/repository/impl/tenants_repository.zig");
     _ = @import("app/repository/impl/outbox_repository.zig");
     _ = @import("app/repository/impl/outbox_repository_test.zig");
+    _ = @import("app/outbox/transport.zig");
+    _ = @import("app/outbox/mock.zig");
+    _ = @import("app/outbox/mqtt.zig");
+    _ = @import("app/outbox/http.zig");
+    _ = @import("app/outbox/outbox_test.zig");
 }
