@@ -71,6 +71,26 @@ pub const OutboxEvent = struct {
     payload: []const u8,
 };
 
+/// An owned copy of a committed outbox event. The caller owns all fields and
+/// releases them together with `deinit`.
+pub const OutboxRecord = struct {
+    allocator: std.mem.Allocator,
+    event_id: []u8,
+    destination: []u8,
+    event_type: []u8,
+    aggregate_id: []u8,
+    payload: []u8,
+
+    pub fn deinit(self: *OutboxRecord) void {
+        self.allocator.free(self.event_id);
+        self.allocator.free(self.destination);
+        self.allocator.free(self.event_type);
+        self.allocator.free(self.aggregate_id);
+        self.allocator.free(self.payload);
+        self.* = undefined;
+    }
+};
+
 const StoreState = struct {
     db: ?*sqlite.sqlite3,
 };
@@ -213,6 +233,36 @@ pub const Store = struct {
             @memcpy(value, @as([*]const u8, @ptrCast(blob))[0..length]);
         }
         return value;
+    }
+
+    /// Return an owned copy of a committed outbox event, or `null` when the
+    /// event identity is absent. The caller must release a non-null result
+    /// with `OutboxRecord.deinit`.
+    pub fn getOutboxEvent(self: *Store, allocator: std.mem.Allocator, event_id: []const u8) Error!?OutboxRecord {
+        const statement = try self.prepare("SELECT event_id, destination, event_type, aggregate_id, payload FROM outbox WHERE event_id = ?1;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        if (sqlite.sqlite3_bind_text(statement, 1, event_id.ptr, @intCast(event_id.len), null) != sqlite.SQLITE_OK) return error.Sqlite;
+        const result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_DONE) return null;
+        if (result != sqlite.SQLITE_ROW) return mapSqliteCode(result);
+
+        const event_id_copy = try copyTextColumn(allocator, statement, 0);
+        errdefer allocator.free(event_id_copy);
+        const destination = try copyTextColumn(allocator, statement, 1);
+        errdefer allocator.free(destination);
+        const event_type = try copyTextColumn(allocator, statement, 2);
+        errdefer allocator.free(event_type);
+        const aggregate_id = try copyTextColumn(allocator, statement, 3);
+        errdefer allocator.free(aggregate_id);
+        const payload = try copyColumn(allocator, statement, 4);
+        return .{
+            .allocator = allocator,
+            .event_id = event_id_copy,
+            .destination = destination,
+            .event_type = event_type,
+            .aggregate_id = aggregate_id,
+            .payload = payload,
+        };
     }
 
     /// Remove `key`, returning whether a row was removed. An absent key is a
@@ -735,6 +785,17 @@ fn copyColumn(allocator: std.mem.Allocator, statement: *sqlite.sqlite3_stmt, col
     if (length != 0) {
         const blob = sqlite.sqlite3_column_blob(statement, column) orelse return error.Sqlite;
         @memcpy(result, @as([*]const u8, @ptrCast(blob))[0..length]);
+    }
+    return result;
+}
+
+fn copyTextColumn(allocator: std.mem.Allocator, statement: *sqlite.sqlite3_stmt, column: c_int) Error![]u8 {
+    const length: usize = @intCast(sqlite.sqlite3_column_bytes(statement, column));
+    const result = allocator.alloc(u8, length) catch return error.Sqlite;
+    errdefer allocator.free(result);
+    if (length != 0) {
+        const text = sqlite.sqlite3_column_text(statement, column) orelse return error.Sqlite;
+        @memcpy(result, @as([*]const u8, @ptrCast(text))[0..length]);
     }
     return result;
 }

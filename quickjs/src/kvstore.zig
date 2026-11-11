@@ -25,6 +25,20 @@ pub const QuotaPolicy = struct {
     max_queued_bytes: usize = 65 * 1024,
 };
 
+/// Host-selected limits for the synchronous transactional outbox bridge.
+/// `destination` is copied by `TransactionRuntime.init` and is never supplied
+/// by JavaScript, so a script cannot turn its capability into a destination
+/// selector.
+pub const TransactionPolicy = struct {
+    destination: []const u8,
+    max_event_id_bytes: usize = 128,
+    max_event_type_bytes: usize = 128,
+    max_aggregate_id_bytes: usize = 128,
+    max_payload_bytes: usize = 64 * 1024,
+    max_events: usize = 16,
+    max_event_bytes: usize = 256 * 1024,
+};
+
 pub const Capability = struct {
     tenant: [max_tenant_name]u8 = undefined,
     tenant_len: usize = 0,
@@ -200,6 +214,267 @@ pub const Runtime = struct {
         if (self.state) |state| state.cancelCompletion(item) else item.deinit();
     }
 };
+
+const TransactionState = struct {
+    allocator: std.mem.Allocator,
+    ctx: *qjs.JSContext,
+    store: *kvstore.Store,
+    prefix: []u8,
+    destination: []u8,
+    policy: TransactionPolicy,
+    class_id: qjs.JSClassID,
+    tx: ?kvstore.Transaction = null,
+    event_count: usize = 0,
+    event_bytes: usize = 0,
+    object_refs: usize = 0,
+    closed: bool = false,
+    deinit_requested: bool = false,
+    destroyed: bool = false,
+
+    fn maybeDestroy(self: *TransactionState) void {
+        if (self.destroyed or !self.deinit_requested or self.object_refs != 0 or self.tx != null) return;
+        self.allocator.free(self.prefix);
+        self.allocator.free(self.destination);
+        self.destroyed = true;
+        self.allocator.destroy(self);
+    }
+
+    fn close(self: *TransactionState) void {
+        if (self.closed) return;
+        self.closed = true;
+        if (self.tx) |*tx| {
+            tx.rollback() catch {};
+            self.tx = null;
+        }
+        self.maybeDestroy();
+    }
+
+    fn deinit(self: *TransactionState) void {
+        if (self.destroyed) return;
+        self.deinit_requested = true;
+        self.close();
+        self.maybeDestroy();
+    }
+};
+
+/// Synchronous, capability-bound QuickJS transactions. This is deliberately
+/// separate from `Runtime`, whose collection methods use `AsyncStore`.
+pub const TransactionRuntime = struct {
+    state: ?*TransactionState,
+
+    pub fn init(allocator: std.mem.Allocator, ctx: *qjs.JSContext, store: *kvstore.Store, capability: Capability, policy: TransactionPolicy) Error!TransactionRuntime {
+        if (policy.destination.len == 0 or policy.destination.len > 128 or std.mem.findScalar(u8, policy.destination, 0) != null) return error.InvalidCapability;
+        const self = allocator.create(TransactionState) catch return error.OutOfMemory;
+        errdefer allocator.destroy(self);
+        const tenant = capability.tenantBytes();
+        const collection = capability.collectionBytes();
+        const prefix_len = 8 + tenant.len + collection.len;
+        const prefix = allocator.alloc(u8, prefix_len) catch return error.OutOfMemory;
+        errdefer allocator.free(prefix);
+        writeU32(prefix[0..4], @intCast(tenant.len));
+        @memcpy(prefix[4 .. 4 + tenant.len], tenant);
+        const collection_offset = 4 + tenant.len;
+        writeU32(prefix[collection_offset .. collection_offset + 4], @intCast(collection.len));
+        @memcpy(prefix[collection_offset + 4 ..], collection);
+        const destination = allocator.dupe(u8, policy.destination) catch return error.OutOfMemory;
+        errdefer allocator.free(destination);
+        self.* = .{ .allocator = allocator, .ctx = ctx, .store = store, .prefix = prefix, .destination = destination, .policy = policy, .class_id = 0 };
+        const runtime = qjs.JS_GetRuntime(ctx);
+        _ = qjs.JS_NewClassID(runtime, &self.class_id);
+        if (qjs.JS_NewClass(runtime, self.class_id, &transaction_class_def) < 0) return error.Storage;
+        return .{ .state = self };
+    }
+
+    pub fn transaction(self: *TransactionRuntime) qjs.JSValue {
+        const state = self.state orelse return quickjs.exceptionValue();
+        if (state.closed or state.tx != null) return qjs.JS_ThrowTypeError(state.ctx, "transaction is closed or already active");
+        state.tx = state.store.beginTransaction() catch |err| return transactionError(state.ctx, err);
+        state.event_count = 0;
+        state.event_bytes = 0;
+        const object = qjs.JS_NewObjectClass(state.ctx, state.class_id);
+        if (qjs.JS_IsException(object)) {
+            if (state.tx) |*tx| tx.rollback() catch {};
+            state.tx = null;
+            return object;
+        }
+        state.object_refs += 1;
+        _ = qjs.JS_SetOpaque(object, state);
+        const methods = [_]struct { name: [*:0]const u8, function: *const fn (?*qjs.JSContext, qjs.JSValue, c_int, [*c]qjs.JSValue) callconv(.c) qjs.JSValue }{
+            .{ .name = "put", .function = &transactionPut },
+            .{ .name = "delete", .function = &transactionDelete },
+            .{ .name = "enqueue", .function = &transactionEnqueue },
+            .{ .name = "commit", .function = &transactionCommit },
+            .{ .name = "rollback", .function = &transactionRollback },
+        };
+        for (methods) |method| {
+            const function = qjs.JS_NewCFunction(state.ctx, method.function, method.name, 4);
+            if (qjs.JS_IsException(function) or qjs.JS_SetPropertyStr(state.ctx, object, method.name, function) < 0) {
+                qjs.JS_FreeValue(state.ctx, object);
+                state.close();
+                return quickjs.exceptionValue();
+            }
+        }
+        return object;
+    }
+
+    pub fn close(self: *TransactionRuntime) void {
+        if (self.state) |state| state.close();
+    }
+
+    pub fn deinit(self: *TransactionRuntime) void {
+        const state = self.state orelse return;
+        self.state = null;
+        state.deinit();
+    }
+};
+
+fn transactionFromThis(this_val: qjs.JSValueConst) ?*TransactionState {
+    var class_id: qjs.JSClassID = 0;
+    const pointer = qjs.JS_GetAnyOpaque(this_val, &class_id) orelse return null;
+    const state: *TransactionState = @ptrCast(@alignCast(pointer));
+    return if (class_id == state.class_id) state else null;
+}
+
+fn transactionFinalizer(_: ?*qjs.JSRuntime, value: qjs.JSValueConst) callconv(.c) void {
+    var class_id: qjs.JSClassID = 0;
+    const pointer = qjs.JS_GetAnyOpaque(value, &class_id) orelse return;
+    const state: *TransactionState = @ptrCast(@alignCast(pointer));
+    if (state.tx) |*tx| tx.rollback() catch {};
+    state.tx = null;
+    if (state.object_refs != 0) state.object_refs -= 1;
+    state.maybeDestroy();
+}
+
+const transaction_class_def = qjs.JSClassDef{ .class_name = "KvTransaction", .finalizer = transactionFinalizer, .gc_mark = null, .call = null, .exotic = null };
+
+fn transactionError(ctx: *qjs.JSContext, err: anyerror) qjs.JSValue {
+    return switch (err) {
+        error.TransactionActive, error.TransactionClosed => qjs.JS_ThrowTypeError(ctx, "transaction is closed or already active"),
+        error.Constraint => qjs.JS_ThrowTypeError(ctx, "transaction operation failed"),
+        else => qjs.JS_ThrowInternalError(ctx, "transaction storage failure"),
+    };
+}
+
+fn transactionBytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.Allocator) ![]u8 {
+    var array_length: usize = 0;
+    if (qjs.JS_GetUint8Array(ctx, &array_length, value) != null) return keyBytes(ctx, value, allocator);
+    clearException(ctx);
+    if (!qjs.JS_IsString(value)) return error.InvalidValue;
+    return keyBytes(ctx, value, allocator);
+}
+
+fn transactionText(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.Allocator) ![]u8 {
+    if (!qjs.JS_IsString(value)) return error.InvalidValue;
+    return keyBytes(ctx, value, allocator);
+}
+
+fn validText(bytes: []const u8, max: usize) bool {
+    return bytes.len != 0 and bytes.len <= max and std.mem.findScalar(u8, bytes, 0) == null;
+}
+
+/// Every rejection after a transaction has been opened consumes that
+/// transaction. This keeps the adapter's optional handle in sync with the
+/// core transaction, whose operation failures are terminal as well.
+fn transactionFailure(state: *TransactionState) void {
+    if (state.tx) |*tx| tx.rollback() catch {};
+    state.tx = null;
+}
+
+fn transactionException(state: *TransactionState, value: qjs.JSValue) qjs.JSValue {
+    transactionFailure(state);
+    return value;
+}
+
+fn transactionPut(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int, argv: [*c]qjs.JSValue) callconv(.c) qjs.JSValue {
+    const ctx = maybe_ctx.?;
+    const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
+    if (argc != 2 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
+    const key = keyBytes(ctx, argv[0], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "key must be string-like"));
+    defer state.allocator.free(key);
+    const value = transactionBytes(ctx, argv[1], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "value must be string or Uint8Array"));
+    defer state.allocator.free(value);
+    if (key.len > 1024 or value.len > 64 * 1024 or state.prefix.len + key.len + value.len > 65 * 1024) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "storage quota exceeded"));
+    const scoped = scopedTransactionKey(state, key) catch return transactionException(state, qjs.JS_ThrowOutOfMemory(ctx));
+    defer state.allocator.free(scoped);
+    state.tx.?.put(scoped, value) catch |err| {
+        state.tx = null;
+        return transactionError(ctx, err);
+    };
+    return quickjs.undefinedValue();
+}
+
+fn transactionDelete(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int, argv: [*c]qjs.JSValue) callconv(.c) qjs.JSValue {
+    const ctx = maybe_ctx.?;
+    const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
+    if (argc != 1 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
+    const key = keyBytes(ctx, argv[0], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "key must be string-like"));
+    defer state.allocator.free(key);
+    if (key.len > 1024 or state.prefix.len + key.len > 65 * 1024) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "storage quota exceeded"));
+    const scoped = scopedTransactionKey(state, key) catch return transactionException(state, qjs.JS_ThrowOutOfMemory(ctx));
+    defer state.allocator.free(scoped);
+    _ = state.tx.?.delete(scoped) catch |err| {
+        state.tx = null;
+        return transactionError(ctx, err);
+    };
+    return quickjs.undefinedValue();
+}
+
+fn transactionEnqueue(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int, argv: [*c]qjs.JSValue) callconv(.c) qjs.JSValue {
+    const ctx = maybe_ctx.?;
+    const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
+    if (argc != 4 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
+    const event_id = transactionText(ctx, argv[0], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "event id must be string"));
+    defer state.allocator.free(event_id);
+    const event_type = transactionText(ctx, argv[1], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "event type must be string"));
+    defer state.allocator.free(event_type);
+    const aggregate = transactionText(ctx, argv[2], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "aggregate id must be string"));
+    defer state.allocator.free(aggregate);
+    const payload = transactionBytes(ctx, argv[3], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "payload must be string or Uint8Array"));
+    defer state.allocator.free(payload);
+    if (!validText(event_id, state.policy.max_event_id_bytes) or !validText(event_type, state.policy.max_event_type_bytes) or !validText(aggregate, state.policy.max_aggregate_id_bytes) or payload.len > state.policy.max_payload_bytes) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "invalid or oversized outbox event"));
+    const base_event_bytes = std.math.add(usize, event_id.len, event_type.len) catch return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
+    const event_bytes_with_aggregate = std.math.add(usize, base_event_bytes, aggregate.len) catch return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
+    const event_bytes = std.math.add(usize, event_bytes_with_aggregate, payload.len) catch return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
+    if (state.event_count >= state.policy.max_events or event_bytes > state.policy.max_event_bytes or state.event_bytes > state.policy.max_event_bytes - event_bytes) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
+    state.tx.?.enqueue(.{ .event_id = event_id, .destination = state.destination, .event_type = event_type, .aggregate_id = aggregate, .payload = payload }) catch |err| {
+        state.tx = null;
+        return transactionError(ctx, err);
+    };
+    state.event_count += 1;
+    state.event_bytes += event_bytes;
+    return quickjs.undefinedValue();
+}
+
+fn transactionCommit(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int, _: [*c]qjs.JSValue) callconv(.c) qjs.JSValue {
+    const ctx = maybe_ctx.?;
+    const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
+    if (argc != 0 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
+    state.tx.?.commit() catch |err| {
+        state.tx = null;
+        return transactionError(ctx, err);
+    };
+    state.tx = null;
+    return quickjs.undefinedValue();
+}
+
+fn transactionRollback(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int, _: [*c]qjs.JSValue) callconv(.c) qjs.JSValue {
+    const ctx = maybe_ctx.?;
+    const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
+    if (argc != 0 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
+    state.tx.?.rollback() catch |err| {
+        state.tx = null;
+        return transactionError(ctx, err);
+    };
+    state.tx = null;
+    return quickjs.undefinedValue();
+}
+
+fn scopedTransactionKey(state: *TransactionState, key: []const u8) ![]u8 {
+    const result = try state.allocator.alloc(u8, state.prefix.len + key.len);
+    @memcpy(result[0..state.prefix.len], state.prefix);
+    @memcpy(result[state.prefix.len..], key);
+    return result;
+}
 
 const class_def = qjs.JSClassDef{ .class_name = "KvCollection", .finalizer = finalizer, .gc_mark = null, .call = null, .exotic = null };
 fn finalizer(_: ?*qjs.JSRuntime, value: qjs.JSValueConst) callconv(.c) void {
@@ -539,6 +814,286 @@ test "capability rejects empty authority and collection" {
     try std.testing.expectError(error.InvalidCollection, Capability.init("tenant", "opaque", "a\x00"));
 }
 
+test "transaction runtime commits an authorized KV and outbox command" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+
+    const runtime_ptr = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    defer qjs.JS_FreeRuntime(runtime_ptr);
+    const ctx = qjs.JS_NewContext(runtime_ptr) orelse return error.OutOfMemory;
+    defer qjs.JS_FreeContext(ctx);
+    const capability = try Capability.init("tenant", "opaque", "collection");
+    var destination = [_]u8{ 'm', 'q', 't', 't' };
+    var binding = try TransactionRuntime.init(std.testing.allocator, ctx, &store, capability, .{ .destination = &destination });
+    defer binding.deinit();
+    @memset(&destination, 'x');
+    const object = binding.transaction();
+    try std.testing.expect(!qjs.JS_IsException(object));
+    const global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "tx", object) >= 0);
+    qjs.JS_FreeValue(ctx, global);
+    const source = "tx.put('key', new Uint8Array([1, 2])); var binary = new Uint8Array([0, 255]); tx.enqueue('event', 'changed', 'key', binary); binary[0] = 42; var text = 'copied'; tx.enqueue('text-event', 'changed-text', 'text-key', text); tx.enqueue('empty-event', 'changed-empty', 'empty-key', new Uint8Array()); tx.commit();";
+    const result = qjs.JS_Eval(ctx, source.ptr, source.len, "transaction.js", qjs.JS_EVAL_TYPE_GLOBAL);
+    try std.testing.expect(!qjs.JS_IsException(result));
+    qjs.JS_FreeValue(ctx, result);
+    var scoped: [8 + 6 + 10 + 3]u8 = undefined;
+    writeU32(scoped[0..4], 6);
+    @memcpy(scoped[4..10], "tenant");
+    writeU32(scoped[10..14], 10);
+    @memcpy(scoped[14..24], "collection");
+    @memcpy(scoped[24..], "key");
+    const stored = (try store.get(std.testing.allocator, &scoped)) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(stored);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2 }, stored);
+
+    store.close();
+    var reopened = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer reopened.close();
+    var event = (try reopened.getOutboxEvent(std.testing.allocator, "event")) orelse return error.TestUnexpectedResult;
+    defer event.deinit();
+    try std.testing.expectEqualStrings("event", event.event_id);
+    try std.testing.expectEqualStrings("mqtt", event.destination);
+    try std.testing.expectEqualStrings("changed", event.event_type);
+    try std.testing.expectEqualStrings("key", event.aggregate_id);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 255 }, event.payload);
+    var text_event = (try reopened.getOutboxEvent(std.testing.allocator, "text-event")) orelse return error.TestUnexpectedResult;
+    defer text_event.deinit();
+    try std.testing.expectEqualStrings("mqtt", text_event.destination);
+    try std.testing.expectEqualStrings("changed-text", text_event.event_type);
+    try std.testing.expectEqualStrings("text-key", text_event.aggregate_id);
+    try std.testing.expectEqualSlices(u8, "copied", text_event.payload);
+    var empty_event = (try reopened.getOutboxEvent(std.testing.allocator, "empty-event")) orelse return error.TestUnexpectedResult;
+    defer empty_event.deinit();
+    try std.testing.expectEqualStrings("mqtt", empty_event.destination);
+    try std.testing.expectEqualStrings("changed-empty", empty_event.event_type);
+    try std.testing.expectEqualStrings("empty-key", empty_event.aggregate_id);
+    try std.testing.expectEqual(@as(usize, 0), empty_event.payload.len);
+}
+
+test "transaction rejection consumes the native transaction" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+
+    const runtime_ptr = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    defer qjs.JS_FreeRuntime(runtime_ptr);
+    const ctx = qjs.JS_NewContext(runtime_ptr) orelse return error.OutOfMemory;
+    defer qjs.JS_FreeContext(ctx);
+    var binding = try TransactionRuntime.init(
+        std.testing.allocator,
+        ctx,
+        &store,
+        try Capability.init("tenant", "opaque", "collection"),
+        .{ .destination = "mqtt" },
+    );
+    defer binding.deinit();
+    const object = binding.transaction();
+    try std.testing.expect(!qjs.JS_IsException(object));
+    const global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "runtime", object) >= 0);
+    qjs.JS_FreeValue(ctx, global);
+    const source =
+        "var first = runtime; first.put('discarded', 'value'); " ++
+        "try { first.enqueue('', 'changed', 'key', new Uint8Array()); } catch (_) {} " ++
+        "";
+    const result = qjs.JS_Eval(ctx, source.ptr, source.len, "transaction-rejection.js", qjs.JS_EVAL_TYPE_GLOBAL);
+    try std.testing.expect(!qjs.JS_IsException(result));
+    qjs.JS_FreeValue(ctx, result);
+    const second = binding.transaction();
+    try std.testing.expect(!qjs.JS_IsException(second));
+    const second_global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, second_global, "second", second) >= 0);
+    qjs.JS_FreeValue(ctx, second_global);
+    const second_source = "second.put('survives', 'value'); second.commit();";
+    const second_result = qjs.JS_Eval(ctx, second_source.ptr, second_source.len, "transaction-rejection-followup.js", qjs.JS_EVAL_TYPE_GLOBAL);
+    try std.testing.expect(!qjs.JS_IsException(second_result));
+    qjs.JS_FreeValue(ctx, second_result);
+
+    var prefix: [8 + 6 + 10]u8 = undefined;
+    writeU32(prefix[0..4], 6);
+    @memcpy(prefix[4..10], "tenant");
+    writeU32(prefix[10..14], 10);
+    @memcpy(prefix[14..24], "collection");
+    var discarded_key: [prefix.len + 9]u8 = undefined;
+    @memcpy(discarded_key[0..prefix.len], &prefix);
+    @memcpy(discarded_key[prefix.len..], "discarded");
+    try std.testing.expect((try store.get(std.testing.allocator, &discarded_key)) == null);
+    var surviving_key: [prefix.len + 8]u8 = undefined;
+    @memcpy(surviving_key[0..prefix.len], &prefix);
+    @memcpy(surviving_key[prefix.len..], "survives");
+    const stored = (try store.get(std.testing.allocator, &surviving_key)) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(stored);
+    try std.testing.expectEqualSlices(u8, "value", stored);
+}
+
+test "duplicate outbox identity consumes the native transaction" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+
+    const runtime_ptr = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    defer qjs.JS_FreeRuntime(runtime_ptr);
+    const ctx = qjs.JS_NewContext(runtime_ptr) orelse return error.OutOfMemory;
+    defer qjs.JS_FreeContext(ctx);
+    var binding = try TransactionRuntime.init(
+        std.testing.allocator,
+        ctx,
+        &store,
+        try Capability.init("tenant", "opaque", "collection"),
+        .{ .destination = "mqtt" },
+    );
+    defer binding.deinit();
+    const object = binding.transaction();
+    try std.testing.expect(!qjs.JS_IsException(object));
+    const global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, "runtime", object) >= 0);
+    qjs.JS_FreeValue(ctx, global);
+    const source =
+        "var first = runtime; first.enqueue('same', 'changed', 'key', 'one'); " ++
+        "try { first.enqueue('same', 'changed', 'key', 'two'); } catch (_) {} " ++
+        "";
+    const result = qjs.JS_Eval(ctx, source.ptr, source.len, "duplicate-event.js", qjs.JS_EVAL_TYPE_GLOBAL);
+    try std.testing.expect(!qjs.JS_IsException(result));
+    qjs.JS_FreeValue(ctx, result);
+    const second = binding.transaction();
+    try std.testing.expect(!qjs.JS_IsException(second));
+    const second_global = qjs.JS_GetGlobalObject(ctx);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, second_global, "second", second) >= 0);
+    qjs.JS_FreeValue(ctx, second_global);
+    const second_source = "second.put('after-error', 'value'); second.commit();";
+    const second_result = qjs.JS_Eval(ctx, second_source.ptr, second_source.len, "duplicate-event-followup.js", qjs.JS_EVAL_TYPE_GLOBAL);
+    try std.testing.expect(!qjs.JS_IsException(second_result));
+    qjs.JS_FreeValue(ctx, second_result);
+}
+
+test "transaction bridge enforces event boundaries and fixed destination" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+
+    const runtime_ptr = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    defer qjs.JS_FreeRuntime(runtime_ptr);
+    const ctx = qjs.JS_NewContext(runtime_ptr) orelse return error.OutOfMemory;
+    defer qjs.JS_FreeContext(ctx);
+    var binding = try TransactionRuntime.init(
+        std.testing.allocator,
+        ctx,
+        &store,
+        try Capability.init("tenant", "opaque", "collection"),
+        .{
+            .destination = "host-destination",
+            .max_event_id_bytes = 3,
+            .max_event_type_bytes = 3,
+            .max_aggregate_id_bytes = 3,
+            .max_payload_bytes = 2,
+            .max_events = 1,
+            .max_event_bytes = 10,
+        },
+    );
+    defer binding.deinit();
+
+    // 2 + 3 + 3 + 2 is the exact aggregate byte boundary.
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(!evalIsException(ctx, "tx.enqueue('id', 'typ', 'agg', new Uint8Array([0, 255])); tx.commit();"));
+
+    // Every rejected call consumes the transaction, permitting the next case.
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('', 'typ', 'agg', new Uint8Array([]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('abcd', 'typ', 'agg', new Uint8Array([]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('id', 'type', 'agg', new Uint8Array([]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('id', 'typ', 'aggg', new Uint8Array([]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('id', 'typ', 'agg', new Uint8Array([1, 2, 3]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('id', 'typ', 'agg', {});"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('id', 'typ', 'agg', new Uint8Array([0])); tx.enqueue('two', 'typ', 'agg', new Uint8Array([]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('id', 'typ', 'agg', new Uint8Array([0])); tx.enqueue('id2', 'typ', 'agg', new Uint8Array([]));"));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.enqueue('a\\u0000', 'typ', 'agg', new Uint8Array([]));"));
+
+    // Binary payloads, including NUL, are accepted and copied before return.
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(!evalIsException(ctx, "var p = new Uint8Array([0, 255]); tx.enqueue('ok', 'typ', 'agg', p); p[0] = 42; tx.commit();"));
+}
+
+const BridgeCommitFault = struct {
+    calls: usize = 0,
+
+    fn inject(context: ?*anyopaque, point: kvstore.FaultPoint) kvstore.Error!void {
+        if (point != .commit) return;
+        const self: *@This() = @ptrCast(@alignCast(context.?));
+        self.calls += 1;
+        if (self.calls == 1) return error.FaultInjected;
+    }
+};
+
+test "transaction bridge consumes commit failures and rolls back on close and GC" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp);
+    defer std.testing.allocator.free(path);
+    var fault = BridgeCommitFault{};
+    var store = try kvstore.Store.openWithFaultHook(std.testing.allocator, path, &.{}, BridgeCommitFault.inject, &fault);
+    defer store.close();
+
+    const runtime_ptr = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
+    defer qjs.JS_FreeRuntime(runtime_ptr);
+    const ctx = qjs.JS_NewContext(runtime_ptr) orelse return error.OutOfMemory;
+    defer qjs.JS_FreeContext(ctx);
+    var binding = try TransactionRuntime.init(std.testing.allocator, ctx, &store, try Capability.init("tenant", "opaque", "collection"), .{ .destination = "mqtt" });
+    defer binding.deinit();
+
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(evalIsException(ctx, "tx.put('faulted', 'value'); tx.enqueue('fault-event', 'changed', 'key', 'value'); tx.commit();"));
+    try std.testing.expectEqual(@as(usize, 1), fault.calls);
+    const faulted_key = try testScopedKey(std.testing.allocator, "tenant", "collection", "faulted");
+    defer std.testing.allocator.free(faulted_key);
+    try std.testing.expect(!(try store.exists(faulted_key)));
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(!evalIsException(ctx, "tx.put('after-fault', 'value'); tx.commit();"));
+
+    // close and deinit are idempotent and roll back a live native transaction.
+    try setTransactionGlobal(ctx, &binding, "tx");
+    try std.testing.expect(!evalIsException(ctx, "tx.put('closed', 'value');"));
+    binding.close();
+    binding.close();
+    try std.testing.expect(evalIsException(ctx, "tx.commit();"));
+    binding.deinit();
+    binding.deinit();
+    const closed_key = try testScopedKey(std.testing.allocator, "tenant", "collection", "closed");
+    defer std.testing.allocator.free(closed_key);
+    try std.testing.expect(!(try store.exists(closed_key)));
+
+    // Finalization also rolls back, and state is retained until the object is gone.
+    var gc_binding = try TransactionRuntime.init(std.testing.allocator, ctx, &store, try Capability.init("tenant", "opaque", "collection"), .{ .destination = "mqtt" });
+    try setGlobal(ctx, "gcTx", gc_binding.transaction());
+    try std.testing.expect(!evalIsException(ctx, "gcTx.put('gc-only', 'value');"));
+    try setGlobal(ctx, "gcTx", undefinedValue());
+    qjs.JS_RunGC(runtime_ptr);
+    gc_binding.deinit();
+    gc_binding.deinit();
+    const gc_key = try testScopedKey(std.testing.allocator, "tenant", "collection", "gc-only");
+    defer std.testing.allocator.free(gc_key);
+    try std.testing.expect(!(try store.exists(gc_key)));
+}
+
 test "capability copies tenant and collection identity before binding" {
     var tenant = [_]u8{ 't', 'e', 'n', 'a', 'n', 't' };
     var collection = [_]u8{ 'c', 'o', 'l', 'l', 'e', 'c', 't', 'i', 'o', 'n' };
@@ -631,6 +1186,17 @@ fn testDatabasePath(tmp: *std.testing.TmpDir) ![]u8 {
     return std.fs.path.join(std.testing.allocator, &.{ directory, "quickjs.db" });
 }
 
+fn testScopedKey(allocator: std.mem.Allocator, tenant: []const u8, collection: []const u8, key: []const u8) ![]u8 {
+    const result = try allocator.alloc(u8, 8 + tenant.len + collection.len + key.len);
+    writeU32(result[0..4], @intCast(tenant.len));
+    @memcpy(result[4 .. 4 + tenant.len], tenant);
+    const collection_offset = 4 + tenant.len;
+    writeU32(result[collection_offset .. collection_offset + 4], @intCast(collection.len));
+    @memcpy(result[collection_offset + 4 .. collection_offset + 4 + collection.len], collection);
+    @memcpy(result[collection_offset + 4 + collection.len ..], key);
+    return result;
+}
+
 fn eval(ctx: *qjs.JSContext, source: [:0]const u8) !qjs.JSValue {
     const result = qjs.JS_Eval(ctx, source.ptr, source.len, "test.js", qjs.JS_EVAL_TYPE_GLOBAL);
     if (qjs.JS_IsException(result)) return error.InvalidValue;
@@ -642,6 +1208,30 @@ fn evalIsException(ctx: *qjs.JSContext, source: [:0]const u8) bool {
     const failed = qjs.JS_IsException(result);
     qjs.JS_FreeValue(ctx, result);
     return failed;
+}
+
+fn setGlobal(ctx: *qjs.JSContext, name: [:0]const u8, value: qjs.JSValue) !void {
+    const global = qjs.JS_GetGlobalObject(ctx);
+    defer qjs.JS_FreeValue(ctx, global);
+    try std.testing.expect(qjs.JS_SetPropertyStr(ctx, global, name, value) >= 0);
+}
+
+fn setTransactionGlobal(ctx: *qjs.JSContext, runtime: *TransactionRuntime, name: [:0]const u8) !void {
+    // Explicitly clear the previous object before installing a new one. This
+    // makes each test case exercise the newly returned transaction object
+    // even when the old object remains reachable from QuickJS internals until
+    // the next GC cycle.
+    try setGlobal(ctx, name, undefinedValue());
+    const value = runtime.transaction();
+    if (qjs.JS_IsException(value)) {
+        const exception = qjs.JS_GetException(ctx);
+        const message = qjs.JS_ToCString(ctx, exception);
+        if (message != null) std.debug.print("begin transaction error: {s}\n", .{std.mem.span(message.?)});
+        if (message != null) qjs.JS_FreeCString(ctx, message.?);
+        qjs.JS_FreeValue(ctx, exception);
+        return error.TestUnexpectedResult;
+    }
+    try setGlobal(ctx, name, value);
 }
 
 fn installCollectionAfterOwnerScope(ctx: *qjs.JSContext, store: *async_kvstore.AsyncStore) !void {

@@ -57,6 +57,7 @@ pub fn (tx: *Transaction) delete(key: []const u8) Error!bool;
 pub fn (tx: *Transaction) enqueue(event: OutboxEvent) Error!void;
 pub fn (tx: *Transaction) commit() Error!void;
 pub fn (tx: *Transaction) rollback() Error!void;
+pub fn (store: *Store) getOutboxEvent(allocator: Allocator, event_id: []const u8) Error!?OutboxRecord;
 ```
 
 All `[]const u8` inputs are borrowed only for the duration of the synchronous
@@ -73,6 +74,11 @@ consume the transaction. A transaction cannot be held across asynchronous or
 JavaScript awaits, and the store must be finalized before `Store.close()`.
 The standalone package creates and owns its package-local `outbox` schema;
 this is not atomic with any application database.
+
+`getOutboxEvent` returns an owned copy for hosts that need to inspect a
+committed event; release it with `OutboxRecord.deinit()`. The read API keeps
+SQLite details inside `kvstore`, so adapters can verify durable outbox state
+without receiving a database handle.
 
 Each stored row has a durable `u64` version. A new row starts at version 1;
 each successful `put`, `delete` of an existing row, CAS replacement, or
@@ -182,6 +188,15 @@ core package has no QuickJS dependency, source path, option, or test target;
 `cd kvstore && zig build test` always runs only core and async tests. Hosts
 using QuickJS must run the standalone package and release adapter
 values/completions before releasing its runtime owner.
+
+The standalone QuickJS package also exposes `TransactionRuntime`, a
+host-authorized synchronous wrapper around this public `Store` transaction.
+It binds a capability and one fixed destination, validates event identity,
+type, aggregate, payload, count, and byte limits, and exposes no SQL or
+SQLite handle. Its `put`, `delete`, `enqueue`, `commit`, and `rollback`
+operations are synchronous; callers must not hold the transaction across a
+JavaScript `await`. The wrapper copies strings and `Uint8Array` payloads and
+rolls back active work when closed or deinitialized.
 The host creates a `Capability` from a non-empty tenant, opaque token, and
 fixed collection name, then creates a `Runtime` and hands JavaScript only the
 value returned by `Runtime.collection()`. Tenant and collection identity are

@@ -212,3 +212,5 @@ Path: `kvstore/README.md`
 ### [Standalone QuickJS adapter](../quickjs/README.md)
 
 Path: `quickjs/README.md`
+
+- [Synchronous transactions and outbox](../quickjs/README.md#synchronous-transactions-and-outbox)
