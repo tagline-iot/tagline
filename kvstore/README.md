@@ -30,6 +30,50 @@ The package deliberately has no host-runtime, application, or protocol
 dependencies. SQLite is compiled from the package's declared amalgamation
 dependency.
 
+## Synchronous KV transactions and outbox
+
+`Store.beginTransaction()` starts a bounded `BEGIN IMMEDIATE` transaction on
+the store's private SQLite connection and returns a `Transaction`. The handle
+offers `put(key, value)`, `delete(key)`, and `enqueue(event)`, so the KV change
+and outbox row commit atomically. `OutboxEvent` contains borrowed
+`event_id`, `destination`, `event_type`, `aggregate_id`, and binary `payload`
+slices; each is consumed by the synchronous call and copied by SQLite before
+the call returns. Empty and binary payloads are supported.
+
+The public shapes are:
+
+```zig
+pub const OutboxEvent = struct {
+    event_id: []const u8,
+    destination: []const u8,
+    event_type: []const u8,
+    aggregate_id: []const u8,
+    payload: []const u8,
+};
+
+pub fn (store: *Store) beginTransaction() Error!Transaction;
+pub fn (tx: *Transaction) put(key: []const u8, value: []const u8) Error!void;
+pub fn (tx: *Transaction) delete(key: []const u8) Error!bool;
+pub fn (tx: *Transaction) enqueue(event: OutboxEvent) Error!void;
+pub fn (tx: *Transaction) commit() Error!void;
+pub fn (tx: *Transaction) rollback() Error!void;
+```
+
+All `[]const u8` inputs are borrowed only for the duration of the synchronous
+method call; the transaction retains no caller buffers. A successful terminal
+call consumes `tx`. Operation errors and commit failures also consume it after
+rolling back. A later method call, including a repeated `commit` or `rollback`,
+returns `error.TransactionClosed`.
+
+The caller owns finalization and must call exactly one terminal method:
+`transaction.commit()` or `transaction.rollback()`. Both consume the handle;
+repeated finalization or mutation after finalization returns
+`error.TransactionClosed`. Operation errors and commit failures roll back and
+consume the transaction. A transaction cannot be held across asynchronous or
+JavaScript awaits, and the store must be finalized before `Store.close()`.
+The standalone package creates and owns its package-local `outbox` schema;
+this is not atomic with any application database.
+
 Each stored row has a durable `u64` version. A new row starts at version 1;
 each successful `put`, `delete` of an existing row, CAS replacement, or
 increment advances that row once. `version` (also exported as `getVersion`)

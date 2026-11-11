@@ -199,6 +199,7 @@ Path: `kvstore/README.md`
 <details>
 <summary>Sections</summary>
 
+- [Synchronous KV transactions and outbox](../kvstore/README.md#synchronous-kv-transactions-and-outbox)
 - [Expiry and scans](../kvstore/README.md#expiry-and-scans)
 - [Asynchronous worker](../kvstore/README.md#asynchronous-worker)
 - [QuickJS integration](../kvstore/README.md#quickjs-integration)

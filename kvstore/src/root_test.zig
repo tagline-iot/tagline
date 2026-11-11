@@ -54,6 +54,122 @@ test "public CRUD operations after close retain stable error behavior" {
     try std.testing.expectError(error.Sqlite, store.exists(&[_]u8{1}));
 }
 
+test "public transaction commits KV delete and outbox identity on one lifecycle" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "public-transaction.db" });
+    defer std.testing.allocator.free(path);
+
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    try store.put("remove", "old");
+    var event_id = [_]u8{ 'e', 'v', 'e', 'n', 't' };
+    var transaction = try store.beginTransaction();
+    try std.testing.expectEqual(true, try transaction.delete("remove"));
+    try transaction.put("created", "new");
+    try transaction.enqueue(.{
+        .event_id = &event_id,
+        .destination = "mqtt",
+        .event_type = "updated",
+        .aggregate_id = "created",
+        .payload = &[_]u8{ 0, 0xff },
+    });
+    event_id[0] = 'x';
+    try transaction.commit();
+    store.close();
+
+    var reopened = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer reopened.close();
+    try std.testing.expect(!(try reopened.exists("remove")));
+    try std.testing.expect(try reopened.exists("created"));
+    // The original event identity was copied before the caller changed its buffer.
+    var duplicate = try reopened.beginTransaction();
+    try std.testing.expectError(error.Constraint, duplicate.enqueue(.{
+        .event_id = "event",
+        .destination = "mqtt",
+        .event_type = "updated",
+        .aggregate_id = "created",
+        .payload = &[_]u8{ 0, 0xff },
+    }));
+    try std.testing.expectError(error.TransactionClosed, duplicate.commit());
+}
+
+test "public transaction rollback and failed enqueue leave store reusable" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "public-transaction-failure.db" });
+    defer std.testing.allocator.free(path);
+
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var rolled_back = try store.beginTransaction();
+    try rolled_back.put("rolled-back", "value");
+    try rolled_back.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
+    try rolled_back.rollback();
+    try std.testing.expectError(error.TransactionClosed, rolled_back.rollback());
+    try std.testing.expectError(error.TransactionClosed, rolled_back.commit());
+    try std.testing.expectError(error.TransactionClosed, rolled_back.delete("after-rollback"));
+    try std.testing.expect(!(try store.exists("rolled-back")));
+
+    // Reusing the same event identity proves the rolled-back outbox row was not retained.
+    var after_rollback = try store.beginTransaction();
+    try after_rollback.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
+    try after_rollback.commit();
+
+    var failed = try store.beginTransaction();
+    try failed.put("failed", "value");
+    try std.testing.expectError(error.Constraint, failed.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} }));
+    try std.testing.expectError(error.TransactionClosed, failed.put("after-failure", "nope"));
+    try std.testing.expect(!(try store.exists("failed")));
+
+    var active = try store.beginTransaction();
+    try std.testing.expectError(error.TransactionActive, store.beginTransaction());
+    try active.rollback();
+    store.close();
+}
+
+const PublicCommitFault = struct {
+    calls: usize = 0,
+
+    fn inject(context: ?*anyopaque, point: kvstore.FaultPoint) kvstore.Error!void {
+        if (point != .commit) return;
+        const self: *@This() = @ptrCast(@alignCast(context.?));
+        self.calls += 1;
+        return error.FaultInjected;
+    }
+};
+
+test "public transaction commit fault rolls back both sides and consumes handle" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "public-transaction-fault.db" });
+    defer std.testing.allocator.free(path);
+
+    var fault = PublicCommitFault{};
+    var store = try kvstore.Store.openWithFaultHook(std.testing.allocator, path, &.{}, PublicCommitFault.inject, &fault);
+    var transaction = try store.beginTransaction();
+    try transaction.put("injected", "value");
+    try transaction.enqueue(.{ .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
+    try std.testing.expectError(error.FaultInjected, transaction.commit());
+    try std.testing.expectEqual(@as(usize, 1), fault.calls);
+    try std.testing.expectError(error.TransactionClosed, transaction.rollback());
+    try std.testing.expect(!(try store.exists("injected")));
+
+    store.close();
+
+    // A fresh store can reuse the event identity after the injected rollback.
+    var recovered_store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer recovered_store.close();
+    var recovered = try recovered_store.beginTransaction();
+    try recovered.enqueue(.{ .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
+    try recovered.commit();
+    store.close();
+}
+
 test "public scans preserve binary boundaries, cursor ownership, and cleanup bounds" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

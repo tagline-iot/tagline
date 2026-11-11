@@ -20,6 +20,8 @@ pub const Error = error{
     InvalidCursor,
     FaultInjected,
     WorkerFailure,
+    TransactionActive,
+    TransactionClosed,
 };
 
 pub const max_scan_limit: usize = 1_024;
@@ -61,6 +63,14 @@ pub const BatchOperation = union(enum) {
     compare_and_swap: struct { key: []const u8, expected_version: u64, value: []const u8 },
 };
 
+pub const OutboxEvent = struct {
+    event_id: []const u8,
+    destination: []const u8,
+    event_type: []const u8,
+    aggregate_id: []const u8,
+    payload: []const u8,
+};
+
 const StoreState = struct {
     db: ?*sqlite.sqlite3,
 };
@@ -70,6 +80,7 @@ pub const Store = struct {
     state: ?*anyopaque,
     fault_hook: ?FaultHook = null,
     fault_context: ?*anyopaque = null,
+    transaction_active: bool = false,
 
     pub fn open(allocator: std.mem.Allocator, path: []const u8, migrations: []const Migration) Error!Store {
         return openWithFaultHook(allocator, path, migrations, null, null);
@@ -125,6 +136,16 @@ pub const Store = struct {
                 self.state = null;
             }
         }
+    }
+
+    /// Begin a synchronous transaction on this store's private SQLite
+    /// connection. The caller must terminally finalize the returned handle
+    /// with `commit` or `rollback` before using or closing the store.
+    pub fn beginTransaction(self: *Store) Error!Transaction {
+        if (self.transaction_active) return error.TransactionActive;
+        try self.beginWrite();
+        self.transaction_active = true;
+        return .{ .store = self };
     }
 
     pub fn exec(self: *Store, sql: []const u8) Error!void {
@@ -404,6 +425,7 @@ pub const Store = struct {
         try self.exec("PRAGMA synchronous=FULL;");
         try self.exec("PRAGMA foreign_keys=ON;");
         try self.exec("CREATE TABLE IF NOT EXISTS kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, version INTEGER NOT NULL DEFAULT 1, counter INTEGER, expires_at_ms INTEGER, updated_at_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
+        try self.exec("CREATE TABLE IF NOT EXISTS outbox (event_id TEXT NOT NULL PRIMARY KEY, destination TEXT NOT NULL, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'delivered', 'dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), available_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL, lease_expires_at_ms INTEGER, lease_token TEXT, delivered_at_ms INTEGER, last_error TEXT, CHECK (lease_expires_at_ms IS NULL OR lease_expires_at_ms >= 0), CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0));");
         if (!(try self.hasColumn("kvstore_entries", "version"))) {
             try self.exec("ALTER TABLE kvstore_entries ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
         }
@@ -419,6 +441,7 @@ pub const Store = struct {
     }
 
     fn beginWrite(self: *Store) Error!void {
+        if (self.transaction_active) return error.TransactionActive;
         try self.exec("BEGIN IMMEDIATE;");
     }
 
@@ -609,8 +632,95 @@ pub const Store = struct {
     }
 };
 
+pub const Transaction = struct {
+    store: *Store,
+    active: bool = true,
+
+    fn ensureActive(self: *Transaction) Error!void {
+        if (!self.active or !self.store.transaction_active) return error.TransactionClosed;
+        _ = try self.store.dbHandle();
+    }
+
+    /// Store a value in this transaction. Inputs are borrowed only until the
+    /// call returns; SQLite copies them while executing the statement.
+    pub fn put(self: *Transaction, key: []const u8, value: []const u8) Error!void {
+        try self.ensureActive();
+        self.store.putInTransaction(key, value, null, nowMs()) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    /// Delete a key in this transaction. An absent key is a successful no-op.
+    pub fn delete(self: *Transaction, key: []const u8) Error!bool {
+        try self.ensureActive();
+        const result = self.store.deleteInTransaction(key) catch |err| {
+            self.fail();
+            return err;
+        };
+        return result;
+    }
+
+    /// Enqueue an event in the same transaction as KV mutations. All fields
+    /// are borrowed only for this call; SQLite copies them before it returns.
+    pub fn enqueue(self: *Transaction, event: OutboxEvent) Error!void {
+        try self.ensureActive();
+        const statement = self.store.prepare("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);") catch |err| {
+            self.fail();
+            return err;
+        };
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, event.event_id);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 2, event.destination);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 3, event.event_type);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 4, event.aggregate_id);
+        if (result == sqlite.SQLITE_OK) result = bindBlob(statement, 5, event.payload);
+        const timestamp = nowMs();
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 6, timestamp);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 7, timestamp);
+        if (result != sqlite.SQLITE_OK) {
+            self.fail();
+            return mapSqliteCode(result);
+        }
+        result = sqlite.sqlite3_step(statement);
+        if (result != sqlite.SQLITE_DONE) {
+            self.fail();
+            return mapSqliteCode(result);
+        }
+    }
+
+    /// Commit and consume this transaction handle. On failure the transaction
+    /// is rolled back and the handle is consumed as well.
+    pub fn commit(self: *Transaction) Error!void {
+        try self.ensureActive();
+        self.store.commitWrite() catch |err| {
+            self.fail();
+            return err;
+        };
+        self.active = false;
+        self.store.transaction_active = false;
+    }
+
+    /// Roll back and consume this transaction handle. Repeated finalization
+    /// returns `error.TransactionClosed`.
+    pub fn rollback(self: *Transaction) Error!void {
+        try self.ensureActive();
+        self.fail();
+    }
+
+    fn fail(self: *Transaction) void {
+        if (self.active and self.store.transaction_active) self.store.rollbackWrite();
+        self.active = false;
+        self.store.transaction_active = false;
+    }
+};
+
 fn bindBlob(statement: *sqlite.sqlite3_stmt, index: c_int, bytes: []const u8) i32 {
     return sqlite.sqlite3_bind_blob(statement, index, blobPointer(bytes), @intCast(bytes.len), null);
+}
+
+fn bindText(statement: *sqlite.sqlite3_stmt, index: c_int, bytes: []const u8) i32 {
+    return sqlite.sqlite3_bind_text(statement, index, bytes.ptr, @intCast(bytes.len), null);
 }
 
 fn blobPointer(bytes: []const u8) ?*const anyopaque {
@@ -937,6 +1047,84 @@ test "batches commit together and rollback values and versions on failure" {
     try std.testing.expectEqual(@as(u64, 2), (try store.version(&.{4})).?);
 }
 
+test "same-connection transaction commits KV and copied outbox event together" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp, "transaction-outbox.db");
+    defer std.testing.allocator.free(path);
+
+    var store = try Store.open(std.testing.allocator, path, &.{});
+    var event_id = [_]u8{ 'e', 'v', 'e', 'n', 't' };
+    var destination = [_]u8{ 'm', 'q', 't', 't' };
+    var event_type = [_]u8{ 'u', 'p', 'd', 'a', 't', 'e', 'd' };
+    var aggregate_id = [_]u8{ 'k', 'e', 'y' };
+    var payload = [_]u8{ 0, 0xff, 0x01 };
+    var transaction = try store.beginTransaction();
+    try transaction.put("key", "value");
+    try transaction.enqueue(.{
+        .event_id = &event_id,
+        .destination = &destination,
+        .event_type = &event_type,
+        .aggregate_id = &aggregate_id,
+        .payload = &payload,
+    });
+    event_id[0] = 'x';
+    destination[0] = 'x';
+    event_type[0] = 'x';
+    aggregate_id[0] = 'x';
+    payload[0] = 0xaa;
+    try transaction.commit();
+    try std.testing.expectError(error.TransactionClosed, transaction.rollback());
+    try std.testing.expectError(error.TransactionClosed, transaction.put("other", "nope"));
+    try std.testing.expectEqual(@as(i64, 1), try outboxCount(&store));
+    try expectOutboxEvent(&store, "event", "mqtt", "updated", "key", &[_]u8{ 0, 0xff, 0x01 });
+    const outbox_payload = (try outboxPayload(std.testing.allocator, &store, "event")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(outbox_payload);
+    try std.testing.expectEqualSlices(u8, &[_]u8{ 0, 0xff, 0x01 }, outbox_payload);
+    store.close();
+
+    var reopened = try Store.open(std.testing.allocator, path, &.{});
+    defer reopened.close();
+    try std.testing.expect(try reopened.exists("key"));
+    try std.testing.expectEqual(@as(i64, 1), try outboxCount(&reopened));
+    try expectOutboxEvent(&reopened, "event", "mqtt", "updated", "key", &[_]u8{ 0, 0xff, 0x01 });
+}
+
+test "transaction rollback, constraint failure, and commit fault are terminal and atomic" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp, "transaction-failures.db");
+    defer std.testing.allocator.free(path);
+
+    var store = try Store.open(std.testing.allocator, path, &.{});
+    var transaction = try store.beginTransaction();
+    try transaction.put("rolled-back", "value");
+    try transaction.rollback();
+    try std.testing.expectError(error.TransactionClosed, transaction.commit());
+    try std.testing.expect(!(try store.exists("rolled-back")));
+    try std.testing.expectEqual(@as(i64, 0), try outboxCount(&store));
+
+    var duplicate = try store.beginTransaction();
+    try duplicate.put("failed", "value");
+    try duplicate.enqueue(.{ .event_id = "same", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
+    try std.testing.expectError(error.Constraint, duplicate.enqueue(.{ .event_id = "same", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} }));
+    try std.testing.expectError(error.TransactionClosed, duplicate.commit());
+    try std.testing.expect(!(try store.exists("failed")));
+    try std.testing.expectEqual(@as(i64, 0), try outboxCount(&store));
+    store.close();
+
+    var fault = CommitFault{};
+    var faulty = try Store.openWithFaultHook(std.testing.allocator, path, &.{}, CommitFault.inject, &fault);
+    var injected = try faulty.beginTransaction();
+    try injected.put("injected", "value");
+    try std.testing.expectError(error.FaultInjected, injected.commit());
+    try std.testing.expectError(error.TransactionClosed, injected.rollback());
+    try std.testing.expect(!(try faulty.exists("injected")));
+    try std.testing.expectEqual(@as(i64, 0), try outboxCount(&faulty));
+    try std.testing.expectEqual(@as(usize, 1), fault.calls);
+    faulty.close();
+}
+
 fn incrementWorker(store: *Store, count: usize) void {
     for (0..count) |_| _ = store.increment("shared", 1) catch unreachable;
 }
@@ -1143,4 +1331,63 @@ fn expectTable(db: *sqlite.sqlite3, name: []const u8) Error!void {
     result = sqlite.sqlite3_bind_text(statement.?, 1, name.ptr, @intCast(name.len), null);
     if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
     if (sqlite.sqlite3_step(statement.?) != sqlite.SQLITE_ROW) return error.Sqlite;
+}
+
+const CommitFault = struct {
+    calls: usize = 0,
+
+    fn inject(context: ?*anyopaque, point: FaultPoint) Error!void {
+        if (point != .commit) return;
+        const self: *CommitFault = @ptrCast(@alignCast(context.?));
+        self.calls += 1;
+        return error.FaultInjected;
+    }
+};
+
+fn outboxCount(store: *Store) Error!i64 {
+    const statement = try store.prepare("SELECT COUNT(*) FROM outbox;");
+    defer _ = sqlite.sqlite3_finalize(statement);
+    if (sqlite.sqlite3_step(statement) != sqlite.SQLITE_ROW) return error.Sqlite;
+    return sqlite.sqlite3_column_int64(statement, 0);
+}
+
+fn outboxPayload(allocator: std.mem.Allocator, store: *Store, event_id: []const u8) Error!?[]u8 {
+    const statement = try store.prepare("SELECT payload FROM outbox WHERE event_id = ?1;");
+    defer _ = sqlite.sqlite3_finalize(statement);
+    if (sqlite.sqlite3_bind_text(statement, 1, event_id.ptr, @intCast(event_id.len), null) != sqlite.SQLITE_OK) return error.Sqlite;
+    const result = sqlite.sqlite3_step(statement);
+    if (result == sqlite.SQLITE_DONE) return null;
+    if (result != sqlite.SQLITE_ROW) return error.Sqlite;
+    const payload = try copyColumn(allocator, statement, 0);
+    return payload;
+}
+
+fn expectOutboxEvent(
+    store: *Store,
+    event_id: []const u8,
+    destination: []const u8,
+    event_type: []const u8,
+    aggregate_id: []const u8,
+    payload: []const u8,
+) !void {
+    const statement = try store.prepare("SELECT event_id, destination, event_type, aggregate_id, payload FROM outbox WHERE event_id = ?1;");
+    defer _ = sqlite.sqlite3_finalize(statement);
+    if (sqlite.sqlite3_bind_text(statement, 1, event_id.ptr, @intCast(event_id.len), null) != sqlite.SQLITE_OK) return error.Sqlite;
+    if (sqlite.sqlite3_step(statement) != sqlite.SQLITE_ROW) return error.TestUnexpectedResult;
+
+    const actual_event_id = sqlite.sqlite3_column_text(statement, 0) orelse return error.TestUnexpectedResult;
+    const actual_destination = sqlite.sqlite3_column_text(statement, 1) orelse return error.TestUnexpectedResult;
+    const actual_event_type = sqlite.sqlite3_column_text(statement, 2) orelse return error.TestUnexpectedResult;
+    const actual_aggregate_id = sqlite.sqlite3_column_text(statement, 3) orelse return error.TestUnexpectedResult;
+    if (!std.mem.eql(u8, std.mem.span(actual_event_id), event_id)) return error.TestUnexpectedResult;
+    if (!std.mem.eql(u8, std.mem.span(actual_destination), destination)) return error.TestUnexpectedResult;
+    if (!std.mem.eql(u8, std.mem.span(actual_event_type), event_type)) return error.TestUnexpectedResult;
+    if (!std.mem.eql(u8, std.mem.span(actual_aggregate_id), aggregate_id)) return error.TestUnexpectedResult;
+
+    const payload_length: usize = @intCast(sqlite.sqlite3_column_bytes(statement, 4));
+    if (payload_length != payload.len) return error.TestUnexpectedResult;
+    if (payload.len != 0) {
+        const actual_payload = sqlite.sqlite3_column_blob(statement, 4) orelse return error.TestUnexpectedResult;
+        if (!std.mem.eql(u8, payload, @as([*]const u8, @ptrCast(actual_payload))[0..payload.len])) return error.TestUnexpectedResult;
+    }
 }
