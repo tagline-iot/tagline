@@ -93,6 +93,16 @@ pub const Statement = struct {
         return std.mem.span(value);
     }
 
+    pub fn readBlob(self: Statement, column: usize) ?[]const u8 {
+        const length = c.sqlite3_column_bytes(self.raw, @intCast(column));
+        if (length == 0) {
+            if (c.sqlite3_column_type(self.raw, @intCast(column)) == c.SQLITE_NULL) return null;
+            return &[_]u8{};
+        }
+        const value = c.sqlite3_column_blob(self.raw, @intCast(column)) orelse return null;
+        return @as([*]const u8, @ptrCast(value))[0..@intCast(length)];
+    }
+
     pub fn columnType(self: Statement, column: usize) ColumnType {
         return ColumnType.fromSqlite(c.sqlite3_column_type(self.raw, @intCast(column)));
     }

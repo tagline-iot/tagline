@@ -28,4 +28,6 @@ test {
     _ = @import("app/repository/repository.zig");
     _ = @import("app/repository/impl/users_repository.zig");
     _ = @import("app/repository/impl/tenants_repository.zig");
+    _ = @import("app/repository/impl/outbox_repository.zig");
+    _ = @import("app/repository/impl/outbox_repository_test.zig");
 }
