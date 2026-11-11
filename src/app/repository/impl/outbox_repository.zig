@@ -5,6 +5,7 @@ const Db = db_mod.Db;
 
 pub const max_batch_size: usize = 100;
 pub const max_lease_duration_ms: i64 = 86_400_000;
+pub const max_retention_batch_size: usize = 1000;
 
 pub const Event = struct {
     event_id: []u8,
@@ -69,9 +70,24 @@ pub const Repository = struct {
         limit: usize,
         lease_duration_ms: i64,
     ) !Batch {
+        return self.claimReadyBounded(allocator, now_ms, limit, lease_duration_ms, null);
+    }
+
+    /// Claim ready rows while atomically enforcing an active-queue limit.
+    /// The depth check and lease updates share this transaction, so concurrent
+    /// relay workers cannot admit a batch based on a stale pre-check.
+    pub fn claimReadyBounded(
+        self: Repository,
+        allocator: std.mem.Allocator,
+        now_ms: i64,
+        limit: usize,
+        lease_duration_ms: i64,
+        queue_limit: ?usize,
+    ) !Batch {
         try validateTimestamp(now_ms);
         try validateLimit(limit);
         try validateLeaseDuration(lease_duration_ms);
+        if (queue_limit) |value| if (value == 0) return error.InvalidQueueDepth;
         if (now_ms > std.math.maxInt(i64) - lease_duration_ms) return error.TimestampOverflow;
 
         var io_backend = std.Io.Threaded.init(std.heap.page_allocator, .{});
@@ -81,6 +97,16 @@ pub const Repository = struct {
         errdefer transaction.rollback();
         const tx = transaction.db();
         try recoverExpiredInTransaction(tx, now_ms);
+        var claim_limit = limit;
+        if (queue_limit) |value| {
+            const queue_limit_i64 = std.math.cast(i64, value) orelse return error.InvalidQueueDepth;
+            const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE state IN ('pending', 'processing');");
+            defer depth.deinit();
+            try depth.expectRow();
+            const active_depth = depth.readInt64(0);
+            if (active_depth >= queue_limit_i64) return error.QueueLimitReached;
+            claim_limit = @min(limit, @as(usize, @intCast(queue_limit_i64 - active_depth)));
+        }
 
         const select = try tx.prepare(
             "SELECT event_id, destination, event_type, aggregate_id, payload, attempts, available_at_ms, created_at_ms " ++
@@ -89,7 +115,7 @@ pub const Repository = struct {
         );
         defer select.deinit();
         select.bindInt64(1, now_ms);
-        select.bindInt64(2, @as(i64, @intCast(limit)));
+        select.bindInt64(2, @as(i64, @intCast(claim_limit)));
 
         var events = std.ArrayList(Event).empty;
         errdefer {
@@ -152,6 +178,108 @@ pub const Repository = struct {
         const matched = tx.changes() == 1;
         try transaction.commit();
         return matched;
+    }
+
+    /// Move the currently leased event back to the ready queue. The lease
+    /// token is part of the predicate so an expired worker cannot overwrite a
+    /// newer claim's result.
+    pub fn scheduleRetry(
+        self: Repository,
+        event_id: []const u8,
+        lease_token: []const u8,
+        available_at_ms: i64,
+        last_error: []const u8,
+    ) !bool {
+        try validateTimestamp(available_at_ms);
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const stmt = try tx.prepare(
+            "UPDATE outbox SET state = 'pending', available_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = ? " ++
+                "WHERE event_id = ? AND state = 'processing' AND lease_token = ?;",
+        );
+        defer stmt.deinit();
+        stmt.bindInt64(1, available_at_ms);
+        stmt.bindText(2, last_error);
+        stmt.bindText(3, event_id);
+        stmt.bindText(4, lease_token);
+        try stmt.expectDone();
+        const matched = tx.changes() == 1;
+        try transaction.commit();
+        return matched;
+    }
+
+    /// Permanently stop delivery for the currently leased event.
+    pub fn deadLetter(self: Repository, event_id: []const u8, lease_token: []const u8, last_error: []const u8) !bool {
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const stmt = try tx.prepare(
+            "UPDATE outbox SET state = 'dead', lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = ? " ++
+                "WHERE event_id = ? AND state = 'processing' AND lease_token = ?;",
+        );
+        defer stmt.deinit();
+        stmt.bindText(1, last_error);
+        stmt.bindText(2, event_id);
+        stmt.bindText(3, lease_token);
+        try stmt.expectDone();
+        const matched = tx.changes() == 1;
+        try transaction.commit();
+        return matched;
+    }
+
+    /// Delete at most `limit` delivered rows strictly older than `cutoff_ms`.
+    /// The strict boundary makes repeated cleanup calls safe and predictable.
+    pub fn retainDelivered(self: Repository, cutoff_ms: i64, limit: usize) !usize {
+        try validateTimestamp(cutoff_ms);
+        if (limit == 0 or limit > max_retention_batch_size) return error.InvalidRetentionLimit;
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const stmt = try tx.prepare(
+            "DELETE FROM outbox WHERE rowid IN (SELECT rowid FROM outbox WHERE state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?);",
+        );
+        defer stmt.deinit();
+        stmt.bindInt64(1, cutoff_ms);
+        stmt.bindInt64(2, @as(i64, @intCast(limit)));
+        try stmt.expectDone();
+        const count: usize = @intCast(tx.changes());
+        try transaction.commit();
+        return count;
+    }
+
+    /// Replay at most `limit` dead rows. Replayed rows retain their event id
+    /// and payload, but lose stale delivery diagnostics and become claimable.
+    pub fn replayDead(self: Repository, now_ms: i64, limit: usize) !usize {
+        try validateTimestamp(now_ms);
+        if (limit == 0 or limit > max_batch_size) return error.InvalidReplayLimit;
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const stmt = try tx.prepare(
+            "UPDATE outbox SET state = 'pending', attempts = 0, available_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = NULL " ++
+                "WHERE rowid IN (SELECT rowid FROM outbox WHERE state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?);",
+        );
+        defer stmt.deinit();
+        stmt.bindInt64(1, now_ms);
+        stmt.bindInt64(2, @as(i64, @intCast(limit)));
+        try stmt.expectDone();
+        const count: usize = @intCast(tx.changes());
+        try transaction.commit();
+        return count;
+    }
+
+    /// Count rows that still consume relay capacity. This is intentionally a
+    /// single SQLite statement so the relay never bases backpressure on a
+    /// partially observed set of rows.
+    pub fn queueDepth(self: Repository) !usize {
+        self.db.lock();
+        defer self.db.unlock();
+
+        const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE state IN ('pending', 'processing');");
+        defer stmt.deinit();
+        try stmt.expectRow();
+        return @intCast(stmt.readInt64(0));
     }
 };
 

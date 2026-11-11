@@ -35,9 +35,55 @@ pub const Config = struct {
     scan_interval_ms: u64 = 1_000,
     batch_limit: usize = 10,
     lease_duration_ms: i64 = 30_000,
+    retry_base_delay_ms: i64 = 1_000,
+    retry_max_delay_ms: i64 = 60_000,
+    retry_jitter_ms: i64 = 250,
+    max_attempts: i64 = 5,
+    max_queue_depth: usize = 10_000,
     clock: *const fn (?*anyopaque) i64 = defaultClock,
     clock_context: ?*anyopaque = null,
+    jitter: *const fn (?*anyopaque, i64) anyerror!i64 = defaultJitter,
+    jitter_context: ?*anyopaque = null,
 };
+
+pub const MetricsSnapshot = struct {
+    attempts: u64,
+    acknowledgements: u64,
+    retryable_failures: u64,
+    permanent_failures: u64,
+    dead_letters: u64,
+    stale_updates: u64,
+    queue_limit_rejections: u64,
+};
+
+pub const RetryPolicy = struct {
+    base_delay_ms: i64,
+    max_delay_ms: i64,
+    jitter_ms: i64,
+    max_attempts: i64,
+};
+
+pub fn validateRetryPolicy(policy: RetryPolicy) !void {
+    if (policy.base_delay_ms <= 0 or policy.max_delay_ms < policy.base_delay_ms or policy.jitter_ms < 0 or policy.max_attempts <= 0) return error.InvalidRetryPolicy;
+}
+
+pub fn retryDelay(policy: RetryPolicy, attempt: i64, jitter: *const fn (?*anyopaque, i64) anyerror!i64, context: ?*anyopaque) !i64 {
+    try validateRetryPolicy(policy);
+    if (attempt <= 0) return error.InvalidAttempt;
+    var delay = policy.base_delay_ms;
+    var remaining = attempt - 1;
+    while (remaining > 0 and delay < policy.max_delay_ms) : (remaining -= 1) {
+        if (delay > @divFloor(policy.max_delay_ms, 2)) {
+            delay = policy.max_delay_ms;
+        } else {
+            delay *= 2;
+        }
+    }
+    const jitter_value = try jitter(context, policy.jitter_ms);
+    if (jitter_value < 0 or jitter_value > policy.jitter_ms) return error.InvalidJitter;
+    if (delay > policy.max_delay_ms - jitter_value) return policy.max_delay_ms;
+    return delay + jitter_value;
+}
 
 pub const Relay = struct {
     allocator: std.mem.Allocator,
@@ -56,6 +102,13 @@ pub const Relay = struct {
     worker: ?std.Thread = null,
     async_handle: ?uv_mod.Async = null,
     timer: ?uv_mod.Timer = null,
+    attempts: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    acknowledgements: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    retryable_failures: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    permanent_failures: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    dead_letters: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    stale_updates: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    queue_limit_rejections: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -67,6 +120,13 @@ pub const Relay = struct {
         if (config.scan_interval_ms == 0) return error.InvalidScanInterval;
         if (config.batch_limit == 0 or config.batch_limit > outbox.max_batch_size) return error.InvalidBatchLimit;
         if (config.lease_duration_ms <= 0 or config.lease_duration_ms > outbox.max_lease_duration_ms) return error.InvalidLeaseDuration;
+        try validateRetryPolicy(.{
+            .base_delay_ms = config.retry_base_delay_ms,
+            .max_delay_ms = config.retry_max_delay_ms,
+            .jitter_ms = config.retry_jitter_ms,
+            .max_attempts = config.max_attempts,
+        });
+        if (config.max_queue_depth == 0) return error.InvalidQueueDepth;
 
         var self = Relay{
             .allocator = allocator,
@@ -130,6 +190,18 @@ pub const Relay = struct {
             if (self.async_handle) |async_handle| async_handle.send() catch {};
         }
         self.mutex.unlock(self.io_backend.io());
+    }
+
+    pub fn metrics(self: *const Relay) MetricsSnapshot {
+        return .{
+            .attempts = self.attempts.load(.acquire),
+            .acknowledgements = self.acknowledgements.load(.acquire),
+            .retryable_failures = self.retryable_failures.load(.acquire),
+            .permanent_failures = self.permanent_failures.load(.acquire),
+            .dead_letters = self.dead_letters.load(.acquire),
+            .stale_updates = self.stale_updates.load(.acquire),
+            .queue_limit_rejections = self.queue_limit_rejections.load(.acquire),
+        };
     }
 
     pub fn stop(self: *Relay) void {
@@ -197,21 +269,51 @@ pub const Relay = struct {
     fn scan(self: *Relay) void {
         const now = self.config.clock(self.config.clock_context);
         _ = outbox.Repository.init(self.database).recoverExpired(now) catch return;
-        var batch = outbox.Repository.init(self.database).claimReady(
+        var batch = outbox.Repository.init(self.database).claimReadyBounded(
             self.allocator,
             now,
             self.config.batch_limit,
             self.config.lease_duration_ms,
-        ) catch return;
+            self.config.max_queue_depth,
+        ) catch |err| {
+            if (err == error.QueueLimitReached) _ = self.queue_limit_rejections.fetchAdd(1, .release);
+            return;
+        };
         defer batch.deinit(self.allocator);
 
         for (batch.events) |event| {
-            if (self.transport.publish(event) != .acknowledged) continue;
-            _ = outbox.Repository.init(self.database).acknowledgeDelivered(
-                event.event_id,
-                event.lease_token,
-                self.config.clock(self.config.clock_context),
-            ) catch {};
+            _ = self.attempts.fetchAdd(1, .release);
+            const result = self.transport.publish(event);
+            const repository = outbox.Repository.init(self.database);
+            switch (result) {
+                .acknowledged => {
+                    const updated = repository.acknowledgeDelivered(event.event_id, event.lease_token, self.config.clock(self.config.clock_context)) catch false;
+                    if (updated) _ = self.acknowledgements.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
+                },
+                .retryable => {
+                    _ = self.retryable_failures.fetchAdd(1, .release);
+                    const current_attempt = if (event.attempts == std.math.maxInt(i64)) self.config.max_attempts else event.attempts + 1;
+                    if (current_attempt >= self.config.max_attempts) {
+                        const updated = repository.deadLetter(event.event_id, event.lease_token, "maximum retry attempts exceeded") catch false;
+                        if (updated) _ = self.dead_letters.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
+                    } else {
+                        const delay = retryDelay(.{
+                            .base_delay_ms = self.config.retry_base_delay_ms,
+                            .max_delay_ms = self.config.retry_max_delay_ms,
+                            .jitter_ms = self.config.retry_jitter_ms,
+                            .max_attempts = self.config.max_attempts,
+                        }, current_attempt, self.config.jitter, self.config.jitter_context) catch continue;
+                        const available = if (now > std.math.maxInt(i64) - delay) std.math.maxInt(i64) else now + delay;
+                        const updated = repository.scheduleRetry(event.event_id, event.lease_token, available, "retryable publish failure") catch false;
+                        if (!updated) _ = self.stale_updates.fetchAdd(1, .release);
+                    }
+                },
+                .permanent => {
+                    _ = self.permanent_failures.fetchAdd(1, .release);
+                    const updated = repository.deadLetter(event.event_id, event.lease_token, "permanent publish failure") catch false;
+                    if (updated) _ = self.dead_letters.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
+                },
+            }
         }
     }
 
@@ -238,6 +340,14 @@ pub const Relay = struct {
 
 fn defaultClock(_: ?*anyopaque) i64 {
     return time_mod.milliTimestamp();
+}
+
+fn defaultJitter(_: ?*anyopaque, max_jitter_ms: i64) !i64 {
+    if (max_jitter_ms == 0) return 0;
+    var bytes: [@sizeOf(u64)]u8 = undefined;
+    std.c.arc4random_buf(&bytes, bytes.len);
+    const random_value = std.mem.readInt(u64, &bytes, .little);
+    return @intCast(random_value % (@as(u64, @intCast(max_jitter_ms)) + 1));
 }
 
 test "relay wakeup claims and acknowledges on a worker while loop remains responsive" {

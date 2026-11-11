@@ -4,6 +4,7 @@ const sqlite = @import("../../../lib/db/sqlite.zig");
 const migrations = @import("../../migrations.zig");
 const Repository = @import("outbox_repository.zig").Repository;
 const max_batch_size = @import("outbox_repository.zig").max_batch_size;
+const max_retention_batch_size = @import("outbox_repository.zig").max_retention_batch_size;
 
 const TestDb = struct {
     db: *@import("../../../lib/db.zig").Db,
@@ -275,4 +276,147 @@ test "outbox claim allocation failure rolls back its lease" {
         }
     }
     try std.testing.expect(saw_failure);
+}
+
+test "outbox retry and dead transitions are fenced and preserve attempts" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    try fixture.db.exec("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('event', 'mqtt', 'update', 'a', X'01', 0, 0);");
+    const repository = Repository.init(fixture.db);
+
+    var batch = try repository.claimReady(std.testing.allocator, 0, 1, 10);
+    defer batch.deinit(std.testing.allocator);
+    const event = batch.events[0];
+    try std.testing.expect(!try repository.scheduleRetry(event.event_id, "stale", 20, "ignored"));
+    try std.testing.expect(try repository.scheduleRetry(event.event_id, event.lease_token, 20, "temporary"));
+    var retried = try state(fixture.db, "event");
+    defer retried.deinit();
+    try std.testing.expectEqualStrings("pending", retried.state);
+    try std.testing.expectEqual(@as(i64, 1), retried.attempts);
+    try std.testing.expect(retried.lease_token == null);
+    const retry_row = try fixture.db.prepare("SELECT available_at_ms, last_error FROM outbox WHERE event_id = 'event';");
+    defer retry_row.deinit();
+    try retry_row.expectRow();
+    try std.testing.expectEqual(@as(i64, 20), retry_row.readInt64(0));
+    try std.testing.expectEqualStrings("temporary", retry_row.readText(1).?);
+
+    var second = try repository.claimReady(std.testing.allocator, 20, 1, 10);
+    defer second.deinit(std.testing.allocator);
+    try std.testing.expect(!try repository.deadLetter(second.events[0].event_id, "stale", "ignored"));
+
+    // A worker that lost its lease must not be able to change the row after
+    // recovery and a newer claim, for either retry or dead-letter outcomes.
+    const stale_token = try std.testing.allocator.dupe(u8, second.events[0].lease_token);
+    defer std.testing.allocator.free(stale_token);
+    try std.testing.expectEqual(@as(usize, 1), try repository.recoverExpired(30));
+    var third = try repository.claimReady(std.testing.allocator, 30, 1, 10);
+    defer third.deinit(std.testing.allocator);
+    try std.testing.expect(!try repository.scheduleRetry(third.events[0].event_id, stale_token, 40, "stale retry"));
+    try std.testing.expect(!try repository.deadLetter(third.events[0].event_id, stale_token, "stale dead"));
+    var active = try state(fixture.db, "event");
+    defer active.deinit();
+    try std.testing.expectEqualStrings("processing", active.state);
+    try std.testing.expect(try repository.deadLetter(third.events[0].event_id, third.events[0].lease_token, "permanent"));
+    var dead = try state(fixture.db, "event");
+    defer dead.deinit();
+    try std.testing.expectEqualStrings("dead", dead.state);
+    try std.testing.expect(dead.lease_token == null);
+    const diagnostic = try fixture.db.prepare("SELECT event_id, hex(payload), attempts, last_error FROM outbox WHERE event_id = 'event';");
+    defer diagnostic.deinit();
+    try diagnostic.expectRow();
+    try std.testing.expectEqualStrings("event", diagnostic.readText(0).?);
+    try std.testing.expectEqualStrings("01", diagnostic.readText(1).?);
+    try std.testing.expectEqual(@as(i64, 3), diagnostic.readInt64(2));
+    try std.testing.expectEqualStrings("permanent", diagnostic.readText(3).?);
+    var not_claimable = try repository.claimReady(std.testing.allocator, 100, 1, 10);
+    defer not_claimable.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 0), not_claimable.events.len);
+}
+
+test "outbox retention is bounded and replay is explicit" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    try fixture.db.exec(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, attempts, state, available_at_ms, created_at_ms, delivered_at_ms, last_error) VALUES " ++
+            "('old', 'mqtt', 'update', 'a', X'01', 0, 'delivered', 0, 0, 9, NULL)," ++
+            "('boundary', 'mqtt', 'update', 'a', X'02', 0, 'delivered', 0, 1, 10, NULL)," ++
+            "('pending', 'mqtt', 'update', 'a', X'03', 0, 'pending', 0, 2, NULL, NULL)," ++
+            "('dead', 'mqtt', 'update', 'a', X'04', 0, 'dead', 0, 3, NULL, 'bad')," ++
+            "('exhausted', 'mqtt', 'update', 'a', X'05', 5, 'dead', 0, 4, NULL, 'exhausted');",
+    );
+    try fixture.db.exec("UPDATE outbox SET lease_expires_at_ms = 99, lease_token = 'stale-token', delivered_at_ms = 25 WHERE event_id = 'dead';");
+    const repository = Repository.init(fixture.db);
+    try std.testing.expectError(error.InvalidRetentionLimit, repository.retainDelivered(10, 0));
+    try std.testing.expectEqual(@as(usize, 1), try repository.retainDelivered(10, max_retention_batch_size));
+    var count = try fixture.db.prepare("SELECT COUNT(*) FROM outbox WHERE state = 'delivered';");
+    defer count.deinit();
+    try count.expectRow();
+    try std.testing.expectEqual(@as(i64, 1), count.readInt64(0));
+    const boundary = try fixture.db.prepare("SELECT COUNT(*) FROM outbox WHERE event_id = 'boundary';");
+    defer boundary.deinit();
+    try boundary.expectRow();
+    try std.testing.expectEqual(@as(i64, 1), boundary.readInt64(0));
+    const untouched = try fixture.db.prepare("SELECT COUNT(*) FROM outbox WHERE event_id IN ('pending', 'dead', 'exhausted');");
+    defer untouched.deinit();
+    try untouched.expectRow();
+    try std.testing.expectEqual(@as(i64, 3), untouched.readInt64(0));
+    try std.testing.expectEqual(@as(usize, 1), try repository.replayDead(30, 1));
+    try std.testing.expectEqual(@as(usize, 1), try repository.replayDead(30, 1));
+    var replayed = try state(fixture.db, "dead");
+    defer replayed.deinit();
+    try std.testing.expectEqualStrings("pending", replayed.state);
+    try std.testing.expectEqual(@as(i64, 0), replayed.attempts);
+    try std.testing.expect(replayed.lease_token == null);
+    try std.testing.expect(replayed.lease_expires_at_ms == null);
+    try std.testing.expect(replayed.delivered_at_ms == null);
+    const replay_row = try fixture.db.prepare("SELECT event_id, hex(payload), available_at_ms, last_error FROM outbox WHERE event_id = 'dead';");
+    defer replay_row.deinit();
+    try replay_row.expectRow();
+    try std.testing.expectEqualStrings("dead", replay_row.readText(0).?);
+    try std.testing.expectEqualStrings("04", replay_row.readText(1).?);
+    try std.testing.expectEqual(@as(i64, 30), replay_row.readInt64(2));
+    try std.testing.expect(replay_row.columnType(3) == .null);
+
+    var replayed_exhausted = try repository.claimReady(std.testing.allocator, 30, 3, 10);
+    defer replayed_exhausted.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 3), replayed_exhausted.events.len);
+    try std.testing.expectEqualStrings("exhausted", replayed_exhausted.events[2].event_id);
+    try std.testing.expectEqual(@as(i64, 0), replayed_exhausted.events[2].attempts);
+}
+
+test "outbox queue depth counts only active delivery rows" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    try fixture.db.exec(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, state, available_at_ms, created_at_ms) VALUES " ++
+            "('pending', 'mqtt', 'update', 'a', X'01', 'pending', 0, 0)," ++
+            "('dead', 'mqtt', 'update', 'a', X'02', 'dead', 0, 1)," ++
+            "('delivered', 'mqtt', 'update', 'a', X'03', 'delivered', 0, 2);",
+    );
+    try std.testing.expectEqual(@as(usize, 1), try Repository.init(fixture.db).queueDepth());
+}
+
+test "outbox bounded claim caps a multi-row batch at remaining capacity" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    try fixture.db.exec(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES " ++
+            "('one', 'mqtt', 'update', 'a', X'01', 0, 0)," ++
+            "('two', 'mqtt', 'update', 'a', X'02', 0, 1)," ++
+            "('three', 'mqtt', 'update', 'a', X'03', 0, 2);",
+    );
+    const repository = Repository.init(fixture.db);
+
+    var first = try repository.claimReadyBounded(std.testing.allocator, 0, 10, 10, 4);
+    defer first.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), first.events.len);
+    try std.testing.expectEqual(@as(usize, 3), try repository.queueDepth());
 }
