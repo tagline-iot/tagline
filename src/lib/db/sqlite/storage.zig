@@ -56,6 +56,12 @@ pub const Statement = struct {
         _ = c.sqlite3_bind_text(self.raw, @intCast(index), value.ptr, @as(c_int, @intCast(value.len)), null);
     }
 
+    pub fn bindBlob(self: Statement, index: usize, value: []const u8) void {
+        const empty: u8 = 0;
+        const pointer: ?*const anyopaque = if (value.len == 0) &empty else value.ptr;
+        _ = c.sqlite3_bind_blob(self.raw, @intCast(index), pointer, @as(c_int, @intCast(value.len)), null);
+    }
+
     pub fn bindInt(self: Statement, index: usize, value: anytype) void {
         _ = c.sqlite3_bind_int(self.raw, @intCast(index), @as(c_int, @intCast(value)));
     }

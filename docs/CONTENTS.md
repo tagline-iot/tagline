@@ -110,6 +110,14 @@ Path: `docs/adr/0003-transactional-outbox.md`
 
 </details>
 
+### [ADR-0004: Pigeon LNS Zig Rewrite](adr/0004-pigeon-lns-zig-rewrite.md)
+
+Path: `docs/adr/0004-pigeon-lns-zig-rewrite.md`
+
+- [Context](adr/0004-pigeon-lns-zig-rewrite.md#context)
+- [Decision](adr/0004-pigeon-lns-zig-rewrite.md#decision)
+- [Consequences](adr/0004-pigeon-lns-zig-rewrite.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -143,6 +151,89 @@ Path: `docs/guides/README.md`
 Path: `docs/implementation/SLICES.md`
 
 - [Transactional outbox (ADR-003)](implementation/SLICES.md#transactional-outbox-adr-003)
+
+## docs/implementation/planning/pigeon-lns-zig-rewrite-adoption
+
+### [Pigeon LNS Zig rewrite adoption](implementation/planning/pigeon-lns-zig-rewrite-adoption/README.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/README.md`
+
+### [Pigeon LNS Zig rewrite adoption](implementation/planning/pigeon-lns-zig-rewrite-adoption/SLICES.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/SLICES.md`
+
+### [Pigeon LNS Zig rewrite adoption: the interview](implementation/planning/pigeon-lns-zig-rewrite-adoption/interview.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/interview.md`
+
+- [Goal](implementation/planning/pigeon-lns-zig-rewrite-adoption/interview.md#goal)
+- [Resources](implementation/planning/pigeon-lns-zig-rewrite-adoption/interview.md#resources)
+- [Round 1](implementation/planning/pigeon-lns-zig-rewrite-adoption/interview.md#round-1)
+
+## docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets
+
+### [Freeze references and neutral parity corpus](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/01-z0-baseline-fixtures.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/01-z0-baseline-fixtures.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/01-z0-baseline-fixtures.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/01-z0-baseline-fixtures.md#out-of-scope)
+
+### [Establish Zig runtime and durable storage contracts](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/02-z1-runtime-storage-contracts.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/02-z1-runtime-storage-contracts.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/02-z1-runtime-storage-contracts.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/02-z1-runtime-storage-contracts.md#out-of-scope)
+
+### [Port pure protocol and cryptographic behavior](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/03-z2-protocol-crypto-parity.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/03-z2-protocol-crypto-parity.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/03-z2-protocol-crypto-parity.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/03-z2-protocol-crypto-parity.md#out-of-scope)
+
+### [Implement tenant-scoped durable domain resolution](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/04-z3-tenant-repositories.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/04-z3-tenant-repositories.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/04-z3-tenant-repositories.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/04-z3-tenant-repositories.md#out-of-scope)
+
+### [Add fenced ownership and isolated OTAA join](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/05-z4-actor-otaa-join.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/05-z4-actor-otaa-join.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/05-z4-actor-otaa-join.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/05-z4-actor-otaa-join.md#out-of-scope)
+
+### [Complete the durable radio path](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/06-z5-complete-radio-path.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/06-z5-complete-radio-path.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/06-z5-complete-radio-path.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/06-z5-complete-radio-path.md#out-of-scope)
+
+### [Port management and connector contracts](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/07-z6-management-connectors.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/07-z6-management-connectors.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/07-z6-management-connectors.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/07-z6-management-connectors.md#out-of-scope)
+
+### [Qualify targets, recovery, and operations](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/08-z7-deployment-qualification.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/08-z7-deployment-qualification.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/08-z7-deployment-qualification.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/08-z7-deployment-qualification.md#out-of-scope)
+
+### [Rehearse one-writer cutover and rollback](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z8-cutover-rollback.md)
+
+Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z8-cutover-rollback.md`
+
+- [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z8-cutover-rollback.md#acceptance-criteria)
+- [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z8-cutover-rollback.md#out-of-scope)
 
 ## docs/memory
 
@@ -212,6 +303,1207 @@ Path: `kvstore/README.md`
 - [Asynchronous worker](../kvstore/README.md#asynchronous-worker)
 - [QuickJS integration](../kvstore/README.md#quickjs-integration)
 - [Recovery and performance validation](../kvstore/README.md#recovery-and-performance-validation)
+
+</details>
+
+## pigeon-lns-lua
+
+### [AGENTS.md](../pigeon-lns-lua/AGENTS.md)
+
+Path: `pigeon-lns-lua/AGENTS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Start here](../pigeon-lns-lua/AGENTS.md#start-here)
+- [Way of working](../pigeon-lns-lua/AGENTS.md#way-of-working)
+- [Build, run, test](../pigeon-lns-lua/AGENTS.md#build-run-test)
+- [Lua development rules (LuaJIT / Luvit)](../pigeon-lns-lua/AGENTS.md#lua-development-rules-luajit--luvit)
+- [C / C++ development rules (native library)](../pigeon-lns-lua/AGENTS.md#c--c-development-rules-native-library)
+- [Invariants you must not break](../pigeon-lns-lua/AGENTS.md#invariants-you-must-not-break)
+- [Elixir and documentation work](../pigeon-lns-lua/AGENTS.md#elixir-and-documentation-work)
+- [Definition of done for a change](../pigeon-lns-lua/AGENTS.md#definition-of-done-for-a-change)
+- [Small classes, mixins and traits](../pigeon-lns-lua/AGENTS.md#small-classes-mixins-and-traits)
+
+</details>
+
+### [Pigeon LNS](../pigeon-lns-lua/README.md)
+
+Path: `pigeon-lns-lua/README.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Created services](../pigeon-lns-lua/README.md#created-services)
+- [Requirements](../pigeon-lns-lua/README.md#requirements)
+- [Run](../pigeon-lns-lua/README.md#run)
+- [Direct commands](../pigeon-lns-lua/README.md#direct-commands)
+- [macOS notes](../pigeon-lns-lua/README.md#macos-notes)
+- [Linux notes](../pigeon-lns-lua/README.md#linux-notes)
+
+</details>
+
+### [Working in this codebase (coding-agent guide)](../pigeon-lns-lua/SKILL.md)
+
+Path: `pigeon-lns-lua/SKILL.md`
+
+<details>
+<summary>Sections</summary>
+
+- [1. What you're building](../pigeon-lns-lua/SKILL.md#1-what-youre-building)
+- [2. Build, run, test](../pigeon-lns-lua/SKILL.md#2-build-run-test)
+- [3. Runtime traps specific to this toolchain](../pigeon-lns-lua/SKILL.md#3-runtime-traps-specific-to-this-toolchain)
+- [4. Code conventions](../pigeon-lns-lua/SKILL.md#4-code-conventions)
+- [5. Architectural rules you must not break](../pigeon-lns-lua/SKILL.md#5-architectural-rules-you-must-not-break)
+- [6. Domain skills an implementer needs](../pigeon-lns-lua/SKILL.md#6-domain-skills-an-implementer-needs)
+- [7. Where things go](../pigeon-lns-lua/SKILL.md#7-where-things-go)
+
+</details>
+
+### [Pigeon LNS Implementation Specification](../pigeon-lns-lua/SPEC.md)
+
+Path: `pigeon-lns-lua/SPEC.md`
+
+<details>
+<summary>Sections</summary>
+
+- [0. How to use this specification](../pigeon-lns-lua/SPEC.md#0-how-to-use-this-specification)
+- [1. Purpose](../pigeon-lns-lua/SPEC.md#1-purpose)
+- [2. Product goals](../pigeon-lns-lua/SPEC.md#2-product-goals)
+- [3. Architectural principles](../pigeon-lns-lua/SPEC.md#3-architectural-principles)
+- [4. High-level topology](../pigeon-lns-lua/SPEC.md#4-high-level-topology)
+- [5. Runtime services](../pigeon-lns-lua/SPEC.md#5-runtime-services)
+- [5.1 pigeon-gateway](../pigeon-lns-lua/SPEC.md#51-pigeon-gateway)
+- [5.2 pigeon-deduplicator](../pigeon-lns-lua/SPEC.md#52-pigeon-deduplicator)
+- [5.3 pigeon-dispatcher](../pigeon-lns-lua/SPEC.md#53-pigeon-dispatcher)
+- [5.4 pigeon-router](../pigeon-lns-lua/SPEC.md#54-pigeon-router)
+- [5.5 pigeon-scheduler](../pigeon-lns-lua/SPEC.md#55-pigeon-scheduler)
+- [5.6 pigeon-integration](../pigeon-lns-lua/SPEC.md#56-pigeon-integration)
+- [5.7 pigeon-api](../pigeon-lns-lua/SPEC.md#57-pigeon-api)
+- [6. ZeroMQ topology](../pigeon-lns-lua/SPEC.md#6-zeromq-topology)
+- [6.1 Recommended socket patterns](../pigeon-lns-lua/SPEC.md#61-recommended-socket-patterns)
+- [6.2 Suggested connections](../pigeon-lns-lua/SPEC.md#62-suggested-connections)
+- [6.3 High-water marks](../pigeon-lns-lua/SPEC.md#63-high-water-marks)
+- [6.4 Linger](../pigeon-lns-lua/SPEC.md#64-linger)
+- [7. Internal message format](../pigeon-lns-lua/SPEC.md#7-internal-message-format)
+- [7.1 Encoding](../pigeon-lns-lua/SPEC.md#71-encoding)
+- [7.2 Common envelope (target)](../pigeon-lns-lua/SPEC.md#72-common-envelope-target)
+- [7.3 Core message types](../pigeon-lns-lua/SPEC.md#73-core-message-types)
+- [8. Native LoRaWAN library](../pigeon-lns-lua/SPEC.md#8-native-lorawan-library)
+- [8.1 Responsibilities](../pigeon-lns-lua/SPEC.md#81-responsibilities)
+- [8.2 API style](../pigeon-lns-lua/SPEC.md#82-api-style)
+- [8.3 Buffer lifetime](../pigeon-lns-lua/SPEC.md#83-buffer-lifetime)
+- [9. Persistence model](../pigeon-lns-lua/SPEC.md#9-persistence-model)
+- [9.1 Database responsibilities](../pigeon-lns-lua/SPEC.md#91-database-responsibilities)
+- [9.2 Session transaction](../pigeon-lns-lua/SPEC.md#92-session-transaction)
+- [9.3 Optimistic concurrency](../pigeon-lns-lua/SPEC.md#93-optimistic-concurrency)
+- [9.4 Key protection](../pigeon-lns-lua/SPEC.md#94-key-protection)
+- [10. Core LoRaWAN flows](../pigeon-lns-lua/SPEC.md#10-core-lorawan-flows)
+- [10.1 Uplink data flow](../pigeon-lns-lua/SPEC.md#101-uplink-data-flow)
+- [10.2 Join flow](../pigeon-lns-lua/SPEC.md#102-join-flow)
+- [10.3 Downlink flow](../pigeon-lns-lua/SPEC.md#103-downlink-flow)
+- [11. Actor mailbox semantics](../pigeon-lns-lua/SPEC.md#11-actor-mailbox-semantics)
+- [11.1 Mailbox implementation](../pigeon-lns-lua/SPEC.md#111-mailbox-implementation)
+- [11.2 Priority classes](../pigeon-lns-lua/SPEC.md#112-priority-classes)
+- [11.3 Capacity](../pigeon-lns-lua/SPEC.md#113-capacity)
+- [11.4 Expiry](../pigeon-lns-lua/SPEC.md#114-expiry)
+- [12. Reliability semantics](../pigeon-lns-lua/SPEC.md#12-reliability-semantics)
+- [12.1 Transport assumptions](../pigeon-lns-lua/SPEC.md#121-transport-assumptions)
+- [12.2 Idempotency](../pigeon-lns-lua/SPEC.md#122-idempotency)
+- [12.3 Durable outbox](../pigeon-lns-lua/SPEC.md#123-durable-outbox)
+- [12.4 Dead letters](../pigeon-lns-lua/SPEC.md#124-dead-letters)
+- [13. Backpressure and overload](../pigeon-lns-lua/SPEC.md#13-backpressure-and-overload)
+- [13.1 Overload signals](../pigeon-lns-lua/SPEC.md#131-overload-signals)
+- [13.2 Dispatch behavior](../pigeon-lns-lua/SPEC.md#132-dispatch-behavior)
+- [13.3 Load shedding](../pigeon-lns-lua/SPEC.md#133-load-shedding)
+- [14. Garbage collection requirements](../pigeon-lns-lua/SPEC.md#14-garbage-collection-requirements)
+- [14.1 General policy](../pigeon-lns-lua/SPEC.md#141-general-policy)
+- [14.2 Allocation guidance](../pigeon-lns-lua/SPEC.md#142-allocation-guidance)
+- [14.3 GC isolation](../pigeon-lns-lua/SPEC.md#143-gc-isolation)
+- [15. Supervision and process lifecycle](../pigeon-lns-lua/SPEC.md#15-supervision-and-process-lifecycle)
+- [15.1 Top-level supervision](../pigeon-lns-lua/SPEC.md#151-top-level-supervision)
+- [15.2 Graceful shutdown](../pigeon-lns-lua/SPEC.md#152-graceful-shutdown)
+- [15.3 Heartbeats](../pigeon-lns-lua/SPEC.md#153-heartbeats)
+- [16. Security](../pigeon-lns-lua/SPEC.md#16-security)
+- [16.1 Gateway authentication](../pigeon-lns-lua/SPEC.md#161-gateway-authentication)
+- [16.2 Service authentication](../pigeon-lns-lua/SPEC.md#162-service-authentication)
+- [16.3 Tenant isolation](../pigeon-lns-lua/SPEC.md#163-tenant-isolation)
+- [16.4 Secrets](../pigeon-lns-lua/SPEC.md#164-secrets)
+- [16.5 Native library safety](../pigeon-lns-lua/SPEC.md#165-native-library-safety)
+- [17. Observability](../pigeon-lns-lua/SPEC.md#17-observability)
+- [17.1 Metrics](../pigeon-lns-lua/SPEC.md#171-metrics)
+- [17.2 Tracing](../pigeon-lns-lua/SPEC.md#172-tracing)
+- [17.3 Logging](../pigeon-lns-lua/SPEC.md#173-logging)
+- [18. Configuration](../pigeon-lns-lua/SPEC.md#18-configuration)
+- [19. Repository layout](../pigeon-lns-lua/SPEC.md#19-repository-layout)
+- [20. Testing strategy](../pigeon-lns-lua/SPEC.md#20-testing-strategy)
+- [20.1 Unit tests](../pigeon-lns-lua/SPEC.md#201-unit-tests)
+- [20.2 Native protocol tests](../pigeon-lns-lua/SPEC.md#202-native-protocol-tests)
+- [20.3 Property and fuzz tests](../pigeon-lns-lua/SPEC.md#203-property-and-fuzz-tests)
+- [20.4 Integration tests](../pigeon-lns-lua/SPEC.md#204-integration-tests)
+- [20.5 Gateway simulation](../pigeon-lns-lua/SPEC.md#205-gateway-simulation)
+- [20.6 Load tests](../pigeon-lns-lua/SPEC.md#206-load-tests)
+- [21. Initial performance objectives](../pigeon-lns-lua/SPEC.md#21-initial-performance-objectives)
+- [22. Delivery milestones](../pigeon-lns-lua/SPEC.md#22-delivery-milestones)
+- [Milestone 1: Transport foundation](../pigeon-lns-lua/SPEC.md#milestone-1-transport-foundation)
+- [Milestone 2: Gateway ingress](../pigeon-lns-lua/SPEC.md#milestone-2-gateway-ingress)
+- [Milestone 3: Native codec](../pigeon-lns-lua/SPEC.md#milestone-3-native-codec)
+- [Milestone 4: Actor router](../pigeon-lns-lua/SPEC.md#milestone-4-actor-router)
+- [Milestone 5: OTAA and uplinks](../pigeon-lns-lua/SPEC.md#milestone-5-otaa-and-uplinks)
+- [Milestone 6: Downlinks](../pigeon-lns-lua/SPEC.md#milestone-6-downlinks)
+- [Milestone 7: Production hardening](../pigeon-lns-lua/SPEC.md#milestone-7-production-hardening)
+- [Milestone 8: Compatibility expansion](../pigeon-lns-lua/SPEC.md#milestone-8-compatibility-expansion)
+- [23. Acceptance criteria for release 0.1](../pigeon-lns-lua/SPEC.md#23-acceptance-criteria-for-release-01)
+- [24. Architectural decision summary](../pigeon-lns-lua/SPEC.md#24-architectural-decision-summary)
+
+</details>
+
+## pigeon-lns-lua/.agents/skills/pigeon-docs
+
+### [Pigeon documentation maintenance](../pigeon-lns-lua/.agents/skills/pigeon-docs/SKILL.md)
+
+Path: `pigeon-lns-lua/.agents/skills/pigeon-docs/SKILL.md`
+
+## pigeon-lns-lua/.agents/skills/pigeon-elixir-slice
+
+### [Pigeon Elixir slice](../pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md)
+
+Path: `pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md`
+
+- [Implement the boundary](../pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md#implement-the-boundary)
+- [Verify and hand over](../pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md#verify-and-hand-over)
+
+## pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity
+
+### [Pigeon LoRaWAN parity](../pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity/SKILL.md)
+
+Path: `pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity/SKILL.md`
+
+- [Build observable evidence](../pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity/SKILL.md#build-observable-evidence)
+
+## pigeon-lns-lua/.agents/skills/pigeon-nerves-integration
+
+### [Pigeon Nerves integration](../pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md)
+
+Path: `pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md`
+
+- [Integrate](../pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md#integrate)
+- [Qualify](../pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md#qualify)
+
+## pigeon-lns-lua/docs
+
+### [Pigeon LNS architecture](../pigeon-lns-lua/docs/ARCHITECTURE.md)
+
+Path: `pigeon-lns-lua/docs/ARCHITECTURE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Scope](../pigeon-lns-lua/docs/ARCHITECTURE.md#scope)
+- [Components](../pigeon-lns-lua/docs/ARCHITECTURE.md#components)
+- [Architectural rules](../pigeon-lns-lua/docs/ARCHITECTURE.md#architectural-rules)
+- [Actor and supervision model](../pigeon-lns-lua/docs/ARCHITECTURE.md#actor-and-supervision-model)
+- [ZeroMQ topology](../pigeon-lns-lua/docs/ARCHITECTURE.md#zeromq-topology)
+- [Storage](../pigeon-lns-lua/docs/ARCHITECTURE.md#storage)
+- [Production gaps](../pigeon-lns-lua/docs/ARCHITECTURE.md#production-gaps)
+- [Frozen release 0.1 boundaries](../pigeon-lns-lua/docs/ARCHITECTURE.md#frozen-release-01-boundaries)
+
+</details>
+
+### [Clean architecture and functional-style improvement plan](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md)
+
+Path: `pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Goals](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#goals)
+- [Target dependency shape](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#target-dependency-shape)
+- [Functional-style rules](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#functional-style-rules)
+- [Phased implementation plan](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#phased-implementation-plan)
+- [Definition of done for each slice](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#definition-of-done-for-each-slice)
+- [Suggested slice order](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#suggested-slice-order)
+
+</details>
+
+### [Complete documentation contents](../pigeon-lns-lua/docs/CONTENTS.md)
+
+Path: `pigeon-lns-lua/docs/CONTENTS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Repository entry points](../pigeon-lns-lua/docs/CONTENTS.md#repository-entry-points)
+- [.agents/skills/pigeon-docs](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-docs)
+- [.agents/skills/pigeon-elixir-slice](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-elixir-slice)
+- [.agents/skills/pigeon-lorawan-parity](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-lorawan-parity)
+- [.agents/skills/pigeon-nerves-integration](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-nerves-integration)
+- [docs](../pigeon-lns-lua/docs/CONTENTS.md#docs)
+- [docs/api](../pigeon-lns-lua/docs/CONTENTS.md#docsapi)
+- [docs/api/implementation](../pigeon-lns-lua/docs/CONTENTS.md#docsapiimplementation)
+- [docs/architecture/implementation](../pigeon-lns-lua/docs/CONTENTS.md#docsarchitectureimplementation)
+- [docs/deployment](../pigeon-lns-lua/docs/CONTENTS.md#docsdeployment)
+- [docs/lorawan](../pigeon-lns-lua/docs/CONTENTS.md#docslorawan)
+- [docs/lorawan/implementation](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanimplementation)
+- [docs/lorawan/implementation/areas](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanimplementationareas)
+- [docs/lorawan/protocol-implementation](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanprotocol-implementation)
+- [docs/lorawan/reference](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanreference)
+- [docs/rewrite](../pigeon-lns-lua/docs/CONTENTS.md#docsrewrite)
+- [native/libpigeon-lorawan](../pigeon-lns-lua/docs/CONTENTS.md#nativelibpigeon-lorawan)
+
+</details>
+
+### [Database model](../pigeon-lns-lua/docs/DATABASE.md)
+
+Path: `pigeon-lns-lua/docs/DATABASE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Model map](../pigeon-lns-lua/docs/DATABASE.md#model-map)
+- [Radio tenant resolution](../pigeon-lns-lua/docs/DATABASE.md#radio-tenant-resolution)
+- [Administration models](../pigeon-lns-lua/docs/DATABASE.md#administration-models)
+- [LoRaWAN state models](../pigeon-lns-lua/docs/DATABASE.md#lorawan-state-models)
+- [Mutation rules](../pigeon-lns-lua/docs/DATABASE.md#mutation-rules)
+
+</details>
+
+### [Application and library flows](../pigeon-lns-lua/docs/FLOWS.md)
+
+Path: `pigeon-lns-lua/docs/FLOWS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Start here](../pigeon-lns-lua/docs/FLOWS.md#start-here)
+- [Process startup and shared runtime](../pigeon-lns-lua/docs/FLOWS.md#process-startup-and-shared-runtime)
+- [Uplink, join, and application delivery](../pigeon-lns-lua/docs/FLOWS.md#uplink-join-and-application-delivery)
+- [Downlink and gateway outcome](../pigeon-lns-lua/docs/FLOWS.md#downlink-and-gateway-outcome)
+- [Messaging library](../pigeon-lns-lua/docs/FLOWS.md#messaging-library)
+- [Tenant supervision and actor library](../pigeon-lns-lua/docs/FLOWS.md#tenant-supervision-and-actor-library)
+- [Storage library and transactional transitions](../pigeon-lns-lua/docs/FLOWS.md#storage-library-and-transactional-transitions)
+- [LoRaWAN and native codec libraries](../pigeon-lns-lua/docs/FLOWS.md#lorawan-and-native-codec-libraries)
+- [Management API](../pigeon-lns-lua/docs/FLOWS.md#management-api)
+- [Utility library selection](../pigeon-lns-lua/docs/FLOWS.md#utility-library-selection)
+- [Finding the right layer](../pigeon-lns-lua/docs/FLOWS.md#finding-the-right-layer)
+
+</details>
+
+### [Lua library reference](../pigeon-lns-lua/docs/LIBRARIES.md)
+
+Path: `pigeon-lns-lua/docs/LIBRARIES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [actor](../pigeon-lns-lua/docs/LIBRARIES.md#actor)
+- [http](../pigeon-lns-lua/docs/LIBRARIES.md#http)
+- [lorawan](../pigeon-lns-lua/docs/LIBRARIES.md#lorawan)
+- [management](../pigeon-lns-lua/docs/LIBRARIES.md#management)
+- [messaging](../pigeon-lns-lua/docs/LIBRARIES.md#messaging)
+- [runtime](../pigeon-lns-lua/docs/LIBRARIES.md#runtime)
+- [runtime_endpoints](../pigeon-lns-lua/docs/LIBRARIES.md#runtime_endpoints)
+- [runtime_lifecycle](../pigeon-lns-lua/docs/LIBRARIES.md#runtime_lifecycle)
+- [security](../pigeon-lns-lua/docs/LIBRARIES.md#security)
+- [storage](../pigeon-lns-lua/docs/LIBRARIES.md#storage)
+- [tenancy](../pigeon-lns-lua/docs/LIBRARIES.md#tenancy)
+- [util](../pigeon-lns-lua/docs/LIBRARIES.md#util)
+
+</details>
+
+### [Release 0.1 MVP implementation plan](../pigeon-lns-lua/docs/MVP.md)
+
+Path: `pigeon-lns-lua/docs/MVP.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Outcome](../pigeon-lns-lua/docs/MVP.md#outcome)
+- [Non-negotiable execution rules](../pigeon-lns-lua/docs/MVP.md#non-negotiable-execution-rules)
+- [Tenant resolution contract](../pigeon-lns-lua/docs/MVP.md#tenant-resolution-contract)
+- [Runtime topology](../pigeon-lns-lua/docs/MVP.md#runtime-topology)
+- [Dependency map](../pigeon-lns-lua/docs/MVP.md#dependency-map)
+- [Current phase status and next task](../pigeon-lns-lua/docs/MVP.md#current-phase-status-and-next-task)
+- [Delivery phases](../pigeon-lns-lua/docs/MVP.md#delivery-phases)
+- [Agent change protocol](../pigeon-lns-lua/docs/MVP.md#agent-change-protocol)
+- [Release acceptance checklist](../pigeon-lns-lua/docs/MVP.md#release-acceptance-checklist)
+- [Explicitly deferred](../pigeon-lns-lua/docs/MVP.md#explicitly-deferred)
+
+</details>
+
+### [Pigeon documentation](../pigeon-lns-lua/docs/README.md)
+
+Path: `pigeon-lns-lua/docs/README.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Choose a task](../pigeon-lns-lua/docs/README.md#choose-a-task)
+- [Authority and status](../pigeon-lns-lua/docs/README.md#authority-and-status)
+- [Document families](../pigeon-lns-lua/docs/README.md#document-families)
+- [Maintaining navigation](../pigeon-lns-lua/docs/README.md#maintaining-navigation)
+
+</details>
+
+### [Implementation roadmap](../pigeon-lns-lua/docs/ROADMAP.md)
+
+Path: `pigeon-lns-lua/docs/ROADMAP.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Milestone 1 — transport skeleton](../pigeon-lns-lua/docs/ROADMAP.md#milestone-1--transport-skeleton)
+- [Milestone 2 — secure uplinks](../pigeon-lns-lua/docs/ROADMAP.md#milestone-2--secure-uplinks)
+- [Milestone 3 — OTAA](../pigeon-lns-lua/docs/ROADMAP.md#milestone-3--otaa)
+- [Milestone 4 — Class A downlinks](../pigeon-lns-lua/docs/ROADMAP.md#milestone-4--class-a-downlinks)
+- [Milestone 5 — operational hardening](../pigeon-lns-lua/docs/ROADMAP.md#milestone-5--operational-hardening)
+
+</details>
+
+### [LoRaWAN implementation spec (MVP profile)](../pigeon-lns-lua/docs/SPEC.md)
+
+Path: `pigeon-lns-lua/docs/SPEC.md`
+
+<details>
+<summary>Sections</summary>
+
+- [1. Radio frame: PHYPayload](../pigeon-lns-lua/docs/SPEC.md#1-radio-frame-phypayload)
+- [2. Cryptographic primitives](../pigeon-lns-lua/docs/SPEC.md#2-cryptographic-primitives)
+- [3. OTAA join](../pigeon-lns-lua/docs/SPEC.md#3-otaa-join)
+- [4. Data uplink processing](../pigeon-lns-lua/docs/SPEC.md#4-data-uplink-processing)
+- [5. Frame-counter reconstruction & replay](../pigeon-lns-lua/docs/SPEC.md#5-frame-counter-reconstruction--replay)
+- [6. Class A receive windows & downlink scheduling (EU868)](../pigeon-lns-lua/docs/SPEC.md#6-class-a-receive-windows--downlink-scheduling-eu868)
+- [7. Semtech UDP packet-forwarder protocol (v2)](../pigeon-lns-lua/docs/SPEC.md#7-semtech-udp-packet-forwarder-protocol-v2)
+- [8. EU868 regional parameters (subset)](../pigeon-lns-lua/docs/SPEC.md#8-eu868-regional-parameters-subset)
+- [9. Reference test vectors (must-have before enabling crypto)](../pigeon-lns-lua/docs/SPEC.md#9-reference-test-vectors-must-have-before-enabling-crypto)
+
+</details>
+
+### [Pigeon LNS rewrite: Zig or Elixir/OTP?](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md)
+
+Path: `pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Recommendation](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#recommendation)
+- [Findings from the local projects](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#findings-from-the-local-projects)
+- [Decision tree](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#decision-tree)
+- [What “more reliable” means for this system](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#what-more-reliable-means-for-this-system)
+- [Relevant projects beyond the workspace](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#relevant-projects-beyond-the-workspace)
+- [Proposed rewrite approach](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#proposed-rewrite-approach)
+- [Validation before committing fully](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#validation-before-committing-fully)
+- [Decision and reconsideration criteria](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#decision-and-reconsideration-criteria)
+
+</details>
+
+## pigeon-lns-lua/docs/api
+
+### [Administration API endpoint status](../pigeon-lns-lua/docs/api/ENDPOINT_STATUS.md)
+
+Path: `pigeon-lns-lua/docs/api/ENDPOINT_STATUS.md`
+
+- [Existing undocumented routes to migrate](../pigeon-lns-lua/docs/api/ENDPOINT_STATUS.md#existing-undocumented-routes-to-migrate)
+
+### [Administration API completion plan](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md)
+
+Path: `pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Baseline audit](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#baseline-audit)
+- [Contract decisions that gate implementation](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#contract-decisions-that-gate-implementation)
+- [Phased implementation](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#phased-implementation)
+- [Definition of done for one operation](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#definition-of-done-for-one-operation)
+- [Running the implementation loop](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#running-the-implementation-loop)
+
+</details>
+
+### [Administration API](../pigeon-lns-lua/docs/api/README.md)
+
+Path: `pigeon-lns-lua/docs/api/README.md`
+
+### [Express/Koa-style router implementation plan](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md)
+
+Path: `pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md`
+
+- [Contract](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md#contract)
+- [Management API integration](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md#management-api-integration)
+- [Verification and follow-up](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md#verification-and-follow-up)
+
+### [Management REST API](../pigeon-lns-lua/docs/api/management.md)
+
+Path: `pigeon-lns-lua/docs/api/management.md`
+
+- [Process-level endpoint audit](../pigeon-lns-lua/docs/api/management.md#process-level-endpoint-audit)
+- [Endpoints](../pigeon-lns-lua/docs/api/management.md#endpoints)
+- [Management script](../pigeon-lns-lua/docs/api/management.md#management-script)
+
+## pigeon-lns-lua/docs/api/implementation
+
+### [API implementation blockers](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md)
+
+Path: `pigeon-lns-lua/docs/api/implementation/BLOCKERS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Resolved](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#resolved)
+- [2026-08-20 — Iteration 18: process listener unavailable](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#2026-08-20--iteration-18-process-listener-unavailable)
+- [Resolution — password KDF](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#resolution--password-kdf)
+- [2026-08-20 — Iteration 17: user creation KDF decision required](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#2026-08-20--iteration-17-user-creation-kdf-decision-required)
+- [2026-08-20 — Iteration 2: area delete process gate unavailable (historical)](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#2026-08-20--iteration-2-area-delete-process-gate-unavailable-historical)
+
+</details>
+
+### [Administration API iteration prompt](../pigeon-lns-lua/docs/api/implementation/ITERATION_PROMPT.md)
+
+Path: `pigeon-lns-lua/docs/api/implementation/ITERATION_PROMPT.md`
+
+### [Management API Implementation Loop](../pigeon-lns-lua/docs/api/implementation/README.md)
+
+Path: `pigeon-lns-lua/docs/api/implementation/README.md`
+
+- [Run an iteration](../pigeon-lns-lua/docs/api/implementation/README.md#run-an-iteration)
+- [Control files](../pigeon-lns-lua/docs/api/implementation/README.md#control-files)
+
+### [API implementation loop status](../pigeon-lns-lua/docs/api/implementation/STATUS.md)
+
+Path: `pigeon-lns-lua/docs/api/implementation/STATUS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Current phase](../pigeon-lns-lua/docs/api/implementation/STATUS.md#current-phase)
+- [Completed slices](../pigeon-lns-lua/docs/api/implementation/STATUS.md#completed-slices)
+- [Active slice](../pigeon-lns-lua/docs/api/implementation/STATUS.md#active-slice)
+- [Recommended next step](../pigeon-lns-lua/docs/api/implementation/STATUS.md#recommended-next-step)
+- [Iteration 23 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-23-evidence)
+- [Iteration 22 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-22-evidence)
+- [Current iteration evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#current-iteration-evidence)
+- [Latest slice evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#latest-slice-evidence)
+- [Evidence required per slice](../pigeon-lns-lua/docs/api/implementation/STATUS.md#evidence-required-per-slice)
+- [Latest slice evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#latest-slice-evidence-1)
+- [Latest slice evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#latest-slice-evidence-2)
+- [Iteration 18 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-18-evidence)
+- [Iteration 19 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-19-evidence)
+- [Iteration 20 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-20-evidence)
+- [Overall completion criteria](../pigeon-lns-lua/docs/api/implementation/STATUS.md#overall-completion-criteria)
+- [Iteration 21 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-21-evidence)
+- [Finalization iteration](../pigeon-lns-lua/docs/api/implementation/STATUS.md#finalization-iteration)
+
+</details>
+
+## pigeon-lns-lua/docs/architecture/implementation
+
+### [Clean-architecture loop blockers](../pigeon-lns-lua/docs/architecture/implementation/BLOCKERS.md)
+
+Path: `pigeon-lns-lua/docs/architecture/implementation/BLOCKERS.md`
+
+### [Current Lua boundary map](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md)
+
+Path: `pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Inventory](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#inventory)
+- [Test roles](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#test-roles)
+- [Current boundary findings](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#current-boundary-findings)
+- [First candidate seam](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#first-candidate-seam)
+
+</details>
+
+### [Lua architecture iteration prompt](../pigeon-lns-lua/docs/architecture/implementation/ITERATION_PROMPT.md)
+
+Path: `pigeon-lns-lua/docs/architecture/implementation/ITERATION_PROMPT.md`
+
+### [Clean-architecture implementation loop](../pigeon-lns-lua/docs/architecture/implementation/README.md)
+
+Path: `pigeon-lns-lua/docs/architecture/implementation/README.md`
+
+### [Clean-architecture loop status](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md)
+
+Path: `pigeon-lns-lua/docs/architecture/implementation/STATUS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Current phase](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-phase)
+- [Repository boundary refactor](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#repository-boundary-refactor)
+- [Completed slices](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#completed-slices)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-1)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-1)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-2)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-2)
+- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice)
+- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-1)
+- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-1)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-2)
+- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-2)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-3)
+- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-3)
+- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-4)
+- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-5)
+- [Iteration 1 evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#iteration-1-evidence)
+- [Iteration 2 evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#iteration-2-evidence)
+- [Iteration 3 evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#iteration-3-evidence)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-4)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-3)
+- [Evidence required per slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#evidence-required-per-slice)
+- [Latest slice — uplink crypto port](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--uplink-crypto-port)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-4)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-5)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-5)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-6)
+- [Latest slice — downlink MAC serialization boundary](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-mac-serialization-boundary)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-6)
+- [Latest slice — downlink crypto port](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-crypto-port)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-7)
+- [Latest slice — downlink request value policy](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-request-value-policy)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-8)
+- [Latest slice — management expected-revision value](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--management-expected-revision-value)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-9)
+- [Latest slice — management expiry timestamp value](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--management-expiry-timestamp-value)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-10)
+- [Latest slice — management downlink payload value](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--management-downlink-payload-value)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-11)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-7)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-3)
+- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-1)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-4)
+- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-2)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-12)
+- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-3)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-13)
+- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-4)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-14)
+- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-5)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-15)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-8)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-5)
+- [Validator naming refactor](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#validator-naming-refactor)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-9)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-6)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-10)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-7)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-11)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-8)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-12)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-9)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-13)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-10)
+- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-14)
+- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-11)
+- [Latest slice — application resource identifier](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--application-resource-identifier)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-16)
+- [Latest slice — HTTP and LoRaWAN router namespaces](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--http-and-lorawan-router-namespaces)
+- [Latest slice — downlink resource identifier consolidation](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-resource-identifier-consolidation)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-17)
+- [Latest slice — uplink resource identifier consolidation](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--uplink-resource-identifier-consolidation)
+- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-18)
+
+</details>
+
+## pigeon-lns-lua/docs/deployment
+
+### [Nerves integration for Raspberry Pi](../pigeon-lns-lua/docs/deployment/NERVES.md)
+
+Path: `pigeon-lns-lua/docs/deployment/NERVES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Project and build contract](../pigeon-lns-lua/docs/deployment/NERVES.md#project-and-build-contract)
+- [Boot and durable storage](../pigeon-lns-lua/docs/deployment/NERVES.md#boot-and-durable-storage)
+- [Native and join integration](../pigeon-lns-lua/docs/deployment/NERVES.md#native-and-join-integration)
+- [Networking and operations](../pigeon-lns-lua/docs/deployment/NERVES.md#networking-and-operations)
+- [Firmware updates and recovery](../pigeon-lns-lua/docs/deployment/NERVES.md#firmware-updates-and-recovery)
+- [Hardware acceptance record](../pigeon-lns-lua/docs/deployment/NERVES.md#hardware-acceptance-record)
+
+</details>
+
+### [Deployment documentation](../pigeon-lns-lua/docs/deployment/README.md)
+
+Path: `pigeon-lns-lua/docs/deployment/README.md`
+
+## pigeon-lns-lua/docs/lorawan
+
+### [LoRaWAN engineering specification](../pigeon-lns-lua/docs/lorawan/README.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/README.md`
+
+- [Start here](../pigeon-lns-lua/docs/lorawan/README.md#start-here)
+- [Directory layout](../pigeon-lns-lua/docs/lorawan/README.md#directory-layout)
+- [Status vocabulary](../pigeon-lns-lua/docs/lorawan/README.md#status-vocabulary)
+
+## pigeon-lns-lua/docs/lorawan/implementation
+
+### [Maintaining the implementation specification](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/contributing.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Before implementation](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#before-implementation)
+- [During implementation](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#during-implementation)
+- [Review checklist](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#review-checklist)
+- [Adding another LoRaWAN document](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#adding-another-lorawan-document)
+
+</details>
+
+### [LoRaWAN implementation decisions](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/decisions.md`
+
+- [Decision template](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md#decision-template)
+- [Accepted decisions](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md#accepted-decisions)
+- [Proposed decisions](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md#proposed-decisions)
+
+### [Implementation specification index](../pigeon-lns-lua/docs/lorawan/implementation/index.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/index.md`
+
+- [Completion rule](../pigeon-lns-lua/docs/lorawan/implementation/index.md#completion-rule)
+
+### [M0 specification-closure evidence](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/m0-review.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Source review](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#source-review)
+- [Deliverable checklist](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#deliverable-checklist)
+- [Residual work classification](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#residual-work-classification)
+- [Automated guard](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#automated-guard)
+
+</details>
+
+### [M4 actor integration completion plan](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md`
+
+- [Current baseline](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md#current-baseline)
+- [Delivery order](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md#delivery-order)
+- [Final M4 exit gate](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md#final-m4-exit-gate)
+
+### [M4 actor integration review](../pigeon-lns-lua/docs/lorawan/implementation/m4-review.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/m4-review.md`
+
+- [Bound audit](../pigeon-lns-lua/docs/lorawan/implementation/m4-review.md#bound-audit)
+- [Exit-gate result](../pigeon-lns-lua/docs/lorawan/implementation/m4-review.md#exit-gate-result)
+
+### [M5–M8 protocol-path review](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md`
+
+<details>
+<summary>Sections</summary>
+
+- [M5 OTAA join](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m5-otaa-join)
+- [M6 Semtech UDP transport](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m6-semtech-udp-transport)
+- [M7 authenticated uplink and outbox](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m7-authenticated-uplink-and-outbox)
+- [M8 durable Class A RX1 downlink](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m8-durable-class-a-rx1-downlink)
+- [Gate result](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#gate-result)
+
+</details>
+
+### [M9–M10 acceptance and release review](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md`
+
+<details>
+<summary>Sections</summary>
+
+- [M9 repeatable acceptance](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#m9-repeatable-acceptance)
+- [M10 qualification](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#m10-qualification)
+- [Operational limits](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#operational-limits)
+- [Gate result](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#gate-result)
+
+</details>
+
+### [Pigeon LNS implementation plan](../pigeon-lns-lua/docs/lorawan/implementation/plan.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/plan.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Outcome](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#outcome)
+- [Current baseline](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#current-baseline)
+- [Sequencing rules](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#sequencing-rules)
+- [Dependency map](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#dependency-map)
+- [Delivery units](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#delivery-units)
+- [Requirement-to-phase coverage](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#requirement-to-phase-coverage)
+- [Change and review contract](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#change-and-review-contract)
+- [Release acceptance checklist](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#release-acceptance-checklist)
+- [Plan maintenance](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#plan-maintenance)
+- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#change-log)
+
+</details>
+
+### [PLNS-34 — TS014 end-device capabilities implementation plan](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Sources and precedence](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#sources-and-precedence)
+- [Normative findings](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#normative-findings)
+- [Pigeon compatibility policy](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#pigeon-compatibility-policy)
+- [Storage and identity](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#storage-and-identity)
+- [API changes](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#api-changes)
+- [Implementation sequence](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#implementation-sequence)
+- [Exit gate](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#exit-gate)
+
+</details>
+
+### [PLNS-35 — Existing gateway and end-device operation plan](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#objective)
+- [Current readiness and blocking gap](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#current-readiness-and-blocking-gap)
+- [Required live topology](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#required-live-topology)
+- [Implementation phases](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#implementation-phases)
+- [Verification matrix](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#verification-matrix)
+- [Operational runbook deliverables](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#operational-runbook-deliverables)
+- [Explicit non-goals](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#explicit-non-goals)
+- [Completion definition](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#completion-definition)
+
+</details>
+
+### [Cross-cutting requirement registry](../pigeon-lns-lua/docs/lorawan/implementation/requirements.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/requirements.md`
+
+- [Requirement format](../pigeon-lns-lua/docs/lorawan/implementation/requirements.md#requirement-format)
+
+### [Supported LoRaWAN profile](../pigeon-lns-lua/docs/lorawan/implementation/scope.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/scope.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Current target](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#current-target)
+- [Source precedence](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#source-precedence)
+- [Normative language](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#normative-language)
+- [Non-negotiable processing order](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#non-negotiable-processing-order)
+
+</details>
+
+### [ — Area title](../pigeon-lns-lua/docs/lorawan/implementation/template.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/template.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/template.md#purpose-and-boundaries)
+- [Wire format / inputs and outputs](../pigeon-lns-lua/docs/lorawan/implementation/template.md#wire-format--inputs-and-outputs)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/template.md#requirements)
+- [State and processing order](../pigeon-lns-lua/docs/lorawan/implementation/template.md#state-and-processing-order)
+- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/template.md#error-behavior)
+- [Security considerations](../pigeon-lns-lua/docs/lorawan/implementation/template.md#security-considerations)
+- [Interfaces and code mapping](../pigeon-lns-lua/docs/lorawan/implementation/template.md#interfaces-and-code-mapping)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/template.md#verification-evidence)
+- [Open questions](../pigeon-lns-lua/docs/lorawan/implementation/template.md#open-questions)
+- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/template.md#change-log)
+
+</details>
+
+### [Erlang source-comment review](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Method and precedence](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#method-and-precedence)
+- [Adopted lessons](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#adopted-lessons)
+- [Rejected legacy shortcuts](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#rejected-legacy-shortcuts)
+- [Deferred observations](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#deferred-observations)
+
+</details>
+
+### [Verification and conformance evidence](../pigeon-lns-lua/docs/lorawan/implementation/verification.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/verification.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Evidence levels](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#evidence-levels)
+- [Required suites](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#required-suites)
+- [Evidence record](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#evidence-record)
+- [Standard commands](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#standard-commands)
+
+</details>
+
+## pigeon-lns-lua/docs/lorawan/implementation/areas
+
+### [ACT — Lua actor runtime and supervision](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#purpose-and-boundaries)
+- [Current Lua implementation audit](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#current-lua-implementation-audit)
+- [Supervision topology](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#supervision-topology)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#requirements)
+- [Actor behavior contract](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#actor-behavior-contract)
+- [Worker protocol](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#worker-protocol)
+- [Failure and retry matrix](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#failure-and-retry-matrix)
+- [Practices not carried over from Erlang](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#practices-not-carried-over-from-erlang)
+- [M4 implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#m4-implementation-work)
+
+</details>
+
+### [DNL — Class A receive windows and downlink](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#purpose-and-boundaries)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#requirements)
+- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#processing-order)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#verification-evidence)
+- [Implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#implementation-work)
+
+</details>
+
+### [CRY — Cryptographic primitives and key usage](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Boundary](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#boundary)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#requirements)
+- [Required evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#required-evidence)
+- [M1 evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#m1-evidence)
+
+</details>
+
+### [REG-EU — EU863-870 regional profile](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#purpose-and-boundaries)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#requirements)
+- [Frozen tables](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#frozen-tables)
+- [Interface shape](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#interface-shape)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#verification-evidence)
+- [Deferred behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#deferred-behavior)
+
+</details>
+
+### [FRM — PHYPayload and MAC frame codec](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#purpose-and-boundaries)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#requirements)
+- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#processing-order)
+- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#error-behavior)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#verification-evidence)
+- [M1 closure](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#m1-closure)
+
+</details>
+
+### [MGT — Network and device management plane](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#purpose-and-boundaries)
+- [Reference analysis](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#reference-analysis)
+- [Resource model](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#resource-model)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#requirements)
+- [State and processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#state-and-processing-order)
+- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#error-behavior)
+- [Security and operational constraints](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#security-and-operational-constraints)
+- [Interfaces and code mapping](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#interfaces-and-code-mapping)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#verification-evidence)
+- [Delivery slices](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#delivery-slices)
+- [Scheduled implementation and deferred questions](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#scheduled-implementation-and-deferred-questions)
+- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#change-log)
+
+</details>
+
+### [JON — OTAA join and session creation](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#purpose-and-boundaries)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#requirements)
+- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#processing-order)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#verification-evidence)
+- [M5 implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#m5-implementation-work)
+
+</details>
+
+### [UPL — Secure data uplink and application handoff](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#purpose-and-boundaries)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#requirements)
+- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#processing-order)
+- [Error and idempotency behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#error-and-idempotency-behavior)
+- [Version 1 application event](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#version-1-application-event)
+- [Implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#implementation-work)
+
+</details>
+
+### [SEC — Tenant identity, counters and durable security state](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Boundary](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#boundary)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#requirements)
+- [Typed resolution outcomes](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#typed-resolution-outcomes)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#verification-evidence)
+
+</details>
+
+### [GWT — Semtech UDP packet-forwarder gateway transport](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#purpose-and-boundaries)
+- [Source analysis and scope](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#source-analysis-and-scope)
+- [Trust and transport model](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#trust-and-transport-model)
+- [Wire inputs and outputs](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#wire-inputs-and-outputs)
+- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#requirements)
+- [State and processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#state-and-processing-order)
+- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#error-behavior)
+- [Security and resource limits](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#security-and-resource-limits)
+- [Interfaces and code mapping](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#interfaces-and-code-mapping)
+- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#verification-evidence)
+- [Implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#implementation-work)
+- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#change-log)
+
+</details>
+
+## pigeon-lns-lua/docs/lorawan/protocol-implementation
+
+### [Blockers](../pigeon-lns-lua/docs/lorawan/protocol-implementation/BLOCKERS.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/BLOCKERS.md`
+
+### [Lua protocol library iteration prompt](../pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md`
+
+- [Non-Negotiable Invariants](../pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md#non-negotiable-invariants)
+- [Iteration Procedure](../pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md#iteration-procedure)
+
+### [Pure LoRaWAN Protocol & MAC Library Implementation Loop](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Purpose](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#purpose)
+- [Run an iteration](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#run-an-iteration)
+- [Control files](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#control-files)
+- [Invariants](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#invariants)
+
+</details>
+
+### [Pure LoRaWAN Protocol & MAC Library Specification](../pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md`
+
+- [1. Scope & Design Principles](../pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md#1-scope--design-principles)
+- [2. Module Boundaries](../pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md#2-module-boundaries)
+
+### [LoRaWAN Protocol & MAC Library Implementation Status](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Target](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#target)
+- [Completed Slices](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#completed-slices)
+- [Current Slice](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#current-slice)
+- [Candidate Slices](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#candidate-slices)
+
+</details>
+
+## pigeon-lns-lua/docs/lorawan/reference
+
+### [Normative reference documents](../pigeon-lns-lua/docs/lorawan/reference/README.md)
+
+Path: `pigeon-lns-lua/docs/lorawan/reference/README.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Errata](../pigeon-lns-lua/docs/lorawan/reference/README.md#errata)
+- [Openspec implementation](../pigeon-lns-lua/docs/lorawan/reference/README.md#openspec-implementation)
+- [Citation format](../pigeon-lns-lua/docs/lorawan/reference/README.md#citation-format)
+- [Copyright](../pigeon-lns-lua/docs/lorawan/reference/README.md#copyright)
+
+</details>
+
+## pigeon-lns-lua/docs/rewrite
+
+### [Elixir target architecture](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Project layout](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#project-layout)
+- [Runtime and supervision](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#runtime-and-supervision)
+- [Lua to Elixir boundary map](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#lua-to-elixir-boundary-map)
+- [Transport and security boundary](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#transport-and-security-boundary)
+- [Crypto and storage](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#crypto-and-storage)
+- [Deployment dependency rule](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#deployment-dependency-rule)
+
+</details>
+
+### [Rewrite decisions](../pigeon-lns-lua/docs/rewrite/DECISIONS.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/DECISIONS.md`
+
+- [Open implementation choices](../pigeon-lns-lua/docs/rewrite/DECISIONS.md#open-implementation-choices)
+
+### [Rewrite parity matrix](../pigeon-lns-lua/docs/rewrite/PARITY.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/PARITY.md`
+
+- [Fixture contract](../pigeon-lns-lua/docs/rewrite/PARITY.md#fixture-contract)
+
+### [Elixir and Nerves rewrite plan](../pigeon-lns-lua/docs/rewrite/PLAN.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/PLAN.md`
+
+<details>
+<summary>Sections</summary>
+
+- [E0 — freeze behavior and fixtures](../pigeon-lns-lua/docs/rewrite/PLAN.md#e0--freeze-behavior-and-fixtures)
+- [E1 — host and firmware foundation](../pigeon-lns-lua/docs/rewrite/PLAN.md#e1--host-and-firmware-foundation)
+- [E2 — pure protocol parity](../pigeon-lns-lua/docs/rewrite/PLAN.md#e2--pure-protocol-parity)
+- [E3 — persistence and tenant identity](../pigeon-lns-lua/docs/rewrite/PLAN.md#e3--persistence-and-tenant-identity)
+- [E4 — supervised ownership and join](../pigeon-lns-lua/docs/rewrite/PLAN.md#e4--supervised-ownership-and-join)
+- [E5 — complete radio slice](../pigeon-lns-lua/docs/rewrite/PLAN.md#e5--complete-radio-slice)
+- [E6 — management and operational parity](../pigeon-lns-lua/docs/rewrite/PLAN.md#e6--management-and-operational-parity)
+- [E7 — Raspberry Pi qualification](../pigeon-lns-lua/docs/rewrite/PLAN.md#e7--raspberry-pi-qualification)
+- [E8 — cutover and rollback rehearsal](../pigeon-lns-lua/docs/rewrite/PLAN.md#e8--cutover-and-rollback-rehearsal)
+
+</details>
+
+### [Lua to Zig rewrite](../pigeon-lns-lua/docs/rewrite/README.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/README.md`
+
+- [Reading order](../pigeon-lns-lua/docs/rewrite/README.md#reading-order)
+- [Working loop](../pigeon-lns-lua/docs/rewrite/README.md#working-loop)
+- [First task](../pigeon-lns-lua/docs/rewrite/README.md#first-task)
+
+### [Rewrite skill catalog](../pigeon-lns-lua/docs/rewrite/SKILLS.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/SKILLS.md`
+
+- [Discovery and use](../pigeon-lns-lua/docs/rewrite/SKILLS.md#discovery-and-use)
+- [Expected result](../pigeon-lns-lua/docs/rewrite/SKILLS.md#expected-result)
+
+### [Rewrite slice template](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md`
+
+- [Contract](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md#contract)
+- [Verification](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md#verification)
+- [Completion](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md#completion)
+
+### [Rewrite status](../pigeon-lns-lua/docs/rewrite/STATUS.md)
+
+Path: `pigeon-lns-lua/docs/rewrite/STATUS.md`
+
+- [Evidence updates](../pigeon-lns-lua/docs/rewrite/STATUS.md#evidence-updates)
+- [Known documentation differences](../pigeon-lns-lua/docs/rewrite/STATUS.md#known-documentation-differences)
+- [Documentation preparation validation](../pigeon-lns-lua/docs/rewrite/STATUS.md#documentation-preparation-validation)
+
+## pigeon-lns-lua/native/libpigeon-lorawan
+
+### [libpigeon-lorawan](../pigeon-lns-lua/native/libpigeon-lorawan/README.md)
+
+Path: `pigeon-lns-lua/native/libpigeon-lorawan/README.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Layout](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#layout)
+- [Build & test](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#build--test)
+- [API overview](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#api-overview)
+- [LuaJIT usage](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#luajit-usage)
+- [Basic Station support](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#basic-station-support)
+- [Testing methodology (why you can trust the output)](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#testing-methodology-why-you-can-trust-the-output)
+- [Status / scope](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#status--scope)
+
+</details>
+
+## pigeon-lns-zig-rewrite
+
+### [ADR-001: Rewrite pigeon-lns in Zig](../pigeon-lns-zig-rewrite/ADR-001-zig.md)
+
+Path: `pigeon-lns-zig-rewrite/ADR-001-zig.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Context](../pigeon-lns-zig-rewrite/ADR-001-zig.md#context)
+- [Decision](../pigeon-lns-zig-rewrite/ADR-001-zig.md#decision)
+- [SQLite key/value persistence practices](../pigeon-lns-zig-rewrite/ADR-001-zig.md#sqlite-keyvalue-persistence-practices)
+- [Invariants](../pigeon-lns-zig-rewrite/ADR-001-zig.md#invariants)
+- [Proposed rewrite slices](../pigeon-lns-zig-rewrite/ADR-001-zig.md#proposed-rewrite-slices)
+- [Consequences](../pigeon-lns-zig-rewrite/ADR-001-zig.md#consequences)
+- [Reconsideration](../pigeon-lns-zig-rewrite/ADR-001-zig.md#reconsideration)
+- [References](../pigeon-lns-zig-rewrite/ADR-001-zig.md#references)
 
 </details>
 

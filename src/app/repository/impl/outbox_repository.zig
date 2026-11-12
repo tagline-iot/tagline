@@ -29,6 +29,31 @@ pub const Event = struct {
     }
 };
 
+pub const EnqueueInput = struct {
+    event_id: []const u8,
+    destination: []const u8,
+    event_type: []const u8,
+    aggregate_id: []const u8,
+    payload: []const u8,
+    available_at_ms: i64,
+    created_at_ms: i64,
+};
+
+pub fn enqueueInTransaction(db: *Db, event: EnqueueInput) !void {
+    const stmt = try db.prepare(
+        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?);",
+    );
+    defer stmt.deinit();
+    stmt.bindText(1, event.event_id);
+    stmt.bindText(2, event.destination);
+    stmt.bindText(3, event.event_type);
+    stmt.bindText(4, event.aggregate_id);
+    stmt.bindBlob(5, event.payload);
+    stmt.bindInt64(6, event.available_at_ms);
+    stmt.bindInt64(7, event.created_at_ms);
+    try stmt.expectDone();
+}
+
 pub const Batch = struct {
     events: []Event,
 

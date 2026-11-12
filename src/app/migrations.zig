@@ -68,6 +68,18 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 4) {
+        try tx.exec(
+            "CREATE TABLE kv_entries (" ++
+                "key BLOB NOT NULL PRIMARY KEY, " ++
+                "value BLOB NOT NULL" ++
+                ") WITHOUT ROWID;",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(4, 'kv_entries');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 
@@ -192,7 +204,7 @@ test "outbox migration rolls back on schema failure" {
     const db = try sqlite.create(std.testing.allocator, path);
     defer db.destroy();
     try run(db);
-    try db.exec("DROP INDEX outbox_ready_by_available; DROP INDEX outbox_expired_leases_by_expiry; DROP TABLE outbox; DELETE FROM schema_migrations WHERE version = 3; CREATE TABLE outbox (event_id TEXT PRIMARY KEY);");
+    try db.exec("DROP INDEX outbox_ready_by_available; DROP INDEX outbox_expired_leases_by_expiry; DROP TABLE outbox; DROP TABLE kv_entries; DELETE FROM schema_migrations WHERE version IN (3, 4); CREATE TABLE outbox (event_id TEXT PRIMARY KEY);");
     try std.testing.expectError(error.SqliteExecFailed, run(db));
 
     const version = try db.prepare("SELECT MAX(version) FROM schema_migrations;");
@@ -203,4 +215,52 @@ test "outbox migration rolls back on schema failure" {
     defer indexes.deinit();
     try indexes.expectRow();
     try std.testing.expectEqual(@as(i64, 0), indexes.readInt64(0));
+}
+
+test "KV migration is idempotent, binary-safe, and rolls back independently" {
+    const sqlite = @import("../lib/db/sqlite.zig");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "kv-migration.db" });
+    defer std.testing.allocator.free(path);
+    var db = try sqlite.create(std.testing.allocator, path);
+    try run(db);
+    try run(db);
+    {
+        const schema = try db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'kv_entries';");
+        defer schema.deinit();
+        try schema.expectRow();
+        try std.testing.expectEqualStrings(
+            "CREATE TABLE kv_entries (key BLOB NOT NULL PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID",
+            schema.readText(0).?,
+        );
+        const migration = try db.prepare("SELECT COUNT(*) FROM schema_migrations WHERE version = 4 AND name = 'kv_entries';");
+        defer migration.deinit();
+        try migration.expectRow();
+        try std.testing.expectEqual(@as(i64, 1), migration.readInt64(0));
+    }
+    db.destroy();
+
+    db = try sqlite.create(std.testing.allocator, path);
+    defer db.destroy();
+    try run(db);
+    {
+        const reopened = try db.prepare("SELECT COUNT(*) FROM schema_migrations WHERE version = 4;");
+        defer reopened.deinit();
+        try reopened.expectRow();
+        try std.testing.expectEqual(@as(i64, 1), reopened.readInt64(0));
+    }
+
+    try db.exec("DROP TABLE kv_entries; DELETE FROM schema_migrations WHERE version = 4; CREATE TABLE kv_entries(key TEXT);");
+    try std.testing.expectError(error.SqliteExecFailed, run(db));
+    {
+        const version = try db.prepare("SELECT MAX(version) FROM schema_migrations;");
+        defer version.deinit();
+        try version.expectRow();
+        try std.testing.expectEqual(@as(i64, 3), version.readInt64(0));
+    }
+    try db.exec("DROP TABLE kv_entries;");
+    try run(db);
 }

@@ -19,6 +19,8 @@ recurring tasks, where the work stands, and what went wrong before.
 | See what is in flight and what is next | [plans](plans/README.md) |
 | Recall a gotcha, a preference, or a fact from earlier work | [memory](memory/README.md) |
 | Implement the shared storage decision slice by slice | [implementation queue](implementation/SLICES.md) |
+| Plan the Pigeon LNS Zig rewrite | [Z0–Z8 rewrite queue](implementation/planning/pigeon-lns-zig-rewrite-adoption/SLICES.md) |
+| Read the Pigeon rewrite planning package | [planning index](implementation/planning/pigeon-lns-zig-rewrite-adoption/README.md) |
 
 ## Layout
 
