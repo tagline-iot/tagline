@@ -4,6 +4,7 @@ const config_mod = @import("app/config.zig");
 const sqlite_mod = @import("lib/db/sqlite.zig");
 const migrations_mod = @import("app/migrations.zig");
 const zeromq_mod = @import("lib/zeromq.zig");
+const actor_mod = @import("lib/actor/actor.zig");
 
 pub const Db = @import("lib/db.zig").Db;
 pub const Config = config_mod.Config;
@@ -13,8 +14,11 @@ pub const App = struct {
     allocator: std.mem.Allocator,
     database: *Db,
     zeromq_context: zeromq_mod.Context,
+    actor_system: actor_mod.System,
 
     pub fn init(allocator: std.mem.Allocator, path: []const u8) !App {
+        var actor_system = try actor_mod.System.init(allocator);
+        errdefer actor_system.deinit();
         var zeromq_context = try zeromq_mod.Context.init();
         errdefer zeromq_context.deinit();
         const database = try sqlite_mod.create(allocator, path);
@@ -25,6 +29,7 @@ pub const App = struct {
             .allocator = allocator,
             .database = database,
             .zeromq_context = zeromq_context,
+            .actor_system = actor_system,
         };
     }
 
@@ -37,6 +42,7 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
+        self.actor_system.deinit();
         self.database.destroy();
         self.zeromq_context.deinit();
     }
@@ -47,6 +53,10 @@ pub const App = struct {
 
     pub fn zmq(self: *App) *zeromq_mod.Context {
         return &self.zeromq_context;
+    }
+
+    pub fn actors(self: *App) *actor_mod.System {
+        return &self.actor_system;
     }
 };
 
@@ -64,6 +74,22 @@ test "application owns a ZeroMQ context through its lifecycle" {
 
     app.deinit();
     try std.testing.expect(!app.zmq().isAvailable());
+}
+
+test "application owns and shuts down the actor shell before its resources" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const database_path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "actor-app.db" });
+    defer std.testing.allocator.free(database_path);
+
+    const noop = struct {
+        fn handle(_: ?*anyopaque, _: actor_mod.Message) !void {}
+    }.handle;
+    var app = try App.init(std.testing.allocator, database_path);
+    _ = try app.actors().spawnForTenant("tenant-a", "runtime", noop, null, .{});
+    app.deinit();
 }
 
 test "application configures SQLite durability and contention pragmas" {

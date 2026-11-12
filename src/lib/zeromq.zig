@@ -58,8 +58,12 @@ pub const Socket = struct {
     }
 
     pub fn send(self: *Socket, data: []const u8) !void {
+        return self.sendFlags(data, 0);
+    }
+
+    pub fn sendFlags(self: *Socket, data: []const u8, flags: c_int) !void {
         if (data.len == 0) return error.EmptyMessage;
-        if (zmq_send(self.handle orelse return error.SocketClosed, data.ptr, data.len, 0) < 0) return error.SendFailed;
+        if (zmq_send(self.handle orelse return error.SocketClosed, data.ptr, data.len, flags) < 0) return error.SendFailed;
     }
 
     pub fn recv(self: *Socket, buffer: []u8) ![]u8 {
