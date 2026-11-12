@@ -17,11 +17,19 @@ pub const Error = error{
     MigrationFailed,
     InvalidMigration,
     InvalidLimit,
+    PayloadTooLarge,
     InvalidCursor,
     FaultInjected,
     WorkerFailure,
     TransactionActive,
     TransactionClosed,
+    InvalidRecord,
+    NotFound,
+    DuplicateKey,
+    Conflict,
+    DuplicateIndex,
+    StaleIndex,
+    LegacySchema,
 };
 
 pub const max_scan_limit: usize = 1_024;
@@ -69,6 +77,39 @@ pub const OutboxEvent = struct {
     event_type: []const u8,
     aggregate_id: []const u8,
     payload: []const u8,
+};
+
+/// The durable, package-owned envelope used by application adapters. The
+/// package stores these fields separately from the opaque payload so indexes
+/// and revisions remain transactional and do not require application SQL.
+pub const RecordInput = struct {
+    key: []const u8,
+    kind: []const u8,
+    kv_format: i64,
+    schema_version: i64,
+    tenant_id: ?[]const u8,
+    payload: []const u8,
+    updated_at_ms: i64,
+};
+
+pub const Record = struct {
+    allocator: std.mem.Allocator,
+    key: []u8,
+    kind: []u8,
+    kv_format: i64,
+    schema_version: i64,
+    revision: i64,
+    tenant_id: ?[]u8,
+    payload: []u8,
+    updated_at_ms: i64,
+
+    pub fn deinit(self: *Record) void {
+        self.allocator.free(self.key);
+        self.allocator.free(self.kind);
+        if (self.tenant_id) |tenant| self.allocator.free(tenant);
+        self.allocator.free(self.payload);
+        self.* = undefined;
+    }
 };
 
 /// An owned copy of a committed outbox event. The caller owns all fields and
@@ -181,9 +222,20 @@ pub const Store = struct {
 
     /// Store a complete copy of `value` under `key`, replacing any existing
     /// value. The input slices are borrowed only for the duration of this
-    /// call.
-    pub fn put(self: *Store, key: []const u8, value: []const u8) Error!void {
+    /// call. This is an upsert operation.
+    pub fn putRaw(self: *Store, key: []const u8, value: []const u8) Error!void {
         return self.putWithExpiry(key, value, null);
+    }
+
+    /// Insert a complete copy of `value` under a missing `key`. Existing keys
+    /// return the package's stable constraint error without being changed.
+    pub fn insertRaw(self: *Store, key: []const u8, value: []const u8) Error!void {
+        try self.beginWrite();
+        var committed = false;
+        defer if (!committed) self.rollbackWrite();
+        try self.insertRawInTransaction(key, value);
+        try self.commitWrite();
+        committed = true;
     }
 
     /// Store a value with an optional absolute Unix expiration timestamp in
@@ -200,8 +252,99 @@ pub const Store = struct {
     /// Return a newly allocated copy of the value, or `null` when `key` is
     /// absent. The caller owns a non-null result and must free it with the
     /// allocator passed to this method.
-    pub fn get(self: *Store, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
+    pub fn getRaw(self: *Store, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
         return self.getAt(allocator, key, nowMs());
+    }
+
+    pub fn insertRecord(self: *Store, record: RecordInput) Error!void {
+        try self.beginWrite();
+        var committed = false;
+        defer if (!committed) self.rollbackWrite();
+        try self.insertRecordInTransaction(record);
+        try self.commitWrite();
+        committed = true;
+    }
+
+    pub fn getRecord(self: *Store, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8) Error!?Record {
+        return self.getRecordAt(allocator, key, tenant_id);
+    }
+
+    /// Return a record only when its persisted payload is within `max_payload`.
+    /// SQLite reports the BLOB length before `copyRecord` allocates it, so a
+    /// corrupt or unexpectedly large row cannot bypass the application bound.
+    pub fn getRecordBounded(self: *Store, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8, max_payload: usize) Error!?Record {
+        return self.getRecordBoundedAt(allocator, key, tenant_id, max_payload);
+    }
+
+    pub fn getRecordBoundedAt(self: *Store, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8, max_payload: usize) Error!?Record {
+        const db = try self.dbHandle();
+        const statement = try self.prepare("SELECT key, kind, kv_format, schema_version, revision, tenant_id, payload, updated_at_ms FROM kvstore_records WHERE key = ?1 AND tenant_id IS ?2;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, key);
+        if (result == sqlite.SQLITE_OK) result = if (tenant_id) |value| bindText(statement, 2, value) else sqlite.sqlite3_bind_null(statement, 2);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_DONE) return null;
+        if (result != sqlite.SQLITE_ROW) return mapSqliteCode(sqlite.sqlite3_errcode(db));
+        const payload_length: usize = @intCast(sqlite.sqlite3_column_bytes(statement, 6));
+        if (payload_length > max_payload) return error.PayloadTooLarge;
+        return try copyRecord(allocator, statement);
+    }
+
+    pub fn getRecordAt(self: *Store, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8) Error!?Record {
+        const db = try self.dbHandle();
+        const statement = try self.prepare("SELECT key, kind, kv_format, schema_version, revision, tenant_id, payload, updated_at_ms FROM kvstore_records WHERE key = ?1 AND tenant_id IS ?2;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, key);
+        if (result == sqlite.SQLITE_OK) result = if (tenant_id) |value| bindText(statement, 2, value) else sqlite.sqlite3_bind_null(statement, 2);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_DONE) return null;
+        if (result != sqlite.SQLITE_ROW) return mapSqliteCode(sqlite.sqlite3_errcode(db));
+        const copied = try copyRecord(allocator, statement);
+        return copied;
+    }
+
+    pub fn updateRecord(self: *Store, record: RecordInput, expected_revision: i64) Error!void {
+        try self.beginWrite();
+        var committed = false;
+        defer if (!committed) self.rollbackWrite();
+        try self.updateRecordInTransaction(record, expected_revision);
+        try self.commitWrite();
+        committed = true;
+    }
+
+    pub fn deleteRecord(self: *Store, key: []const u8, tenant_id: ?[]const u8, expected_revision: i64) Error!void {
+        try self.beginWrite();
+        var committed = false;
+        defer if (!committed) self.rollbackWrite();
+        try self.deleteRecordInTransaction(key, tenant_id, expected_revision);
+        try self.commitWrite();
+        committed = true;
+    }
+
+    pub fn putIndex(self: *Store, tenant_id: []const u8, kind: []const u8, index_name: []const u8, index_value: []const u8, key: []const u8) Error!void {
+        try self.beginWrite();
+        var committed = false;
+        defer if (!committed) self.rollbackWrite();
+        try self.putIndexInTransaction(tenant_id, kind, index_name, index_value, key);
+        try self.commitWrite();
+        committed = true;
+    }
+
+    pub fn lookupIndex(self: *Store, allocator: std.mem.Allocator, tenant_id: []const u8, kind: []const u8, index_name: []const u8, index_value: []const u8) Error!?[]u8 {
+        const statement = try self.prepare("SELECT key FROM kvstore_indexes WHERE tenant_id = ?1 AND kind = ?2 AND index_name = ?3 AND index_value = ?4;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        if (bindText(statement, 1, tenant_id) != sqlite.SQLITE_OK or bindText(statement, 2, kind) != sqlite.SQLITE_OK or bindText(statement, 3, index_name) != sqlite.SQLITE_OK or bindText(statement, 4, index_value) != sqlite.SQLITE_OK) return error.Sqlite;
+        const result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_DONE) return null;
+        if (result != sqlite.SQLITE_ROW) return mapSqliteCode(result);
+        const key = try copyTextColumn(allocator, statement, 0);
+        if (!(try self.recordExists(key, tenant_id, kind))) {
+            allocator.free(key);
+            return error.StaleIndex;
+        }
+        return key;
     }
 
     /// Like `get`, with an explicit observation timestamp for deterministic
@@ -267,7 +410,7 @@ pub const Store = struct {
 
     /// Remove `key`, returning whether a row was removed. An absent key is a
     /// successful no-op and returns `false`.
-    pub fn delete(self: *Store, key: []const u8) Error!bool {
+    pub fn deleteRaw(self: *Store, key: []const u8) Error!bool {
         try self.beginWrite();
         var committed = false;
         defer if (!committed) self.rollbackWrite();
@@ -474,8 +617,21 @@ pub const Store = struct {
         try self.exec("PRAGMA journal_mode=WAL;");
         try self.exec("PRAGMA synchronous=FULL;");
         try self.exec("PRAGMA foreign_keys=ON;");
+        if (try self.hasTable("kv_entries") or try self.hasTable("kv_indexes")) return error.LegacySchema;
         try self.exec("CREATE TABLE IF NOT EXISTS kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, version INTEGER NOT NULL DEFAULT 1, counter INTEGER, expires_at_ms INTEGER, updated_at_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
-        try self.exec("CREATE TABLE IF NOT EXISTS outbox (event_id TEXT NOT NULL PRIMARY KEY, destination TEXT NOT NULL, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'delivered', 'dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), available_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL, lease_expires_at_ms INTEGER, lease_token TEXT, delivered_at_ms INTEGER, last_error TEXT, CHECK (lease_expires_at_ms IS NULL OR lease_expires_at_ms >= 0), CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0));");
+        try self.exec("CREATE TABLE IF NOT EXISTS kvstore_internal_schema (version INTEGER PRIMARY KEY CHECK(version > 0));");
+        try self.exec("BEGIN IMMEDIATE;");
+        var committed = false;
+        defer if (!committed) self.exec("ROLLBACK;") catch {};
+        if (!(try self.hasInternalMigration(1))) {
+            try self.exec("CREATE TABLE IF NOT EXISTS outbox (event_id TEXT NOT NULL PRIMARY KEY, destination TEXT NOT NULL, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'delivered', 'dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), available_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL, lease_expires_at_ms INTEGER, lease_token TEXT, delivered_at_ms INTEGER, last_error TEXT, CHECK (lease_expires_at_ms IS NULL OR lease_expires_at_ms >= 0), CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0));");
+            try self.exec("CREATE TABLE IF NOT EXISTS kvstore_records (key TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, kv_format INTEGER NOT NULL, schema_version INTEGER NOT NULL, revision INTEGER NOT NULL CHECK (revision >= 1), tenant_id TEXT, payload BLOB NOT NULL, updated_at_ms INTEGER NOT NULL) WITHOUT ROWID;");
+            try self.exec("CREATE TABLE IF NOT EXISTS kvstore_indexes (tenant_id TEXT NOT NULL, kind TEXT NOT NULL, index_name TEXT NOT NULL, index_value TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (tenant_id, kind, index_name, index_value), UNIQUE (tenant_id, kind, index_name, key), FOREIGN KEY (key) REFERENCES kvstore_records(key) ON DELETE CASCADE);");
+            try self.exec("CREATE INDEX IF NOT EXISTS kvstore_indexes_by_key ON kvstore_indexes(tenant_id, kind, index_name, key);");
+            try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (1);");
+        }
+        try self.exec("COMMIT;");
+        committed = true;
         if (!(try self.hasColumn("kvstore_entries", "version"))) {
             try self.exec("ALTER TABLE kvstore_entries ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
         }
@@ -488,6 +644,99 @@ pub const Store = struct {
         if (!(try self.hasColumn("kvstore_entries", "updated_at_ms"))) {
             try self.exec("ALTER TABLE kvstore_entries ADD COLUMN updated_at_ms INTEGER NOT NULL DEFAULT 0;");
         }
+    }
+
+    fn insertRecordInTransaction(self: *Store, record: RecordInput) Error!void {
+        const statement = try self.prepare("INSERT INTO kvstore_records(key, kind, kv_format, schema_version, revision, tenant_id, payload, updated_at_ms) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7);");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, record.key);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 2, record.kind);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 3, record.kv_format);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 4, record.schema_version);
+        if (result == sqlite.SQLITE_OK) result = if (record.tenant_id) |tenant| bindText(statement, 5, tenant) else sqlite.sqlite3_bind_null(statement, 5);
+        if (result == sqlite.SQLITE_OK) result = bindBlob(statement, 6, record.payload);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 7, record.updated_at_ms);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_CONSTRAINT) return error.DuplicateKey;
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+    }
+
+    fn updateRecordInTransaction(self: *Store, record: RecordInput, expected_revision: i64) Error!void {
+        const statement = try self.prepare("UPDATE kvstore_records SET kind = ?1, kv_format = ?2, schema_version = ?3, revision = revision + 1, payload = ?4, updated_at_ms = ?5 WHERE key = ?6 AND tenant_id IS ?7 AND revision = ?8;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, record.kind);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 2, record.kv_format);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 3, record.schema_version);
+        if (result == sqlite.SQLITE_OK) result = bindBlob(statement, 4, record.payload);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 5, record.updated_at_ms);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 6, record.key);
+        if (result == sqlite.SQLITE_OK) result = if (record.tenant_id) |tenant| bindText(statement, 7, tenant) else sqlite.sqlite3_bind_null(statement, 7);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 8, expected_revision);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+        if (sqlite.sqlite3_changes(try self.dbHandle()) == 1) return;
+        if (!(try self.recordExists(record.key, record.tenant_id, null))) return error.NotFound;
+        return error.Conflict;
+    }
+
+    fn deleteRecordInTransaction(self: *Store, key: []const u8, tenant_id: ?[]const u8, expected_revision: i64) Error!void {
+        const statement = try self.prepare("DELETE FROM kvstore_records WHERE key = ?1 AND tenant_id IS ?2 AND revision = ?3;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, key);
+        if (result == sqlite.SQLITE_OK) result = if (tenant_id) |tenant| bindText(statement, 2, tenant) else sqlite.sqlite3_bind_null(statement, 2);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 3, expected_revision);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+        if (sqlite.sqlite3_changes(try self.dbHandle()) == 1) return;
+        if (!(try self.recordExists(key, tenant_id, null))) return error.NotFound;
+        return error.Conflict;
+    }
+
+    fn putIndexInTransaction(self: *Store, tenant_id: []const u8, kind: []const u8, index_name: []const u8, index_value: []const u8, key: []const u8) Error!void {
+        if (!(try self.recordExists(key, tenant_id, kind))) return error.NotFound;
+        const statement = try self.prepare("INSERT INTO kvstore_indexes(tenant_id, kind, index_name, index_value, key) VALUES (?1, ?2, ?3, ?4, ?5);");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, tenant_id);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 2, kind);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 3, index_name);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 4, index_value);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 5, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_CONSTRAINT) return error.DuplicateIndex;
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+    }
+
+    fn replaceIndexInTransaction(self: *Store, tenant_id: []const u8, kind: []const u8, index_name: []const u8, old_value: []const u8, new_value: []const u8, key: []const u8) Error!void {
+        const remove = try self.prepare("DELETE FROM kvstore_indexes WHERE tenant_id = ?1 AND kind = ?2 AND index_name = ?3 AND index_value = ?4 AND key = ?5;");
+        defer _ = sqlite.sqlite3_finalize(remove);
+        var result = bindText(remove, 1, tenant_id);
+        if (result == sqlite.SQLITE_OK) result = bindText(remove, 2, kind);
+        if (result == sqlite.SQLITE_OK) result = bindText(remove, 3, index_name);
+        if (result == sqlite.SQLITE_OK) result = bindText(remove, 4, old_value);
+        if (result == sqlite.SQLITE_OK) result = bindText(remove, 5, key);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(remove);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+        try self.putIndexInTransaction(tenant_id, kind, index_name, new_value, key);
+    }
+
+    fn recordExists(self: *Store, key: []const u8, tenant_id: ?[]const u8, kind: ?[]const u8) Error!bool {
+        const statement = try self.prepare("SELECT 1 FROM kvstore_records WHERE key = ?1 AND tenant_id IS ?2 AND (?3 IS NULL OR kind = ?3);");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindText(statement, 1, key);
+        if (result == sqlite.SQLITE_OK) result = if (tenant_id) |tenant| bindText(statement, 2, tenant) else sqlite.sqlite3_bind_null(statement, 2);
+        if (result == sqlite.SQLITE_OK) result = if (kind) |value| bindText(statement, 3, value) else sqlite.sqlite3_bind_null(statement, 3);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        return switch (result) {
+            sqlite.SQLITE_ROW => true,
+            sqlite.SQLITE_DONE => false,
+            else => mapSqliteCode(result),
+        };
     }
 
     fn beginWrite(self: *Store) Error!void {
@@ -527,6 +776,18 @@ pub const Store = struct {
         result = sqlite.sqlite3_bind_int64(statement, 4, updated_at_ms);
         if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
         result = sqlite.sqlite3_step(statement);
+        if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
+    }
+
+    fn insertRawInTransaction(self: *Store, key: []const u8, value: []const u8) Error!void {
+        const statement = try self.prepare("INSERT INTO kvstore_entries(key, value, version, counter, expires_at_ms, updated_at_ms) VALUES (?1, ?2, 1, NULL, NULL, ?3);");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = bindBlob(statement, 1, key);
+        if (result == sqlite.SQLITE_OK) result = bindBlob(statement, 2, value);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 3, nowMs());
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        if (result == sqlite.SQLITE_CONSTRAINT) return error.Constraint;
         if (result != sqlite.SQLITE_DONE) return mapSqliteCode(result);
     }
 
@@ -636,6 +897,23 @@ pub const Store = struct {
         return false;
     }
 
+    fn hasTable(self: *Store, table: []const u8) Error!bool {
+        const statement = try self.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        const result = bindText(statement, 1, table);
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        return sqlite.sqlite3_step(statement) == sqlite.SQLITE_ROW;
+    }
+
+    fn hasInternalMigration(self: *Store, migration_version: u32) Error!bool {
+        const statement = try self.prepare("SELECT 1 FROM kvstore_internal_schema WHERE version = ?1;");
+        defer _ = sqlite.sqlite3_finalize(statement);
+        var result = sqlite.sqlite3_bind_int64(statement, 1, @intCast(migration_version));
+        if (result != sqlite.SQLITE_OK) return mapSqliteCode(result);
+        result = sqlite.sqlite3_step(statement);
+        return result == sqlite.SQLITE_ROW;
+    }
+
     fn migrate(self: *Store, migrations: []const Migration) Error!void {
         try self.exec("CREATE TABLE IF NOT EXISTS kvstore_schema (version INTEGER PRIMARY KEY CHECK(version > 0));");
         try self.exec("BEGIN IMMEDIATE;");
@@ -693,7 +971,7 @@ pub const Transaction = struct {
 
     /// Store a value in this transaction. Inputs are borrowed only until the
     /// call returns; SQLite copies them while executing the statement.
-    pub fn put(self: *Transaction, key: []const u8, value: []const u8) Error!void {
+    pub fn putRaw(self: *Transaction, key: []const u8, value: []const u8) Error!void {
         try self.ensureActive();
         self.store.putInTransaction(key, value, null, nowMs()) catch |err| {
             self.fail();
@@ -701,8 +979,66 @@ pub const Transaction = struct {
         };
     }
 
+    pub fn insertRaw(self: *Transaction, key: []const u8, value: []const u8) Error!void {
+        try self.ensureActive();
+        self.store.insertRawInTransaction(key, value) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    pub fn insertRecord(self: *Transaction, record: RecordInput) Error!void {
+        try self.ensureActive();
+        self.store.insertRecordInTransaction(record) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    pub fn updateRecord(self: *Transaction, record: RecordInput, expected_revision: i64) Error!void {
+        try self.ensureActive();
+        self.store.updateRecordInTransaction(record, expected_revision) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    /// Read a record while retaining the transaction that may be needed to
+    /// lazily migrate its payload. The returned record is owned by the caller.
+    pub fn getRecordBounded(self: *Transaction, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8, max_payload: usize) Error!?Record {
+        try self.ensureActive();
+        return self.store.getRecordBounded(allocator, key, tenant_id, max_payload) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    pub fn deleteRecord(self: *Transaction, key: []const u8, tenant_id: ?[]const u8, expected_revision: i64) Error!void {
+        try self.ensureActive();
+        self.store.deleteRecordInTransaction(key, tenant_id, expected_revision) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    pub fn putIndex(self: *Transaction, tenant_id: []const u8, kind: []const u8, index_name: []const u8, index_value: []const u8, key: []const u8) Error!void {
+        try self.ensureActive();
+        self.store.putIndexInTransaction(tenant_id, kind, index_name, index_value, key) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
+    pub fn replaceIndex(self: *Transaction, tenant_id: []const u8, kind: []const u8, index_name: []const u8, old_value: []const u8, new_value: []const u8, key: []const u8) Error!void {
+        try self.ensureActive();
+        self.store.replaceIndexInTransaction(tenant_id, kind, index_name, old_value, new_value, key) catch |err| {
+            self.fail();
+            return err;
+        };
+    }
+
     /// Delete a key in this transaction. An absent key is a successful no-op.
-    pub fn delete(self: *Transaction, key: []const u8) Error!bool {
+    pub fn deleteRaw(self: *Transaction, key: []const u8) Error!bool {
         try self.ensureActive();
         const result = self.store.deleteInTransaction(key) catch |err| {
             self.fail();
@@ -798,6 +1134,28 @@ fn copyTextColumn(allocator: std.mem.Allocator, statement: *sqlite.sqlite3_stmt,
         @memcpy(result, @as([*]const u8, @ptrCast(text))[0..length]);
     }
     return result;
+}
+
+fn copyRecord(allocator: std.mem.Allocator, statement: *sqlite.sqlite3_stmt) Error!Record {
+    const key = try copyTextColumn(allocator, statement, 0);
+    errdefer allocator.free(key);
+    const kind = try copyTextColumn(allocator, statement, 1);
+    errdefer allocator.free(kind);
+    const tenant = if (sqlite.sqlite3_column_type(statement, 5) == sqlite.SQLITE_NULL) null else try copyTextColumn(allocator, statement, 5);
+    errdefer if (tenant) |value| allocator.free(value);
+    const payload = try copyColumn(allocator, statement, 6);
+    errdefer allocator.free(payload);
+    return .{
+        .allocator = allocator,
+        .key = key,
+        .kind = kind,
+        .kv_format = sqlite.sqlite3_column_int64(statement, 2),
+        .schema_version = sqlite.sqlite3_column_int64(statement, 3),
+        .revision = sqlite.sqlite3_column_int64(statement, 4),
+        .tenant_id = tenant,
+        .payload = payload,
+        .updated_at_ms = sqlite.sqlite3_column_int64(statement, 7),
+    };
 }
 
 fn nowMs() i64 {
@@ -899,26 +1257,26 @@ test "CRUD preserves binary data, overwrite, deletion, and reopen" {
     var store = try Store.open(std.testing.allocator, path, &.{});
     defer store.close();
     try std.testing.expect(!(try store.exists(key)));
-    try std.testing.expect(!(try store.delete(key)));
-    try std.testing.expect((try store.get(std.testing.allocator, key)) == null);
+    try std.testing.expect(!(try store.deleteRaw(key)));
+    try std.testing.expect((try store.getRaw(std.testing.allocator, key)) == null);
 
-    try store.put(key, first_value);
+    try store.putRaw(key, first_value);
     try std.testing.expect(try store.exists(key));
-    const first = (try store.get(std.testing.allocator, key)) orelse return error.TestUnexpectedResult;
+    const first = (try store.getRaw(std.testing.allocator, key)) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(first);
     try std.testing.expectEqualSlices(u8, first_value, first);
 
-    try store.put(key, replacement);
-    const second = (try store.get(std.testing.allocator, key)) orelse return error.TestUnexpectedResult;
+    try store.putRaw(key, replacement);
+    const second = (try store.getRaw(std.testing.allocator, key)) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(second);
     try std.testing.expectEqualSlices(u8, replacement, second);
 
-    try std.testing.expect(try store.delete(key));
+    try std.testing.expect(try store.deleteRaw(key));
     try std.testing.expect(!(try store.exists(key)));
-    try std.testing.expect(!(try store.delete(key)));
+    try std.testing.expect(!(try store.deleteRaw(key)));
 
-    try store.put(&.{}, &.{});
-    const empty = (try store.get(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
+    try store.putRaw(&.{}, &.{});
+    const empty = (try store.getRaw(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(empty);
     try std.testing.expectEqual(@as(usize, 0), empty.len);
     store.close();
@@ -926,7 +1284,7 @@ test "CRUD preserves binary data, overwrite, deletion, and reopen" {
     var reopened = try Store.open(std.testing.allocator, path, &.{});
     defer reopened.close();
     try std.testing.expect(try reopened.exists(&.{}));
-    const reopened_empty = (try reopened.get(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
+    const reopened_empty = (try reopened.getRaw(std.testing.allocator, &.{})) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(reopened_empty);
     try std.testing.expectEqual(@as(usize, 0), reopened_empty.len);
 }
@@ -939,9 +1297,9 @@ test "scans paginate binary prefixes and hide expired rows" {
 
     var store = try Store.open(std.testing.allocator, path, &.{});
     defer store.close();
-    try store.put(&.{ 0xff, 0x00 }, "first");
-    try store.put(&.{ 0xff, 0x01 }, "second");
-    try store.put(&.{ 0xfe, 0xff }, "other");
+    try store.putRaw(&.{ 0xff, 0x00 }, "first");
+    try store.putRaw(&.{ 0xff, 0x01 }, "second");
+    try store.putRaw(&.{ 0xfe, 0xff }, "other");
     try store.putWithExpiry(&.{ 0xff, 0x02 }, "at-now", 100);
     try store.putWithExpiry(&.{ 0xff, 0x03 }, "future", 200);
 
@@ -997,7 +1355,7 @@ test "CRUD-era schema upgrades without losing rows or resetting versions" {
     try createLegacyDatabase(path);
     var store = try Store.open(std.testing.allocator, path, &.{});
     try std.testing.expectEqual(@as(u64, 1), (try store.version("legacy")).?);
-    const value = (try store.get(std.testing.allocator, "legacy")).?;
+    const value = (try store.getRaw(std.testing.allocator, "legacy")).?;
     defer std.testing.allocator.free(value);
     try std.testing.expectEqualStrings("before", value);
     try std.testing.expect(try store.compareAndSwap("legacy", 1, "after"));
@@ -1007,7 +1365,7 @@ test "CRUD-era schema upgrades without losing rows or resetting versions" {
     var reopened = try Store.open(std.testing.allocator, path, &.{});
     defer reopened.close();
     try std.testing.expectEqual(@as(u64, 2), (try reopened.version("legacy")).?);
-    const replaced = (try reopened.get(std.testing.allocator, "legacy")).?;
+    const replaced = (try reopened.getRaw(std.testing.allocator, "legacy")).?;
     defer std.testing.allocator.free(replaced);
     try std.testing.expectEqualStrings("after", replaced);
 }
@@ -1020,14 +1378,14 @@ test "versions and compare-and-swap are durable and non-mutating on mismatch" {
 
     var store = try Store.open(std.testing.allocator, path, &.{});
     try std.testing.expect((try store.version(&.{1})) == null);
-    try store.put(&.{1}, "one");
+    try store.putRaw(&.{1}, "one");
     try std.testing.expectEqual(@as(u64, 1), (try store.version(&.{1})).?);
     try std.testing.expect(try store.compareAndSwap(&.{1}, 1, "two"));
     try std.testing.expectEqual(@as(u64, 2), (try store.version(&.{1})).?);
     try std.testing.expect(!(try store.compareAndSwap(&.{1}, 1, "stale")));
     try std.testing.expect(!(try store.compareAndSwap(&.{2}, 1, "missing")));
     try std.testing.expectEqual(@as(u64, 2), (try store.version(&.{1})).?);
-    const value = (try store.get(std.testing.allocator, &.{1})).?;
+    const value = (try store.getRaw(std.testing.allocator, &.{1})).?;
     defer std.testing.allocator.free(value);
     try std.testing.expectEqualStrings("two", value);
     store.close();
@@ -1049,11 +1407,11 @@ test "increments are atomic, versioned, binary-readable, and reject invalid valu
     try std.testing.expectEqual(@as(u64, 1), (try store.version(&.{1})).?);
     try std.testing.expectEqual(@as(i64, -3), try store.increment(&.{1}, -7));
     try std.testing.expectEqual(@as(u64, 2), (try store.version(&.{1})).?);
-    const encoded = (try store.get(std.testing.allocator, &.{1})).?;
+    const encoded = (try store.getRaw(std.testing.allocator, &.{1})).?;
     defer std.testing.allocator.free(encoded);
     try std.testing.expectEqualSlices(u8, &.{ 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfd }, encoded);
 
-    try store.put(&.{2}, "not a counter");
+    try store.putRaw(&.{2}, "not a counter");
     try std.testing.expectError(error.InvalidCounter, store.increment(&.{2}, 1));
     try std.testing.expectEqual(std.math.maxInt(i64) - 3, try store.increment(&.{1}, std.math.maxInt(i64)));
     try std.testing.expectError(error.CounterOverflow, store.increment(&.{1}, 4));
@@ -1069,14 +1427,14 @@ test "batches commit together and rollback values and versions on failure" {
 
     var store = try Store.open(std.testing.allocator, path, &.{});
     defer store.close();
-    try store.put(&.{1}, "before");
-    try store.put(&.{2}, "counter");
+    try store.putRaw(&.{1}, "before");
+    try store.putRaw(&.{2}, "counter");
     try std.testing.expectError(error.InvalidCounter, store.applyBatch(&.{
         .{ .put = .{ .key = &.{1}, .value = "after" } },
         .{ .increment = .{ .key = &.{2}, .amount = 1 } },
     }));
     try std.testing.expectEqual(@as(u64, 1), (try store.version(&.{1})).?);
-    const unchanged = (try store.get(std.testing.allocator, &.{1})).?;
+    const unchanged = (try store.getRaw(std.testing.allocator, &.{1})).?;
     defer std.testing.allocator.free(unchanged);
     try std.testing.expectEqualStrings("before", unchanged);
 
@@ -1086,7 +1444,7 @@ test "batches commit together and rollback values and versions on failure" {
     }));
     try std.testing.expect(!(try store.exists(&.{3})));
     try std.testing.expectEqual(@as(u64, 1), (try store.version(&.{1})).?);
-    const cas_unchanged = (try store.get(std.testing.allocator, &.{1})).?;
+    const cas_unchanged = (try store.getRaw(std.testing.allocator, &.{1})).?;
     defer std.testing.allocator.free(cas_unchanged);
     try std.testing.expectEqualStrings("before", cas_unchanged);
 
@@ -1095,7 +1453,7 @@ test "batches commit together and rollback values and versions on failure" {
     try store.batch(&.{.{ .put = .{ .key = &batch_key, .value = &batch_value } }});
     batch_key[0] = 9;
     batch_value[0] = 'x';
-    const copied = (try store.get(std.testing.allocator, &.{5})).?;
+    const copied = (try store.getRaw(std.testing.allocator, &.{5})).?;
     defer std.testing.allocator.free(copied);
     try std.testing.expectEqualStrings("copied", copied);
 
@@ -1121,7 +1479,7 @@ test "same-connection transaction commits KV and copied outbox event together" {
     var aggregate_id = [_]u8{ 'k', 'e', 'y' };
     var payload = [_]u8{ 0, 0xff, 0x01 };
     var transaction = try store.beginTransaction();
-    try transaction.put("key", "value");
+    try transaction.putRaw("key", "value");
     try transaction.enqueue(.{
         .event_id = &event_id,
         .destination = &destination,
@@ -1136,7 +1494,7 @@ test "same-connection transaction commits KV and copied outbox event together" {
     payload[0] = 0xaa;
     try transaction.commit();
     try std.testing.expectError(error.TransactionClosed, transaction.rollback());
-    try std.testing.expectError(error.TransactionClosed, transaction.put("other", "nope"));
+    try std.testing.expectError(error.TransactionClosed, transaction.putRaw("other", "nope"));
     try std.testing.expectEqual(@as(i64, 1), try outboxCount(&store));
     try expectOutboxEvent(&store, "event", "mqtt", "updated", "key", &[_]u8{ 0, 0xff, 0x01 });
     const outbox_payload = (try outboxPayload(std.testing.allocator, &store, "event")) orelse return error.TestUnexpectedResult;
@@ -1159,14 +1517,14 @@ test "transaction rollback, constraint failure, and commit fault are terminal an
 
     var store = try Store.open(std.testing.allocator, path, &.{});
     var transaction = try store.beginTransaction();
-    try transaction.put("rolled-back", "value");
+    try transaction.putRaw("rolled-back", "value");
     try transaction.rollback();
     try std.testing.expectError(error.TransactionClosed, transaction.commit());
     try std.testing.expect(!(try store.exists("rolled-back")));
     try std.testing.expectEqual(@as(i64, 0), try outboxCount(&store));
 
     var duplicate = try store.beginTransaction();
-    try duplicate.put("failed", "value");
+    try duplicate.putRaw("failed", "value");
     try duplicate.enqueue(.{ .event_id = "same", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
     try std.testing.expectError(error.Constraint, duplicate.enqueue(.{ .event_id = "same", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} }));
     try std.testing.expectError(error.TransactionClosed, duplicate.commit());
@@ -1177,7 +1535,7 @@ test "transaction rollback, constraint failure, and commit fault are terminal an
     var fault = CommitFault{};
     var faulty = try Store.openWithFaultHook(std.testing.allocator, path, &.{}, CommitFault.inject, &fault);
     var injected = try faulty.beginTransaction();
-    try injected.put("injected", "value");
+    try injected.putRaw("injected", "value");
     try std.testing.expectError(error.FaultInjected, injected.commit());
     try std.testing.expectError(error.TransactionClosed, injected.rollback());
     try std.testing.expect(!(try faulty.exists("injected")));

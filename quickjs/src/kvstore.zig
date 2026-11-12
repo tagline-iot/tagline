@@ -396,7 +396,7 @@ fn transactionPut(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int
     if (key.len > 1024 or value.len > 64 * 1024 or state.prefix.len + key.len + value.len > 65 * 1024) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "storage quota exceeded"));
     const scoped = scopedTransactionKey(state, key) catch return transactionException(state, qjs.JS_ThrowOutOfMemory(ctx));
     defer state.allocator.free(scoped);
-    state.tx.?.put(scoped, value) catch |err| {
+    state.tx.?.putRaw(scoped, value) catch |err| {
         state.tx = null;
         return transactionError(ctx, err);
     };
@@ -412,7 +412,7 @@ fn transactionDelete(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_
     if (key.len > 1024 or state.prefix.len + key.len > 65 * 1024) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "storage quota exceeded"));
     const scoped = scopedTransactionKey(state, key) catch return transactionException(state, qjs.JS_ThrowOutOfMemory(ctx));
     defer state.allocator.free(scoped);
-    _ = state.tx.?.delete(scoped) catch |err| {
+    _ = state.tx.?.deleteRaw(scoped) catch |err| {
         state.tx = null;
         return transactionError(ctx, err);
     };
@@ -845,7 +845,7 @@ test "transaction runtime commits an authorized KV and outbox command" {
     writeU32(scoped[10..14], 10);
     @memcpy(scoped[14..24], "collection");
     @memcpy(scoped[24..], "key");
-    const stored = (try store.get(std.testing.allocator, &scoped)) orelse return error.TestUnexpectedResult;
+    const stored = (try store.getRaw(std.testing.allocator, &scoped)) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(stored);
     try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2 }, stored);
 
@@ -923,11 +923,11 @@ test "transaction rejection consumes the native transaction" {
     var discarded_key: [prefix.len + 9]u8 = undefined;
     @memcpy(discarded_key[0..prefix.len], &prefix);
     @memcpy(discarded_key[prefix.len..], "discarded");
-    try std.testing.expect((try store.get(std.testing.allocator, &discarded_key)) == null);
+    try std.testing.expect((try store.getRaw(std.testing.allocator, &discarded_key)) == null);
     var surviving_key: [prefix.len + 8]u8 = undefined;
     @memcpy(surviving_key[0..prefix.len], &prefix);
     @memcpy(surviving_key[prefix.len..], "survives");
-    const stored = (try store.get(std.testing.allocator, &surviving_key)) orelse return error.TestUnexpectedResult;
+    const stored = (try store.getRaw(std.testing.allocator, &surviving_key)) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(stored);
     try std.testing.expectEqualSlices(u8, "value", stored);
 }
@@ -1443,7 +1443,7 @@ test "quickjs collections scan, delete, isolate prefixes, and reject unsupported
     var seed = try kvstore.Store.open(std.testing.allocator, path, &.{});
     defer seed.close();
     const malformed_key = [_]u8{ 0, 0, 0, 6, 't', 'e', 'n', 'a', 'n', 't', 0, 0, 0, 5, 'a', 'l', 'p', 'h', 'a', 'z' };
-    try seed.put(&malformed_key, &.{9});
+    try seed.putRaw(&malformed_key, &.{9});
     seed.close();
     var poster = TestPoster{ .allocator = std.testing.allocator };
     defer poster.deinit();

@@ -21,10 +21,10 @@ test "public CRUD API owns reads, copies writes, and preserves binary keys" {
 
     var mutable_key = [_]u8{ 0, 0xff, 0x01, 0x80 };
     var mutable_value = [_]u8{ 0x00, 0xfe, 0x02, 0x80 };
-    try store.put(&mutable_key, &mutable_value);
+    try store.putRaw(&mutable_key, &mutable_value);
     @memset(&mutable_value, 0xaa);
     try std.testing.expect(try store.exists(&mutable_key));
-    const copied = (try store.get(std.testing.allocator, &mutable_key)) orelse return error.TestUnexpectedResult;
+    const copied = (try store.getRaw(std.testing.allocator, &mutable_key)) orelse return error.TestUnexpectedResult;
     defer std.testing.allocator.free(copied);
     try std.testing.expectEqualSlices(u8, &[_]u8{ 0x00, 0xfe, 0x02, 0x80 }, copied);
 
@@ -34,8 +34,58 @@ test "public CRUD API owns reads, copies writes, and preserves binary keys" {
 
     var too_small_storage: [1]u8 = undefined;
     var fixed = std.heap.FixedBufferAllocator.init(&too_small_storage);
-    try std.testing.expectError(error.Sqlite, store.get(fixed.allocator(), &[_]u8{ 0, 0xff, 0x01, 0x80 }));
+    try std.testing.expectError(error.Sqlite, store.getRaw(fixed.allocator(), &[_]u8{ 0, 0xff, 0x01, 0x80 }));
     try std.testing.expect(try store.exists(&[_]u8{ 0, 0xff, 0x01, 0x80 }));
+}
+
+test "raw insert is create-only while raw put replaces and preserves versions" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "raw-operation-names.db" });
+    defer std.testing.allocator.free(path);
+
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+
+    const key = [_]u8{ 0, 0xff };
+    try store.insertRaw(&key, "first");
+    try std.testing.expectEqual(@as(?u64, 1), try store.version(&key));
+    try std.testing.expectError(error.Constraint, store.insertRaw(&key, "duplicate"));
+    const unchanged = (try store.getRaw(std.testing.allocator, &key)) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(unchanged);
+    try std.testing.expectEqualSlices(u8, "first", unchanged);
+    try std.testing.expectEqual(@as(?u64, 1), try store.version(&key));
+
+    try store.putRaw(&key, &.{ 0, 1, 0xff });
+    const replaced = (try store.getRaw(std.testing.allocator, &key)) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(replaced);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1, 0xff }, replaced);
+    try std.testing.expectEqual(@as(?u64, 2), try store.version(&key));
+    try std.testing.expect(try store.deleteRaw(&key));
+    try std.testing.expect(!(try store.deleteRaw(&key)));
+    try std.testing.expect((try store.getRaw(std.testing.allocator, &key)) == null);
+}
+
+test "raw transaction insert duplicate consumes the transaction" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "raw-transaction.db" });
+    defer std.testing.allocator.free(path);
+
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+    try store.insertRaw("existing", "before");
+
+    var transaction = try store.beginTransaction();
+    try std.testing.expectError(error.Constraint, transaction.insertRaw("existing", "after"));
+    try std.testing.expectError(error.TransactionClosed, transaction.putRaw("new", "value"));
+    const value = (try store.getRaw(std.testing.allocator, "existing")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(value);
+    try std.testing.expectEqualSlices(u8, "before", value);
 }
 
 test "public CRUD operations after close retain stable error behavior" {
@@ -48,9 +98,9 @@ test "public CRUD operations after close retain stable error behavior" {
 
     var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
     store.close();
-    try std.testing.expectError(error.Sqlite, store.put(&[_]u8{1}, &[_]u8{2}));
-    try std.testing.expectError(error.Sqlite, store.get(std.testing.allocator, &[_]u8{1}));
-    try std.testing.expectError(error.Sqlite, store.delete(&[_]u8{1}));
+    try std.testing.expectError(error.Sqlite, store.putRaw(&[_]u8{1}, &[_]u8{2}));
+    try std.testing.expectError(error.Sqlite, store.getRaw(std.testing.allocator, &[_]u8{1}));
+    try std.testing.expectError(error.Sqlite, store.deleteRaw(&[_]u8{1}));
     try std.testing.expectError(error.Sqlite, store.exists(&[_]u8{1}));
 }
 
@@ -63,11 +113,11 @@ test "public transaction commits KV delete and outbox identity on one lifecycle"
     defer std.testing.allocator.free(path);
 
     var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
-    try store.put("remove", "old");
+    try store.putRaw("remove", "old");
     var event_id = [_]u8{ 'e', 'v', 'e', 'n', 't' };
     var transaction = try store.beginTransaction();
-    try std.testing.expectEqual(true, try transaction.delete("remove"));
-    try transaction.put("created", "new");
+    try std.testing.expectEqual(true, try transaction.deleteRaw("remove"));
+    try transaction.putRaw("created", "new");
     try transaction.enqueue(.{
         .event_id = &event_id,
         .destination = "mqtt",
@@ -105,12 +155,12 @@ test "public transaction rollback and failed enqueue leave store reusable" {
 
     var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
     var rolled_back = try store.beginTransaction();
-    try rolled_back.put("rolled-back", "value");
+    try rolled_back.putRaw("rolled-back", "value");
     try rolled_back.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
     try rolled_back.rollback();
     try std.testing.expectError(error.TransactionClosed, rolled_back.rollback());
     try std.testing.expectError(error.TransactionClosed, rolled_back.commit());
-    try std.testing.expectError(error.TransactionClosed, rolled_back.delete("after-rollback"));
+    try std.testing.expectError(error.TransactionClosed, rolled_back.deleteRaw("after-rollback"));
     try std.testing.expect(!(try store.exists("rolled-back")));
 
     // Reusing the same event identity proves the rolled-back outbox row was not retained.
@@ -119,9 +169,9 @@ test "public transaction rollback and failed enqueue leave store reusable" {
     try after_rollback.commit();
 
     var failed = try store.beginTransaction();
-    try failed.put("failed", "value");
+    try failed.putRaw("failed", "value");
     try std.testing.expectError(error.Constraint, failed.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} }));
-    try std.testing.expectError(error.TransactionClosed, failed.put("after-failure", "nope"));
+    try std.testing.expectError(error.TransactionClosed, failed.putRaw("after-failure", "nope"));
     try std.testing.expect(!(try store.exists("failed")));
 
     var active = try store.beginTransaction();
@@ -152,7 +202,7 @@ test "public transaction commit fault rolls back both sides and consumes handle"
     var fault = PublicCommitFault{};
     var store = try kvstore.Store.openWithFaultHook(std.testing.allocator, path, &.{}, PublicCommitFault.inject, &fault);
     var transaction = try store.beginTransaction();
-    try transaction.put("injected", "value");
+    try transaction.putRaw("injected", "value");
     try transaction.enqueue(.{ .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
     try std.testing.expectError(error.FaultInjected, transaction.commit());
     try std.testing.expectEqual(@as(usize, 1), fault.calls);
@@ -181,12 +231,12 @@ test "public scans preserve binary boundaries, cursor ownership, and cleanup bou
     var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
     defer store.close();
 
-    try store.put(&[_]u8{0x10}, "exact-prefix");
-    try store.put(&[_]u8{ 0x10, 0x00 }, "zero");
-    try store.put(&[_]u8{ 0x10, 0x00, 0xff }, "nested");
-    try store.put(&[_]u8{ 0x10, 0x01 }, "next");
-    try store.put(&[_]u8{ 0x10, 0x02 }, "last");
-    try store.put(&[_]u8{0x11}, "outside");
+    try store.putRaw(&[_]u8{0x10}, "exact-prefix");
+    try store.putRaw(&[_]u8{ 0x10, 0x00 }, "zero");
+    try store.putRaw(&[_]u8{ 0x10, 0x00, 0xff }, "nested");
+    try store.putRaw(&[_]u8{ 0x10, 0x01 }, "next");
+    try store.putRaw(&[_]u8{ 0x10, 0x02 }, "last");
+    try store.putRaw(&[_]u8{0x11}, "outside");
 
     var first = try store.scan(std.testing.allocator, &[_]u8{ 0x10, 0x00 }, null, 1, 0);
     const first_cursor = first.cursor orelse return error.TestUnexpectedResult;

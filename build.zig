@@ -47,6 +47,15 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     sqlite_c.addIncludePath(sqlite_dep.path("."));
+    const sqlite_c_module = sqlite_c.createModule();
+
+    const kvstore = b.createModule(.{
+        .root_source_file = b.path("kvstore/src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    kvstore.addImport("sqlite3_c", sqlite_c_module);
 
     const uv_c = b.addTranslateC(.{
         .root_source_file = b.path("src/cshim/uv_translate.h"),
@@ -74,7 +83,7 @@ pub fn build(b: *std.Build) void {
     });
     exe.linker_allow_shlib_undefined = true;
     exe.allow_so_scripts = true;
-    configureNativeDeps(b, exe, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
+    configureNativeDeps(b, exe, sqlite_lib, libuv_lib, sqlite_c_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -95,7 +104,7 @@ pub fn build(b: *std.Build) void {
     });
     unit_tests.linker_allow_shlib_undefined = true;
     unit_tests.allow_so_scripts = true;
-    configureNativeDeps(b, unit_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
+    configureNativeDeps(b, unit_tests, sqlite_lib, libuv_lib, sqlite_c_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
 
     const run_unit_tests = b.addRunArtifact(unit_tests);
 
@@ -113,14 +122,15 @@ pub fn build(b: *std.Build) void {
     });
     acceptance_tests.linker_allow_shlib_undefined = true;
     acceptance_tests.allow_so_scripts = true;
-    configureNativeDeps(b, acceptance_tests, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
+    configureNativeDeps(b, acceptance_tests, sqlite_lib, libuv_lib, sqlite_c_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     const app_module = b.createModule(.{
         .root_source_file = .{ .cwd_relative = b.fmt("{s}/app.zig", .{src_dir}) },
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
-    app_module.addImport("sqlite3_c", sqlite_c.createModule());
+    app_module.addImport("sqlite3_c", sqlite_c_module);
+    app_module.addImport("kvstore", kvstore);
     app_module.addImport("uv_c", uv_c.createModule());
     app_module.addImport("lw_uv_c", lw_uv_c.createModule());
     acceptance_tests.root_module.addImport("app", app_module);
@@ -137,7 +147,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    configureNativeDeps(b, outbox_benchmark, sqlite_lib, libuv_lib, sqlite_c.createModule(), uv_c.createModule(), lw_uv_c.createModule(), openssl);
+    configureNativeDeps(b, outbox_benchmark, sqlite_lib, libuv_lib, sqlite_c_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     const outbox_benchmark_run = b.addRunArtifact(outbox_benchmark);
     if (b.args) |args| outbox_benchmark_run.addArgs(args);
     const outbox_benchmark_step = b.step("outbox-bench", "Run the opt-in sustained outbox benchmark");
@@ -154,12 +164,14 @@ fn configureNativeDeps(
     uv_c: *std.Build.Module,
     lw_uv_c: *std.Build.Module,
     openssl: bool,
+    kvstore: *std.Build.Module,
 ) void {
     const mod = compile.root_module;
 
     mod.addImport("sqlite3_c", sqlite_c);
     mod.addImport("uv_c", uv_c);
     mod.addImport("lw_uv_c", lw_uv_c);
+    mod.addImport("kvstore", kvstore);
     mod.addCSourceFile(.{ .file = b.path("src/cshim/lw_uv.c"), .flags = &.{} });
     mod.addCMacro("TAGLINE_HAS_OPENSSL", if (openssl) "1" else "0");
     mod.addIncludePath(libuv_lib.getEmittedIncludeTree());

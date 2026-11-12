@@ -70,8 +70,8 @@ fn runWorkload(store: *kvstore.Store, workload: Workload, config: Config, sample
                 .{ .put = .{ .key = "transaction-marker", .value = workload.payload } },
             });
         } else {
-            try store.put(key_slice, workload.payload);
-            const value = (try store.get(allocator, key_slice)) orelse return error.TestUnexpectedResult;
+            try store.putRaw(key_slice, workload.payload);
+            const value = (try store.getRaw(allocator, key_slice)) orelse return error.TestUnexpectedResult;
             allocator.free(value);
         }
     }
@@ -87,8 +87,8 @@ fn runWorkload(store: *kvstore.Store, workload: Workload, config: Config, sample
                 .{ .put = .{ .key = "transaction-marker", .value = workload.payload } },
             });
         } else {
-            try store.put(key_slice, workload.payload);
-            const value = (try store.get(allocator, key_slice)) orelse return error.TestUnexpectedResult;
+            try store.putRaw(key_slice, workload.payload);
+            const value = (try store.getRaw(allocator, key_slice)) orelse return error.TestUnexpectedResult;
             allocator.free(value);
         }
         samples[i] = nowNs() - op_started;

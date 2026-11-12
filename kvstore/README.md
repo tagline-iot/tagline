@@ -20,11 +20,13 @@ set exported from the package root; raw SQLite handles are private to the
 implementation.
 
 The synchronous CRUD API stores arbitrary bytes, including embedded zero bytes,
-non-UTF-8 data, and empty keys or values. `put` copies its borrowed inputs and
-replaces the complete value for an existing key. `get` returns `null` for a
-missing key or a newly allocated `[]u8`; the caller owns successful results and
-must free them with the allocator passed to `get`. `exists` returns `false` for
-a missing key, and `delete` returns `false` when it removes nothing.
+non-UTF-8 data, and empty keys or values. `putRaw` copies its borrowed inputs
+and upserts the complete value for an existing key. `insertRaw` is create-only
+and returns `error.Constraint` for an existing key without changing it.
+`getRaw` returns `null` for a missing key or a newly allocated `[]u8`; the
+caller owns successful results and must free them with the allocator passed to
+`getRaw`. `exists` returns `false` for a missing key, and `deleteRaw` returns
+`false` when it removes nothing.
 
 The package deliberately has no host-runtime, application, or protocol
 dependencies. SQLite is compiled from the package's declared amalgamation
@@ -34,7 +36,7 @@ dependency.
 
 `Store.beginTransaction()` starts a bounded `BEGIN IMMEDIATE` transaction on
 the store's private SQLite connection and returns a `Transaction`. The handle
-offers `put(key, value)`, `delete(key)`, and `enqueue(event)`, so the KV change
+offers `putRaw(key, value)`, `insertRaw(key, value)`, `deleteRaw(key)`, and `enqueue(event)`, so the KV change
 and outbox row commit atomically. `OutboxEvent` contains borrowed
 `event_id`, `destination`, `event_type`, `aggregate_id`, and binary `payload`
 slices; each is consumed by the synchronous call and copied by SQLite before
@@ -52,8 +54,9 @@ pub const OutboxEvent = struct {
 };
 
 pub fn (store: *Store) beginTransaction() Error!Transaction;
-pub fn (tx: *Transaction) put(key: []const u8, value: []const u8) Error!void;
-pub fn (tx: *Transaction) delete(key: []const u8) Error!bool;
+pub fn (tx: *Transaction) putRaw(key: []const u8, value: []const u8) Error!void;
+pub fn (tx: *Transaction) insertRaw(key: []const u8, value: []const u8) Error!void;
+pub fn (tx: *Transaction) deleteRaw(key: []const u8) Error!bool;
 pub fn (tx: *Transaction) enqueue(event: OutboxEvent) Error!void;
 pub fn (tx: *Transaction) commit() Error!void;
 pub fn (tx: *Transaction) rollback() Error!void;
@@ -81,7 +84,7 @@ SQLite details inside `kvstore`, so adapters can verify durable outbox state
 without receiving a database handle.
 
 Each stored row has a durable `u64` version. A new row starts at version 1;
-each successful `put`, `delete` of an existing row, CAS replacement, or
+each successful `putRaw`, `deleteRaw` of an existing row, CAS replacement, or
 increment advances that row once. `version` (also exported as `getVersion`)
 returns the current version or `null` for a missing key. `compareAndSwap` takes
 an expected version and returns `true` only when it replaced an existing row;
@@ -91,8 +94,8 @@ a stale or missing key returns `false` without changing anything.
 missing key starts at zero, so its result is `amount`; non-counter values are
 rejected with `error.InvalidCounter`, and signed overflow with
 `error.CounterOverflow`. The nullable SQLite `counter` column is authoritative
-and `get` returns its value as an 8-byte big-endian signed integer, preserving
-the arbitrary-byte value contract for ordinary `put` values.
+and `getRaw` returns its value as an 8-byte big-endian signed integer,
+preserving the arbitrary-byte value contract for ordinary `putRaw` values.
 
 `BatchOperation` supports `put`, `delete`, `increment`, and
 `compare_and_swap`. `applyBatch` (also exported as `batch`) runs the borrowed
@@ -104,10 +107,10 @@ borrowed only for the duration of the call and are never retained.
 ## Expiry and scans
 
 `putWithExpiry(key, value, expires_at_ms)` stores an absolute Unix expiration
-time in milliseconds; `null` means no expiry. `get`, `exists`, and `version`
+time in milliseconds; `null` means no expiry. `getRaw`, `exists`, and `version`
 use the current wall clock, while `getAt`, `existsAt`, and `versionAt` accept an
 explicit observation time. An expiration at or before the observation time is
-invisible. Replacing an expired row with `put` or `putWithExpiry` makes it live
+invisible. Replacing an expired row with `putRaw` or `putWithExpiry` makes it live
 again and advances its stored version; CAS and increment treat an expired row
 as missing.
 

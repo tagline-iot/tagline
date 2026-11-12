@@ -33,7 +33,7 @@ fn artifactExists(path: []const u8, suffix: []const u8) bool {
 
 fn childCrash(path: []const u8) noreturn {
     var store = kvstore.Store.open(allocator, path, &.{}) catch std.c.exit(10);
-    store.put("committed", "durable") catch std.c.exit(11);
+    store.putRaw("committed", "durable") catch std.c.exit(11);
     _ = store.increment("counter", 1) catch std.c.exit(12);
     store.exec("BEGIN IMMEDIATE;") catch std.c.exit(13);
     store.exec("INSERT INTO kvstore_entries(key,value,version,counter,expires_at_ms,updated_at_ms) VALUES ('incomplete','lost',1,NULL,NULL,0);") catch std.c.exit(14);
@@ -59,12 +59,12 @@ fn assertRecovery() !void {
 
     var store = try kvstore.Store.open(allocator, path, &.{});
     try std.testing.expect(try store.exists("committed"));
-    const value = (try store.get(allocator, "committed")) orelse return error.TestUnexpectedResult;
+    const value = (try store.getRaw(allocator, "committed")) orelse return error.TestUnexpectedResult;
     defer allocator.free(value);
     try std.testing.expectEqualStrings("durable", value);
     try std.testing.expectEqual(@as(?u64, 1), try store.version("committed"));
     try std.testing.expectEqual(@as(?u64, 1), try store.version("counter"));
-    const counter = (try store.get(allocator, "counter")) orelse return error.TestUnexpectedResult;
+    const counter = (try store.getRaw(allocator, "counter")) orelse return error.TestUnexpectedResult;
     defer allocator.free(counter);
     try std.testing.expectEqual(@as(usize, 8), counter.len);
     try std.testing.expectEqual(@as(i64, 1), std.mem.readInt(i64, counter[0..8], .big));
@@ -88,7 +88,7 @@ fn assertFailureRecovery() !void {
     try std.testing.expectError(error.MigrationFailed, kvstore.Store.open(allocator, path, &.{.{ .version = 1, .apply = failingMigration }}));
     var store = try kvstore.Store.open(allocator, path, &.{});
     defer store.close();
-    try store.put("after-failure", "ok");
+    try store.putRaw("after-failure", "ok");
     try std.testing.expect(try store.exists("after-failure"));
 }
 
@@ -131,7 +131,7 @@ fn assertCommitFaultRollback() !void {
 
     var fault = CommitFault{};
     var store = try kvstore.Store.openWithFaultHook(allocator, path, &.{}, CommitFault.inject, &fault);
-    try std.testing.expectError(error.FaultInjected, store.put("not-committed", "value"));
+    try std.testing.expectError(error.FaultInjected, store.putRaw("not-committed", "value"));
     try std.testing.expectEqual(@as(usize, 1), fault.calls);
     try std.testing.expect(!(try store.exists("not-committed")));
     store.close();

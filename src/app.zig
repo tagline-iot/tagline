@@ -5,6 +5,7 @@ const sqlite_mod = @import("lib/db/sqlite.zig");
 const migrations_mod = @import("app/migrations.zig");
 const zeromq_mod = @import("lib/zeromq.zig");
 const actor_mod = @import("lib/actor/actor.zig");
+const kvstore = @import("kvstore");
 
 pub const Db = @import("lib/db.zig").Db;
 pub const Config = config_mod.Config;
@@ -13,6 +14,7 @@ pub const AdminConfig = config_mod.AdminConfig;
 pub const App = struct {
     allocator: std.mem.Allocator,
     database: *Db,
+    kv_database: kvstore.Store,
     zeromq_context: zeromq_mod.Context,
     actor_system: actor_mod.System,
 
@@ -25,9 +27,12 @@ pub const App = struct {
         errdefer database.destroy();
         try configureDatabase(database);
         try migrations_mod.run(database);
+        var kv_database = try kvstore.Store.open(allocator, path, &.{});
+        errdefer kv_database.close();
         return .{
             .allocator = allocator,
             .database = database,
+            .kv_database = kv_database,
             .zeromq_context = zeromq_context,
             .actor_system = actor_system,
         };
@@ -43,12 +48,17 @@ pub const App = struct {
 
     pub fn deinit(self: *App) void {
         self.actor_system.deinit();
+        self.kv_database.close();
         self.database.destroy();
         self.zeromq_context.deinit();
     }
 
     pub fn db(self: *App) *Db {
         return self.database;
+    }
+
+    pub fn kv(self: *App) *kvstore.Store {
+        return &self.kv_database;
     }
 
     pub fn zmq(self: *App) *zeromq_mod.Context {

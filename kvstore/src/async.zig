@@ -589,13 +589,13 @@ fn execute(self: *AsyncStore, store: *kvstore.Store, item: *Queued, forced_error
         completion.result = .{ .err = err };
     } else switch (item.request) {
         .put => |put| {
-            completion.result = if (store.put(put.key, put.value)) |_| .{ .ok = {} } else |err| .{ .err = err };
+            completion.result = if (store.putRaw(put.key, put.value)) |_| .{ .ok = {} } else |err| .{ .err = err };
         },
         .get => |key| {
-            completion.result = if (store.get(self.allocator, key)) |value| .{ .value = value } else |err| .{ .err = err };
+            completion.result = if (store.getRaw(self.allocator, key)) |value| .{ .value = value } else |err| .{ .err = err };
         },
         .delete => |key| {
-            completion.result = if (store.delete(key)) |deleted| .{ .deleted = deleted } else |err| .{ .err = err };
+            completion.result = if (store.deleteRaw(key)) |deleted| .{ .deleted = deleted } else |err| .{ .err = err };
         },
         .batch => |operations| {
             completion.result = if (store.applyBatch(operations)) |_| .{ .ok = {} } else |err| .{ .err = err };
