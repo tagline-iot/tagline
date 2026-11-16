@@ -255,6 +255,10 @@ Path: `docs/plans/README.md`
 - [What does not](plans/README.md#what-does-not)
 - [Documents](plans/README.md#documents)
 
+### [Pigeon LNS Z2 protocol slices](plans/SLICES-z2-protocol-crypto.md)
+
+Path: `docs/plans/SLICES-z2-protocol-crypto.md`
+
 ### [Slices](plans/SLICES.md)
 
 Path: `docs/plans/SLICES.md`
@@ -284,6 +288,30 @@ Path: `docs/plans/slices/z1-transactional-outbox.md`
 - [What to build](plans/slices/z1-transactional-outbox.md#what-to-build)
 - [Acceptance criteria](plans/slices/z1-transactional-outbox.md#acceptance-criteria)
 - [Out of scope](plans/slices/z1-transactional-outbox.md#out-of-scope)
+
+### [Implement pure Zig binary, EUI, frame, join, and provider-independent cryptographic behavior with Lua parity fixtures and constant-time verification.](plans/slices/z2-codec-crypto.md)
+
+Path: `docs/plans/slices/z2-codec-crypto.md`
+
+- [What to build](plans/slices/z2-codec-crypto.md#what-to-build)
+- [Acceptance criteria](plans/slices/z2-codec-crypto.md#acceptance-criteria)
+- [Out of scope](plans/slices/z2-codec-crypto.md#out-of-scope)
+
+### [Implement pure Zig frame-counter reconstruction and rejection semantics with fixture-backed before/after-state verification.](plans/slices/z2-counters.md)
+
+Path: `docs/plans/slices/z2-counters.md`
+
+- [What to build](plans/slices/z2-counters.md#what-to-build)
+- [Acceptance criteria](plans/slices/z2-counters.md#acceptance-criteria)
+- [Out of scope](plans/slices/z2-counters.md#out-of-scope)
+
+### [Implement pure Zig EU868/RX1 timing and radio policy, MAC commands, and ADR behavior with Lua parity fixtures.](plans/slices/z2-eu868-mac-adr.md)
+
+Path: `docs/plans/slices/z2-eu868-mac-adr.md`
+
+- [What to build](plans/slices/z2-eu868-mac-adr.md#what-to-build)
+- [Acceptance criteria](plans/slices/z2-eu868-mac-adr.md#acceptance-criteria)
+- [Out of scope](plans/slices/z2-eu868-mac-adr.md#out-of-scope)
 
 ## docs/reference
 
