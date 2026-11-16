@@ -41,7 +41,7 @@ const WriterContext = struct {
     events: usize,
     tenants: usize,
     payload: []const u8,
-    relay: ?*relay_mod.Relay,
+    relays: []relay_mod.Relay,
     metrics: *Metrics,
     events_per_writer: usize,
     measurement_start_ns: u64,
@@ -230,17 +230,20 @@ fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePo
             recordWriterFailure(context.metrics, error.SqliteBeginFailed);
             continue;
         }
-        const statement = transaction.db().prepare("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, 'bench', 'load', ?, ?, ?, ?);") catch {
+        const statement = transaction.db().prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, 'bench', 'load', ?, ?, ?, ?);") catch {
             recordWriterFailure(context.metrics, error.SqlitePrepareFailed);
             continue;
         };
         defer statement.deinit();
-        statement.bindText(1, event_id_text);
-        statement.bindText(2, aggregate_text);
-        statement.bindText(3, context.payload);
+        var tenant_text: [32]u8 = undefined;
+        const tenant_id_text = std.fmt.bufPrint(&tenant_text, "tenant-{d}", .{tenant}) catch break;
+        statement.bindText(1, tenant_id_text);
+        statement.bindText(2, event_id_text);
+        statement.bindText(3, aggregate_text);
+        statement.bindText(4, context.payload);
         const created = time_mod.milliTimestamp();
-        statement.bindInt64(4, created);
         statement.bindInt64(5, created);
+        statement.bindInt64(6, created);
         if (failure_point == .before_step) {
             recordWriterFailure(context.metrics, error.SqliteStepFailed);
             continue;
@@ -261,7 +264,7 @@ fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePo
         _ = recordSample(context.metrics.commit_ns, &context.metrics.commit_index, nowNs() - started);
         _ = context.metrics.generated.fetchAdd(1, .release);
         _ = context.metrics.generated_by_tenant[tenant].fetchAdd(1, .release);
-        if (context.relay) |relay| relay.wake();
+        for (context.relays) |*relay| relay.wake();
     }
 }
 
@@ -280,6 +283,28 @@ fn queuePeak(samples: []const usize) !usize {
 fn reconcile(generated: u64, delivered: u64) !void {
     if (generated == 0) return error.NoWorkCompleted;
     if (generated != delivered) return error.DeliveryCountMismatch;
+}
+
+fn relayAcknowledgements(relays: []relay_mod.Relay) u64 {
+    var total: u64 = 0;
+    for (relays) |*relay| total += relay.metrics().acknowledgements;
+    return total;
+}
+
+fn relayQueueRejections(relays: []relay_mod.Relay) u64 {
+    var total: u64 = 0;
+    for (relays) |*relay| total += relay.metrics().queue_limit_rejections;
+    return total;
+}
+
+fn queueDepth(repository: outbox.Repository, tenants: usize) !usize {
+    var total: usize = 0;
+    for (0..tenants) |tenant| {
+        var tenant_id: [32]u8 = undefined;
+        const tenant_text = try std.fmt.bufPrint(&tenant_id, "tenant-{d}", .{tenant});
+        total = try std.math.add(usize, total, try repository.queueDepth(tenant_text));
+    }
+    return total;
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -328,10 +353,23 @@ pub fn main(init: std.process.Init) !void {
     for (delivered) |*counter| counter.* = std.atomic.Value(u64).init(0);
     var metrics = Metrics{ .commit_ns = commits, .enqueue_ns = enqueue_ns, .generated_by_tenant = generated_by_tenant, .delivered_by_tenant = delivered, .latency_ns = latency };
     var publisher = Publisher{ .metrics = &metrics, .tenants = config.tenants, .events_per_writer = events_per_writer };
-    var relay = try relay_mod.Relay.init(allocator, loop, app.db(), publisher.transport(), .{ .scan_interval_ms = 2, .batch_limit = config.batch_size, .lease_duration_ms = 30_000, .max_queue_depth = config.queue_limit });
-    defer relay.deinit();
-    try relay.start();
-    relay.wake();
+    var tenant_ids = try allocator.alloc([32]u8, config.tenants);
+    defer allocator.free(tenant_ids);
+    var relays = try allocator.alloc(relay_mod.Relay, config.tenants);
+    defer allocator.free(relays);
+    var relay_count: usize = 0;
+    defer {
+        for (relays[0..relay_count]) |*relay| relay.deinit();
+    }
+    for (0..config.tenants) |tenant| {
+        const tenant_text = try std.fmt.bufPrint(&tenant_ids[tenant], "tenant-{d}", .{tenant});
+        relays[tenant] = try relay_mod.Relay.init(allocator, loop, app.db(), publisher.transport(), .{ .tenant_id = tenant_text, .scan_interval_ms = 2, .batch_limit = config.batch_size, .lease_duration_ms = 30_000, .max_queue_depth = config.queue_limit });
+        relay_count += 1;
+    }
+    for (relays) |*relay| {
+        try relay.start();
+        relay.wake();
+    }
     const warmup_deadline = try checkedDeadline(nowNs(), try checkedDurationNs(config.warmup_ms));
     while (nowNs() < warmup_deadline) try loop.run(.nowait);
 
@@ -344,7 +382,7 @@ pub fn main(init: std.process.Init) !void {
     defer if (!writers_joined) for (writers[0..writer_count]) |writer| writer.join();
     const measurement_start_ns = nowNs();
     for (0..config.writers) |writer| {
-        contexts[writer] = .{ .allocator = allocator, .path = database_path, .writer = writer, .events = events_per_writer, .tenants = config.tenants, .payload = payload, .relay = &relay, .metrics = &metrics, .events_per_writer = events_per_writer, .measurement_start_ns = measurement_start_ns, .enqueue_rate = config.enqueue_rate };
+        contexts[writer] = .{ .allocator = allocator, .path = database_path, .writer = writer, .events = events_per_writer, .tenants = config.tenants, .payload = payload, .relays = relays, .metrics = &metrics, .events_per_writer = events_per_writer, .measurement_start_ns = measurement_start_ns, .enqueue_rate = config.enqueue_rate };
         writers[writer] = try std.Thread.spawn(.{}, writerMain, .{contexts[writer]});
         writer_count += 1;
     }
@@ -354,25 +392,27 @@ pub fn main(init: std.process.Init) !void {
     const measurement_duration_ns = try checkedDurationNs(config.duration_ms);
     const measurement_deadline = try checkedDeadline(measurement_start_ns, measurement_duration_ns);
     const measurement_start_generated = metrics.generated.load(.acquire);
-    const measurement_start_delivered = relay.metrics().acknowledgements;
+    const measurement_start_delivered = relayAcknowledgements(relays);
     while (nowNs() < measurement_deadline) {
         try loop.run(.nowait);
-        const depth = try outbox.Repository.init(app.db()).queueDepth();
+        const depth = try queueDepth(outbox.Repository.init(app.db()), config.tenants);
         try queue_samples.append(allocator, depth);
         peak_memory = @max(peak_memory, gpa.total_requested_bytes);
     }
     const measurement_elapsed_ns = @max(@as(u64, 1), nowNs() - measurement_start_ns);
     const measurement_end_generated = metrics.generated.load(.acquire);
-    const measurement_end_delivered = relay.metrics().acknowledgements;
+    const measurement_end_delivered = relayAcknowledgements(relays);
     for (writers) |writer| writer.join();
     writers_joined = true;
     const drain_deadline = try checkedDeadline(nowNs(), 5 * std.time.ns_per_s);
-    while (metrics.generated.load(.acquire) > relay.metrics().acknowledgements and nowNs() < drain_deadline) {
+    while (metrics.generated.load(.acquire) > relayAcknowledgements(relays) and nowNs() < drain_deadline) {
         try loop.run(.nowait);
     }
-    relay.stop();
+    for (relays) |*relay| relay.stop();
     const generated = metrics.generated.load(.acquire);
-    const relay_metrics = relay.metrics();
+    const delivered_total = relayAcknowledgements(relays);
+    const queue_rejections = relayQueueRejections(relays);
+    const queue_limit_total = try std.math.mul(usize, config.queue_limit, config.tenants);
     const delivered_count = metrics.latency_index.load(.acquire);
     const p50 = if (delivered_count > 0) try percentile(latency[0..delivered_count], 0.50) else 0;
     const p95 = if (delivered_count > 0) try percentile(latency[0..delivered_count], 0.95) else 0;
@@ -390,12 +430,12 @@ pub fn main(init: std.process.Init) !void {
     try emitLine(output_io.io(), if (output_file) |*file| file else null, "benchmark=outbox compiler={s} os={s} arch={s} build={s}\n", .{ builtin.zig_version_string, @tagName(builtin.os.tag), @tagName(builtin.cpu.arch), @tagName(builtin.mode) });
     try emitLine(output_io.io(), if (output_file) |*file| file else null, "workload=duration_ms:{d} warmup_ms:{d} warmup_scope:relay_only tenants:{d} writers:{d} batch_size:{d} enqueue_rate:{d} payload_bytes:{d} queue_limit:{d} generated:{d}\n", .{ config.duration_ms, config.warmup_ms, config.tenants, config.writers, config.batch_size, config.enqueue_rate, config.payload_bytes, config.queue_limit, generated });
     const peak_queue = try queuePeak(queue_samples.items);
-    try emitLine(output_io.io(), if (output_file) |*file| file else null, "queue_depth_samples={d} queue_depth_peak={d} queue_limit_rejections={d} queue_bound={s} writer_errors={d} writer_busy_errors={d}\n", .{ queue_samples.items.len, peak_queue, relay_metrics.queue_limit_rejections, if (peak_queue <= config.queue_limit) "within_limit" else "pending_backlog_exceeded_admission_limit", metrics.writer_errors.load(.acquire), metrics.busy_errors.load(.acquire) });
-    try emitLine(output_io.io(), if (output_file) |*file| file else null, "reconciliation={s} generated={d} delivered={d} pending_or_processing={d}\n", .{ if (generated == relay_metrics.acknowledgements) "complete" else "bounded_partial", generated, relay_metrics.acknowledgements, try outbox.Repository.init(app.db()).queueDepth() });
-    try emitLine(output_io.io(), if (output_file) |*file| file else null, "measurement_elapsed_ms={d} measurement_generated={d} measurement_delivered={d} delivered={d} delivery_rate_per_sec={d:.2} latency_samples={d} latency_p50_ns={d} latency_p95_ns={d} latency_p99_ns={d} commit_samples={d} commit_p50_ns={d} commit_p95_ns={d} commit_p99_ns={d} peak_allocator_bytes={d} latency_percentiles={s} commit_percentiles={s}\n", .{ measurement_elapsed_ns / std.time.ns_per_ms, measurement_end_generated - measurement_start_generated, measurement_end_delivered - measurement_start_delivered, relay_metrics.acknowledgements, @as(f64, @floatFromInt(measurement_end_delivered - measurement_start_delivered)) * @as(f64, @floatFromInt(std.time.ns_per_s)) / @as(f64, @floatFromInt(measurement_elapsed_ns)), delivered_count, p50, p95, p99, commit_count, commit_p50, commit_p95, commit_p99, peak_memory, if (delivered_count > 0) "available" else "unavailable", if (commit_count > 0) "available" else "unavailable" });
+    try emitLine(output_io.io(), if (output_file) |*file| file else null, "queue_depth_samples={d} queue_depth_peak={d} queue_limit_rejections={d} queue_bound={s} writer_errors={d} writer_busy_errors={d}\n", .{ queue_samples.items.len, peak_queue, queue_rejections, if (peak_queue <= queue_limit_total) "within_limit" else "pending_backlog_exceeded_admission_limit", metrics.writer_errors.load(.acquire), metrics.busy_errors.load(.acquire) });
+    try emitLine(output_io.io(), if (output_file) |*file| file else null, "reconciliation={s} generated={d} delivered={d} pending_or_processing={d}\n", .{ if (generated == delivered_total) "complete" else "bounded_partial", generated, delivered_total, try queueDepth(outbox.Repository.init(app.db()), config.tenants) });
+    try emitLine(output_io.io(), if (output_file) |*file| file else null, "measurement_elapsed_ms={d} measurement_generated={d} measurement_delivered={d} delivered={d} delivery_rate_per_sec={d:.2} latency_samples={d} latency_p50_ns={d} latency_p95_ns={d} latency_p99_ns={d} commit_samples={d} commit_p50_ns={d} commit_p95_ns={d} commit_p99_ns={d} peak_allocator_bytes={d} latency_percentiles={s} commit_percentiles={s}\n", .{ measurement_elapsed_ns / std.time.ns_per_ms, measurement_end_generated - measurement_start_generated, measurement_end_delivered - measurement_start_delivered, delivered_total, @as(f64, @floatFromInt(measurement_end_delivered - measurement_start_delivered)) * @as(f64, @floatFromInt(std.time.ns_per_s)) / @as(f64, @floatFromInt(measurement_elapsed_ns)), delivered_count, p50, p95, p99, commit_count, commit_p50, commit_p95, commit_p99, peak_memory, if (delivered_count > 0) "available" else "unavailable", if (commit_count > 0) "available" else "unavailable" });
     for (delivered, 0..) |*counter, tenant| try emitLine(output_io.io(), if (output_file) |*file| file else null, "tenant={d} generated={d} delivered={d} service_share={d:.4}\n", .{ tenant, generated_by_tenant[tenant].load(.acquire), counter.load(.acquire), if (generated == 0) 0 else @as(f64, @floatFromInt(counter.load(.acquire))) / @as(f64, @floatFromInt(generated)) });
     if (generated == 0) return error.NoWorkCompleted;
-    try reconcile(generated, relay_metrics.acknowledgements);
+    try reconcile(generated, delivered_total);
     if (commit_count != generated) return error.CommitCountMismatch;
 }
 
@@ -494,7 +534,7 @@ test "writer path accounts an injected SQLite step failure and rolls back" {
         .events = 1,
         .tenants = 1,
         .payload = payload,
-        .relay = null,
+        .relays = &.{},
         .metrics = &metrics,
         .events_per_writer = 1,
         .measurement_start_ns = nowNs(),

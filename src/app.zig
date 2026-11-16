@@ -5,7 +5,8 @@ const sqlite_mod = @import("lib/db/sqlite.zig");
 const migrations_mod = @import("app/migrations.zig");
 const zeromq_mod = @import("lib/zeromq.zig");
 const actor_mod = @import("lib/actor/actor.zig");
-const kvstore = @import("kvstore");
+const db_mod = @import("lib/db.zig");
+const app_transaction = @import("app/repository/transaction.zig");
 
 pub const Db = @import("lib/db.zig").Db;
 pub const Config = config_mod.Config;
@@ -14,7 +15,7 @@ pub const AdminConfig = config_mod.AdminConfig;
 pub const App = struct {
     allocator: std.mem.Allocator,
     database: *Db,
-    kv_database: kvstore.Store,
+    kv_database: db_mod.KvStore,
     zeromq_context: zeromq_mod.Context,
     actor_system: actor_mod.System,
 
@@ -27,7 +28,13 @@ pub const App = struct {
         errdefer database.destroy();
         try configureDatabase(database);
         try migrations_mod.run(database);
-        var kv_database = try kvstore.Store.open(allocator, path, &.{});
+        var kv_database = try db_mod.KvStore.openWithHandleAndAccess(
+            allocator,
+            database.rawHandle(),
+            &.{},
+            false,
+            .{ .context = database, .lock = lockDatabase, .unlock = unlockDatabase },
+        );
         errdefer kv_database.close();
         return .{
             .allocator = allocator,
@@ -57,7 +64,7 @@ pub const App = struct {
         return self.database;
     }
 
-    pub fn kv(self: *App) *kvstore.Store {
+    pub fn kv(self: *App) *db_mod.KvStore {
         return &self.kv_database;
     }
 
@@ -69,6 +76,16 @@ pub const App = struct {
         return &self.actor_system;
     }
 };
+
+fn lockDatabase(context: ?*anyopaque) void {
+    const database: *Db = @ptrCast(@alignCast(context.?));
+    database.lock();
+}
+
+fn unlockDatabase(context: ?*anyopaque) void {
+    const database: *Db = @ptrCast(@alignCast(context.?));
+    database.unlock();
+}
 
 test "application owns a ZeroMQ context through its lifecycle" {
     var tmp = std.testing.tmpDir(.{});
@@ -141,7 +158,7 @@ test "application restart preserves outbox schema, fixture, migration, and pragm
 
     var app = try App.init(std.testing.allocator, database_path);
     {
-        const insert = try app.db().prepare("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('restart-event', 'mqtt', 'updated', 'aggregate-1', X'00FF10', 10, 10);");
+        const insert = try app.db().prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'restart-event', 'mqtt', 'updated', 'aggregate-1', X'00FF10', 10, 10);");
         defer insert.deinit();
         try insert.expectDone();
     }
@@ -181,4 +198,116 @@ test "application restart preserves outbox schema, fixture, migration, and pragm
     defer busy_timeout.deinit();
     try busy_timeout.expectRow();
     try std.testing.expectEqual(@as(i64, 5000), busy_timeout.readInt64(0));
+}
+
+test "application typed state and outbox share one connection across reopen" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const database_path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "shared-storage.db" });
+    defer std.testing.allocator.free(database_path);
+
+    var app = try App.init(std.testing.allocator, database_path);
+    try std.testing.expectEqual(app.db().rawHandle(), try app.kv().rawHandle());
+    var transaction = try app_transaction.Transaction.begin(app.kv());
+    try transaction.insert(.{
+        .key = "tenant/tenant-a/fixture/device-a",
+        .kind = "fixture",
+        .tenant_id = "tenant-a",
+        .schema_version = 2,
+        .payload = "{\"id\":\"device-a\",\"kind\":\"fixture\",\"tenant_id\":\"tenant-a\"}",
+    });
+    try transaction.enqueue(.{
+        .tenant_id = "tenant-a",
+        .event_id = "shared-storage-event",
+        .destination = "test",
+        .event_type = "fixture.created",
+        .aggregate_id = "device-a",
+        .payload = "{\"id\":\"device-a\"}",
+        .available_at_ms = 0,
+        .created_at_ms = 0,
+    });
+    try transaction.commit();
+    app.deinit();
+
+    app = try App.init(std.testing.allocator, database_path);
+    defer app.deinit();
+    const record = try app.kv().getRecordBounded(std.testing.allocator, "tenant/tenant-a/fixture/device-a", "tenant-a", 1024);
+    try std.testing.expect(record != null);
+    var owned_record = record.?;
+    defer owned_record.deinit();
+    const event = try app.kv().getOutboxEvent(std.testing.allocator, "shared-storage-event");
+    try std.testing.expect(event != null);
+    var owned_event = event.?;
+    defer owned_event.deinit();
+}
+
+test "attached KV transaction serializes Db access on the shared connection" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const database_path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "serialized-storage.db" });
+    defer std.testing.allocator.free(database_path);
+
+    var app = try App.init(std.testing.allocator, database_path);
+    var transaction = try app_transaction.Transaction.begin(app.kv());
+    try transaction.insert(.{
+        .key = "tenant/tenant-a/fixture/device-b",
+        .kind = "fixture",
+        .tenant_id = "tenant-a",
+        .schema_version = 2,
+        .payload = "{\"id\":\"device-b\"}",
+    });
+
+    const Worker = struct {
+        db: *Db,
+        started: *std.atomic.Value(bool),
+        completed: *std.atomic.Value(bool),
+
+        fn run(self: *@This()) void {
+            self.started.store(true, .release);
+            self.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'serialized-event', 'test', 'fixture.created', 'device-b', X'01', 0, 0);") catch {};
+            self.completed.store(true, .release);
+        }
+    };
+
+    var started = std.atomic.Value(bool).init(false);
+    var completed = std.atomic.Value(bool).init(false);
+    var worker = Worker{ .db = app.db(), .started = &started, .completed = &completed };
+    var thread = try std.Thread.spawn(.{}, Worker.run, .{&worker});
+    while (!started.load(.acquire)) std.Thread.yield() catch {};
+    for (0..100) |_| std.Thread.yield() catch {};
+    try std.testing.expect(!completed.load(.acquire));
+
+    try transaction.enqueue(.{
+        .tenant_id = "tenant-a",
+        .event_id = "typed-event",
+        .destination = "test",
+        .event_type = "fixture.created",
+        .aggregate_id = "device-b",
+        .payload = "{\"id\":\"device-b\"}",
+        .available_at_ms = 0,
+        .created_at_ms = 0,
+    });
+    try transaction.commit();
+    thread.join();
+    try std.testing.expect(completed.load(.acquire));
+    app.deinit();
+
+    app = try App.init(std.testing.allocator, database_path);
+    defer app.deinit();
+    const typed = try app.kv().getRecord(std.testing.allocator, "tenant/tenant-a/fixture/device-b", "tenant-a");
+    try std.testing.expect(typed != null);
+    var owned_typed = typed.?;
+    defer owned_typed.deinit();
+    const typed_event = try app.kv().getOutboxEvent(std.testing.allocator, "typed-event");
+    try std.testing.expect(typed_event != null);
+    var owned_typed_event = typed_event.?;
+    defer owned_typed_event.deinit();
+    const db_event = try app.kv().getOutboxEvent(std.testing.allocator, "serialized-event");
+    try std.testing.expect(db_event != null);
+    var owned_db_event = db_event.?;
+    defer owned_db_event.deinit();
 }

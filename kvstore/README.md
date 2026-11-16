@@ -39,8 +39,10 @@ the store's private SQLite connection and returns a `Transaction`. The handle
 offers `putRaw(key, value)`, `insertRaw(key, value)`, `deleteRaw(key)`, and `enqueue(event)`, so the KV change
 and outbox row commit atomically. `OutboxEvent` contains borrowed
 `event_id`, `destination`, `event_type`, `aggregate_id`, and binary `payload`
-slices; each is consumed by the synchronous call and copied by SQLite before
-the call returns. Empty and binary payloads are supported.
+slices plus optional scheduling timestamps; each is consumed by the synchronous
+call and copied by SQLite before the call returns. When omitted, both
+timestamps use one captured enqueue-time clock reading. Empty and binary
+payloads are supported.
 
 The public shapes are:
 
@@ -51,6 +53,8 @@ pub const OutboxEvent = struct {
     event_type: []const u8,
     aggregate_id: []const u8,
     payload: []const u8,
+    available_at_ms: ?i64 = null,
+    created_at_ms: ?i64 = null,
 };
 
 pub fn (store: *Store) beginTransaction() Error!Transaction;

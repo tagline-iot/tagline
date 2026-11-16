@@ -2,6 +2,7 @@ const std = @import("std");
 const logger = @import("../../logger.zig");
 
 pub const c = @import("sqlite3_c");
+pub const SqliteHandle = c.sqlite3;
 
 pub const Statement = struct {
     raw: *c.sqlite3_stmt,
@@ -136,6 +137,7 @@ pub const Db = struct {
         prepare: *const fn (*Db, []const u8) anyerror!Statement,
         changes: *const fn (*Db) i64,
         destroy: *const fn (*Db) void,
+        rawHandle: *const fn (*Db) *c.sqlite3,
     };
 
     pub fn lock(self: *Db) void {
@@ -164,6 +166,12 @@ pub const Db = struct {
         self.vtable.destroy(self);
     }
 
+    /// Exposes the concrete connection only to the lib-level KV adapter. App
+    /// code must continue to use Db's SQL boundary.
+    pub fn rawHandle(self: *Db) *c.sqlite3 {
+        return self.vtable.rawHandle(self);
+    }
+
     pub fn beginTransaction(self: *Db) !Transaction {
         self.lock();
         errdefer self.unlock();
@@ -184,6 +192,7 @@ pub const Transaction = struct {
         .prepare = prepare,
         .changes = transactionChanges,
         .destroy = destroy,
+        .rawHandle = rawHandle,
     };
 
     fn init(parent: *Db) Transaction {
@@ -248,6 +257,9 @@ pub const Transaction = struct {
     fn destroy(_: *Db) void {
         unreachable;
     }
+    fn rawHandle(_: *Db) *c.sqlite3 {
+        unreachable;
+    }
 };
 
 fn executeStatement(storage: *Db, sql: []const u8) !void {
@@ -269,6 +281,7 @@ pub const SQLiteDb = struct {
         .prepare = prepare,
         .changes = sqliteChanges,
         .destroy = destroy,
+        .rawHandle = rawHandle,
     };
 
     pub fn create(allocator: std.mem.Allocator, path: []const u8) !*Db {
@@ -327,6 +340,10 @@ pub const SQLiteDb = struct {
         const self = fromDb(db);
         _ = c.sqlite3_close(self.conn);
         self.allocator.destroy(self);
+    }
+
+    fn rawHandle(db: *Db) *c.sqlite3 {
+        return fromDb(db).conn;
     }
 
     fn execUnlocked(self: *SQLiteDb, sql: []const u8) !void {

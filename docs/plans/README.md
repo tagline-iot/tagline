@@ -21,5 +21,7 @@ tell what is current.
 ## Documents
 
 <!-- docs-list:start -->
+- [Slices](SLICES.md)
 - [MQTT native TLS contract](mqtt-native-tls-contract.md)
+- [Establish bounded same-connection transactional outbox behavior for the Pigeon-ready application shell, including durable event identity, claim and lease fencing, retry/dead-letter transitions, retention and restart recovery without network I/O in write transactions.](slices/z1-transactional-outbox.md)
 <!-- docs-list:end -->

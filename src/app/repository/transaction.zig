@@ -2,15 +2,14 @@ const std = @import("std");
 const db_mod = @import("../../lib/db.zig");
 const kv_repository = @import("impl/kv_repository.zig");
 const outbox_repository = @import("impl/outbox_repository.zig");
-const kvstore = @import("kvstore");
 
 const Db = db_mod.Db;
 
 pub const Transaction = struct {
-    transaction: kvstore.Transaction,
+    transaction: db_mod.KvTransaction,
     active: bool = true,
 
-    pub fn begin(db: *kvstore.Store) !Transaction {
+    pub fn begin(db: *db_mod.KvStore) !Transaction {
         return .{ .transaction = try db.beginTransaction() };
     }
 
@@ -47,11 +46,14 @@ pub const Transaction = struct {
     pub fn enqueue(self: *Transaction, event: outbox_repository.EnqueueInput) !void {
         try self.ensureActive();
         try self.transaction.enqueue(.{
+            .tenant_id = event.tenant_id,
             .event_id = event.event_id,
             .destination = event.destination,
             .event_type = event.event_type,
             .aggregate_id = event.aggregate_id,
             .payload = event.payload,
+            .available_at_ms = event.available_at_ms,
+            .created_at_ms = event.created_at_ms,
         });
     }
 

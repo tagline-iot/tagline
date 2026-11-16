@@ -32,6 +32,7 @@ fn sleepNs(duration: u64) void {
 }
 
 pub const Config = struct {
+    tenant_id: []const u8 = "",
     scan_interval_ms: u64 = 1_000,
     batch_limit: usize = 10,
     lease_duration_ms: i64 = 30_000,
@@ -118,6 +119,7 @@ pub const Relay = struct {
         config: Config,
     ) !Relay {
         if (config.scan_interval_ms == 0) return error.InvalidScanInterval;
+        if (config.tenant_id.len == 0) return error.InvalidTenantId;
         if (config.batch_limit == 0 or config.batch_limit > outbox.max_batch_size) return error.InvalidBatchLimit;
         if (config.lease_duration_ms <= 0 or config.lease_duration_ms > outbox.max_lease_duration_ms) return error.InvalidLeaseDuration;
         try validateRetryPolicy(.{
@@ -268,8 +270,9 @@ pub const Relay = struct {
 
     fn scan(self: *Relay) void {
         const now = self.config.clock(self.config.clock_context);
-        _ = outbox.Repository.init(self.database).recoverExpired(now) catch return;
+        _ = outbox.Repository.init(self.database).recoverExpired(self.config.tenant_id, now) catch return;
         var batch = outbox.Repository.init(self.database).claimReadyBounded(
+            self.config.tenant_id,
             self.allocator,
             now,
             self.config.batch_limit,
@@ -287,14 +290,14 @@ pub const Relay = struct {
             const repository = outbox.Repository.init(self.database);
             switch (result) {
                 .acknowledged => {
-                    const updated = repository.acknowledgeDelivered(event.event_id, event.lease_token, self.config.clock(self.config.clock_context)) catch false;
+                    const updated = repository.acknowledgeDelivered(event.tenant_id, event.event_id, event.lease_token, self.config.clock(self.config.clock_context)) catch false;
                     if (updated) _ = self.acknowledgements.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
                 },
                 .retryable => {
                     _ = self.retryable_failures.fetchAdd(1, .release);
                     const current_attempt = if (event.attempts == std.math.maxInt(i64)) self.config.max_attempts else event.attempts + 1;
                     if (current_attempt >= self.config.max_attempts) {
-                        const updated = repository.deadLetter(event.event_id, event.lease_token, "maximum retry attempts exceeded") catch false;
+                        const updated = repository.deadLetter(event.tenant_id, event.event_id, event.lease_token, "maximum retry attempts exceeded") catch false;
                         if (updated) _ = self.dead_letters.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
                     } else {
                         const delay = retryDelay(.{
@@ -304,13 +307,13 @@ pub const Relay = struct {
                             .max_attempts = self.config.max_attempts,
                         }, current_attempt, self.config.jitter, self.config.jitter_context) catch continue;
                         const available = if (now > std.math.maxInt(i64) - delay) std.math.maxInt(i64) else now + delay;
-                        const updated = repository.scheduleRetry(event.event_id, event.lease_token, available, "retryable publish failure") catch false;
+                        const updated = repository.scheduleRetry(event.tenant_id, event.event_id, event.lease_token, available, "retryable publish failure") catch false;
                         if (!updated) _ = self.stale_updates.fetchAdd(1, .release);
                     }
                 },
                 .permanent => {
                     _ = self.permanent_failures.fetchAdd(1, .release);
-                    const updated = repository.deadLetter(event.event_id, event.lease_token, "permanent publish failure") catch false;
+                    const updated = repository.deadLetter(event.tenant_id, event.event_id, event.lease_token, "permanent publish failure") catch false;
                     if (updated) _ = self.dead_letters.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
                 },
             }
@@ -360,13 +363,13 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     defer std.testing.allocator.free(path);
     var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
-    const insert = try app.db().prepare("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('relay-event', 'topic', 'updated', 'aggregate', X'01', 0, 0);");
+    const insert = try app.db().prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'relay-event', 'topic', 'updated', 'aggregate', X'01', 0, 0);");
     defer insert.deinit();
     try insert.expectDone();
 
     var publisher = TestPublisher{};
     var loop = try uv_mod.Loop.default();
-    var relay = try Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{ .scan_interval_ms = 5, .batch_limit = 1, .lease_duration_ms = 1_000 });
+    var relay = try Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{ .tenant_id = "tenant-a", .scan_interval_ms = 5, .batch_limit = 1, .lease_duration_ms = 1_000 });
     defer relay.deinit();
     try relay.start();
     relay.wake();
@@ -396,7 +399,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     try std.testing.expect(heartbeat > 0);
     try std.testing.expect(publisher.worker_thread.load(.acquire) != @as(usize, @intCast(std.Thread.getCurrentId())));
 
-    const second = try app.db().prepare("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('timer-event', 'topic', 'updated', 'aggregate', X'02', 0, 0);");
+    const second = try app.db().prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'timer-event', 'topic', 'updated', 'aggregate', X'02', 0, 0);");
     defer second.deinit();
     try second.expectDone();
     for (0..100) |_| {

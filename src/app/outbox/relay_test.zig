@@ -71,8 +71,8 @@ const CommitFault = struct {
 
 fn insertEvent(app: *app_mod.App, id: []const u8) !void {
     const stmt = try app.db().prepare(
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
-            "VALUES(?, 'topic', 'updated', 'aggregate', X'01', 0, 0);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('tenant-a', ?, 'topic', 'updated', 'aggregate', X'01', 0, 0);",
     );
     defer stmt.deinit();
     stmt.bindText(1, id);
@@ -89,7 +89,7 @@ fn insertBinaryEvent(app: *app_mod.App, id: []const u8, payload: []const u8) !vo
     }
     const sql = try std.fmt.allocPrint(
         std.testing.allocator,
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('{s}', 'topic', 'updated', 'aggregate', X'{s}', 0, 0);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', '{s}', 'topic', 'updated', 'aggregate', X'{s}', 0, 0);",
         .{ id, hex },
     );
     defer std.testing.allocator.free(sql);
@@ -130,6 +130,7 @@ test "relay coalesces lifecycle wakeups and drains bounded batches" {
     var publisher = Publisher{};
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 1_000,
         .batch_limit = 1,
         .lease_duration_ms = 1_000,
@@ -174,21 +175,21 @@ test "relay rejects invalid scheduling bounds before allocating handles" {
         loop,
         app.db(),
         publisher.transport(),
-        .{ .scan_interval_ms = 0 },
+        .{ .tenant_id = "tenant-a", .scan_interval_ms = 0 },
     ));
     try std.testing.expectError(error.InvalidBatchLimit, relay_mod.Relay.init(
         std.testing.allocator,
         loop,
         app.db(),
         publisher.transport(),
-        .{ .batch_limit = outbox.max_batch_size + 1 },
+        .{ .tenant_id = "tenant-a", .batch_limit = outbox.max_batch_size + 1 },
     ));
     try std.testing.expectError(error.InvalidLeaseDuration, relay_mod.Relay.init(
         std.testing.allocator,
         loop,
         app.db(),
         publisher.transport(),
-        .{ .lease_duration_ms = 0 },
+        .{ .tenant_id = "tenant-a", .lease_duration_ms = 0 },
     ));
 }
 
@@ -213,6 +214,7 @@ test "relay initialization validates retry policy without sampling jitter" {
     }.sample;
 
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .jitter = jitter,
         .jitter_context = &calls,
     });
@@ -235,6 +237,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     publisher.fail_first.store(true, .release);
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 2,
         .batch_limit = 1,
         .lease_duration_ms = 5,
@@ -291,6 +294,7 @@ test "relay schedules the first retry from the persisted attempt count" {
         }
     }.sample;
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 1_000,
         .batch_limit = 1,
         .lease_duration_ms = 1_000,
@@ -359,7 +363,7 @@ test "relay retry delay propagates jitter-source failure" {
 }
 
 test "relay default jitter varies within its configured bound" {
-    const config = relay_mod.Config{};
+    const config = relay_mod.Config{ .tenant_id = "tenant-a" };
     var first: ?i64 = null;
     var varied = false;
     for (0..64) |_| {
@@ -386,7 +390,7 @@ test "relay records permanent failures and queue backpressure" {
     try insertEvent(&app, "permanent");
     var publisher = Publisher{ .result = .permanent };
     const loop = try uv_mod.Loop.default();
-    var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{ .scan_interval_ms = 2, .batch_limit = 1, .lease_duration_ms = 100, .max_queue_depth = 10 });
+    var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{ .tenant_id = "tenant-a", .scan_interval_ms = 2, .batch_limit = 1, .lease_duration_ms = 100, .max_queue_depth = 10 });
     defer relay.deinit();
     try relay.start();
     relay.wake();
@@ -404,7 +408,7 @@ test "relay records permanent failures and queue backpressure" {
     try insertEvent(&app, "queued");
     var blocked_publisher = Publisher{};
     const blocked_loop = try uv_mod.Loop.default();
-    var blocked = try relay_mod.Relay.init(std.testing.allocator, blocked_loop, app.db(), blocked_publisher.transport(), .{ .scan_interval_ms = 2, .batch_limit = 1, .lease_duration_ms = 100, .max_queue_depth = 1 });
+    var blocked = try relay_mod.Relay.init(std.testing.allocator, blocked_loop, app.db(), blocked_publisher.transport(), .{ .tenant_id = "tenant-a", .scan_interval_ms = 2, .batch_limit = 1, .lease_duration_ms = 100, .max_queue_depth = 1 });
     defer blocked.deinit();
     try blocked.start();
     blocked.wake();
@@ -441,13 +445,14 @@ test "relay counts a fenced delivery result as a stale update" {
 
         fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
             const self: *@This() = @ptrCast(@alignCast(context));
-            _ = outbox.Repository.init(self.database).acknowledgeDelivered(event.event_id, event.lease_token, 1) catch {};
+            _ = outbox.Repository.init(self.database).acknowledgeDelivered(event.tenant_id, event.event_id, event.lease_token, 1) catch {};
             return .acknowledged;
         }
     };
     var publisher = FencedPublisher{ .database = app.db() };
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 2,
         .batch_limit = 1,
         .lease_duration_ms = 100,
@@ -481,6 +486,7 @@ test "relay dead-letters a retryable result at the attempt limit" {
     var publisher = Publisher{ .result = .retryable };
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 2,
         .batch_limit = 1,
         .lease_duration_ms = 100,
@@ -519,7 +525,7 @@ test "outbox crash before publish recovers the committed event unchanged" {
         var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
         try insertBinaryEvent(&app, "fault-event", &payload);
-        var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, 0, 1, 10);
+        var first = try outbox.Repository.init(app.db()).claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
         defer first.deinit(std.testing.allocator);
         try std.testing.expectEqual(@as(usize, 1), first.events.len);
         try std.testing.expectEqualSlices(u8, &payload, first.events[0].payload);
@@ -527,8 +533,8 @@ test "outbox crash before publish recovers the committed event unchanged" {
 
     var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
-    try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired(10));
-    var recovered = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, 10, 1, 10);
+    try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired("tenant-a", 10));
+    var recovered = try outbox.Repository.init(reopened.db()).claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
     defer recovered.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("fault-event", recovered.events[0].event_id);
     try std.testing.expectEqualSlices(u8, &payload, recovered.events[0].payload);
@@ -552,7 +558,7 @@ test "outbox fault before and after commit preserve atomic outcomes" {
         const before_db = before_commit.db();
         try before_db.exec(
             "INSERT INTO users(name, password_hash) VALUES('fault-before-commit', 'hash');" ++
-                "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('fault-before-commit', 'topic', 'updated', 'aggregate', X'00FF2080', 0, 0);",
+                "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'fault-before-commit', 'topic', 'updated', 'aggregate', X'00FF2080', 0, 0);",
         );
         try std.testing.expectError(error.FaultInjected, before_commit.commitWithFault(CommitFault.inject, &fault));
         try std.testing.expectEqual(@as(usize, 1), fault.calls);
@@ -566,7 +572,7 @@ test "outbox fault before and after commit preserve atomic outcomes" {
         const after_db = after_commit.db();
         try after_db.exec(
             "INSERT INTO users(name, password_hash) VALUES('fault-after-commit', 'hash');" ++
-                "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('fault-after-commit', 'topic', 'updated', 'aggregate', X'00FF2080', 0, 0);",
+                "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'fault-after-commit', 'topic', 'updated', 'aggregate', X'00FF2080', 0, 0);",
         );
         try after_commit.commit();
     }
@@ -598,7 +604,7 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
         var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
         try insertBinaryEvent(&app, "duplicate-event", &payload);
-        var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, 0, 1, 10);
+        var first = try outbox.Repository.init(app.db()).claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
         defer first.deinit(std.testing.allocator);
         try std.testing.expectEqual(.acknowledged, recorder.transport().publish(first.events[0]));
         // The simulated stop is after the transport accepted the event and before
@@ -607,14 +613,15 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
 
     var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
-    try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired(10));
-    var second = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, 10, 1, 10);
+    try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired("tenant-a", 10));
+    var second = try outbox.Repository.init(reopened.db()).claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqual(.acknowledged, recorder.transport().publish(second.events[0]));
     try std.testing.expectEqual(@as(usize, 2), recorder.calls);
     try std.testing.expectEqual(@as(usize, 1), recorder.unique_events);
     try std.testing.expectEqualSlices(u8, &payload, recorder.payload.?);
     try std.testing.expect(try outbox.Repository.init(reopened.db()).acknowledgeDelivered(
+        "tenant-a",
         second.events[0].event_id,
         second.events[0].lease_token,
         11,

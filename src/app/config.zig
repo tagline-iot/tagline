@@ -8,6 +8,10 @@ pub const env_mqtt_port = "TAGLINE_MQTT_PORT";
 /// Outbound relay broker endpoint; TAGLINE_MQTT_PORT remains the inbound app listener.
 pub const env_mqtt_broker_host = "TAGLINE_MQTT_BROKER_HOST";
 pub const env_mqtt_broker_port = "TAGLINE_MQTT_BROKER_PORT";
+/// Tenant whose durable events are serviced by the application relay. An
+/// empty value leaves relay startup deferred until a tenant-specific relay is
+/// composed.
+pub const env_relay_tenant_id = "TAGLINE_RELAY_TENANT_ID";
 pub const env_http_port = "TAGLINE_HTTP_PORT";
 /// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
 /// Without this setting the HTTP listener is restricted to loopback.
@@ -57,6 +61,7 @@ pub const Config = struct {
     /// Endpoint used by the transactional outbox MQTT relay.
     mqtt_broker_host: []const u8 = default_mqtt_broker_host,
     mqtt_broker_port: u16 = default_mqtt_broker_port,
+    relay_tenant_id: []const u8 = "",
     http_port: u16,
     db_path: []u8,
     frontend_path: []u8,
@@ -69,6 +74,7 @@ pub const Config = struct {
     admin_credentials_owned: bool = false,
     tls_paths_owned: bool = false,
     mqtt_broker_host_owned: bool = false,
+    relay_tenant_id_owned: bool = false,
     tls_cert_path: ?[:0]u8 = null,
     tls_key_path: ?[:0]u8 = null,
 
@@ -173,6 +179,12 @@ pub const Config = struct {
         errdefer allocator.free(cfg.mqtt_broker_host);
         cfg.mqtt_broker_port = try loadPortFromEnvMap(env_map, env_mqtt_broker_port, default_mqtt_broker_port);
         cfg.mqtt_broker_host_owned = true;
+        const relay_tenant_id = try loadOptionalStringFromEnvMap(allocator, env_map, env_relay_tenant_id);
+        errdefer if (relay_tenant_id) |value| allocator.free(value);
+        if (relay_tenant_id) |value| {
+            cfg.relay_tenant_id = value;
+            cfg.relay_tenant_id_owned = true;
+        }
         cfg.admin_credentials_owned = true;
         errdefer {
             if (cfg.admin.user) |value| allocator.free(value);
@@ -202,6 +214,7 @@ pub const Config = struct {
             if (self.tls_key_path) |value| self.allocator.free(value);
         }
         if (self.mqtt_broker_host_owned) self.allocator.free(self.mqtt_broker_host);
+        if (self.relay_tenant_id_owned) self.allocator.free(self.relay_tenant_id);
     }
 
     pub fn validate(self: *Config) !void {
@@ -534,6 +547,23 @@ test "outbound MQTT broker endpoint is configurable independently from inbound l
     try std.testing.expectEqual(@as(u16, 1884), cfg.mqtt_port);
     try std.testing.expectEqualStrings("broker.internal", cfg.mqtt_broker_host);
     try std.testing.expectEqual(@as(u16, 2883), cfg.mqtt_broker_port);
+}
+
+test "relay tenant is explicit and optional" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqualStrings("", cfg.relay_tenant_id);
+
+    try env_map.put(env_relay_tenant_id, "tenant-a");
+    var configured = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer configured.deinit();
+    try std.testing.expectEqualStrings("tenant-a", configured.relay_tenant_id);
+    try std.testing.expect(configured.relay_tenant_id_owned);
 }
 
 test "TLS requires certificate and key together" {

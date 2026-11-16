@@ -1,3 +1,4 @@
+const std = @import("std");
 const app_mod = @import("../app.zig");
 const http_mod = @import("../lib/http/server.zig");
 const logger_mod = @import("../lib/logger.zig");
@@ -16,6 +17,10 @@ fn handleMqttData(connection: *tcp_mod.Connection, status: i64, data: []const u8
 
 pub const StartupError = error{ ServerStartupFailed, TlsUnavailable };
 
+fn relayTenantId(configured_tenant_id: []const u8) ?[]const u8 {
+    return if (configured_tenant_id.len == 0) null else configured_tenant_id;
+}
+
 /// Runs the user-management HTTP API.
 pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u16) !void {
     const loop = uv_mod.Loop.default() catch return error.ServerStartupFailed;
@@ -30,9 +35,12 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         .factory = mqtt_outbox_mod.socketFactory,
         .factory_context = &broker,
     };
-    var relay = relay_mod.Relay.init(app.allocator, loop, app.db(), publisher.transport(), .{}) catch return error.ServerStartupFailed;
-    defer relay.deinit();
-    relay.start() catch return error.ServerStartupFailed;
+    var relay: ?relay_mod.Relay = null;
+    defer if (relay) |*value| value.deinit();
+    if (relayTenantId(runtime_config.relay_tenant_id)) |tenant_id| {
+        relay = relay_mod.Relay.init(app.allocator, loop, app.db(), publisher.transport(), .{ .tenant_id = tenant_id }) catch return error.ServerStartupFailed;
+        relay.?.start() catch return error.ServerStartupFailed;
+    }
 
     const udp_listener = udp_mod.Listener.init(
         app.allocator,
@@ -76,4 +84,9 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
 
 fn drainClosedHandles(loop: uv_mod.Loop) void {
     loop.run(.nowait) catch {};
+}
+
+test "relay composition defers startup without an explicit tenant" {
+    try std.testing.expect(relayTenantId("") == null);
+    try std.testing.expectEqualStrings("tenant-a", relayTenantId("tenant-a").?);
 }

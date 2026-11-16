@@ -6,6 +6,7 @@ pub const package_version = "0.1.0";
 pub const busy_timeout_ms: u32 = 5_000;
 
 pub const Error = error{
+    InvalidTenantId,
     InvalidPath,
     Busy,
     Constraint,
@@ -64,6 +65,14 @@ pub const Migration = struct {
 pub const FaultPoint = enum { commit };
 pub const FaultHook = *const fn (?*anyopaque, FaultPoint) Error!void;
 
+/// Optional serialization boundary for an attached connection. The owner
+/// keeps the lock across a Store transaction; standalone stores omit it.
+pub const Access = struct {
+    context: ?*anyopaque,
+    lock: *const fn (?*anyopaque) void,
+    unlock: *const fn (?*anyopaque) void,
+};
+
 pub const BatchOperation = union(enum) {
     put: struct { key: []const u8, value: []const u8 },
     delete: []const u8,
@@ -72,11 +81,15 @@ pub const BatchOperation = union(enum) {
 };
 
 pub const OutboxEvent = struct {
+    tenant_id: []const u8,
     event_id: []const u8,
     destination: []const u8,
     event_type: []const u8,
     aggregate_id: []const u8,
     payload: []const u8,
+    /// When omitted, both timestamps use one enqueue-time clock reading.
+    available_at_ms: ?i64 = null,
+    created_at_ms: ?i64 = null,
 };
 
 /// The durable, package-owned envelope used by application adapters. The
@@ -121,6 +134,8 @@ pub const OutboxRecord = struct {
     event_type: []u8,
     aggregate_id: []u8,
     payload: []u8,
+    available_at_ms: i64,
+    created_at_ms: i64,
 
     pub fn deinit(self: *OutboxRecord) void {
         self.allocator.free(self.event_id);
@@ -134,6 +149,7 @@ pub const OutboxRecord = struct {
 
 const StoreState = struct {
     db: ?*sqlite.sqlite3,
+    owns_db: bool,
 };
 
 pub const Store = struct {
@@ -142,9 +158,47 @@ pub const Store = struct {
     fault_hook: ?FaultHook = null,
     fault_context: ?*anyopaque = null,
     transaction_active: bool = false,
+    access: ?Access = null,
+    access_held: bool = false,
 
     pub fn open(allocator: std.mem.Allocator, path: []const u8, migrations: []const Migration) Error!Store {
         return openWithFaultHook(allocator, path, migrations, null, null);
+    }
+
+    /// Attach the KV engine to an already-open SQLite connection. The caller
+    /// retains ownership of the connection and must keep it alive until this
+    /// store is closed. `create_outbox` is false for application compositions
+    /// whose migration registry owns the outbox schema.
+    pub fn openWithHandle(
+        allocator: std.mem.Allocator,
+        db: *sqlite.sqlite3,
+        migrations: []const Migration,
+        create_outbox: bool,
+    ) Error!Store {
+        const ordered_migrations = try prepareMigrations(allocator, migrations);
+        defer allocator.free(ordered_migrations);
+
+        const state = allocator.create(StoreState) catch return error.Sqlite;
+        state.* = .{ .db = db, .owns_db = false };
+        var store = Store{ .allocator = allocator, .state = state };
+        errdefer store.close();
+        try store.initialize(create_outbox);
+        try store.migrate(ordered_migrations);
+        return store;
+    }
+
+    pub fn openWithHandleAndAccess(
+        allocator: std.mem.Allocator,
+        db: *sqlite.sqlite3,
+        migrations: []const Migration,
+        create_outbox: bool,
+        access: Access,
+    ) Error!Store {
+        var store = try openWithHandle(allocator, db, migrations, create_outbox);
+        store.access = access;
+        // Initialization has already completed; subsequent operations use
+        // the owner's serialization boundary.
+        return store;
     }
 
     /// Opens a store with an optional deterministic test fault hook. The hook
@@ -175,10 +229,10 @@ pub const Store = struct {
             _ = sqlite.sqlite3_close(db.?);
             return error.Sqlite;
         };
-        state.* = .{ .db = db };
+        state.* = .{ .db = db, .owns_db = true };
         var store = Store{ .allocator = allocator, .state = state, .fault_hook = fault_hook, .fault_context = fault_context };
         errdefer store.close();
-        try store.initialize();
+        try store.initialize(true);
         try store.migrate(ordered_migrations);
         return store;
     }
@@ -187,7 +241,7 @@ pub const Store = struct {
         if (self.state) |opaque_state| {
             const state: *StoreState = @ptrCast(@alignCast(opaque_state));
             if (state.db) |db| {
-                if (sqlite.sqlite3_close(db) == sqlite.SQLITE_OK) {
+                if (!state.owns_db or sqlite.sqlite3_close(db) == sqlite.SQLITE_OK) {
                     state.db = null;
                     self.allocator.destroy(state);
                     self.state = null;
@@ -199,17 +253,24 @@ pub const Store = struct {
         }
     }
 
+    /// Returns the underlying connection for a lib-level adapter. Application
+    /// code should use the Store API instead of issuing SQL through this
+    /// handle.
+    pub fn rawHandle(self: *Store) Error!*sqlite.sqlite3 {
+        return self.dbHandle();
+    }
+
     /// Begin a synchronous transaction on this store's private SQLite
     /// connection. The caller must terminally finalize the returned handle
     /// with `commit` or `rollback` before using or closing the store.
     pub fn beginTransaction(self: *Store) Error!Transaction {
-        if (self.transaction_active) return error.TransactionActive;
         try self.beginWrite();
-        self.transaction_active = true;
         return .{ .store = self };
     }
 
     pub fn exec(self: *Store, sql: []const u8) Error!void {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const db = try self.dbHandle();
         const sql_z = self.allocator.dupeZ(u8, sql) catch return error.Sqlite;
         defer self.allocator.free(sql_z);
@@ -277,6 +338,8 @@ pub const Store = struct {
     }
 
     pub fn getRecordBoundedAt(self: *Store, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8, max_payload: usize) Error!?Record {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const db = try self.dbHandle();
         const statement = try self.prepare("SELECT key, kind, kv_format, schema_version, revision, tenant_id, payload, updated_at_ms FROM kvstore_records WHERE key = ?1 AND tenant_id IS ?2;");
         defer _ = sqlite.sqlite3_finalize(statement);
@@ -292,6 +355,8 @@ pub const Store = struct {
     }
 
     pub fn getRecordAt(self: *Store, allocator: std.mem.Allocator, key: []const u8, tenant_id: ?[]const u8) Error!?Record {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const db = try self.dbHandle();
         const statement = try self.prepare("SELECT key, kind, kv_format, schema_version, revision, tenant_id, payload, updated_at_ms FROM kvstore_records WHERE key = ?1 AND tenant_id IS ?2;");
         defer _ = sqlite.sqlite3_finalize(statement);
@@ -333,6 +398,8 @@ pub const Store = struct {
     }
 
     pub fn lookupIndex(self: *Store, allocator: std.mem.Allocator, tenant_id: []const u8, kind: []const u8, index_name: []const u8, index_value: []const u8) Error!?[]u8 {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const statement = try self.prepare("SELECT key FROM kvstore_indexes WHERE tenant_id = ?1 AND kind = ?2 AND index_name = ?3 AND index_value = ?4;");
         defer _ = sqlite.sqlite3_finalize(statement);
         if (bindText(statement, 1, tenant_id) != sqlite.SQLITE_OK or bindText(statement, 2, kind) != sqlite.SQLITE_OK or bindText(statement, 3, index_name) != sqlite.SQLITE_OK or bindText(statement, 4, index_value) != sqlite.SQLITE_OK) return error.Sqlite;
@@ -350,6 +417,8 @@ pub const Store = struct {
     /// Like `get`, with an explicit observation timestamp for deterministic
     /// callers and tests.
     pub fn getAt(self: *Store, allocator: std.mem.Allocator, key: []const u8, observed_at_ms: i64) Error!?[]u8 {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const db = try self.dbHandle();
         const sql = "SELECT value FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);";
         var statement: ?*sqlite.sqlite3_stmt = null;
@@ -382,7 +451,9 @@ pub const Store = struct {
     /// event identity is absent. The caller must release a non-null result
     /// with `OutboxRecord.deinit`.
     pub fn getOutboxEvent(self: *Store, allocator: std.mem.Allocator, event_id: []const u8) Error!?OutboxRecord {
-        const statement = try self.prepare("SELECT event_id, destination, event_type, aggregate_id, payload FROM outbox WHERE event_id = ?1;");
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
+        const statement = try self.prepare("SELECT event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms FROM outbox WHERE event_id = ?1;");
         defer _ = sqlite.sqlite3_finalize(statement);
         if (sqlite.sqlite3_bind_text(statement, 1, event_id.ptr, @intCast(event_id.len), null) != sqlite.SQLITE_OK) return error.Sqlite;
         const result = sqlite.sqlite3_step(statement);
@@ -405,6 +476,8 @@ pub const Store = struct {
             .event_type = event_type,
             .aggregate_id = aggregate_id,
             .payload = payload,
+            .available_at_ms = sqlite.sqlite3_column_int64(statement, 5),
+            .created_at_ms = sqlite.sqlite3_column_int64(statement, 6),
         };
     }
 
@@ -426,6 +499,8 @@ pub const Store = struct {
     }
 
     pub fn versionAt(self: *Store, key: []const u8, observed_at_ms: i64) Error!?u64 {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const db = try self.dbHandle();
         const sql = "SELECT version FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);";
         const statement = try self.prepare(sql);
@@ -447,6 +522,8 @@ pub const Store = struct {
     /// The returned keys, values, entries array, and cursor are owned by the
     /// page and must be released with `ScanPage.deinit`.
     pub fn scan(self: *Store, allocator: std.mem.Allocator, prefix: []const u8, cursor: ?[]const u8, limit: usize, observed_at_ms: i64) Error!ScanPage {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         if (limit == 0 or limit > max_scan_limit) return error.InvalidLimit;
         if (cursor) |value| {
             if (prefix.len != 0 and (value.len < prefix.len or !std.mem.startsWith(u8, value, prefix))) return error.InvalidCursor;
@@ -583,6 +660,8 @@ pub const Store = struct {
     }
 
     pub fn existsAt(self: *Store, key: []const u8, observed_at_ms: i64) Error!bool {
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
         const db = try self.dbHandle();
         const sql = "SELECT 1 FROM kvstore_entries WHERE key = ?1 AND (expires_at_ms IS NULL OR expires_at_ms > ?2);";
         var statement: ?*sqlite.sqlite3_stmt = null;
@@ -609,7 +688,7 @@ pub const Store = struct {
         return sqlite.sqlite3_libversion();
     }
 
-    fn initialize(self: *Store) Error!void {
+    fn initialize(self: *Store, create_outbox: bool) Error!void {
         const db = try self.dbHandle();
         if (sqlite.sqlite3_busy_timeout(db, @intCast(busy_timeout_ms)) != sqlite.SQLITE_OK) {
             return mapSqliteCode(sqlite.sqlite3_errcode(db));
@@ -620,17 +699,19 @@ pub const Store = struct {
         if (try self.hasTable("kv_entries") or try self.hasTable("kv_indexes")) return error.LegacySchema;
         try self.exec("CREATE TABLE IF NOT EXISTS kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL, version INTEGER NOT NULL DEFAULT 1, counter INTEGER, expires_at_ms INTEGER, updated_at_ms INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;");
         try self.exec("CREATE TABLE IF NOT EXISTS kvstore_internal_schema (version INTEGER PRIMARY KEY CHECK(version > 0));");
-        try self.exec("BEGIN IMMEDIATE;");
+        try self.beginWrite();
         var committed = false;
-        defer if (!committed) self.exec("ROLLBACK;") catch {};
+        defer if (!committed) self.rollbackWrite();
         if (!(try self.hasInternalMigration(1))) {
-            try self.exec("CREATE TABLE IF NOT EXISTS outbox (event_id TEXT NOT NULL PRIMARY KEY, destination TEXT NOT NULL, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'delivered', 'dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), available_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL, lease_expires_at_ms INTEGER, lease_token TEXT, delivered_at_ms INTEGER, last_error TEXT, CHECK (lease_expires_at_ms IS NULL OR lease_expires_at_ms >= 0), CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0));");
+            if (create_outbox) try self.exec("CREATE TABLE IF NOT EXISTS outbox (tenant_id TEXT NOT NULL DEFAULT 'tenant-a', event_id TEXT NOT NULL, destination TEXT NOT NULL, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload BLOB NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'delivered', 'dead')), attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), available_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL, lease_expires_at_ms INTEGER, lease_token TEXT, delivered_at_ms INTEGER, last_error TEXT, CHECK (lease_expires_at_ms IS NULL OR lease_expires_at_ms >= 0), CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0), PRIMARY KEY (tenant_id, event_id));");
             try self.exec("CREATE TABLE IF NOT EXISTS kvstore_records (key TEXT PRIMARY KEY NOT NULL, kind TEXT NOT NULL, kv_format INTEGER NOT NULL, schema_version INTEGER NOT NULL, revision INTEGER NOT NULL CHECK (revision >= 1), tenant_id TEXT, payload BLOB NOT NULL, updated_at_ms INTEGER NOT NULL) WITHOUT ROWID;");
             try self.exec("CREATE TABLE IF NOT EXISTS kvstore_indexes (tenant_id TEXT NOT NULL, kind TEXT NOT NULL, index_name TEXT NOT NULL, index_value TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (tenant_id, kind, index_name, index_value), UNIQUE (tenant_id, kind, index_name, key), FOREIGN KEY (key) REFERENCES kvstore_records(key) ON DELETE CASCADE);");
             try self.exec("CREATE INDEX IF NOT EXISTS kvstore_indexes_by_key ON kvstore_indexes(tenant_id, kind, index_name, key);");
             try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (1);");
         }
         try self.exec("COMMIT;");
+        self.transaction_active = false;
+        self.releaseAccess(true);
         committed = true;
         if (!(try self.hasColumn("kvstore_entries", "version"))) {
             try self.exec("ALTER TABLE kvstore_entries ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
@@ -741,16 +822,45 @@ pub const Store = struct {
 
     fn beginWrite(self: *Store) Error!void {
         if (self.transaction_active) return error.TransactionActive;
+        _ = self.acquireAccess();
+        errdefer self.releaseAccess(true);
         try self.exec("BEGIN IMMEDIATE;");
+        self.transaction_active = true;
     }
 
     fn commitWrite(self: *Store) Error!void {
         if (self.fault_hook) |hook| try hook(self.fault_context, .commit);
-        try self.exec("COMMIT;");
+        self.exec("COMMIT;") catch |err| {
+            self.rollbackWrite();
+            return err;
+        };
+        self.transaction_active = false;
+        self.releaseAccess(true);
     }
 
     fn rollbackWrite(self: *Store) void {
         self.exec("ROLLBACK;") catch {};
+        self.transaction_active = false;
+        self.releaseAccess(true);
+    }
+
+    fn acquireAccess(self: *Store) bool {
+        if (self.access) |access| {
+            if (!self.access_held) {
+                access.lock(access.context);
+                self.access_held = true;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    fn releaseAccess(self: *Store, acquired: bool) void {
+        if (!acquired) return;
+        if (self.access) |access| {
+            self.access_held = false;
+            access.unlock(access.context);
+        }
     }
 
     fn prepare(self: *Store, comptime sql: []const u8) Error!*sqlite.sqlite3_stmt {
@@ -1051,19 +1161,24 @@ pub const Transaction = struct {
     /// are borrowed only for this call; SQLite copies them before it returns.
     pub fn enqueue(self: *Transaction, event: OutboxEvent) Error!void {
         try self.ensureActive();
-        const statement = self.store.prepare("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);") catch |err| {
+        if (event.tenant_id.len == 0) {
+            self.fail();
+            return error.InvalidTenantId;
+        }
+        const statement = self.store.prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);") catch |err| {
             self.fail();
             return err;
         };
         defer _ = sqlite.sqlite3_finalize(statement);
-        var result = bindText(statement, 1, event.event_id);
-        if (result == sqlite.SQLITE_OK) result = bindText(statement, 2, event.destination);
-        if (result == sqlite.SQLITE_OK) result = bindText(statement, 3, event.event_type);
-        if (result == sqlite.SQLITE_OK) result = bindText(statement, 4, event.aggregate_id);
-        if (result == sqlite.SQLITE_OK) result = bindBlob(statement, 5, event.payload);
+        var result = bindText(statement, 1, event.tenant_id);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 2, event.event_id);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 3, event.destination);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 4, event.event_type);
+        if (result == sqlite.SQLITE_OK) result = bindText(statement, 5, event.aggregate_id);
+        if (result == sqlite.SQLITE_OK) result = bindBlob(statement, 6, event.payload);
         const timestamp = nowMs();
-        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 6, timestamp);
-        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 7, timestamp);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 7, event.available_at_ms orelse timestamp);
+        if (result == sqlite.SQLITE_OK) result = sqlite.sqlite3_bind_int64(statement, 8, event.created_at_ms orelse timestamp);
         if (result != sqlite.SQLITE_OK) {
             self.fail();
             return mapSqliteCode(result);

@@ -1,5 +1,5 @@
 const std = @import("std");
-const kvstore = @import("kvstore");
+const db_mod = @import("../../lib/db.zig");
 const sqlite = @import("../../lib/db/sqlite.zig");
 const kv = @import("impl/kv_repository.zig");
 const app_transaction = @import("transaction.zig");
@@ -15,7 +15,7 @@ const AlternateCodec = kv.JsonCodec(AlternateValue, "alternate", 7);
 const CommitFault = struct {
     calls: usize = 0,
 
-    fn inject(context: ?*anyopaque, point: kvstore.FaultPoint) kvstore.Error!void {
+    fn inject(context: ?*anyopaque, point: db_mod.KvFaultPoint) db_mod.KvError!void {
         if (point != .commit) return;
         const self: *@This() = @ptrCast(@alignCast(context.?));
         self.calls += 1;
@@ -30,7 +30,7 @@ test "typed KV transaction commits record and index atomically" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "transaction.db" });
     defer std.testing.allocator.free(path);
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
 
     var transaction = try app_transaction.Transaction.begin(&store);
@@ -50,7 +50,7 @@ test "typed KV repository accepts codec-specific schema versions" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "alternate-codec.db" });
     defer std.testing.allocator.free(path);
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     const repository = kv.Repository.init(&store);
 
@@ -90,7 +90,7 @@ test "application transaction becomes inactive after commit failure" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "transaction-commit-fault.db" });
     defer std.testing.allocator.free(path);
     var fault = CommitFault{};
-    var store = try kvstore.Store.openWithFaultHook(std.testing.allocator, path, &.{}, CommitFault.inject, &fault);
+    var store = try db_mod.KvStore.openWithFaultHook(std.testing.allocator, path, &.{}, CommitFault.inject, &fault);
     defer store.close();
     var transaction = try app_transaction.Transaction.begin(&store);
     try std.testing.expectError(error.FaultInjected, transaction.commit());
@@ -116,7 +116,27 @@ test "typed KV opening rejects the legacy application schema" {
     try database.exec("CREATE TABLE kv_entries (key TEXT PRIMARY KEY, value BLOB NOT NULL);");
     database.destroy();
 
-    try std.testing.expectError(error.LegacySchema, kvstore.Store.open(std.testing.allocator, path, &.{}));
+    try std.testing.expectError(error.LegacySchema, db_mod.KvStore.open(std.testing.allocator, path, &.{}));
+}
+
+test "attached KV store close preserves the owning SQLite connection" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "attached-lifecycle.db" });
+    defer std.testing.allocator.free(path);
+
+    var database = try sqlite.create(std.testing.allocator, path);
+    defer database.destroy();
+
+    var store = try db_mod.KvStore.openWithHandle(std.testing.allocator, database.rawHandle(), &.{}, false);
+    store.close();
+
+    const check = try database.prepare("SELECT COUNT(*) FROM kvstore_records;");
+    defer check.deinit();
+    try check.expectRow();
+    try std.testing.expectEqual(@as(i64, 0), check.readInt64(0));
 }
 
 test "typed KV transaction commits record and outbox event together" {
@@ -126,18 +146,20 @@ test "typed KV transaction commits record and outbox event together" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "record-outbox.db" });
     defer std.testing.allocator.free(path);
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
 
     var transaction = try app_transaction.Transaction.begin(&store);
     try transaction.insert(.{ .key = "tenant/a/fixture/one", .kind = "fixture", .tenant_id = "a", .schema_version = 2, .payload = "{\"id\":\"one\",\"kind\":\"fixture\",\"tenant_id\":\"a\"}" });
-    try transaction.enqueue(.{ .event_id = "fixture-one", .destination = "test", .event_type = "created", .aggregate_id = "one", .payload = "{}", .available_at_ms = 0, .created_at_ms = 0 });
+    try transaction.enqueue(.{ .tenant_id = "a", .event_id = "fixture-one", .destination = "test", .event_type = "created", .aggregate_id = "one", .payload = "{}", .available_at_ms = 0, .created_at_ms = 0 });
     try transaction.commit();
 
     const event = try store.getOutboxEvent(std.testing.allocator, "fixture-one");
     try std.testing.expect(event != null);
     var owned = event.?;
     defer owned.deinit();
+    try std.testing.expectEqual(@as(i64, 0), owned.available_at_ms);
+    try std.testing.expectEqual(@as(i64, 0), owned.created_at_ms);
     var record = (try kv.Repository.init(&store).get(std.testing.allocator, "tenant/a/fixture/one", "a")).?;
     defer record.deinit();
 }
@@ -149,7 +171,7 @@ test "typed KV transaction rollback removes record and index" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "rollback.db" });
     defer std.testing.allocator.free(path);
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     var transaction = try app_transaction.Transaction.begin(&store);
     try transaction.insert(.{ .key = "tenant/a/fixture/one", .kind = "fixture", .tenant_id = "a", .schema_version = 2, .payload = "{}" });
@@ -165,7 +187,7 @@ test "transaction typed kv round trip preserves envelope and increments revision
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "cas.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     var repository = kv.Repository.init(&store);
     try repository.insert(.{
         .key = "tenant/a/fixture/one",
@@ -207,7 +229,7 @@ test "transaction typed kv round trip preserves envelope and increments revision
     try std.testing.expectEqual(@as(i64, 43), updated.envelope.updated_at_ms);
     store.close();
 
-    var reopened = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var reopened = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer reopened.close();
     var persisted = (try kv.Repository.init(&reopened).get(std.testing.allocator, "tenant/a/fixture/one", "a")).?;
     defer persisted.deinit();
@@ -222,7 +244,7 @@ test "transaction typed kv rejects malformed and unknown-format records instead 
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "invalid-records.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     const repository = kv.Repository.init(&store);
 
@@ -257,7 +279,7 @@ test "typed KV migrates the supported fixture v1 payload" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "versioned-record.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     try store.insertRecord(.{
         .key = "tenant/a/fixture/legacy",
@@ -291,7 +313,7 @@ test "typed KV migration rollback leaves the prior version unchanged" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "versioned-rollback.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     try store.insertRecord(.{
         .key = "tenant/a/fixture/rollback",
@@ -323,7 +345,7 @@ test "typed KV migration commit failure rolls back and releases the typed result
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "versioned-commit-fault.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     try store.insertRecord(.{
         .key = "tenant/a/fixture/commit-fault",
         .kind = "fixture",
@@ -336,12 +358,12 @@ test "typed KV migration commit failure rolls back and releases the typed result
     store.close();
 
     var fault = CommitFault{};
-    var faulty = try kvstore.Store.openWithFaultHook(std.testing.allocator, path, &.{}, CommitFault.inject, &fault);
+    var faulty = try db_mod.KvStore.openWithFaultHook(std.testing.allocator, path, &.{}, CommitFault.inject, &fault);
     try std.testing.expectError(error.FaultInjected, kv.Repository.init(&faulty).getTyped(std.testing.allocator, kv.FixtureCodec, "a", "commit-fault"));
     try std.testing.expectEqual(@as(usize, 1), fault.calls);
     faulty.close();
 
-    var reopened = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var reopened = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer reopened.close();
     var unchanged = (try kv.Repository.init(&reopened).get(std.testing.allocator, "tenant/a/fixture/commit-fault", "a")).?;
     defer unchanged.deinit();
@@ -357,7 +379,7 @@ test "typed KV rejects oversized persisted payload before copying it" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "oversized-record.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     const payload = try std.testing.allocator.alloc(u8, kv.max_payload_bytes + 1);
     defer std.testing.allocator.free(payload);
@@ -382,7 +404,7 @@ test "typed KV rejects envelope identity and revision mismatches" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "invalid-envelope.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     const repository = kv.Repository.init(&store);
     const payload = "{\"id\":\"mismatch\",\"kind\":\"fixture\",\"tenant_id\":\"a\"}";
@@ -409,7 +431,7 @@ test "transaction typed kv indexes are tenant isolated and reject duplicate iden
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "indexes.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     const repository = kv.Repository.init(&store);
     const payload_a = "{\"id\":\"same\",\"kind\":\"fixture\",\"tenant_id\":\"a\"}";
@@ -437,7 +459,7 @@ test "typed KV indexes fail closed when stale and replace atomically on conflict
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "index-atomicity.db" });
     defer std.testing.allocator.free(path);
 
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     const repository = kv.Repository.init(&store);
     const payload_one = "{\"id\":\"one\",\"kind\":\"fixture\",\"tenant_id\":\"a\"}";

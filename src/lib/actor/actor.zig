@@ -571,10 +571,15 @@ test "concurrent senders use owned push sockets and clean them up" {
 }
 
 test "maximum accepted frame is delivered and releases admission" {
-    const State = struct { received: std.atomic.Value(usize) = std.atomic.Value(usize).init(0) };
+    const State = struct {
+        received: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+        active: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    };
     const behavior = struct {
         fn run(context: ?*anyopaque, _: Message) !void {
             const state: *State = @ptrCast(@alignCast(context.?));
+            _ = state.active.fetchAdd(1, .acq_rel);
+            defer _ = state.active.fetchSub(1, .acq_rel);
             _ = state.received.fetchAdd(1, .monotonic);
         }
     }.run;
@@ -592,7 +597,21 @@ test "maximum accepted frame is delivered and releases admission" {
 
     try pid.send(.{ .message_id = "m", .tenant_id = "tenant-a", .kind = "k", .payload = payload });
     while (state.received.load(.acquire) == 0) std.Thread.yield() catch {};
-    try pid.send(.{ .message_id = "m-2", .tenant_id = "tenant-a", .kind = "k" });
+    while (state.active.load(.acquire) != 0) std.Thread.yield() catch {};
+    // The behavior's completion and the runtime's admission release are two
+    // separate atomic updates.  Wait for the public send operation to observe
+    // the release instead of assuming that callback completion makes the
+    // release visible in the same instant.
+    while (true) {
+        pid.send(.{ .message_id = "m-2", .tenant_id = "tenant-a", .kind = "k" }) catch |err| switch (err) {
+            error.AdmissionFull => {
+                std.Thread.yield() catch {};
+                continue;
+            },
+            else => return err,
+        };
+        break;
+    }
     try pid.stop();
     try std.testing.expectEqual(@as(usize, 2), state.received.load(.monotonic));
 }

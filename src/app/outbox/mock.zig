@@ -30,6 +30,7 @@ pub const Mock = struct {
 
 fn copyEvent(allocator: std.mem.Allocator, event: outbox.Event) !outbox.Event {
     var copy = outbox.Event{
+        .tenant_id = &.{},
         .event_id = &.{},
         .destination = &.{},
         .event_type = &.{},
@@ -43,6 +44,7 @@ fn copyEvent(allocator: std.mem.Allocator, event: outbox.Event) !outbox.Event {
     };
     errdefer copy.deinit(allocator);
     copy.event_id = try allocator.dupe(u8, event.event_id);
+    copy.tenant_id = try allocator.dupe(u8, event.tenant_id);
     copy.destination = try allocator.dupe(u8, event.destination);
     copy.event_type = try allocator.dupe(u8, event.event_type);
     copy.aggregate_id = try allocator.dupe(u8, event.aggregate_id);

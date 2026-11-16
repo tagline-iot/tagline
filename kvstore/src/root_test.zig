@@ -133,6 +133,11 @@ test "public transaction commits KV delete and outbox identity on one lifecycle"
     defer reopened.close();
     try std.testing.expect(!(try reopened.exists("remove")));
     try std.testing.expect(try reopened.exists("created"));
+    const stored_event = try reopened.getOutboxEvent(std.testing.allocator, "event") orelse return error.TestUnexpectedResult;
+    var owned_event = stored_event;
+    defer owned_event.deinit();
+    try std.testing.expect(owned_event.available_at_ms >= 0);
+    try std.testing.expectEqual(owned_event.available_at_ms, owned_event.created_at_ms);
     // The original event identity was copied before the caller changed its buffer.
     var duplicate = try reopened.beginTransaction();
     try std.testing.expectError(error.Constraint, duplicate.enqueue(.{

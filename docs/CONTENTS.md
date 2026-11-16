@@ -255,6 +255,10 @@ Path: `docs/plans/README.md`
 - [What does not](plans/README.md#what-does-not)
 - [Documents](plans/README.md#documents)
 
+### [Slices](plans/SLICES.md)
+
+Path: `docs/plans/SLICES.md`
+
 ### [MQTT native TLS contract](plans/mqtt-native-tls-contract.md)
 
 Path: `docs/plans/mqtt-native-tls-contract.md`
@@ -270,6 +274,16 @@ Path: `docs/plans/mqtt-native-tls-contract.md`
 - [Done when](plans/mqtt-native-tls-contract.md#done-when)
 
 </details>
+
+## docs/plans/slices
+
+### [Establish bounded same-connection transactional outbox behavior for the Pigeon-ready application shell, including durable event identity, claim and lease fencing, retry/dead-letter transitions, retention and restart recovery without network I/O in write transactions.](plans/slices/z1-transactional-outbox.md)
+
+Path: `docs/plans/slices/z1-transactional-outbox.md`
+
+- [What to build](plans/slices/z1-transactional-outbox.md#what-to-build)
+- [Acceptance criteria](plans/slices/z1-transactional-outbox.md#acceptance-criteria)
+- [Out of scope](plans/slices/z1-transactional-outbox.md#out-of-scope)
 
 ## docs/reference
 

@@ -1,5 +1,5 @@
 const std = @import("std");
-const kvstore = @import("kvstore");
+const db_mod = @import("../../../lib/db.zig");
 const clock = @import("../../../lib/time.zig");
 
 pub const max_key_bytes: usize = 512;
@@ -64,11 +64,11 @@ pub fn TypedRecord(comptime Codec: type) type {
 }
 
 pub const Repository = struct {
-    store: *kvstore.Store,
-    pub fn init(store: *kvstore.Store) Repository {
+    store: *db_mod.KvStore,
+    pub fn init(store: *db_mod.KvStore) Repository {
         return .{ .store = store };
     }
-    fn input(write: Write) kvstore.RecordInput {
+    fn input(write: Write) db_mod.KvRecordInput {
         return .{ .key = write.key, .kind = write.kind, .kv_format = current_kv_format, .schema_version = write.schema_version, .tenant_id = write.tenant_id, .payload = write.payload, .updated_at_ms = write.updated_at_ms orelse clock.milliTimestamp() };
     }
     pub fn insert(self: Repository, write: Write) !void {
@@ -109,7 +109,7 @@ pub const Repository = struct {
         committed = true;
         return result;
     }
-    pub fn getTypedInTransaction(tx: *kvstore.Transaction, allocator: std.mem.Allocator, comptime Codec: type, tenant: ?[]const u8, identity: []const u8) !?TypedRecord(Codec) {
+    pub fn getTypedInTransaction(tx: *db_mod.KvTransaction, allocator: std.mem.Allocator, comptime Codec: type, tenant: ?[]const u8, identity: []const u8) !?TypedRecord(Codec) {
         const key = try canonicalKey(allocator, tenant, Codec.kind, identity);
         defer allocator.free(key);
         var r = (try tx.getRecordBounded(allocator, key, tenant, max_payload_bytes)) orelse return null;
@@ -141,23 +141,23 @@ pub const Repository = struct {
     pub fn lookupIndex(self: Repository, allocator: std.mem.Allocator, tenant: []const u8, kind: []const u8, name: []const u8, value: []const u8) !?[]u8 {
         return self.store.lookupIndex(allocator, tenant, kind, name, value) catch |e| mapError(e);
     }
-    pub fn insertInTransaction(tx: *kvstore.Transaction, write: Write) !void {
+    pub fn insertInTransaction(tx: *db_mod.KvTransaction, write: Write) !void {
         try validateWrite(write);
         tx.insertRecord(input(write)) catch |e| return mapError(e);
     }
-    pub fn updateInTransaction(tx: *kvstore.Transaction, write: Write, revision: i64) !void {
+    pub fn updateInTransaction(tx: *db_mod.KvTransaction, write: Write, revision: i64) !void {
         try validateWrite(write);
         tx.updateRecord(input(write), revision) catch |e| return mapError(e);
     }
-    pub fn deleteInTransaction(tx: *kvstore.Transaction, key: []const u8, tenant: ?[]const u8, revision: i64) !void {
+    pub fn deleteInTransaction(tx: *db_mod.KvTransaction, key: []const u8, tenant: ?[]const u8, revision: i64) !void {
         try validateIdentity(key, tenant);
         tx.deleteRecord(key, tenant, revision) catch |e| return mapError(e);
     }
-    pub fn putIndexInTransaction(tx: *kvstore.Transaction, tenant: []const u8, kind: []const u8, name: []const u8, value: []const u8, key: []const u8) !void {
+    pub fn putIndexInTransaction(tx: *db_mod.KvTransaction, tenant: []const u8, kind: []const u8, name: []const u8, value: []const u8, key: []const u8) !void {
         try validateIndex(tenant, kind, name, value, key);
         tx.putIndex(tenant, kind, name, value, key) catch |e| return mapError(e);
     }
-    pub fn replaceIndexInTransaction(tx: *kvstore.Transaction, tenant: []const u8, kind: []const u8, name: []const u8, old: []const u8, new: []const u8, key: []const u8) !void {
+    pub fn replaceIndexInTransaction(tx: *db_mod.KvTransaction, tenant: []const u8, kind: []const u8, name: []const u8, old: []const u8, new: []const u8, key: []const u8) !void {
         try validateIndex(tenant, kind, name, old, key);
         try validateIndex(tenant, kind, name, new, key);
         tx.replaceIndex(tenant, kind, name, old, new, key) catch |e| return mapError(e);
@@ -266,8 +266,9 @@ fn validateEnvelope(comptime C: type, envelope: Envelope, key: []const u8, tenan
         return error.InvalidKvRow;
     }
 }
-fn mapError(e: kvstore.Error) anyerror {
+fn mapError(e: db_mod.KvError) anyerror {
     return switch (e) {
+        error.InvalidTenantId => error.InvalidTenantId,
         error.PayloadTooLarge => error.PayloadTooLarge,
         error.DuplicateKey => error.DuplicateKey,
         error.Conflict => error.Conflict,

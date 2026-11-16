@@ -1,5 +1,5 @@
 const std = @import("std");
-const kvstore = @import("kvstore");
+const db_mod = @import("../../lib/db.zig");
 const app_transaction = @import("transaction.zig");
 
 test "transaction role rejects operations after commit" {
@@ -9,7 +9,7 @@ test "transaction role rejects operations after commit" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "role.db" });
     defer std.testing.allocator.free(path);
-    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    var store = try db_mod.KvStore.open(std.testing.allocator, path, &.{});
     defer store.close();
     var transaction = try app_transaction.Transaction.begin(&store);
     try transaction.commit();

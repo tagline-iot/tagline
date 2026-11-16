@@ -115,8 +115,8 @@ test "application outbox relay delivers a committed MQTT event after PUBACK" {
     defer app.deinit();
 
     const insert = try app.db().prepare(
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
-            "VALUES('mqtt-integration-event', 'devices/one', 'updated', 'aggregate', X'000102', 0, 0);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('tenant-a', 'mqtt-integration-event', 'devices/one', 'updated', 'aggregate', X'000102', 0, 0);",
     );
     defer insert.deinit();
     try insert.expectDone();
@@ -126,6 +126,7 @@ test "application outbox relay delivers a committed MQTT event after PUBACK" {
     var publisher = mqtt.Publisher{ .factory = mqttFactory, .factory_context = &scripted };
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 2,
         .batch_limit = 1,
         .lease_duration_ms = 1_000,
@@ -166,8 +167,8 @@ test "MQTT relay retry preserves event payload and identity" {
     defer app.deinit();
 
     const insert = try app.db().prepare(
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
-            "VALUES('mqtt-retry-event', 'devices/retry', 'updated', 'aggregate', X'000102', 0, 0);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('tenant-a', 'mqtt-retry-event', 'devices/retry', 'updated', 'aggregate', X'000102', 0, 0);",
     );
     defer insert.deinit();
     try insert.expectDone();
@@ -181,6 +182,7 @@ test "MQTT relay retry preserves event payload and identity" {
     var publisher = mqtt.Publisher{ .factory = RetryScripts.factory, .factory_context = &scripts };
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 1,
         .batch_limit = 1,
         .lease_duration_ms = 1_000,
@@ -226,8 +228,8 @@ test "MQTT relay permanently dead-letters an invalid destination before opening 
     defer app.deinit();
 
     const insert = try app.db().prepare(
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
-            "VALUES('mqtt-invalid-event', 'devices/#', 'updated', 'aggregate', X'01', 0, 0);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
+            "VALUES('tenant-a', 'mqtt-invalid-event', 'devices/#', 'updated', 'aggregate', X'01', 0, 0);",
     );
     defer insert.deinit();
     try insert.expectDone();
@@ -237,6 +239,7 @@ test "MQTT relay permanently dead-letters an invalid destination before opening 
     var publisher = mqtt.Publisher{ .factory = mqttFactory, .factory_context = &scripted };
     const loop = try uv_mod.Loop.default();
     var relay = try relay_mod.Relay.init(std.testing.allocator, loop, app.db(), publisher.transport(), .{
+        .tenant_id = "tenant-a",
         .scan_interval_ms = 1,
         .batch_limit = 1,
         .lease_duration_ms = 1_000,

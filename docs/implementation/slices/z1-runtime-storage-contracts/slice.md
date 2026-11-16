@@ -38,15 +38,15 @@ Before editing, map each requirement to its authoritative specification, issue, 
 
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
-| Tests | changes under ui/ | `cd ui && npm test` |  |
-| Focused behavior | always | `make tagline-host-test TAGLINE_TEST_FILTER='actor|kv|migration|transaction|outbox|relay'` (or the narrowed command for the selected split), then `make tagline-host-ci` before completion |  |
-| Documentation | always | `/Users/viktornareiko/Code/side/dokku/target/release/dokku check --format json` |  |
+| Tests | changes under ui/ | `cd ui && npm test` | not applicable: no `ui/` paths changed |
+| Focused behavior | always | `make tagline-host-test TAGLINE_TEST_FILTER='actor|kv|migration|transaction|outbox|relay'` (or the narrowed command for the selected split), then `make tagline-host-ci` before completion | pass: focused suite and full host CI exited 0 |
+| Documentation | always | `/Users/viktornareiko/Code/side/dokku/target/release/dokku check --format json` | pass: `{"errors":0,"issues":[],"ok":true,"warnings":0}` |
 
 ## State
 
-- Status: `awaiting_approval`
-- Owner review: `pending`
-- Last workflow result: `split_proposed`
+- Status: `superseded`
+- Owner review: `closed`
+- Last workflow result: `cancelled after repeated umbrella-scope findings`
 
 ## Handoffs
 
@@ -70,8 +70,9 @@ Before editing, map each requirement to its authoritative specification, issue, 
 
 ## Remaining limitations
 
-- This objective combines three independently reviewable subsystems and should not enter coding as one slice; the proposed order is actor shell, KV contract, then outbox because the latter depends on the transaction boundary.
+- This umbrella was superseded because it combines three independently reviewable subsystems. The actor-shell and typed-KV portions are complete sibling slices; the remaining work is tracked in [z1-transactional-outbox](../../../plans/slices/z1-transactional-outbox.md).
 - The detailed §Z1/KV/invariant text is in `pigeon-lns-zig-rewrite/ADR-001-zig.md`, referenced by the concise adoption record `docs/adr/0004-pigeon-lns-zig-rewrite.md`.
-- `LUA-ACTOR`, `LUA-OUTBOX`, `FIX-DURABLE`, and `FIX-TENANTS` are labels, not files. Lua seams are cited above; neutral fixture IDs and the frozen parity ledger are a z0 prerequisite and are not present here.
-- Existing code has useful transaction/outbox tests, but `kv_entries` currently stores only key/value and cannot satisfy the ADR envelope without migration and API changes. Existing passing tests are current-behavior evidence only.
+- `LUA-ACTOR`, `LUA-OUTBOX`, `FIX-DURABLE`, and `FIX-TENANTS` are labels, not files. The frozen parity ledger and neutral fixture IDs are maintained by the completed Z0 slice; the ledger still records explicit execution gaps for tenant-domain and outbox parity.
+- The typed KV schema and repository are now provided by `kvstore_records`/`kvstore_indexes` and the application codec boundary. Existing transaction/outbox tests remain foundation evidence; the missing work for this umbrella is the separately proposed transactional-outbox qualification.
 - `pigeon-lns-lua/SPEC.md` distinguishes release-0.1 behavior from target actor machinery; any adopted target behavior must be recorded as a deviation rather than silently claimed as Lua parity.
+- Pass 1 re-check (planning): the first two proposed slices already exist as `z1-runtime-actor-shell` and `z1-typed-kv-contracts` (both `ready_for_owner_review`, commits 36170e8 and f62d0b1). Only `z1-transactional-outbox` remains unbuilt; this umbrella slice should be closed or replaced by that one rather than coded as a whole.

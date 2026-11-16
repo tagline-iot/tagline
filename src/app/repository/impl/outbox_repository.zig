@@ -8,6 +8,7 @@ pub const max_lease_duration_ms: i64 = 86_400_000;
 pub const max_retention_batch_size: usize = 1000;
 
 pub const Event = struct {
+    tenant_id: []u8,
     event_id: []u8,
     destination: []u8,
     event_type: []u8,
@@ -21,6 +22,7 @@ pub const Event = struct {
 
     pub fn deinit(self: *Event, allocator: std.mem.Allocator) void {
         allocator.free(self.event_id);
+        allocator.free(self.tenant_id);
         allocator.free(self.destination);
         allocator.free(self.event_type);
         allocator.free(self.aggregate_id);
@@ -30,6 +32,7 @@ pub const Event = struct {
 };
 
 pub const EnqueueInput = struct {
+    tenant_id: []const u8,
     event_id: []const u8,
     destination: []const u8,
     event_type: []const u8,
@@ -40,17 +43,19 @@ pub const EnqueueInput = struct {
 };
 
 pub fn enqueueInTransaction(db: *Db, event: EnqueueInput) !void {
+    if (event.tenant_id.len == 0) return error.InvalidTenantId;
     const stmt = try db.prepare(
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?);",
     );
     defer stmt.deinit();
-    stmt.bindText(1, event.event_id);
-    stmt.bindText(2, event.destination);
-    stmt.bindText(3, event.event_type);
-    stmt.bindText(4, event.aggregate_id);
-    stmt.bindBlob(5, event.payload);
-    stmt.bindInt64(6, event.available_at_ms);
-    stmt.bindInt64(7, event.created_at_ms);
+    stmt.bindText(1, event.tenant_id);
+    stmt.bindText(2, event.event_id);
+    stmt.bindText(3, event.destination);
+    stmt.bindText(4, event.event_type);
+    stmt.bindText(5, event.aggregate_id);
+    stmt.bindBlob(6, event.payload);
+    stmt.bindInt64(7, event.available_at_ms);
+    stmt.bindInt64(8, event.created_at_ms);
     try stmt.expectDone();
 }
 
@@ -71,17 +76,19 @@ pub const Repository = struct {
         return .{ .db = db };
     }
 
-    pub fn recoverExpired(self: Repository, now_ms: i64) !usize {
+    pub fn recoverExpired(self: Repository, tenant_id: []const u8, now_ms: i64) !usize {
+        try validateTenant(tenant_id);
         try validateTimestamp(now_ms);
         var transaction = try self.db.beginTransaction();
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
             "UPDATE outbox SET state = 'pending', lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL " ++
-                "WHERE state = 'processing' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?;",
+                "WHERE tenant_id = ? AND state = 'processing' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?;",
         );
         defer stmt.deinit();
-        stmt.bindInt64(1, now_ms);
+        stmt.bindText(1, tenant_id);
+        stmt.bindInt64(2, now_ms);
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -90,12 +97,13 @@ pub const Repository = struct {
 
     pub fn claimReady(
         self: Repository,
+        tenant_id: []const u8,
         allocator: std.mem.Allocator,
         now_ms: i64,
         limit: usize,
         lease_duration_ms: i64,
     ) !Batch {
-        return self.claimReadyBounded(allocator, now_ms, limit, lease_duration_ms, null);
+        return self.claimReadyBounded(tenant_id, allocator, now_ms, limit, lease_duration_ms, null);
     }
 
     /// Claim ready rows while atomically enforcing an active-queue limit.
@@ -103,12 +111,14 @@ pub const Repository = struct {
     /// relay workers cannot admit a batch based on a stale pre-check.
     pub fn claimReadyBounded(
         self: Repository,
+        tenant_id: []const u8,
         allocator: std.mem.Allocator,
         now_ms: i64,
         limit: usize,
         lease_duration_ms: i64,
         queue_limit: ?usize,
     ) !Batch {
+        try validateTenant(tenant_id);
         try validateTimestamp(now_ms);
         try validateLimit(limit);
         try validateLeaseDuration(lease_duration_ms);
@@ -121,12 +131,13 @@ pub const Repository = struct {
         var transaction = try self.db.beginTransaction();
         errdefer transaction.rollback();
         const tx = transaction.db();
-        try recoverExpiredInTransaction(tx, now_ms);
+        try recoverExpiredInTransaction(tx, tenant_id, now_ms);
         var claim_limit = limit;
         if (queue_limit) |value| {
             const queue_limit_i64 = std.math.cast(i64, value) orelse return error.InvalidQueueDepth;
-            const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE state IN ('pending', 'processing');");
+            const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state IN ('pending', 'processing');");
             defer depth.deinit();
+            depth.bindText(1, tenant_id);
             try depth.expectRow();
             const active_depth = depth.readInt64(0);
             if (active_depth >= queue_limit_i64) return error.QueueLimitReached;
@@ -134,13 +145,14 @@ pub const Repository = struct {
         }
 
         const select = try tx.prepare(
-            "SELECT event_id, destination, event_type, aggregate_id, payload, attempts, available_at_ms, created_at_ms " ++
-                "FROM outbox WHERE state = 'pending' AND available_at_ms <= ? " ++
+            "SELECT tenant_id, event_id, destination, event_type, aggregate_id, payload, attempts, available_at_ms, created_at_ms " ++
+                "FROM outbox WHERE tenant_id = ? AND state = 'pending' AND available_at_ms <= ? " ++
                 "ORDER BY available_at_ms, created_at_ms, event_id LIMIT ?;",
         );
         defer select.deinit();
-        select.bindInt64(1, now_ms);
-        select.bindInt64(2, @as(i64, @intCast(claim_limit)));
+        select.bindText(1, tenant_id);
+        select.bindInt64(2, now_ms);
+        select.bindInt64(3, @as(i64, @intCast(claim_limit)));
 
         var events = std.ArrayList(Event).empty;
         errdefer {
@@ -153,27 +165,29 @@ pub const Repository = struct {
                 .other => return error.SqliteStepFailed,
                 .row => {},
             }
-            if (select.readInt64(5) == std.math.maxInt(i64)) return error.AttemptsOverflow;
+            if (select.readInt64(6) == std.math.maxInt(i64)) return error.AttemptsOverflow;
             const token = try newToken(allocator, io_backend.io());
             var event = Event{
+                .tenant_id = &.{},
                 .event_id = &.{},
                 .destination = &.{},
                 .event_type = &.{},
                 .aggregate_id = &.{},
                 .payload = &.{},
-                .attempts = select.readInt64(5),
-                .available_at_ms = select.readInt64(6),
-                .created_at_ms = select.readInt64(7),
+                .attempts = select.readInt64(6),
+                .available_at_ms = select.readInt64(7),
+                .created_at_ms = select.readInt64(8),
                 .lease_token = token,
                 .lease_expires_at_ms = now_ms + lease_duration_ms,
             };
             errdefer event.deinit(allocator);
-            event.event_id = try allocator.dupe(u8, select.readText(0) orelse return error.InvalidOutboxRow);
-            event.destination = try allocator.dupe(u8, select.readText(1) orelse return error.InvalidOutboxRow);
-            event.event_type = try allocator.dupe(u8, select.readText(2) orelse return error.InvalidOutboxRow);
-            event.aggregate_id = try allocator.dupe(u8, select.readText(3) orelse return error.InvalidOutboxRow);
-            event.payload = try allocator.dupe(u8, select.readBlob(4) orelse return error.InvalidOutboxRow);
-            try claimOne(tx, event.event_id, event.lease_token, event.lease_expires_at_ms);
+            event.tenant_id = try allocator.dupe(u8, select.readText(0) orelse return error.InvalidOutboxRow);
+            event.event_id = try allocator.dupe(u8, select.readText(1) orelse return error.InvalidOutboxRow);
+            event.destination = try allocator.dupe(u8, select.readText(2) orelse return error.InvalidOutboxRow);
+            event.event_type = try allocator.dupe(u8, select.readText(3) orelse return error.InvalidOutboxRow);
+            event.aggregate_id = try allocator.dupe(u8, select.readText(4) orelse return error.InvalidOutboxRow);
+            event.payload = try allocator.dupe(u8, select.readBlob(5) orelse return error.InvalidOutboxRow);
+            try claimOne(tx, event.tenant_id, event.event_id, event.lease_token, event.lease_expires_at_ms);
             try events.append(allocator, event);
         }
 
@@ -186,19 +200,21 @@ pub const Repository = struct {
         return .{ .events = owned_events };
     }
 
-    pub fn acknowledgeDelivered(self: Repository, event_id: []const u8, lease_token: []const u8, delivered_at_ms: i64) !bool {
+    pub fn acknowledgeDelivered(self: Repository, tenant_id: []const u8, event_id: []const u8, lease_token: []const u8, delivered_at_ms: i64) !bool {
+        try validateTenant(tenant_id);
         try validateTimestamp(delivered_at_ms);
         var transaction = try self.db.beginTransaction();
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
             "UPDATE outbox SET state = 'delivered', delivered_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL " ++
-                "WHERE event_id = ? AND state = 'processing' AND lease_token = ?;",
+                "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
         );
         defer stmt.deinit();
         stmt.bindInt64(1, delivered_at_ms);
-        stmt.bindText(2, event_id);
-        stmt.bindText(3, lease_token);
+        stmt.bindText(2, tenant_id);
+        stmt.bindText(3, event_id);
+        stmt.bindText(4, lease_token);
         try stmt.expectDone();
         const matched = tx.changes() == 1;
         try transaction.commit();
@@ -210,22 +226,46 @@ pub const Repository = struct {
     /// newer claim's result.
     pub fn scheduleRetry(
         self: Repository,
+        tenant_id: []const u8,
         event_id: []const u8,
         lease_token: []const u8,
         available_at_ms: i64,
         last_error: []const u8,
     ) !bool {
+        try validateTenant(tenant_id);
         try validateTimestamp(available_at_ms);
         var transaction = try self.db.beginTransaction();
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
             "UPDATE outbox SET state = 'pending', available_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = ? " ++
-                "WHERE event_id = ? AND state = 'processing' AND lease_token = ?;",
+                "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
         );
         defer stmt.deinit();
         stmt.bindInt64(1, available_at_ms);
         stmt.bindText(2, last_error);
+        stmt.bindText(3, tenant_id);
+        stmt.bindText(4, event_id);
+        stmt.bindText(5, lease_token);
+        try stmt.expectDone();
+        const matched = tx.changes() == 1;
+        try transaction.commit();
+        return matched;
+    }
+
+    /// Permanently stop delivery for the currently leased event.
+    pub fn deadLetter(self: Repository, tenant_id: []const u8, event_id: []const u8, lease_token: []const u8, last_error: []const u8) !bool {
+        try validateTenant(tenant_id);
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const stmt = try tx.prepare(
+            "UPDATE outbox SET state = 'dead', lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = ? " ++
+                "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
+        );
+        defer stmt.deinit();
+        stmt.bindText(1, last_error);
+        stmt.bindText(2, tenant_id);
         stmt.bindText(3, event_id);
         stmt.bindText(4, lease_token);
         try stmt.expectDone();
@@ -234,39 +274,25 @@ pub const Repository = struct {
         return matched;
     }
 
-    /// Permanently stop delivery for the currently leased event.
-    pub fn deadLetter(self: Repository, event_id: []const u8, lease_token: []const u8, last_error: []const u8) !bool {
-        var transaction = try self.db.beginTransaction();
-        errdefer transaction.rollback();
-        const tx = transaction.db();
-        const stmt = try tx.prepare(
-            "UPDATE outbox SET state = 'dead', lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = ? " ++
-                "WHERE event_id = ? AND state = 'processing' AND lease_token = ?;",
-        );
-        defer stmt.deinit();
-        stmt.bindText(1, last_error);
-        stmt.bindText(2, event_id);
-        stmt.bindText(3, lease_token);
-        try stmt.expectDone();
-        const matched = tx.changes() == 1;
-        try transaction.commit();
-        return matched;
-    }
-
     /// Delete at most `limit` delivered rows strictly older than `cutoff_ms`.
     /// The strict boundary makes repeated cleanup calls safe and predictable.
-    pub fn retainDelivered(self: Repository, cutoff_ms: i64, limit: usize) !usize {
+    pub fn retainDelivered(self: Repository, tenant_id: []const u8, cutoff_ms: i64, limit: usize) !usize {
+        try validateTenant(tenant_id);
         try validateTimestamp(cutoff_ms);
         if (limit == 0 or limit > max_retention_batch_size) return error.InvalidRetentionLimit;
         var transaction = try self.db.beginTransaction();
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
-            "DELETE FROM outbox WHERE rowid IN (SELECT rowid FROM outbox WHERE state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?);",
+            "DELETE FROM outbox WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? " ++
+                "AND rowid IN (SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?);",
         );
         defer stmt.deinit();
-        stmt.bindInt64(1, cutoff_ms);
-        stmt.bindInt64(2, @as(i64, @intCast(limit)));
+        stmt.bindText(1, tenant_id);
+        stmt.bindInt64(2, cutoff_ms);
+        stmt.bindText(3, tenant_id);
+        stmt.bindInt64(4, cutoff_ms);
+        stmt.bindInt64(5, @as(i64, @intCast(limit)));
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -275,7 +301,8 @@ pub const Repository = struct {
 
     /// Replay at most `limit` dead rows. Replayed rows retain their event id
     /// and payload, but lose stale delivery diagnostics and become claimable.
-    pub fn replayDead(self: Repository, now_ms: i64, limit: usize) !usize {
+    pub fn replayDead(self: Repository, tenant_id: []const u8, now_ms: i64, limit: usize) !usize {
+        try validateTenant(tenant_id);
         try validateTimestamp(now_ms);
         if (limit == 0 or limit > max_batch_size) return error.InvalidReplayLimit;
         var transaction = try self.db.beginTransaction();
@@ -283,11 +310,13 @@ pub const Repository = struct {
         const tx = transaction.db();
         const stmt = try tx.prepare(
             "UPDATE outbox SET state = 'pending', attempts = 0, available_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = NULL " ++
-                "WHERE rowid IN (SELECT rowid FROM outbox WHERE state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?);",
+                "WHERE tenant_id = ? AND rowid IN (SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?);",
         );
         defer stmt.deinit();
         stmt.bindInt64(1, now_ms);
-        stmt.bindInt64(2, @as(i64, @intCast(limit)));
+        stmt.bindText(2, tenant_id);
+        stmt.bindText(3, tenant_id);
+        stmt.bindInt64(4, @as(i64, @intCast(limit)));
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -297,12 +326,14 @@ pub const Repository = struct {
     /// Count rows that still consume relay capacity. This is intentionally a
     /// single SQLite statement so the relay never bases backpressure on a
     /// partially observed set of rows.
-    pub fn queueDepth(self: Repository) !usize {
+    pub fn queueDepth(self: Repository, tenant_id: []const u8) !usize {
+        try validateTenant(tenant_id);
         self.db.lock();
         defer self.db.unlock();
 
-        const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE state IN ('pending', 'processing');");
+        const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state IN ('pending', 'processing');");
         defer stmt.deinit();
+        stmt.bindText(1, tenant_id);
         try stmt.expectRow();
         return @intCast(stmt.readInt64(0));
     }
@@ -310,6 +341,10 @@ pub const Repository = struct {
 
 fn validateTimestamp(value: i64) !void {
     if (value < 0) return error.InvalidTimestamp;
+}
+
+fn validateTenant(tenant_id: []const u8) !void {
+    if (tenant_id.len == 0) return error.InvalidTenantId;
 }
 
 fn validateLimit(limit: usize) !void {
@@ -320,25 +355,27 @@ fn validateLeaseDuration(value: i64) !void {
     if (value <= 0 or value > max_lease_duration_ms) return error.InvalidLeaseDuration;
 }
 
-fn recoverExpiredInTransaction(tx: *Db, now_ms: i64) !void {
+fn recoverExpiredInTransaction(tx: *Db, tenant_id: []const u8, now_ms: i64) !void {
     const stmt = try tx.prepare(
         "UPDATE outbox SET state = 'pending', lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL " ++
-            "WHERE state = 'processing' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?;",
+            "WHERE tenant_id = ? AND state = 'processing' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?;",
     );
     defer stmt.deinit();
-    stmt.bindInt64(1, now_ms);
+    stmt.bindText(1, tenant_id);
+    stmt.bindInt64(2, now_ms);
     try stmt.expectDone();
 }
 
-fn claimOne(tx: *Db, event_id: []const u8, token: []const u8, expiry: i64) !void {
+fn claimOne(tx: *Db, tenant_id: []const u8, event_id: []const u8, token: []const u8, expiry: i64) !void {
     const stmt = try tx.prepare(
         "UPDATE outbox SET state = 'processing', attempts = attempts + 1, lease_expires_at_ms = ?, lease_token = ? " ++
-            "WHERE event_id = ? AND state = 'pending';",
+            "WHERE tenant_id = ? AND event_id = ? AND state = 'pending';",
     );
     defer stmt.deinit();
     stmt.bindInt64(1, expiry);
     stmt.bindText(2, token);
-    stmt.bindText(3, event_id);
+    stmt.bindText(3, tenant_id);
+    stmt.bindText(4, event_id);
     try stmt.expectDone();
     if (tx.changes() != 1) return error.OutboxClaimLost;
 }
@@ -364,15 +401,15 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
     defer db.destroy();
     try migrations.run(db);
     try db.exec(
-        "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES " ++
-            "('late', 'mqtt', 'update', 'a', X'09', 20, 20)," ++
-            "('first', 'mqtt', 'update', 'a', X'010200', 10, 20)," ++
-            "('second', 'http', 'delete', 'b', X'ff00', 10, 30)," ++
-            "('future', 'http', 'update', 'c', X'aa', 100, 40);",
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES " ++
+            "('tenant-a', 'late', 'mqtt', 'update', 'a', X'09', 20, 20)," ++
+            "('tenant-a', 'first', 'mqtt', 'update', 'a', X'010200', 10, 20)," ++
+            "('tenant-a', 'second', 'http', 'delete', 'b', X'ff00', 10, 30)," ++
+            "('tenant-a', 'future', 'http', 'update', 'c', X'aa', 100, 40);",
     );
 
     const repository = Repository.init(db);
-    var batch = try repository.claimReady(std.testing.allocator, 20, 2, 50);
+    var batch = try repository.claimReady("tenant-a", std.testing.allocator, 20, 2, 50);
     defer batch.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), batch.events.len);
     try std.testing.expectEqualStrings("first", batch.events[0].event_id);
@@ -384,7 +421,7 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
 
     const second_db = try sqlite.create(std.testing.allocator, path);
     defer second_db.destroy();
-    var second_batch = try Repository.init(second_db).claimReady(std.testing.allocator, 20, 2, 50);
+    var second_batch = try Repository.init(second_db).claimReady("tenant-a", std.testing.allocator, 20, 2, 50);
     defer second_batch.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), second_batch.events.len);
     try std.testing.expectEqualStrings("late", second_batch.events[0].event_id);
@@ -393,13 +430,13 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
     try std.testing.expectEqual(@as(u8, 0xff), batch.events[0].payload[0]);
     try std.testing.expectEqualStrings("second", batch.events[1].event_id);
 
-    try std.testing.expect(!try repository.acknowledgeDelivered(batch.events[0].event_id, "wrong-token", 30));
-    try std.testing.expect(try repository.acknowledgeDelivered(batch.events[0].event_id, batch.events[0].lease_token, 30));
+    try std.testing.expect(!try repository.acknowledgeDelivered("tenant-a", batch.events[0].event_id, "wrong-token", 30));
+    try std.testing.expect(try repository.acknowledgeDelivered("tenant-a", batch.events[0].event_id, batch.events[0].lease_token, 30));
     batch.events[0].event_id[0] = 'X';
-    try std.testing.expect(!try repository.acknowledgeDelivered(batch.events[0].event_id, batch.events[0].lease_token, 31));
-    try std.testing.expectEqual(@as(usize, 0), try repository.recoverExpired(69));
-    try std.testing.expectEqual(@as(usize, 2), try repository.recoverExpired(70));
-    try std.testing.expect(!try repository.acknowledgeDelivered(batch.events[1].event_id, batch.events[1].lease_token, 71));
+    try std.testing.expect(!try repository.acknowledgeDelivered("tenant-a", batch.events[0].event_id, batch.events[0].lease_token, 31));
+    try std.testing.expectEqual(@as(usize, 0), try repository.recoverExpired("tenant-a", 69));
+    try std.testing.expectEqual(@as(usize, 2), try repository.recoverExpired("tenant-a", 70));
+    try std.testing.expect(!try repository.acknowledgeDelivered("tenant-a", batch.events[1].event_id, batch.events[1].lease_token, 71));
 }
 
 test "outbox recovery is inclusive and reclaimed claims get a new token" {
@@ -414,18 +451,18 @@ test "outbox recovery is inclusive and reclaimed claims get a new token" {
     const db = try sqlite.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
-    try db.exec("INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('event', 'mqtt', 'update', 'a', X'01', 0, 0);");
+    try db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'01', 0, 0);");
     const repository = Repository.init(db);
-    var first = try repository.claimReady(std.testing.allocator, 10, 1, 10);
+    var first = try repository.claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
     defer first.deinit(std.testing.allocator);
-    try std.testing.expectEqual(@as(usize, 1), try repository.recoverExpired(20));
-    try std.testing.expect(!try repository.acknowledgeDelivered(first.events[0].event_id, first.events[0].lease_token, 21));
-    var second = try repository.claimReady(std.testing.allocator, 20, 1, 10);
+    try std.testing.expectEqual(@as(usize, 1), try repository.recoverExpired("tenant-a", 20));
+    try std.testing.expect(!try repository.acknowledgeDelivered("tenant-a", first.events[0].event_id, first.events[0].lease_token, 21));
+    var second = try repository.claimReady("tenant-a", std.testing.allocator, 20, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), second.events.len);
     try std.testing.expect(!std.mem.eql(u8, first.events[0].lease_token, second.events[0].lease_token));
-    try std.testing.expect(try repository.acknowledgeDelivered(second.events[0].event_id, second.events[0].lease_token, 21));
-    try std.testing.expectEqual(@as(usize, 0), try repository.recoverExpired(100));
+    try std.testing.expect(try repository.acknowledgeDelivered("tenant-a", second.events[0].event_id, second.events[0].lease_token, 21));
+    try std.testing.expectEqual(@as(usize, 0), try repository.recoverExpired("tenant-a", 100));
 }
 
 test "outbox claim validates bounds before starting a transaction" {
@@ -441,10 +478,10 @@ test "outbox claim validates bounds before starting a transaction" {
     defer db.destroy();
     try migrations.run(db);
     const repository = Repository.init(db);
-    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady(std.testing.allocator, 0, 0, 1));
-    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady(std.testing.allocator, 0, max_batch_size + 1, 1));
-    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady(std.testing.allocator, 0, 1, 0));
-    try std.testing.expectError(error.InvalidTimestamp, repository.claimReady(std.testing.allocator, -1, 1, 1));
-    try std.testing.expectError(error.InvalidTimestamp, repository.recoverExpired(-1));
-    try std.testing.expectError(error.InvalidTimestamp, repository.acknowledgeDelivered("unknown", "token", -1));
+    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady("tenant-a", std.testing.allocator, 0, 0, 1));
+    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady("tenant-a", std.testing.allocator, 0, max_batch_size + 1, 1));
+    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 0));
+    try std.testing.expectError(error.InvalidTimestamp, repository.claimReady("tenant-a", std.testing.allocator, -1, 1, 1));
+    try std.testing.expectError(error.InvalidTimestamp, repository.recoverExpired("tenant-a", -1));
+    try std.testing.expectError(error.InvalidTimestamp, repository.acknowledgeDelivered("tenant-a", "unknown", "token", -1));
 }

@@ -83,6 +83,7 @@ test "transport contract keeps the event borrowed and results explicit" {
 
 pub fn testEvent() outbox.Event {
     return .{
+        .tenant_id = std.testing.allocator.dupe(u8, "tenant-a") catch unreachable,
         .event_id = std.testing.allocator.dupe(u8, "event-1") catch unreachable,
         .destination = std.testing.allocator.dupe(u8, "topic") catch unreachable,
         .event_type = std.testing.allocator.dupe(u8, "updated") catch unreachable,
