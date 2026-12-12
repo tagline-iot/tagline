@@ -109,6 +109,11 @@ pub const Connection = struct {
         return c.sqlite3_changes(self.handle);
     }
 
+    /// The rowid of the most recent successful INSERT on this connection.
+    pub fn lastInsertRowId(self: Connection) i64 {
+        return c.sqlite3_last_insert_rowid(self.handle);
+    }
+
     pub fn errorCode(self: Connection) c_int {
         return c.sqlite3_errcode(self.handle);
     }
@@ -206,6 +211,10 @@ pub const Statement = struct {
         try check(c.sqlite3_bind_int64(self.raw, @intCast(index), @as(c.sqlite3_int64, @intCast(value))));
     }
 
+    pub fn bindDouble(self: Statement, index: usize, value: f64) Error!void {
+        try check(c.sqlite3_bind_double(self.raw, @intCast(index), value));
+    }
+
     pub fn bindNull(self: Statement, index: usize) Error!void {
         try check(c.sqlite3_bind_null(self.raw, @intCast(index)));
     }
@@ -254,6 +263,10 @@ pub const Statement = struct {
 
     pub fn readInt64(self: Statement, column: usize) i64 {
         return c.sqlite3_column_int64(self.raw, @intCast(column));
+    }
+
+    pub fn readDouble(self: Statement, column: usize) f64 {
+        return c.sqlite3_column_double(self.raw, @intCast(column));
     }
 
     /// Text of a column, or `null` for SQL NULL. Binary-safe: the length

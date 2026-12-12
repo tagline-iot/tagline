@@ -1,0 +1,1109 @@
+//! Document collections and the change feed (ADR-0005).
+//!
+//! Documents are JSON objects stored as JSONB in `documents`, keyed by
+//! `(collection, id)`, with a version that starts at 1 and grows by one on
+//! every write. Every write also inserts one `changes` row, in the same
+//! transaction, carrying the post-image. `changes.seq` is the order of the
+//! feed: SQLite has one writer per database, so commit order is a total
+//! order and sequence numbers become visible without gaps.
+//!
+//! Writes run inside a `Transaction`, so documents, KV writes and outbox
+//! events commit together. Reads use the `Store` and see the open
+//! transaction when there is one.
+//!
+//! Queries are built from a spec, never from caller SQL: dotted field
+//! paths checked against `[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*`, operators from a
+//! fixed set, and values that are always bound as parameters. A declared
+//! index is a partial expression index whose expression is produced by the
+//! same function the query builder uses, so SQLite can match the two.
+
+const std = @import("std");
+const sqlite = @import("sqlite");
+const root = @import("root.zig");
+
+const c = sqlite.c;
+const Store = root.Store;
+const Transaction = root.Transaction;
+
+pub const Error = root.Error || error{
+    OutOfMemory,
+    InvalidCollection,
+    InvalidDocumentId,
+    /// The body is not valid JSON or its top level is not an object.
+    InvalidDocument,
+    DocumentTooLarge,
+    InvalidQuery,
+    InvalidField,
+    /// The query used more SQLite VM steps than `Limits.max_query_steps`.
+    QueryTooExpensive,
+    /// `Limits.require_indexes` is set and a queried field has no index.
+    IndexRequired,
+    /// The requested position is older than the oldest retained change.
+    ChangeFeedTruncated,
+};
+
+/// Table definitions, applied by the store as internal schema version 2.
+pub const schema_sql =
+    "CREATE TABLE IF NOT EXISTS documents (collection TEXT NOT NULL, id TEXT NOT NULL, data BLOB NOT NULL, version INTEGER NOT NULL CHECK (version >= 1), created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, PRIMARY KEY (collection, id)) WITHOUT ROWID;" ++
+    "CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, collection TEXT NOT NULL, id TEXT NOT NULL, op TEXT NOT NULL CHECK (op IN ('create', 'update', 'delete')), version INTEGER NOT NULL, data BLOB, committed_at_ms INTEGER NOT NULL);" ++
+    "CREATE TABLE IF NOT EXISTS change_cursors (consumer TEXT PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;" ++
+    "CREATE TABLE IF NOT EXISTS change_feed_state (id INTEGER PRIMARY KEY CHECK (id = 1), pruned_through INTEGER NOT NULL);" ++
+    "INSERT OR IGNORE INTO change_feed_state(id, pruned_through) VALUES (1, 0);" ++
+    "CREATE TABLE IF NOT EXISTS document_indexes (collection TEXT NOT NULL, field TEXT NOT NULL, PRIMARY KEY (collection, field)) WITHOUT ROWID;";
+
+pub const Limits = struct {
+    max_collection_bytes: usize = 64,
+    max_id_bytes: usize = 256,
+    /// Bound on a stored document's JSON text.
+    max_document_bytes: usize = 1024 * 1024,
+    max_query_limit: usize = 1000,
+    max_filters: usize = 16,
+    max_in_values: usize = 30,
+    max_field_bytes: usize = 256,
+    max_field_depth: usize = 16,
+    /// SQLite VM steps one query may take. It bounds queries on fields that
+    /// have no index: they fail instead of running long.
+    max_query_steps: u64 = 50_000_000,
+    /// Reject queries on fields without a declared index.
+    require_indexes: bool = false,
+};
+
+// --- names -----------------------------------------------------------------------
+
+/// Collection names appear as literals in index definitions and queries, so
+/// they are limited to `[A-Za-z0-9_-]`, starting with a letter or digit.
+pub fn validCollection(name: []const u8, limits: Limits) bool {
+    if (name.len == 0 or name.len > limits.max_collection_bytes) return false;
+    if (!std.ascii.isAlphanumeric(name[0])) return false;
+    for (name) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '_' and byte != '-') return false;
+    }
+    return true;
+}
+
+/// Document ids are bounded UTF-8 without NUL or `/`.
+pub fn validId(id: []const u8, limits: Limits) bool {
+    if (id.len == 0 or id.len > limits.max_id_bytes) return false;
+    if (std.mem.findScalar(u8, id, 0) != null or std.mem.findScalar(u8, id, '/') != null) return false;
+    return std.unicode.utf8ValidateSlice(id);
+}
+
+/// `[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*`, bounded in length and depth.
+pub fn validField(field: []const u8, limits: Limits) bool {
+    if (field.len == 0 or field.len > limits.max_field_bytes) return false;
+    var depth: usize = 1;
+    var segment: usize = 0;
+    for (field) |byte| {
+        if (byte == '.') {
+            if (segment == 0) return false;
+            segment = 0;
+            depth += 1;
+            continue;
+        }
+        if (!std.ascii.isAlphanumeric(byte) and byte != '_') return false;
+        segment += 1;
+    }
+    return segment != 0 and depth <= limits.max_field_depth;
+}
+
+/// The SQL expression for a field. Index definitions and queries both use
+/// this text; SQLite only uses an expression index when they match exactly.
+pub fn writeFieldExpression(out: *std.ArrayList(u8), allocator: std.mem.Allocator, field: []const u8) error{OutOfMemory}!void {
+    try out.print(allocator, "json_extract(data, '$.{s}')", .{field});
+}
+
+fn writeCollectionLiteral(out: *std.ArrayList(u8), allocator: std.mem.Allocator, collection: []const u8) error{OutOfMemory}!void {
+    try out.print(allocator, "'{s}'", .{collection});
+}
+
+// --- documents ---------------------------------------------------------------------
+
+pub const ChangeOp = enum {
+    create,
+    update,
+    delete,
+
+    fn parse(text: []const u8) ?ChangeOp {
+        return std.meta.stringToEnum(ChangeOp, text);
+    }
+};
+
+pub const Document = struct {
+    allocator: std.mem.Allocator,
+    id: []u8,
+    /// The document as JSON text.
+    data: []u8,
+    version: i64,
+    created_at_ms: i64,
+    updated_at_ms: i64,
+
+    pub fn deinit(self: *Document) void {
+        self.allocator.free(self.id);
+        self.allocator.free(self.data);
+        self.* = undefined;
+    }
+};
+
+/// A document write. `expected_version` is compare-and-swap: the write fails
+/// with `error.Conflict` unless the stored version matches. For `set`, an
+/// expected version of 0 means "must not exist".
+pub const WriteOp = union(enum) {
+    /// Fails with `error.DuplicateKey` when the document exists.
+    create: struct { collection: []const u8, id: []const u8, data: []const u8 },
+    /// Full replace, or insert when missing.
+    set: struct { collection: []const u8, id: []const u8, data: []const u8, expected_version: ?i64 = null },
+    /// RFC 7396 merge patch; fails with `error.NotFound` when missing.
+    update: struct { collection: []const u8, id: []const u8, patch: []const u8, expected_version: ?i64 = null },
+    /// Deleting a missing document is a no-op (`null` result) unless a
+    /// version is expected, which fails with `error.NotFound`.
+    delete: struct { collection: []const u8, id: []const u8, expected_version: ?i64 = null },
+
+    fn collection(self: WriteOp) []const u8 {
+        return switch (self) {
+            inline else => |op| op.collection,
+        };
+    }
+
+    fn id(self: WriteOp) []const u8 {
+        return switch (self) {
+            inline else => |op| op.id,
+        };
+    }
+};
+
+pub const Write = struct {
+    op: ChangeOp,
+    /// The document's version after the write; for a delete, the version
+    /// recorded in the change row (the last version plus one).
+    version: i64,
+    /// The change row's sequence number.
+    seq: i64,
+};
+
+/// Apply one write in its own transaction.
+pub fn write(store: *Store, op: WriteOp, limits: Limits) Error!?Write {
+    var tx = try store.beginTransaction();
+    errdefer tx.rollback() catch {};
+    const result = try writeIn(&tx, op, limits);
+    try tx.commit();
+    return result;
+}
+
+/// Apply one write inside `tx`. Validation failures, conflicts and missing
+/// documents leave the transaction usable; storage failures roll it back.
+pub fn writeIn(tx: *Transaction, op: WriteOp, limits: Limits) Error!?Write {
+    if (!validCollection(op.collection(), limits)) return error.InvalidCollection;
+    if (!validId(op.id(), limits)) return error.InvalidDocumentId;
+    const conn = try tx.sqlConnection();
+    return applyWrite(conn, op, limits) catch |err| {
+        switch (err) {
+            error.DuplicateKey, error.Conflict, error.NotFound, error.InvalidDocument, error.DocumentTooLarge => {},
+            else => tx.abort(),
+        }
+        return err;
+    };
+}
+
+fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits) Error!?Write {
+    const now = nowMs();
+    switch (op) {
+        .create => |create| {
+            try checkObject(conn, create.data, limits);
+            try insertDocument(conn, create.collection, create.id, create.data, now);
+            return try recordChange(conn, create.collection, create.id, .create, 1, now);
+        },
+        .set => |set| {
+            try checkObject(conn, set.data, limits);
+            const current = try currentVersion(conn, set.collection, set.id);
+            if (set.expected_version) |expected| {
+                if (current == null and expected != 0) return error.NotFound;
+                if ((current orelse 0) != expected) return error.Conflict;
+            }
+            if (current) |version| {
+                try replaceDocument(conn, set.collection, set.id, set.data, version + 1, now);
+                return try recordChange(conn, set.collection, set.id, .update, version + 1, now);
+            }
+            try insertDocument(conn, set.collection, set.id, set.data, now);
+            return try recordChange(conn, set.collection, set.id, .create, 1, now);
+        },
+        .update => |update| {
+            try checkObject(conn, update.patch, limits);
+            const current = (try currentVersion(conn, update.collection, update.id)) orelse return error.NotFound;
+            if (update.expected_version) |expected| if (current != expected) return error.Conflict;
+            // Compute and check the result before writing, so a failure
+            // leaves nothing to undo.
+            const statement = try conn.prepare("SELECT json_patch(json(data), ?3) FROM documents WHERE collection = ?1 AND id = ?2;");
+            defer statement.deinit();
+            try statement.bindText(1, update.collection);
+            try statement.bindText(2, update.id);
+            try statement.bindText(3, update.patch);
+            if (!try statement.next()) return error.NotFound;
+            const patched = statement.readText(0) orelse return error.InvalidDocument;
+            if (patched.len > limits.max_document_bytes) return error.DocumentTooLarge;
+            try replaceDocument(conn, update.collection, update.id, patched, current + 1, now);
+            return try recordChange(conn, update.collection, update.id, .update, current + 1, now);
+        },
+        .delete => |delete| {
+            const current = (try currentVersion(conn, delete.collection, delete.id)) orelse {
+                if (delete.expected_version != null) return error.NotFound;
+                return null;
+            };
+            if (delete.expected_version) |expected| if (current != expected) return error.Conflict;
+            const statement = try conn.prepare("DELETE FROM documents WHERE collection = ?1 AND id = ?2;");
+            defer statement.deinit();
+            try statement.bindText(1, delete.collection);
+            try statement.bindText(2, delete.id);
+            try statement.run();
+            return try recordChange(conn, delete.collection, delete.id, .delete, current + 1, now);
+        },
+    }
+}
+
+fn checkObject(conn: sqlite.Connection, json: []const u8, limits: Limits) Error!void {
+    if (json.len > limits.max_document_bytes) return error.DocumentTooLarge;
+    // json_type raises on malformed input, so it only runs on valid JSON.
+    const statement = try conn.prepare("SELECT CASE WHEN json_valid(?1) THEN json_type(?1) = 'object' ELSE 0 END;");
+    defer statement.deinit();
+    try statement.bindText(1, json);
+    if (!try statement.next() or statement.readInt64(0) != 1) return error.InvalidDocument;
+}
+
+fn currentVersion(conn: sqlite.Connection, collection: []const u8, id: []const u8) Error!?i64 {
+    const statement = try conn.prepare("SELECT version FROM documents WHERE collection = ?1 AND id = ?2;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, id);
+    if (!try statement.next()) return null;
+    return statement.readInt64(0);
+}
+
+fn insertDocument(conn: sqlite.Connection, collection: []const u8, id: []const u8, data: []const u8, now: i64) Error!void {
+    const statement = try conn.prepare("INSERT INTO documents(collection, id, data, version, created_at_ms, updated_at_ms) VALUES (?1, ?2, jsonb(?3), 1, ?4, ?4);");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, id);
+    try statement.bindText(3, data);
+    try statement.bindInt64(4, now);
+    statement.run() catch |err| return if (err == error.Constraint) error.DuplicateKey else err;
+}
+
+fn replaceDocument(conn: sqlite.Connection, collection: []const u8, id: []const u8, data: []const u8, version: i64, now: i64) Error!void {
+    const statement = try conn.prepare("UPDATE documents SET data = jsonb(?3), version = ?4, updated_at_ms = ?5 WHERE collection = ?1 AND id = ?2;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, id);
+    try statement.bindText(3, data);
+    try statement.bindInt64(4, version);
+    try statement.bindInt64(5, now);
+    try statement.run();
+}
+
+/// Insert the change row; the post-image is copied from the document row.
+fn recordChange(conn: sqlite.Connection, collection: []const u8, id: []const u8, op: ChangeOp, version: i64, now: i64) Error!Write {
+    const statement = try conn.prepare(
+        "INSERT INTO changes(collection, id, op, version, data, committed_at_ms) " ++
+            "VALUES (?1, ?2, ?3, ?4, (SELECT data FROM documents WHERE collection = ?1 AND id = ?2), ?5);",
+    );
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, id);
+    try statement.bindText(3, @tagName(op));
+    try statement.bindInt64(4, version);
+    try statement.bindInt64(5, now);
+    try statement.run();
+    return .{ .op = op, .version = version, .seq = conn.lastInsertRowId() };
+}
+
+/// Read one document, or null when it does not exist.
+pub fn get(store: *Store, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, limits: Limits) Error!?Document {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (!validId(id, limits)) return error.InvalidDocumentId;
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT id, json(data), version, created_at_ms, updated_at_ms FROM documents WHERE collection = ?1 AND id = ?2;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, id);
+    if (!try statement.next()) return null;
+    return try readDocument(allocator, statement);
+}
+
+fn readDocument(allocator: std.mem.Allocator, statement: sqlite.Statement) Error!Document {
+    const id = try allocator.dupe(u8, statement.readText(0) orelse "");
+    errdefer allocator.free(id);
+    const data = try allocator.dupe(u8, statement.readText(1) orelse "{}");
+    return .{
+        .allocator = allocator,
+        .id = id,
+        .data = data,
+        .version = statement.readInt64(2),
+        .created_at_ms = statement.readInt64(3),
+        .updated_at_ms = statement.readInt64(4),
+    };
+}
+
+// --- queries -------------------------------------------------------------------------
+
+pub const Scalar = union(enum) {
+    null,
+    boolean: bool,
+    integer: i64,
+    float: f64,
+    string: []const u8,
+
+    fn bind(self: Scalar, statement: sqlite.Statement, index: usize) Error!void {
+        switch (self) {
+            .null => try statement.bindNull(index),
+            // json_extract yields 1 and 0 for true and false.
+            .boolean => |value| try statement.bindInt64(index, @intFromBool(value)),
+            .integer => |value| try statement.bindInt64(index, value),
+            .float => |value| try statement.bindDouble(index, value),
+            .string => |value| try statement.bindText(index, value),
+        }
+    }
+};
+
+pub const FilterOp = enum {
+    eq,
+    ne,
+    lt,
+    le,
+    gt,
+    ge,
+    in,
+
+    pub fn parse(text: []const u8) ?FilterOp {
+        const table = [_]struct { []const u8, FilterOp }{
+            .{ "==", .eq }, .{ "!=", .ne }, .{ "<", .lt },  .{ "<=", .le },
+            .{ ">", .gt },  .{ ">=", .ge }, .{ "in", .in },
+        };
+        for (table) |entry| if (std.mem.eql(u8, text, entry[0])) return entry[1];
+        return null;
+    }
+
+    fn sql(self: FilterOp) []const u8 {
+        return switch (self) {
+            .eq => "=",
+            .ne => "<>",
+            .lt => "<",
+            .le => "<=",
+            .gt => ">",
+            .ge => ">=",
+            .in => "IN",
+        };
+    }
+};
+
+pub const Filter = struct {
+    field: []const u8,
+    op: FilterOp,
+    /// The operand of every operator but `in`.
+    value: Scalar = .null,
+    /// The operands of `in`.
+    values: []const Scalar = &.{},
+};
+
+pub const Direction = enum { asc, desc };
+
+pub const Order = struct {
+    field: []const u8,
+    direction: Direction = .asc,
+};
+
+pub const Query = struct {
+    /// Joined with AND.
+    filters: []const Filter = &.{},
+    /// Results are ordered by this field and then by id; without it, by id.
+    order: ?Order = null,
+    limit: usize = 50,
+    /// The opaque cursor of the previous page.
+    cursor: ?[]const u8 = null,
+};
+
+pub const QueryPage = struct {
+    allocator: std.mem.Allocator,
+    documents: []Document,
+    /// Pass to the next query to continue; null on the last page.
+    cursor: ?[]u8,
+
+    pub fn deinit(self: *QueryPage) void {
+        for (self.documents) |*document| document.deinit();
+        self.allocator.free(self.documents);
+        if (self.cursor) |cursor| self.allocator.free(cursor);
+        self.* = undefined;
+    }
+};
+
+/// Keyset position: the order value and id of the last row returned.
+const Position = struct {
+    value: Scalar,
+    id: []const u8,
+};
+
+/// Run a query. Documents come back in order, at most `query.limit`.
+pub fn query(store: *Store, allocator: std.mem.Allocator, collection: []const u8, spec: Query, limits: Limits) Error!QueryPage {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (spec.limit == 0 or spec.limit > limits.max_query_limit) return error.InvalidLimit;
+    if (spec.filters.len > limits.max_filters) return error.InvalidQuery;
+    for (spec.filters) |filter| {
+        if (!validField(filter.field, limits)) return error.InvalidField;
+        switch (filter.op) {
+            .in => if (filter.values.len == 0 or filter.values.len > limits.max_in_values) return error.InvalidQuery,
+            .eq, .ne => {},
+            else => if (filter.value == .null) return error.InvalidQuery,
+        }
+    }
+    if (spec.order) |order| if (!validField(order.field, limits)) return error.InvalidField;
+
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const position: ?Position = if (spec.cursor) |cursor| try decodeCursor(arena, cursor, spec.order) else null;
+
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const conn = locked.conn;
+    if (limits.require_indexes) {
+        for (spec.filters) |filter| if (!try isIndexed(conn, collection, filter.field)) return error.IndexRequired;
+        if (spec.order) |order| if (!try isIndexed(conn, collection, order.field)) return error.IndexRequired;
+    }
+
+    // Build the statement. Parameters are numbered in the order they are
+    // appended; `binds` records them.
+    var sql: std.ArrayList(u8) = .empty;
+    var binds: std.ArrayList(Scalar) = .empty;
+    try sql.appendSlice(arena, "SELECT id, json(data), version, created_at_ms, updated_at_ms");
+    if (spec.order) |order| {
+        try sql.appendSlice(arena, ", ");
+        try writeFieldExpression(&sql, arena, order.field);
+    }
+    try sql.appendSlice(arena, " FROM documents WHERE collection = ");
+    try writeCollectionLiteral(&sql, arena, collection);
+    for (spec.filters) |filter| {
+        try sql.appendSlice(arena, " AND ");
+        try writeFieldExpression(&sql, arena, filter.field);
+        switch (filter.op) {
+            .in => {
+                try sql.appendSlice(arena, " IN (");
+                for (filter.values, 0..) |value, index| {
+                    if (index != 0) try sql.appendSlice(arena, ", ");
+                    try binds.append(arena, value);
+                    try sql.print(arena, "?{d}", .{binds.items.len});
+                }
+                try sql.append(arena, ')');
+            },
+            .eq, .ne => if (filter.value == .null) {
+                try sql.appendSlice(arena, if (filter.op == .eq) " IS NULL" else " IS NOT NULL");
+            } else {
+                try binds.append(arena, filter.value);
+                try sql.print(arena, " {s} ?{d}", .{ filter.op.sql(), binds.items.len });
+            },
+            else => {
+                try binds.append(arena, filter.value);
+                try sql.print(arena, " {s} ?{d}", .{ filter.op.sql(), binds.items.len });
+            },
+        }
+    }
+    if (position) |after| try writeKeyset(&sql, &binds, arena, spec.order, after);
+    if (spec.order) |order| {
+        const direction = if (order.direction == .asc) "ASC" else "DESC";
+        try sql.appendSlice(arena, " ORDER BY ");
+        try writeFieldExpression(&sql, arena, order.field);
+        try sql.print(arena, " {s}, id {s}", .{ direction, direction });
+    } else {
+        try sql.appendSlice(arena, " ORDER BY id ASC");
+    }
+    // One extra row tells whether there is a next page.
+    try sql.print(arena, " LIMIT {d};", .{spec.limit + 1});
+
+    const statement = try conn.prepare(sql.items);
+    defer statement.deinit();
+    for (binds.items, 1..) |value, index| try value.bind(statement, index);
+
+    var budget = Budget{ .remaining = limits.max_query_steps };
+    c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
+    defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
+
+    var documents: std.ArrayList(Document) = .empty;
+    errdefer {
+        for (documents.items) |*document| document.deinit();
+        documents.deinit(allocator);
+    }
+    var cursor: ?[]u8 = null;
+    errdefer if (cursor) |value| allocator.free(value);
+    // The order value of the last row kept; the extra row does not replace it.
+    var last_order_value: Scalar = .null;
+    while (true) {
+        const has_row = statement.next() catch |err| {
+            if (budget.exceeded) return error.QueryTooExpensive;
+            return err;
+        };
+        if (!has_row) break;
+        if (documents.items.len == spec.limit) {
+            const last = documents.items[documents.items.len - 1];
+            cursor = try encodeCursor(allocator, spec.order, last_order_value, last.id);
+            break;
+        }
+        var document = try readDocument(allocator, statement);
+        errdefer document.deinit();
+        last_order_value = if (spec.order != null) try orderValue(arena, statement, 5) else .null;
+        try documents.append(allocator, document);
+    }
+    return .{ .allocator = allocator, .documents = try documents.toOwnedSlice(allocator), .cursor = cursor };
+}
+
+const Budget = struct {
+    const granularity: c_int = 1000;
+    remaining: u64,
+    exceeded: bool = false,
+
+    fn check(context: ?*anyopaque) callconv(.c) c_int {
+        const self: *Budget = @ptrCast(@alignCast(context.?));
+        if (self.remaining <= granularity) {
+            self.exceeded = true;
+            return 1;
+        }
+        self.remaining -= granularity;
+        return 0;
+    }
+};
+
+fn orderValue(arena: std.mem.Allocator, statement: sqlite.Statement, column: usize) Error!Scalar {
+    return switch (statement.columnType(column)) {
+        .integer => .{ .integer = statement.readInt64(column) },
+        .float => .{ .float = statement.readDouble(column) },
+        .text, .blob => .{ .string = try arena.dupe(u8, statement.readText(column) orelse "") },
+        .null, .other => .null,
+    };
+}
+
+/// Rows strictly after `after` in the query's order. SQLite orders NULL
+/// before every other value, so ascending order puts NULLs first and
+/// descending order puts them last.
+fn writeKeyset(sql: *std.ArrayList(u8), binds: *std.ArrayList(Scalar), arena: std.mem.Allocator, order: ?Order, after: Position) Error!void {
+    const order_spec = order orelse {
+        try binds.append(arena, .{ .string = after.id });
+        try sql.print(arena, " AND id > ?{d}", .{binds.items.len});
+        return;
+    };
+    var expression: std.ArrayList(u8) = .empty;
+    try writeFieldExpression(&expression, arena, order_spec.field);
+    const expr = expression.items;
+    try binds.append(arena, .{ .string = after.id });
+    const id_param = binds.items.len;
+    if (after.value == .null) {
+        switch (order_spec.direction) {
+            .asc => try sql.print(arena, " AND (({s} IS NULL AND id > ?{d}) OR {s} IS NOT NULL)", .{ expr, id_param, expr }),
+            .desc => try sql.print(arena, " AND ({s} IS NULL AND id < ?{d})", .{ expr, id_param }),
+        }
+        return;
+    }
+    try binds.append(arena, after.value);
+    const value_param = binds.items.len;
+    switch (order_spec.direction) {
+        .asc => try sql.print(arena, " AND ({s} > ?{d} OR ({s} = ?{d} AND id > ?{d}))", .{ expr, value_param, expr, value_param, id_param }),
+        .desc => try sql.print(arena, " AND ({s} < ?{d} OR ({s} = ?{d} AND id < ?{d}) OR {s} IS NULL)", .{ expr, value_param, expr, value_param, id_param, expr }),
+    }
+}
+
+const CursorJson = struct {
+    f: ?[]const u8,
+    d: []const u8,
+    v: std.json.Value,
+    i: []const u8,
+};
+
+fn encodeCursor(allocator: std.mem.Allocator, order: ?Order, value: Scalar, id: []const u8) Error![]u8 {
+    const json_value: std.json.Value = switch (value) {
+        .null => .null,
+        .boolean => |b| .{ .bool = b },
+        .integer => |i| .{ .integer = i },
+        .float => |f| .{ .float = f },
+        .string => |s| .{ .string = s },
+    };
+    const json = try std.json.Stringify.valueAlloc(allocator, CursorJson{
+        .f = if (order) |o| o.field else null,
+        .d = if (order) |o| @tagName(o.direction) else "asc",
+        .v = json_value,
+        .i = id,
+    }, .{});
+    defer allocator.free(json);
+    const encoder = std.base64.url_safe_no_pad.Encoder;
+    const out = try allocator.alloc(u8, encoder.calcSize(json.len));
+    _ = encoder.encode(out, json);
+    return out;
+}
+
+fn decodeCursor(arena: std.mem.Allocator, cursor: []const u8, order: ?Order) Error!Position {
+    const decoder = std.base64.url_safe_no_pad.Decoder;
+    const size = decoder.calcSizeForSlice(cursor) catch return error.InvalidCursor;
+    if (size > 64 * 1024) return error.InvalidCursor;
+    const json = try arena.alloc(u8, size);
+    decoder.decode(json, cursor) catch return error.InvalidCursor;
+    const parsed = std.json.parseFromSliceLeaky(CursorJson, arena, json, .{}) catch return error.InvalidCursor;
+    // A cursor only continues the query that produced it.
+    const same_order = if (order) |o|
+        parsed.f != null and std.mem.eql(u8, parsed.f.?, o.field) and std.mem.eql(u8, parsed.d, @tagName(o.direction))
+    else
+        parsed.f == null;
+    if (!same_order) return error.InvalidCursor;
+    const value: Scalar = switch (parsed.v) {
+        .null => .null,
+        .bool => |b| .{ .integer = @intFromBool(b) },
+        .integer => |i| .{ .integer = i },
+        .float => |f| .{ .float = f },
+        .string => |s| .{ .string = s },
+        else => return error.InvalidCursor,
+    };
+    return .{ .value = value, .id = parsed.i };
+}
+
+/// Parse a JSON query spec:
+///
+/// ```json
+/// {"where": [["status", "==", "open"], ["n", ">", 3], ["tag", "in", ["a", "b"]]],
+///  "orderBy": ["n", "desc"], "limit": 20, "cursor": "..."}
+/// ```
+///
+/// `orderBy` may also be a bare field name (ascending). Everything is
+/// allocated in `arena`.
+pub fn parseQuery(arena: std.mem.Allocator, json: []const u8, limits: Limits) Error!Query {
+    const root_value = std.json.parseFromSliceLeaky(std.json.Value, arena, json, .{}) catch return error.InvalidQuery;
+    const object = switch (root_value) {
+        .object => |object| object,
+        else => return error.InvalidQuery,
+    };
+    var spec = Query{};
+    var iterator = object.iterator();
+    while (iterator.next()) |entry| {
+        const key = entry.key_ptr.*;
+        const value = entry.value_ptr.*;
+        if (std.mem.eql(u8, key, "where")) {
+            const items = switch (value) {
+                .array => |array| array.items,
+                .null => &.{},
+                else => return error.InvalidQuery,
+            };
+            if (items.len > limits.max_filters) return error.InvalidQuery;
+            const filters = try arena.alloc(Filter, items.len);
+            for (items, filters) |item, *filter| filter.* = try parseFilter(arena, item, limits);
+            spec.filters = filters;
+        } else if (std.mem.eql(u8, key, "orderBy")) {
+            spec.order = switch (value) {
+                .null => null,
+                .string => |field| .{ .field = field },
+                .array => |array| blk: {
+                    if (array.items.len == 0 or array.items.len > 2) return error.InvalidQuery;
+                    const field = switch (array.items[0]) {
+                        .string => |s| s,
+                        else => return error.InvalidQuery,
+                    };
+                    var direction: Direction = .asc;
+                    if (array.items.len == 2) {
+                        const text = switch (array.items[1]) {
+                            .string => |s| s,
+                            else => return error.InvalidQuery,
+                        };
+                        direction = std.meta.stringToEnum(Direction, text) orelse return error.InvalidQuery;
+                    }
+                    break :blk .{ .field = field, .direction = direction };
+                },
+                else => return error.InvalidQuery,
+            };
+        } else if (std.mem.eql(u8, key, "limit")) {
+            spec.limit = switch (value) {
+                .integer => |n| std.math.cast(usize, n) orelse return error.InvalidLimit,
+                else => return error.InvalidLimit,
+            };
+        } else if (std.mem.eql(u8, key, "cursor")) {
+            spec.cursor = switch (value) {
+                .null => null,
+                .string => |s| s,
+                else => return error.InvalidCursor,
+            };
+        } else return error.InvalidQuery;
+    }
+    return spec;
+}
+
+fn parseFilter(arena: std.mem.Allocator, item: std.json.Value, limits: Limits) Error!Filter {
+    const triple = switch (item) {
+        .array => |array| array.items,
+        else => return error.InvalidQuery,
+    };
+    if (triple.len != 3) return error.InvalidQuery;
+    const field = switch (triple[0]) {
+        .string => |s| s,
+        else => return error.InvalidQuery,
+    };
+    const op_text = switch (triple[1]) {
+        .string => |s| s,
+        else => return error.InvalidQuery,
+    };
+    const op = FilterOp.parse(op_text) orelse return error.InvalidQuery;
+    if (op == .in) {
+        const items = switch (triple[2]) {
+            .array => |array| array.items,
+            else => return error.InvalidQuery,
+        };
+        if (items.len == 0 or items.len > limits.max_in_values) return error.InvalidQuery;
+        const values = try arena.alloc(Scalar, items.len);
+        for (items, values) |value, *scalar| scalar.* = try parseScalar(value);
+        return .{ .field = field, .op = op, .values = values };
+    }
+    return .{ .field = field, .op = op, .value = try parseScalar(triple[2]) };
+}
+
+fn parseScalar(value: std.json.Value) Error!Scalar {
+    return switch (value) {
+        .null => .null,
+        .bool => |b| .{ .boolean = b },
+        .integer => |i| .{ .integer = i },
+        .float => |f| .{ .float = f },
+        .string => |s| .{ .string = s },
+        else => error.InvalidQuery,
+    };
+}
+
+// --- indexes ---------------------------------------------------------------------------
+
+/// Declare an index on `field` for `collection`. Idempotent.
+pub fn ensureIndex(tx: *Transaction, collection: []const u8, field: []const u8, limits: Limits) Error!void {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (!validField(field, limits)) return error.InvalidField;
+    const conn = try tx.sqlConnection();
+    ensureIndexIn(conn, collection, field) catch |err| {
+        tx.abort();
+        return err;
+    };
+}
+
+fn ensureIndexIn(conn: sqlite.Connection, collection: []const u8, field: []const u8) Error!void {
+    var buffer: [1024]u8 = undefined;
+    var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+    const allocator = fixed.allocator();
+    var ddl: std.ArrayList(u8) = .empty;
+    try ddl.print(allocator, "CREATE INDEX IF NOT EXISTS \"docidx:{s}:{s}\" ON documents(", .{ collection, field });
+    try writeFieldExpression(&ddl, allocator, field);
+    try ddl.appendSlice(allocator, ") WHERE collection = ");
+    try writeCollectionLiteral(&ddl, allocator, collection);
+    try ddl.append(allocator, ';');
+    try conn.exec(ddl.items);
+    // Without statistics SQLite prefers the primary key prefix over a range
+    // on an expression index; ANALYZE gives it what it needs to choose.
+    try conn.exec("ANALYZE documents;");
+    const statement = try conn.prepare("INSERT OR IGNORE INTO document_indexes(collection, field) VALUES (?1, ?2);");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, field);
+    try statement.run();
+}
+
+/// Drop a declared index. Returns false when there was none.
+pub fn dropIndex(tx: *Transaction, collection: []const u8, field: []const u8, limits: Limits) Error!bool {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (!validField(field, limits)) return error.InvalidField;
+    const conn = try tx.sqlConnection();
+    return dropIndexIn(conn, collection, field) catch |err| {
+        tx.abort();
+        return err;
+    };
+}
+
+fn dropIndexIn(conn: sqlite.Connection, collection: []const u8, field: []const u8) Error!bool {
+    if (!try isIndexed(conn, collection, field)) return false;
+    var buffer: [512]u8 = undefined;
+    const ddl = std.fmt.bufPrint(&buffer, "DROP INDEX IF EXISTS \"docidx:{s}:{s}\";", .{ collection, field }) catch return error.InvalidField;
+    try conn.exec(ddl);
+    const statement = try conn.prepare("DELETE FROM document_indexes WHERE collection = ?1 AND field = ?2;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, field);
+    try statement.run();
+    return true;
+}
+
+/// The indexed fields of a collection, sorted. Free with `freeStrings`.
+pub fn listIndexes(store: *Store, allocator: std.mem.Allocator, collection: []const u8) Error![][]u8 {
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT field FROM document_indexes WHERE collection = ?1 ORDER BY field;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    var fields: std.ArrayList([]u8) = .empty;
+    errdefer freeStrings(allocator, fields.items);
+    errdefer fields.deinit(allocator);
+    while (try statement.next()) {
+        const field = try allocator.dupe(u8, statement.readText(0) orelse "");
+        fields.append(allocator, field) catch |err| {
+            allocator.free(field);
+            return err;
+        };
+    }
+    return fields.toOwnedSlice(allocator);
+}
+
+pub fn freeStrings(allocator: std.mem.Allocator, strings: []const []u8) void {
+    for (strings) |string| allocator.free(string);
+    allocator.free(strings);
+}
+
+fn isIndexed(conn: sqlite.Connection, collection: []const u8, field: []const u8) Error!bool {
+    const statement = try conn.prepare("SELECT 1 FROM document_indexes WHERE collection = ?1 AND field = ?2;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, field);
+    return statement.next();
+}
+
+// --- change feed -------------------------------------------------------------------------
+
+pub const Change = struct {
+    seq: i64,
+    collection: []u8,
+    id: []u8,
+    op: ChangeOp,
+    version: i64,
+    /// The post-image as JSON text; null for a delete.
+    data: ?[]u8,
+    committed_at_ms: i64,
+};
+
+pub const ChangePage = struct {
+    allocator: std.mem.Allocator,
+    changes: []Change,
+    /// The newest sequence number when the page was read.
+    head: i64,
+
+    /// The position to read from next: the last change returned, or the
+    /// requested position when the page is empty.
+    pub fn next(self: ChangePage, after: i64) i64 {
+        return if (self.changes.len == 0) after else self.changes[self.changes.len - 1].seq;
+    }
+
+    pub fn deinit(self: *ChangePage) void {
+        for (self.changes) |change| freeChange(self.allocator, change);
+        self.allocator.free(self.changes);
+        self.* = undefined;
+    }
+};
+
+fn freeChange(allocator: std.mem.Allocator, change: Change) void {
+    allocator.free(change.collection);
+    allocator.free(change.id);
+    if (change.data) |data| allocator.free(data);
+}
+
+/// Changes with `seq > after`, oldest first, at most `limit`. Fails with
+/// `error.ChangeFeedTruncated` when changes after `after` were pruned; the
+/// reader must reload a snapshot and resume from `headSeq`.
+pub fn changesSince(store: *Store, allocator: std.mem.Allocator, after: i64, limit: usize) Error!ChangePage {
+    if (limit == 0 or limit > root.max_scan_limit) return error.InvalidLimit;
+    if (after < 0) return error.InvalidCursor;
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const conn = locked.conn;
+    if (after < try prunedThrough(conn)) return error.ChangeFeedTruncated;
+    const head = try headIn(conn);
+
+    const statement = try conn.prepare("SELECT seq, collection, id, op, version, json(data), committed_at_ms FROM changes WHERE seq > ?1 ORDER BY seq LIMIT ?2;");
+    defer statement.deinit();
+    try statement.bindInt64(1, after);
+    try statement.bindInt64(2, limit);
+    var changes: std.ArrayList(Change) = .empty;
+    errdefer {
+        for (changes.items) |change| freeChange(allocator, change);
+        changes.deinit(allocator);
+    }
+    while (try statement.next()) {
+        const collection = try allocator.dupe(u8, statement.readText(1) orelse "");
+        errdefer allocator.free(collection);
+        const id = try allocator.dupe(u8, statement.readText(2) orelse "");
+        errdefer allocator.free(id);
+        const data = if (statement.isNull(5)) null else try allocator.dupe(u8, statement.readText(5).?);
+        errdefer if (data) |value| allocator.free(value);
+        try changes.append(allocator, .{
+            .seq = statement.readInt64(0),
+            .collection = collection,
+            .id = id,
+            .op = ChangeOp.parse(statement.readText(3) orelse "") orelse return error.Corrupt,
+            .version = statement.readInt64(4),
+            .data = data,
+            .committed_at_ms = statement.readInt64(6),
+        });
+    }
+    return .{ .allocator = allocator, .changes = try changes.toOwnedSlice(allocator), .head = head };
+}
+
+/// The newest sequence number ever assigned (0 before the first change).
+/// Pruning never lowers it.
+pub fn headSeq(store: *Store) Error!i64 {
+    var locked = try store.lockConnection();
+    defer locked.release();
+    return headIn(locked.conn);
+}
+
+fn headIn(conn: sqlite.Connection) Error!i64 {
+    const statement = try conn.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'changes';");
+    defer statement.deinit();
+    if (!try statement.next()) return 0;
+    return statement.readInt64(0);
+}
+
+fn prunedThrough(conn: sqlite.Connection) Error!i64 {
+    const statement = try conn.prepare("SELECT pruned_through FROM change_feed_state WHERE id = 1;");
+    defer statement.deinit();
+    if (!try statement.next()) return 0;
+    return statement.readInt64(0);
+}
+
+/// A durable consumer's position: the last sequence number it processed.
+pub fn getCursor(store: *Store, consumer: []const u8) Error!?i64 {
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT seq FROM change_cursors WHERE consumer = ?1;");
+    defer statement.deinit();
+    try statement.bindText(1, consumer);
+    if (!try statement.next()) return null;
+    return statement.readInt64(0);
+}
+
+/// Set a consumer's position inside `tx`, so it commits together with the
+/// work done for the changes it covers. Pruning keeps every change after
+/// the lowest position.
+pub fn setCursor(tx: *Transaction, consumer: []const u8, seq: i64) Error!void {
+    if (consumer.len == 0 or consumer.len > 256) return error.InvalidCursor;
+    const conn = try tx.sqlConnection();
+    setCursorIn(conn, consumer, seq) catch |err| {
+        tx.abort();
+        return err;
+    };
+}
+
+fn setCursorIn(conn: sqlite.Connection, consumer: []const u8, seq: i64) Error!void {
+    const statement = try conn.prepare("INSERT INTO change_cursors(consumer, seq) VALUES (?1, ?2) ON CONFLICT(consumer) DO UPDATE SET seq = excluded.seq;");
+    defer statement.deinit();
+    try statement.bindText(1, consumer);
+    try statement.bindInt64(2, seq);
+    try statement.run();
+}
+
+/// Remove a consumer, so it no longer holds back pruning.
+pub fn deleteCursor(tx: *Transaction, consumer: []const u8) Error!bool {
+    const conn = try tx.sqlConnection();
+    const statement = conn.prepare("DELETE FROM change_cursors WHERE consumer = ?1;") catch |err| {
+        tx.abort();
+        return err;
+    };
+    defer statement.deinit();
+    statement.bindText(1, consumer) catch |err| {
+        tx.abort();
+        return err;
+    };
+    statement.run() catch |err| {
+        tx.abort();
+        return err;
+    };
+    return conn.changes() != 0;
+}
+
+pub const Retention = struct {
+    /// Changes older than this may be pruned.
+    max_age_ms: ?i64 = 7 * std.time.ms_per_day,
+    /// At most this many changes are kept beyond what consumers need.
+    max_rows: ?u64 = 100_000,
+    /// Consumers further behind than this are not waited for: changes are
+    /// pruned past them, and they get `error.ChangeFeedTruncated`.
+    hard_max_rows: u64 = 1_000_000,
+    /// Rows deleted per call, so one call holds the write lock briefly.
+    batch: usize = 10_000,
+};
+
+pub const PruneResult = struct {
+    deleted: usize,
+    /// Every change up to this sequence number has been pruned.
+    pruned_through: i64,
+    /// Consumers that fell behind `hard_max_rows` and lost changes.
+    lagging_consumers: usize,
+};
+
+/// Delete changes outside the retention policy, never one newer than the
+/// lowest consumer cursor unless that consumer is past the hard limit.
+pub fn prune(store: *Store, retention: Retention, now_ms: i64) Error!PruneResult {
+    if (retention.batch == 0) return error.InvalidLimit;
+    var tx = try store.beginTransaction();
+    errdefer tx.rollback() catch {};
+    const conn = try tx.sqlConnection();
+    const result = pruneIn(conn, retention, now_ms) catch |err| {
+        tx.abort();
+        return err;
+    };
+    try tx.commit();
+    return result;
+}
+
+fn pruneIn(conn: sqlite.Connection, retention: Retention, now_ms: i64) Error!PruneResult {
+    const head = try headIn(conn);
+    const previous = try prunedThrough(conn);
+    var cutoff: i64 = 0;
+    if (retention.max_rows) |max_rows| cutoff = @max(cutoff, head - @as(i64, @intCast(@min(max_rows, std.math.maxInt(i64)))));
+    if (retention.max_age_ms) |max_age| {
+        const statement = try conn.prepare("SELECT seq FROM changes WHERE committed_at_ms < ?1 ORDER BY seq DESC LIMIT 1;");
+        defer statement.deinit();
+        try statement.bindInt64(1, now_ms - max_age);
+        if (try statement.next()) cutoff = @max(cutoff, statement.readInt64(0));
+    }
+
+    var lagging: usize = 0;
+    const slowest = blk: {
+        const statement = try conn.prepare("SELECT min(seq) FROM change_cursors;");
+        defer statement.deinit();
+        if (!try statement.next() or statement.isNull(0)) break :blk null;
+        break :blk statement.readInt64(0);
+    };
+    if (slowest) |protected| if (cutoff > protected) {
+        const hard_cutoff = head - @as(i64, @intCast(@min(retention.hard_max_rows, std.math.maxInt(i64))));
+        if (hard_cutoff > protected) {
+            const statement = try conn.prepare("SELECT count(*) FROM change_cursors WHERE seq < ?1;");
+            defer statement.deinit();
+            try statement.bindInt64(1, hard_cutoff);
+            if (try statement.next()) lagging = @intCast(statement.readInt64(0));
+            cutoff = @min(cutoff, hard_cutoff);
+        } else cutoff = protected;
+    };
+    if (cutoff <= previous) return .{ .deleted = 0, .pruned_through = previous, .lagging_consumers = lagging };
+
+    // Delete one bounded batch, oldest first.
+    const through = blk: {
+        const statement = try conn.prepare("SELECT max(seq) FROM (SELECT seq FROM changes WHERE seq <= ?1 ORDER BY seq LIMIT ?2);");
+        defer statement.deinit();
+        try statement.bindInt64(1, cutoff);
+        try statement.bindInt64(2, retention.batch);
+        if (!try statement.next() or statement.isNull(0)) break :blk cutoff;
+        break :blk statement.readInt64(0);
+    };
+    const delete = try conn.prepare("DELETE FROM changes WHERE seq <= ?1;");
+    defer delete.deinit();
+    try delete.bindInt64(1, through);
+    try delete.run();
+    const deleted: usize = @intCast(conn.changes());
+    const update = try conn.prepare("UPDATE change_feed_state SET pruned_through = max(pruned_through, ?1) WHERE id = 1;");
+    defer update.deinit();
+    try update.bindInt64(1, through);
+    try update.run();
+    return .{ .deleted = deleted, .pruned_through = @max(previous, through), .lagging_consumers = lagging };
+}
+
+/// Refresh planner statistics when SQLite thinks they are stale. Cheap when
+/// nothing changed; call it periodically.
+pub fn optimize(store: *Store) Error!void {
+    var locked = try store.lockConnection();
+    defer locked.release();
+    try locked.conn.exec("PRAGMA optimize;");
+}
+
+fn nowMs() i64 {
+    var timestamp: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.REALTIME, &timestamp) != 0) return 0;
+    return @as(i64, @intCast(timestamp.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(timestamp.nsec)), std.time.ns_per_ms);
+}

@@ -36,6 +36,9 @@ pub const Error = error{
 
 pub const max_scan_limit: usize = 1_024;
 
+/// Document collections and the change feed (ADR-0005).
+pub const documents = @import("documents.zig");
+
 pub const ScanEntry = struct {
     key: []u8,
     value: []u8,
@@ -656,6 +659,10 @@ pub const Store = struct {
             try self.exec("CREATE INDEX IF NOT EXISTS kvstore_indexes_by_key ON kvstore_indexes(tenant_id, kind, index_name, key);");
             try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (1);");
         }
+        if (!(try self.hasInternalMigration(2))) {
+            try self.exec(documents.schema_sql);
+            try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (2);");
+        }
         try self.exec("COMMIT;");
         self.transaction_active = false;
         self.releaseAccess(true);
@@ -931,6 +938,26 @@ pub const Store = struct {
         return statement.next();
     }
 
+    /// The connection with the store's access lock held, for package
+    /// modules that run their own statements. Inside a transaction the lock
+    /// is already held and is not taken again. Call `release` when done.
+    pub fn lockConnection(self: *Store) Error!Locked {
+        const held = self.acquireAccess();
+        errdefer self.releaseAccess(held);
+        return .{ .store = self, .held = held, .conn = try self.connection() };
+    }
+
+    pub const Locked = struct {
+        store: *Store,
+        held: bool,
+        conn: sqlite.Connection,
+
+        pub fn release(self: *Locked) void {
+            self.store.releaseAccess(self.held);
+            self.held = false;
+        }
+    };
+
     /// The store's connection, for lib-level adapters and tests that need
     /// SQL the Store API does not offer.
     pub fn connection(self: *Store) Error!sqlite.Connection {
@@ -952,6 +979,23 @@ pub const Transaction = struct {
     fn ensureActive(self: *Transaction) Error!void {
         if (!self.active or !self.store.transaction_active) return error.TransactionClosed;
         _ = try self.store.connection();
+    }
+
+    /// The connection of an active transaction, for package modules that
+    /// write with their own statements. On a failure that leaves the
+    /// transaction inconsistent they call `abort`.
+    pub fn sqlConnection(self: *Transaction) Error!sqlite.Connection {
+        try self.ensureActive();
+        return self.store.connection();
+    }
+
+    /// Roll back and close the transaction after a failed write.
+    pub fn abort(self: *Transaction) void {
+        self.fail();
+    }
+
+    pub fn isActive(self: *const Transaction) bool {
+        return self.active and self.store.transaction_active;
     }
 
     /// Store a value in this transaction. Inputs are borrowed only until the
@@ -1167,6 +1211,11 @@ fn prepareMigrations(allocator: std.mem.Allocator, migrations: []const Migration
         previous = migration.version;
     }
     return ordered;
+}
+
+test {
+    _ = documents;
+    _ = @import("documents_test.zig");
 }
 
 test "SQLite pragmas and close/reopen lifecycle" {

@@ -2,6 +2,16 @@
 
 <!-- docs-nav:start -->
 [Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+- [Implementation status](#implementation-status)
+
+</details>
 <!-- docs-nav:end -->
 
 **Status:** Proposed  
@@ -167,3 +177,34 @@ and security rules each get their own ADR.
 Suggested slices, in order: schema and migrations; document CRUD with
 versions; the change feed with retention and cursors; the query builder with
 declared indexes; the QuickJS document capability; and an HTTP REST surface.
+
+## Implementation status
+
+Implemented in `kvstore/src/documents.zig` as kvstore internal schema
+version 2, with tests in `kvstore/src/documents_test.zig`. Where the build
+differs from, or adds to, the text above:
+
+- Tables also include `change_feed_state` (the highest pruned sequence, so
+  truncation is detected after every row is gone) and `document_indexes`
+  (declared indexes).
+- An index is `docidx:<collection>:<field>`. Declaring one runs
+  `ANALYZE documents`: without statistics, SQLite does not choose a partial
+  expression index for range or order queries, only for equality. A test
+  pins the query plan. `optimize()` runs `PRAGMA optimize`.
+- The scan bound is a SQLite progress-handler budget (`max_query_steps`,
+  50 M VM steps), which fails with `error.QueryTooExpensive`.
+  `require_indexes` gives `error.IndexRequired`.
+- Cursors are base64url JSON bound to the query's order field and
+  direction. NULL and missing fields sort first ascending and last
+  descending.
+- `delete` of a missing document is a no-op returning null, unless a
+  version is expected (then `error.NotFound`).
+- A JSON parse of the query spec, `parseQuery`, accepts
+  `{"where": [[field, op, value]], "orderBy": field | [field, "asc"|"desc"], "limit": n, "cursor": c}`.
+- `prune(store, retention, now)` implements the retention rules and reports
+  lagging consumers. Its defaults are: 7 days, 100 000 rows, a hard limit of
+  1 000 000 rows, and 10 000 rows deleted per call.
+
+The application exposes documents through the functions runtime
+(`tagline:data` `db`) and an HTTP data API, and feeds the change feed to
+`document` triggers. ADR-0006's implementation status describes both.

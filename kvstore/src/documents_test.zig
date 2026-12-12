@@ -1,0 +1,412 @@
+const std = @import("std");
+const kv = @import("root.zig");
+const docs = kv.documents;
+
+const testing = std.testing;
+const limits = docs.Limits{};
+
+const Fixture = struct {
+    tmp: std.testing.TmpDir,
+    path: []u8,
+    store: kv.Store,
+
+    fn init() !Fixture {
+        var tmp = std.testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
+        defer testing.allocator.free(directory);
+        const path = try std.fs.path.join(testing.allocator, &.{ directory, "documents.db" });
+        errdefer testing.allocator.free(path);
+        const store = try kv.Store.open(testing.allocator, path, &.{});
+        return .{ .tmp = tmp, .path = path, .store = store };
+    }
+
+    fn deinit(self: *Fixture) void {
+        self.store.close();
+        testing.allocator.free(self.path);
+        self.tmp.cleanup();
+    }
+
+    fn write(self: *Fixture, op: docs.WriteOp) !?docs.Write {
+        return docs.write(&self.store, op, limits);
+    }
+
+    fn expectData(self: *Fixture, collection: []const u8, id: []const u8, expected_json: []const u8, expected_version: i64) !void {
+        var document = (try docs.get(&self.store, testing.allocator, collection, id, limits)) orelse return error.TestExpectedDocument;
+        defer document.deinit();
+        try expectJsonEqual(expected_json, document.data);
+        try testing.expectEqual(expected_version, document.version);
+    }
+};
+
+fn expectJsonEqual(expected: []const u8, actual: []const u8) !void {
+    const a = try std.json.parseFromSlice(std.json.Value, testing.allocator, expected, .{});
+    defer a.deinit();
+    const b = try std.json.parseFromSlice(std.json.Value, testing.allocator, actual, .{});
+    defer b.deinit();
+    const left = try std.json.Stringify.valueAlloc(testing.allocator, a.value, .{});
+    defer testing.allocator.free(left);
+    const right = try std.json.Stringify.valueAlloc(testing.allocator, b.value, .{});
+    defer testing.allocator.free(right);
+    try testing.expectEqualStrings(left, right);
+}
+
+test "documents: create, set, merge-patch update and delete keep versions and compare-and-swap" {
+    var f = try Fixture.init();
+    defer f.deinit();
+
+    const created = (try f.write(.{ .create = .{ .collection = "devices", .id = "d1", .data = "{\"name\":\"a\",\"tags\":{\"x\":1}}" } })).?;
+    try testing.expectEqual(docs.ChangeOp.create, created.op);
+    try testing.expectEqual(@as(i64, 1), created.version);
+    try testing.expectError(error.DuplicateKey, f.write(.{ .create = .{ .collection = "devices", .id = "d1", .data = "{}" } }));
+
+    // Merge patch: null removes a member, nested objects merge.
+    const updated = (try f.write(.{ .update = .{ .collection = "devices", .id = "d1", .patch = "{\"tags\":{\"x\":null,\"y\":2},\"on\":true}", .expected_version = 1 } })).?;
+    try testing.expectEqual(@as(i64, 2), updated.version);
+    try f.expectData("devices", "d1", "{\"name\":\"a\",\"tags\":{\"y\":2},\"on\":true}", 2);
+
+    try testing.expectError(error.Conflict, f.write(.{ .update = .{ .collection = "devices", .id = "d1", .patch = "{}", .expected_version = 1 } }));
+    try testing.expectError(error.Conflict, f.write(.{ .set = .{ .collection = "devices", .id = "d1", .data = "{}", .expected_version = 0 } }));
+    try testing.expectError(error.NotFound, f.write(.{ .update = .{ .collection = "devices", .id = "missing", .patch = "{}" } }));
+    try testing.expectError(error.NotFound, f.write(.{ .set = .{ .collection = "devices", .id = "missing", .data = "{}", .expected_version = 3 } }));
+
+    const replaced = (try f.write(.{ .set = .{ .collection = "devices", .id = "d1", .data = "{\"name\":\"b\"}", .expected_version = 2 } })).?;
+    try testing.expectEqual(docs.ChangeOp.update, replaced.op);
+    try f.expectData("devices", "d1", "{\"name\":\"b\"}", 3);
+    const inserted = (try f.write(.{ .set = .{ .collection = "devices", .id = "d2", .data = "{}", .expected_version = 0 } })).?;
+    try testing.expectEqual(docs.ChangeOp.create, inserted.op);
+
+    try testing.expectError(error.Conflict, f.write(.{ .delete = .{ .collection = "devices", .id = "d1", .expected_version = 1 } }));
+    const deleted = (try f.write(.{ .delete = .{ .collection = "devices", .id = "d1", .expected_version = 3 } })).?;
+    try testing.expectEqual(@as(i64, 4), deleted.version);
+    try testing.expect((try docs.get(&f.store, testing.allocator, "devices", "d1", limits)) == null);
+    try testing.expect((try f.write(.{ .delete = .{ .collection = "devices", .id = "d1" } })) == null);
+    try testing.expectError(error.NotFound, f.write(.{ .delete = .{ .collection = "devices", .id = "d1", .expected_version = 4 } }));
+}
+
+test "documents: bodies must be JSON objects and names are validated" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try testing.expectError(error.InvalidDocument, f.write(.{ .create = .{ .collection = "c", .id = "a", .data = "[1,2]" } }));
+    try testing.expectError(error.InvalidDocument, f.write(.{ .create = .{ .collection = "c", .id = "a", .data = "{\"a\":" } }));
+    try testing.expectError(error.InvalidDocument, f.write(.{ .update = .{ .collection = "c", .id = "a", .patch = "3" } }));
+    try testing.expectError(error.InvalidCollection, f.write(.{ .create = .{ .collection = "bad'name", .id = "a", .data = "{}" } }));
+    try testing.expectError(error.InvalidCollection, f.write(.{ .create = .{ .collection = "", .id = "a", .data = "{}" } }));
+    try testing.expectError(error.InvalidDocumentId, f.write(.{ .create = .{ .collection = "c", .id = "a/b", .data = "{}" } }));
+    try testing.expectError(error.InvalidDocumentId, f.write(.{ .create = .{ .collection = "c", .id = "", .data = "{}" } }));
+    const small = docs.Limits{ .max_document_bytes = 16 };
+    try testing.expectError(error.DocumentTooLarge, docs.write(&f.store, .{ .create = .{ .collection = "c", .id = "a", .data = "{\"a\":\"0123456789abcdef\"}" } }, small));
+    _ = try docs.write(&f.store, .{ .create = .{ .collection = "c", .id = "a", .data = "{\"a\":1}" } }, small);
+    try testing.expectError(error.DocumentTooLarge, docs.write(&f.store, .{ .update = .{ .collection = "c", .id = "a", .patch = "{\"b\":\"0123456789\"}" } }, small));
+    try f.expectData("c", "a", "{\"a\":1}", 1);
+}
+
+test "change feed: every write has one ordered change row with its post-image" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try testing.expectEqual(@as(i64, 0), try docs.headSeq(&f.store));
+    _ = try f.write(.{ .create = .{ .collection = "c", .id = "a", .data = "{\"n\":1}" } });
+    _ = try f.write(.{ .update = .{ .collection = "c", .id = "a", .patch = "{\"n\":2}" } });
+    _ = try f.write(.{ .create = .{ .collection = "d", .id = "b", .data = "{}" } });
+    _ = try f.write(.{ .delete = .{ .collection = "c", .id = "a" } });
+    try testing.expectEqual(@as(i64, 4), try docs.headSeq(&f.store));
+
+    var page = try docs.changesSince(&f.store, testing.allocator, 0, 3);
+    defer page.deinit();
+    try testing.expectEqual(@as(usize, 3), page.changes.len);
+    try testing.expectEqual(@as(i64, 4), page.head);
+    try testing.expectEqual(docs.ChangeOp.create, page.changes[0].op);
+    try expectJsonEqual("{\"n\":1}", page.changes[0].data.?);
+    try testing.expectEqual(docs.ChangeOp.update, page.changes[1].op);
+    try testing.expectEqual(@as(i64, 2), page.changes[1].version);
+    try expectJsonEqual("{\"n\":2}", page.changes[1].data.?);
+    try testing.expectEqualStrings("d", page.changes[2].collection);
+
+    var rest = try docs.changesSince(&f.store, testing.allocator, page.next(0), 10);
+    defer rest.deinit();
+    try testing.expectEqual(@as(usize, 1), rest.changes.len);
+    try testing.expectEqual(docs.ChangeOp.delete, rest.changes[0].op);
+    try testing.expectEqual(@as(i64, 3), rest.changes[0].version);
+    try testing.expect(rest.changes[0].data == null);
+    try testing.expectEqual(@as(i64, 4), rest.next(4));
+}
+
+test "transactions: documents, KV and outbox commit or roll back together" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    {
+        var tx = try f.store.beginTransaction();
+        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "c", .id = "a", .data = "{}" } }, limits);
+        try tx.putRaw("k", "v");
+        try tx.enqueue(.{ .tenant_id = "t", .event_id = "e1", .destination = "d", .event_type = "x", .aggregate_id = "a", .payload = "p" });
+        // A conflict leaves the transaction usable.
+        try testing.expectError(error.Conflict, docs.writeIn(&tx, .{ .update = .{ .collection = "c", .id = "a", .patch = "{}", .expected_version = 7 } }, limits));
+        try testing.expect(tx.isActive());
+        try tx.rollback();
+    }
+    try testing.expect((try docs.get(&f.store, testing.allocator, "c", "a", limits)) == null);
+    try testing.expect((try f.store.getRaw(testing.allocator, "k")) == null);
+    try testing.expectEqual(@as(i64, 0), try docs.headSeq(&f.store));
+    {
+        var tx = try f.store.beginTransaction();
+        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "c", .id = "a", .data = "{}" } }, limits);
+        try docs.setCursor(&tx, "consumer", 1);
+        try tx.putRaw("k", "v");
+        try tx.commit();
+    }
+    try f.expectData("c", "a", "{}", 1);
+    try testing.expectEqual(@as(?i64, 1), try docs.getCursor(&f.store, "consumer"));
+    const value = (try f.store.getRaw(testing.allocator, "k")).?;
+    testing.allocator.free(value);
+}
+
+fn seedNumbers(f: *Fixture) !void {
+    // n: 0..9, with nulls and a string mixed in, and a parity tag.
+    var buffer: [96]u8 = undefined;
+    for (0..10) |i| {
+        var id_buffer: [8]u8 = undefined;
+        const id = try std.fmt.bufPrint(&id_buffer, "id{d}", .{i});
+        const data = try std.fmt.bufPrint(&buffer, "{{\"n\":{d},\"odd\":{s},\"meta\":{{\"rank\":{d}}}}}", .{ i, if (i % 2 == 1) "true" else "false", 10 - i });
+        _ = try f.write(.{ .create = .{ .collection = "nums", .id = id, .data = data } });
+    }
+    _ = try f.write(.{ .create = .{ .collection = "nums", .id = "nn1", .data = "{\"odd\":false}" } });
+    _ = try f.write(.{ .create = .{ .collection = "nums", .id = "nn2", .data = "{\"n\":null}" } });
+    _ = try f.write(.{ .create = .{ .collection = "other", .id = "id1", .data = "{\"n\":1}" } });
+}
+
+fn queryIds(f: *Fixture, json: []const u8, query_limits: docs.Limits) ![]const u8 {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const spec = try docs.parseQuery(arena.allocator(), json, query_limits);
+    var page = try docs.query(&f.store, testing.allocator, "nums", spec, query_limits);
+    defer page.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    for (page.documents, 0..) |document, i| {
+        if (i != 0) try out.append(testing.allocator, ',');
+        try out.appendSlice(testing.allocator, document.id);
+    }
+    return out.toOwnedSlice(testing.allocator);
+}
+
+fn expectIds(f: *Fixture, json: []const u8, expected: []const u8) !void {
+    const ids = try queryIds(f, json, limits);
+    defer testing.allocator.free(ids);
+    try testing.expectEqualStrings(expected, ids);
+}
+
+test "queries: filters, nested fields, ordering and null handling" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedNumbers(&f);
+    try expectIds(&f, "{\"where\":[[\"n\",\">=\",7]]}", "id7,id8,id9");
+    try expectIds(&f, "{\"where\":[[\"odd\",\"==\",true],[\"n\",\"<\",5]]}", "id1,id3");
+    try expectIds(&f, "{\"where\":[[\"n\",\"in\",[2,4,\"x\"]]]}", "id2,id4");
+    try expectIds(&f, "{\"where\":[[\"n\",\"==\",null]]}", "nn1,nn2");
+    try expectIds(&f, "{\"where\":[[\"meta.rank\",\"<=\",2]],\"orderBy\":\"meta.rank\"}", "id9,id8");
+    try expectIds(&f, "{\"where\":[[\"n\",\"!=\",null],[\"n\",\"!=\",3]],\"orderBy\":[\"n\",\"desc\"],\"limit\":3}", "id9,id8,id7");
+    // Ascending order puts missing values first, descending puts them last.
+    try expectIds(&f, "{\"orderBy\":\"n\",\"limit\":3}", "nn1,nn2,id0");
+    try expectIds(&f, "{\"where\":[[\"n\",\"<\",1]],\"orderBy\":[\"n\",\"desc\"]}", "id0");
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    try testing.expectError(error.InvalidQuery, docs.parseQuery(a, "{\"where\":[[\"n\",\"~\",1]]}", limits));
+    try testing.expectError(error.InvalidQuery, docs.parseQuery(a, "{\"select\":1}", limits));
+    try testing.expectError(error.InvalidField, docs.query(&f.store, testing.allocator, "nums", try docs.parseQuery(a, "{\"where\":[[\"a'b\",\"==\",1]]}", limits), limits));
+    try testing.expectError(error.InvalidQuery, docs.query(&f.store, testing.allocator, "nums", try docs.parseQuery(a, "{\"where\":[[\"n\",\">\",null]]}", limits), limits));
+    try testing.expectError(error.InvalidLimit, docs.query(&f.store, testing.allocator, "nums", .{ .limit = 0 }, limits));
+}
+
+fn collectAllPages(f: *Fixture, base_json: []const u8, page_size: usize) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(testing.allocator);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var cursor: ?[]u8 = null;
+    defer if (cursor) |value| testing.allocator.free(value);
+    var pages: usize = 0;
+    while (true) : (pages += 1) {
+        if (pages > 50) return error.TestTooManyPages;
+        var spec = try docs.parseQuery(arena.allocator(), base_json, limits);
+        spec.limit = page_size;
+        spec.cursor = cursor;
+        var page = try docs.query(&f.store, testing.allocator, "nums", spec, limits);
+        defer page.deinit();
+        for (page.documents) |document| {
+            if (out.items.len != 0) try out.append(testing.allocator, ',');
+            try out.appendSlice(testing.allocator, document.id);
+        }
+        if (cursor) |value| testing.allocator.free(value);
+        cursor = null;
+        if (page.cursor) |next| {
+            cursor = try testing.allocator.dupe(u8, next);
+        } else break;
+    }
+    return out.toOwnedSlice(testing.allocator);
+}
+
+test "queries: keyset pagination returns every row once in order" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedNumbers(&f);
+    const cases = [_]struct { []const u8, []const u8 }{
+        .{ "{}", "id0,id1,id2,id3,id4,id5,id6,id7,id8,id9,nn1,nn2" },
+        .{ "{\"orderBy\":\"n\"}", "nn1,nn2,id0,id1,id2,id3,id4,id5,id6,id7,id8,id9" },
+        .{ "{\"orderBy\":[\"n\",\"desc\"]}", "id9,id8,id7,id6,id5,id4,id3,id2,id1,id0,nn2,nn1" },
+        .{ "{\"orderBy\":\"odd\"}", "nn2,id0,id2,id4,id6,id8,nn1,id1,id3,id5,id7,id9" },
+    };
+    for (cases) |case| {
+        for ([_]usize{ 1, 2, 5, 20 }) |page_size| {
+            const ids = try collectAllPages(&f, case[0], page_size);
+            defer testing.allocator.free(ids);
+            testing.expectEqualStrings(case[1], ids) catch |err| {
+                std.debug.print("spec {s}, page size {d}\n", .{ case[0], page_size });
+                return err;
+            };
+        }
+    }
+
+    // A cursor continues only the query that produced it.
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var page = try docs.query(&f.store, testing.allocator, "nums", .{ .order = .{ .field = "n" }, .limit = 2 }, limits);
+    defer page.deinit();
+    try testing.expectError(error.InvalidCursor, docs.query(&f.store, testing.allocator, "nums", .{ .order = .{ .field = "n", .direction = .desc }, .cursor = page.cursor.? }, limits));
+    try testing.expectError(error.InvalidCursor, docs.query(&f.store, testing.allocator, "nums", .{ .cursor = "!!!" }, limits));
+}
+
+fn queryPlan(f: *Fixture, sql: []const u8) ![]u8 {
+    var locked = try f.store.lockConnection();
+    defer locked.release();
+    const explain = try std.fmt.allocPrint(testing.allocator, "EXPLAIN QUERY PLAN {s}", .{sql});
+    defer testing.allocator.free(explain);
+    const statement = try locked.conn.prepare(explain);
+    defer statement.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    while (try statement.next()) {
+        try out.appendSlice(testing.allocator, statement.readText(3) orelse "");
+        try out.append(testing.allocator, '\n');
+    }
+    return out.toOwnedSlice(testing.allocator);
+}
+
+test "indexes: the query builder's expression matches the index definition" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedNumbers(&f);
+    {
+        var tx = try f.store.beginTransaction();
+        try docs.ensureIndex(&tx, "nums", "meta.rank", limits);
+        try docs.ensureIndex(&tx, "nums", "meta.rank", limits);
+        try tx.commit();
+    }
+    const fields = try docs.listIndexes(&f.store, testing.allocator, "nums");
+    defer docs.freeStrings(testing.allocator, fields);
+    try testing.expectEqual(@as(usize, 1), fields.len);
+    try testing.expectEqualStrings("meta.rank", fields[0]);
+
+    // Build the same statement text the query builder emits.
+    var sql: std.ArrayList(u8) = .empty;
+    defer sql.deinit(testing.allocator);
+    try sql.appendSlice(testing.allocator, "SELECT id FROM documents WHERE collection = 'nums' AND ");
+    try docs.writeFieldExpression(&sql, testing.allocator, "meta.rank");
+    try sql.appendSlice(testing.allocator, " > 3 ORDER BY ");
+    try docs.writeFieldExpression(&sql, testing.allocator, "meta.rank");
+    const plan = try queryPlan(&f, sql.items);
+    defer testing.allocator.free(plan);
+    testing.expect(std.mem.find(u8, plan, "docidx:nums:meta.rank") != null) catch |err| {
+        std.debug.print("plan:\n{s}", .{plan});
+        return err;
+    };
+    try expectIds(&f, "{\"where\":[[\"meta.rank\",\">\",7]],\"orderBy\":\"meta.rank\"}", "id2,id1,id0");
+
+    const strict = docs.Limits{ .require_indexes = true };
+    const ids = try queryIds(&f, "{\"where\":[[\"meta.rank\",\">\",8]]}", strict);
+    defer testing.allocator.free(ids);
+    try testing.expectEqualStrings("id0,id1", ids);
+    try testing.expectError(error.IndexRequired, queryIds(&f, "{\"where\":[[\"n\",\">\",1]]}", strict));
+    {
+        var tx = try f.store.beginTransaction();
+        try testing.expect(try docs.dropIndex(&tx, "nums", "meta.rank", limits));
+        try testing.expect(!try docs.dropIndex(&tx, "nums", "meta.rank", limits));
+        try tx.commit();
+    }
+    try testing.expectError(error.IndexRequired, queryIds(&f, "{\"where\":[[\"meta.rank\",\">\",8]]}", strict));
+}
+
+test "queries: the step budget stops a scan instead of letting it run long" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedNumbers(&f);
+    {
+        var tx = try f.store.beginTransaction();
+        for (0..400) |i| {
+            var id_buffer: [16]u8 = undefined;
+            _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "nums", .id = try std.fmt.bufPrint(&id_buffer, "bulk{d}", .{i}), .data = "{\"n\":-1}" } }, limits);
+        }
+        try tx.commit();
+    }
+    const tight = docs.Limits{ .max_query_steps = 1_500 };
+    try testing.expectError(error.QueryTooExpensive, queryIds(&f, "{\"where\":[[\"n\",\">\",100]],\"orderBy\":\"meta.rank\"}", tight));
+    // The handler is removed afterwards: an ordinary query still works.
+    try expectIds(&f, "{\"where\":[[\"n\",\"==\",3]]}", "id3");
+}
+
+test "retention: pruning respects cursors, reports laggards, and truncation is explicit" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    for (0..20) |i| {
+        var id_buffer: [8]u8 = undefined;
+        _ = try f.write(.{ .set = .{ .collection = "c", .id = try std.fmt.bufPrint(&id_buffer, "{d}", .{i % 5}), .data = "{}" } });
+    }
+    {
+        var tx = try f.store.beginTransaction();
+        try docs.setCursor(&tx, "slow", 5);
+        try docs.setCursor(&tx, "fast", 18);
+        try tx.commit();
+    }
+    // Keep 4 rows, but the slow consumer still needs everything after 5.
+    var result = try docs.prune(&f.store, .{ .max_age_ms = null, .max_rows = 4, .hard_max_rows = 100 }, 0);
+    try testing.expectEqual(@as(usize, 5), result.deleted);
+    try testing.expectEqual(@as(i64, 5), result.pruned_through);
+    try testing.expectEqual(@as(usize, 0), result.lagging_consumers);
+    try testing.expectError(error.ChangeFeedTruncated, docs.changesSince(&f.store, testing.allocator, 4, 10));
+    var page = try docs.changesSince(&f.store, testing.allocator, 5, 100);
+    try testing.expectEqual(@as(usize, 15), page.changes.len);
+    page.deinit();
+
+    // Past the hard limit the slow consumer is not waited for.
+    result = try docs.prune(&f.store, .{ .max_age_ms = null, .max_rows = 4, .hard_max_rows = 10 }, 0);
+    try testing.expectEqual(@as(i64, 10), result.pruned_through);
+    try testing.expectEqual(@as(usize, 1), result.lagging_consumers);
+    try testing.expectError(error.ChangeFeedTruncated, docs.changesSince(&f.store, testing.allocator, 5, 10));
+
+    // Batches bound one call; head never moves backwards.
+    {
+        var tx = try f.store.beginTransaction();
+        try testing.expect(try docs.deleteCursor(&tx, "slow"));
+        try tx.commit();
+    }
+    result = try docs.prune(&f.store, .{ .max_age_ms = null, .max_rows = 0, .batch = 3 }, 0);
+    try testing.expectEqual(@as(usize, 3), result.deleted);
+    try testing.expectEqual(@as(i64, 13), result.pruned_through);
+    result = try docs.prune(&f.store, .{ .max_age_ms = null, .max_rows = 0 }, 0);
+    try testing.expectEqual(@as(i64, 18), result.pruned_through);
+    try testing.expectEqual(@as(i64, 20), try docs.headSeq(&f.store));
+
+    // Age-based retention.
+    result = try docs.prune(&f.store, .{ .max_age_ms = 1, .max_rows = null }, std.math.maxInt(i32) * @as(i64, 1000));
+    try testing.expectEqual(@as(i64, 18), result.pruned_through);
+    {
+        var tx = try f.store.beginTransaction();
+        _ = try docs.deleteCursor(&tx, "fast");
+        try tx.commit();
+    }
+    result = try docs.prune(&f.store, .{ .max_age_ms = 1, .max_rows = null }, std.math.maxInt(i32) * @as(i64, 1000));
+    try testing.expectEqual(@as(i64, 20), result.pruned_through);
+    page = try docs.changesSince(&f.store, testing.allocator, 20, 10);
+    try testing.expectEqual(@as(usize, 0), page.changes.len);
+    try testing.expectEqual(@as(i64, 20), page.head);
+    page.deinit();
+}
