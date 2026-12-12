@@ -106,7 +106,7 @@ pub fn main(init: std.process.Init) !void {
     };
     const path = try std.fmt.allocPrint(allocator, "/tmp/zig-kvstore-benchmark-{d}.db", .{std.c.getpid()});
     defer allocator.free(path);
-    const path_z = try allocator.dupeZ(u8, path);
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
     defer _ = std.c.unlink(path_z.ptr);
 

@@ -18,6 +18,24 @@
       "problemMatcher": []
     },
     {
+      "label": "Tagline: run",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-host-run"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "Tagline: test",
       "type": "shell",
       "command": "make",

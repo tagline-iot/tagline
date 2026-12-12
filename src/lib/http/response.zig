@@ -92,7 +92,7 @@ pub const Status = enum(u16) {
     _,
 
     pub fn code(self: Status) u16 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn reason(self: Status) []const u8 {

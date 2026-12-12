@@ -396,7 +396,8 @@ test "relay records permanent failures and queue backpressure" {
     relay.wake();
     for (0..100) |_| {
         try loop.run(.nowait);
-        if (relay.metrics().permanent_failures == 1) break;
+        // dead_letters is recorded after permanent_failures, on the relay thread.
+        if (relay.metrics().dead_letters == 1) break;
         sleepNs(std.time.ns_per_ms);
     }
     const metrics = relay.metrics();
@@ -417,8 +418,11 @@ test "relay records permanent failures and queue backpressure" {
         if (blocked.metrics().queue_limit_rejections != 0) break;
         sleepNs(std.time.ns_per_ms);
     }
-    try std.testing.expectEqual(@as(u64, 1), blocked.metrics().queue_limit_rejections);
-    try std.testing.expectEqual(@as(u64, 0), blocked.metrics().attempts);
+    // The scan timer keeps firing on the relay thread, so later scans may add
+    // more rejections; only require that backpressure rejected without publishing.
+    const blocked_metrics = blocked.metrics();
+    try std.testing.expect(blocked_metrics.queue_limit_rejections >= 1);
+    try std.testing.expectEqual(@as(u64, 0), blocked_metrics.attempts);
     const queued_state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'queued';");
     defer queued_state.deinit();
     try queued_state.expectRow();

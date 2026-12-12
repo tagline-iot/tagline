@@ -1,5 +1,25 @@
 # Implementation slice: z1-typed-kv-contracts
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Owner architectural decision (2026-11-12)](#owner-architectural-decision-2026-11-12)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Establish typed, versioned, tenant-aware KV envelopes, codecs, revisions/CAS,

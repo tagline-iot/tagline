@@ -20,4 +20,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0002](0002-sqlite-kvstore.md) | Proposed | Shared SQLite Key-Value Storage Engine for Zig, LoRaWAN, MQTT, and QuickJS |
 | [ADR-0003](0003-transactional-outbox.md) | Proposed | Transactional Outbox for Zig Key-Value Storage |
 | [ADR-0004](0004-pigeon-lns-zig-rewrite.md) | Proposed | Pigeon LNS Zig Rewrite |
+| [ADR-0005](0005-document-collections-and-change-feed-on-sqlite.md) | Proposed | Document collections and change feed on SQLite |
 <!-- adr-index:end -->

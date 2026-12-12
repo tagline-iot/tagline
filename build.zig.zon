@@ -2,11 +2,11 @@
     .name = .tagline,
     .version = "0.1.0",
     .fingerprint = 0x9da1370e0f1cabde,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .libuv = .{
-            .url = "git+https://github.com/allyourcodebase/libuv.git?ref=v1.51.0#42b4759ef96ea7ca892f8e90ccf71065a435f99a",
-            .hash = "libuv-1.51.0-htqqvwFnAACFBo-O65-KUmJ_eLGiFylpkBBvlSgKYgba",
+            .url = "git+https://github.com/allyourcodebase/libuv.git?ref=v1.53.0#20d7e88ae35abcd0256dcbbe081064cbd4794bb3",
+            .hash = "libuv-1.53.0-htqqv09uAAARV-6ZqCVoCzfQ9y0UnGaUXEnkcmgbWgCW",
         },
         .sqlite = .{
             .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip",

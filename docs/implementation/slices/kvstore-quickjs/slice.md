@@ -1,5 +1,25 @@
 # Implementation slice: kvstore-quickjs
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+- [Slice sizing](#slice-sizing)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Implement capability-scoped QuickJS storage collections with Promise-based operations, JSON and Uint8Array conversion, and GC-safe runtime lifecycle.

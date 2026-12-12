@@ -1,5 +1,24 @@
 # Implementation slice: kvstore-explicit-operation-names
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Make raw KV operation names explicit by adding putRaw/getRaw/deleteRaw and insertRaw with clear upsert versus create-only semantics, while preserving structured record APIs.

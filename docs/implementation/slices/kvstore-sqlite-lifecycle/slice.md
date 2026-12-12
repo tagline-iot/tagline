@@ -1,5 +1,25 @@
 # Implementation slice: kvstore-sqlite-lifecycle
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+- [Slice sizing](#slice-sizing)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Implement SQLite open/close lifecycle, required pragmas, ordered migrations, and stable SQLite error mapping for the standalone kvstore core; prove reopen and migration behavior.

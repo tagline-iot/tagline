@@ -1,5 +1,25 @@
 # Implementation slice: kvstore-recovery-benchmark
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+- [Slice sizing](#slice-sizing)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Add crash/restart and WAL recovery tests, fault-injection coverage, and documented throughput and p50/p95/p99 latency benchmarks for the kvstore.

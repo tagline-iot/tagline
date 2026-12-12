@@ -1,5 +1,25 @@
 # Implementation slice: outbox-retries-operations
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+- [Slice sizing](#slice-sizing)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Implement outbox retry scheduling with exponential backoff and jitter, dead-letter transitions, retention and replay tooling, and delivery metrics with focused tests.

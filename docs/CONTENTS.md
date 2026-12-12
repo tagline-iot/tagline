@@ -18,46 +18,6 @@ Path: `AGENTS.md`
 - [Asynchronous UDP](../AGENTS.md#asynchronous-udp)
 - [Ownership and lifecycle](../AGENTS.md#ownership-and-lifecycle)
 - [Verification](../AGENTS.md#verification)
-- [Project documentation: dokku](../AGENTS.md#project-documentation-dokku)
-- [Implementation slices (slicer)](../AGENTS.md#implementation-slices-slicer)
-
-</details>
-
-## .agents/skills/dokku
-
-### [Documentation as agent memory (dokku)](../.agents/skills/dokku/SKILL.md)
-
-Path: `.agents/skills/dokku/SKILL.md`
-
-<details>
-<summary>Sections</summary>
-
-- [At the start of a task](../.agents/skills/dokku/SKILL.md#at-the-start-of-a-task)
-- [The layout](../.agents/skills/dokku/SKILL.md#the-layout)
-- [Writing back what you learn](../.agents/skills/dokku/SKILL.md#writing-back-what-you-learn)
-- [Starting a document from a template](../.agents/skills/dokku/SKILL.md#starting-a-document-from-a-template)
-- [Adding or moving documents](../.agents/skills/dokku/SKILL.md#adding-or-moving-documents)
-- [Organizing an existing docs folder](../.agents/skills/dokku/SKILL.md#organizing-an-existing-docs-folder)
-- [The book for human readers](../.agents/skills/dokku/SKILL.md#the-book-for-human-readers)
-- [Before you call a change done](../.agents/skills/dokku/SKILL.md#before-you-call-a-change-done)
-- [MCP tools](../.agents/skills/dokku/SKILL.md#mcp-tools)
-
-</details>
-
-## .agents/skills/slicer
-
-### [slicer](../.agents/skills/slicer/SKILL.md)
-
-Path: `.agents/skills/slicer/SKILL.md`
-
-<details>
-<summary>Sections</summary>
-
-- [This project](../.agents/skills/slicer/SKILL.md#this-project)
-- [Before starting a slice](../.agents/skills/slicer/SKILL.md#before-starting-a-slice)
-- [Commands](../.agents/skills/slicer/SKILL.md#commands)
-- [Planning before any slice exists](../.agents/skills/slicer/SKILL.md#planning-before-any-slice-exists)
-- [While and after it runs](../.agents/skills/slicer/SKILL.md#while-and-after-it-runs)
 
 </details>
 
@@ -117,6 +77,14 @@ Path: `docs/adr/0004-pigeon-lns-zig-rewrite.md`
 - [Context](adr/0004-pigeon-lns-zig-rewrite.md#context)
 - [Decision](adr/0004-pigeon-lns-zig-rewrite.md#decision)
 - [Consequences](adr/0004-pigeon-lns-zig-rewrite.md#consequences)
+
+### [ADR-0005: Document collections and change feed on SQLite](adr/0005-document-collections-and-change-feed-on-sqlite.md)
+
+Path: `docs/adr/0005-document-collections-and-change-feed-on-sqlite.md`
+
+- [Context](adr/0005-document-collections-and-change-feed-on-sqlite.md#context)
+- [Decision](adr/0005-document-collections-and-change-feed-on-sqlite.md#decision)
+- [Consequences](adr/0005-document-collections-and-change-feed-on-sqlite.md#consequences)
 
 ### [Decision records](adr/README.md)
 
@@ -235,6 +203,4031 @@ Path: `docs/implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z
 - [Acceptance criteria](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z8-cutover-rollback.md#acceptance-criteria)
 - [Out of scope](implementation/planning/pigeon-lns-zig-rewrite-adoption/tickets/09-z8-cutover-rollback.md#out-of-scope)
 
+## docs/implementation/slices/app-kv-outbox-atomicity
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/app-kv-outbox-atomicity/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/app-kv-outbox-atomicity/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/app-kv-outbox-atomicity/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/GATES.md](implementation/slices/app-kv-outbox-atomicity/GATES.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/app-kv-outbox-atomicity/GATES.md#session)
+- [Commands and results](implementation/slices/app-kv-outbox-atomicity/GATES.md#commands-and-results)
+- [Findings](implementation/slices/app-kv-outbox-atomicity/GATES.md#findings)
+- [Next handoff](implementation/slices/app-kv-outbox-atomicity/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/app-kv-outbox-atomicity/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/SCOPE.md](implementation/slices/app-kv-outbox-atomicity/SCOPE.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/SCOPE.md`
+
+- [Findings](implementation/slices/app-kv-outbox-atomicity/SCOPE.md#findings)
+
+### [docs/implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/app-kv-outbox-atomicity/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: app-kv-outbox-atomicity](implementation/slices/app-kv-outbox-atomicity/slice.md)
+
+Path: `docs/implementation/slices/app-kv-outbox-atomicity/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/app-kv-outbox-atomicity/slice.md#objective)
+- [Requirement IDs](implementation/slices/app-kv-outbox-atomicity/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/app-kv-outbox-atomicity/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/app-kv-outbox-atomicity/slice.md#scope)
+- [Acceptance gates](implementation/slices/app-kv-outbox-atomicity/slice.md#acceptance-gates)
+- [State](implementation/slices/app-kv-outbox-atomicity/slice.md#state)
+- [Handoffs](implementation/slices/app-kv-outbox-atomicity/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/app-kv-outbox-atomicity/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/app-kv-outbox-atomicity/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/app-kv-outbox-atomicity/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-async-worker
+
+### [docs/implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-async-worker/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-async-worker/CODING_HANDOFF.md](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-async-worker/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-async-worker/DOCS_GATE.md](implementation/slices/kvstore-async-worker/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-async-worker/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-async-worker/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-async-worker/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-async-worker/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-async-worker/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-async-worker/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-async-worker/GATES.md](implementation/slices/kvstore-async-worker/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-async-worker/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-async-worker/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-async-worker/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-async-worker/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-async-worker/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-async-worker/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-async-worker](implementation/slices/kvstore-async-worker/slice.md)
+
+Path: `docs/implementation/slices/kvstore-async-worker/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-async-worker/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-async-worker/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-async-worker/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-async-worker/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-async-worker/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-async-worker/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-async-worker/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-async-worker/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-async-worker/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-async-worker/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-atomic-ops
+
+### [docs/implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-atomic-ops/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-atomic-ops/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-atomic-ops/DOCS_GATE.md](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-atomic-ops/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-atomic-ops/GATES.md](implementation/slices/kvstore-atomic-ops/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-atomic-ops/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-atomic-ops/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-atomic-ops/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-atomic-ops/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-atomic-ops/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-atomic-ops/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-atomic-ops](implementation/slices/kvstore-atomic-ops/slice.md)
+
+Path: `docs/implementation/slices/kvstore-atomic-ops/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-atomic-ops/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-atomic-ops/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-atomic-ops/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-atomic-ops/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-atomic-ops/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-atomic-ops/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-atomic-ops/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-atomic-ops/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-atomic-ops/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-atomic-ops/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-completion-queue
+
+### [docs/implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-completion-queue/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-completion-queue/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-completion-queue/DOCS_GATE.md](implementation/slices/kvstore-completion-queue/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-completion-queue/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-completion-queue/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-completion-queue/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-completion-queue/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-completion-queue/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-completion-queue/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-completion-queue/GATES.md](implementation/slices/kvstore-completion-queue/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-completion-queue/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-completion-queue/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-completion-queue/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-completion-queue/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-completion-queue/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-completion-queue/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-completion-queue](implementation/slices/kvstore-completion-queue/slice.md)
+
+Path: `docs/implementation/slices/kvstore-completion-queue/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-completion-queue/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-completion-queue/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-completion-queue/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-completion-queue/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-completion-queue/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-completion-queue/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-completion-queue/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-completion-queue/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-completion-queue/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-completion-queue/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-crud
+
+### [docs/implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-crud/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-crud/CODING_HANDOFF.md](implementation/slices/kvstore-crud/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-crud/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-crud/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-crud/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-crud/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-crud/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-crud/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-crud/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-crud/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-crud/DOCS_GATE.md](implementation/slices/kvstore-crud/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-crud/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-crud/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-crud/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-crud/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-crud/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-crud/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-crud/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-crud/GATES.md](implementation/slices/kvstore-crud/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-crud/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-crud/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-crud/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-crud/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-crud/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-crud/PLANNING_HANDOFF.md](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-crud/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-crud/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-crud/TESTING_HANDOFF.md](implementation/slices/kvstore-crud/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-crud/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-crud/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-crud](implementation/slices/kvstore-crud/slice.md)
+
+Path: `docs/implementation/slices/kvstore-crud/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-crud/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-crud/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-crud/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-crud/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-crud/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-crud/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-crud/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-crud/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-crud/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-crud/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-explicit-operation-names
+
+### [docs/implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-explicit-operation-names/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-explicit-operation-names/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-explicit-operation-names/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-explicit-operation-names/GATES.md](implementation/slices/kvstore-explicit-operation-names/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-explicit-operation-names/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-explicit-operation-names/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-explicit-operation-names/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-explicit-operation-names/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-explicit-operation-names/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-explicit-operation-names/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-explicit-operation-names](implementation/slices/kvstore-explicit-operation-names/slice.md)
+
+Path: `docs/implementation/slices/kvstore-explicit-operation-names/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-explicit-operation-names/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-explicit-operation-names/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-explicit-operation-names/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-explicit-operation-names/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-explicit-operation-names/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-explicit-operation-names/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-explicit-operation-names/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-explicit-operation-names/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-explicit-operation-names/slice.md#remaining-limitations)
+
+</details>
+
+## docs/implementation/slices/kvstore-isolation
+
+### [docs/implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-isolation/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-isolation/CODING_HANDOFF.md](implementation/slices/kvstore-isolation/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-isolation/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-isolation/DOCS_GATE.md](implementation/slices/kvstore-isolation/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-isolation/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-isolation/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-isolation/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-isolation/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-isolation/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-isolation/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-isolation/GATES.md](implementation/slices/kvstore-isolation/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-isolation/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-isolation/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-isolation/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-isolation/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-isolation/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-isolation/TESTING_HANDOFF.md](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-isolation/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-isolation](implementation/slices/kvstore-isolation/slice.md)
+
+Path: `docs/implementation/slices/kvstore-isolation/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-isolation/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-isolation/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-isolation/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-isolation/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-isolation/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-isolation/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-isolation/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-isolation/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-isolation/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-isolation/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-quickjs
+
+### [docs/implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs/CODING_HANDOFF.md](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs/DOCS_GATE.md](implementation/slices/kvstore-quickjs/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-quickjs/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-quickjs/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-quickjs/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs/GATES.md](implementation/slices/kvstore-quickjs/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-quickjs/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-quickjs/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-quickjs](implementation/slices/kvstore-quickjs/slice.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-quickjs/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-quickjs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-quickjs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-quickjs/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-quickjs/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-quickjs/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-quickjs/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-quickjs/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-quickjs/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-quickjs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-quickjs-examples
+
+### [docs/implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs-examples/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs-examples/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs-examples/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs-examples/GATES.md](implementation/slices/kvstore-quickjs-examples/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs-examples/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-quickjs-examples/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs-examples/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-quickjs-examples/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs-examples/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-quickjs-examples/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-quickjs-examples](implementation/slices/kvstore-quickjs-examples/slice.md)
+
+Path: `docs/implementation/slices/kvstore-quickjs-examples/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-quickjs-examples/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-quickjs-examples/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-quickjs-examples/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-quickjs-examples/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-quickjs-examples/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-quickjs-examples/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-quickjs-examples/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-quickjs-examples/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-quickjs-examples/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-quickjs-examples/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-recovery-benchmark
+
+### [docs/implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-recovery-benchmark/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-recovery-benchmark/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-recovery-benchmark/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-recovery-benchmark/GATES.md](implementation/slices/kvstore-recovery-benchmark/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-recovery-benchmark/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-recovery-benchmark/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-recovery-benchmark/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-recovery-benchmark/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-recovery-benchmark/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-recovery-benchmark/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-recovery-benchmark](implementation/slices/kvstore-recovery-benchmark/slice.md)
+
+Path: `docs/implementation/slices/kvstore-recovery-benchmark/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-recovery-benchmark/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-recovery-benchmark/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-recovery-benchmark/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-recovery-benchmark/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-recovery-benchmark/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-recovery-benchmark/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-recovery-benchmark/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-recovery-benchmark/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-recovery-benchmark/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-recovery-benchmark/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-scaffold
+
+### [docs/implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scaffold/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scaffold/CODING_HANDOFF.md](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scaffold/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scaffold/DOCS_GATE.md](implementation/slices/kvstore-scaffold/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scaffold/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-scaffold/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-scaffold/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-scaffold/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-scaffold/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scaffold/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scaffold/GATES.md](implementation/slices/kvstore-scaffold/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scaffold/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-scaffold/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scaffold/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-scaffold/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scaffold/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scaffold/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-scaffold](implementation/slices/kvstore-scaffold/slice.md)
+
+Path: `docs/implementation/slices/kvstore-scaffold/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-scaffold/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-scaffold/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-scaffold/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-scaffold/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-scaffold/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-scaffold/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-scaffold/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-scaffold/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-scaffold/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-scaffold/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-scans-ttl
+
+### [docs/implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scans-ttl/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scans-ttl/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scans-ttl/DOCS_GATE.md](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scans-ttl/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scans-ttl/GATES.md](implementation/slices/kvstore-scans-ttl/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scans-ttl/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-scans-ttl/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scans-ttl/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-scans-ttl/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scans-ttl/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-scans-ttl/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-scans-ttl](implementation/slices/kvstore-scans-ttl/slice.md)
+
+Path: `docs/implementation/slices/kvstore-scans-ttl/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-scans-ttl/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-scans-ttl/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-scans-ttl/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-scans-ttl/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-scans-ttl/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-scans-ttl/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-scans-ttl/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-scans-ttl/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-scans-ttl/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-scans-ttl/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/kvstore-sqlite-lifecycle
+
+### [docs/implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-sqlite-lifecycle/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-sqlite-lifecycle/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/kvstore-sqlite-lifecycle/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-sqlite-lifecycle/GATES.md](implementation/slices/kvstore-sqlite-lifecycle/GATES.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-sqlite-lifecycle/GATES.md#session)
+- [Commands and results](implementation/slices/kvstore-sqlite-lifecycle/GATES.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-sqlite-lifecycle/GATES.md#findings)
+- [Next handoff](implementation/slices/kvstore-sqlite-lifecycle/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-sqlite-lifecycle/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/kvstore-sqlite-lifecycle/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: kvstore-sqlite-lifecycle](implementation/slices/kvstore-sqlite-lifecycle/slice.md)
+
+Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/kvstore-sqlite-lifecycle/slice.md#objective)
+- [Requirement IDs](implementation/slices/kvstore-sqlite-lifecycle/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/kvstore-sqlite-lifecycle/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/kvstore-sqlite-lifecycle/slice.md#scope)
+- [Acceptance gates](implementation/slices/kvstore-sqlite-lifecycle/slice.md#acceptance-gates)
+- [State](implementation/slices/kvstore-sqlite-lifecycle/slice.md#state)
+- [Handoffs](implementation/slices/kvstore-sqlite-lifecycle/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/kvstore-sqlite-lifecycle/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/kvstore-sqlite-lifecycle/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/kvstore-sqlite-lifecycle/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/mqtt-native-tls
+
+### [docs/implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/mqtt-native-tls/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/mqtt-native-tls/CODING_HANDOFF.md](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/mqtt-native-tls/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/mqtt-native-tls/DOCS_GATE.md](implementation/slices/mqtt-native-tls/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/mqtt-native-tls/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/mqtt-native-tls/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/mqtt-native-tls/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/mqtt-native-tls/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/mqtt-native-tls/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/mqtt-native-tls/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/mqtt-native-tls/GATES.md](implementation/slices/mqtt-native-tls/GATES.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/mqtt-native-tls/GATES.md#session)
+- [Commands and results](implementation/slices/mqtt-native-tls/GATES.md#commands-and-results)
+- [Findings](implementation/slices/mqtt-native-tls/GATES.md#findings)
+- [Next handoff](implementation/slices/mqtt-native-tls/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/mqtt-native-tls/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/mqtt-native-tls/SCOPE.md](implementation/slices/mqtt-native-tls/SCOPE.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/SCOPE.md`
+
+- [Findings](implementation/slices/mqtt-native-tls/SCOPE.md#findings)
+
+### [docs/implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/mqtt-native-tls/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: mqtt-native-tls](implementation/slices/mqtt-native-tls/slice.md)
+
+Path: `docs/implementation/slices/mqtt-native-tls/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/mqtt-native-tls/slice.md#objective)
+- [Requirement IDs](implementation/slices/mqtt-native-tls/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/mqtt-native-tls/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/mqtt-native-tls/slice.md#scope)
+- [Acceptance gates](implementation/slices/mqtt-native-tls/slice.md#acceptance-gates)
+- [State](implementation/slices/mqtt-native-tls/slice.md#state)
+- [Handoffs](implementation/slices/mqtt-native-tls/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/mqtt-native-tls/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/mqtt-native-tls/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/mqtt-native-tls/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-fault-tests
+
+### [docs/implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-fault-tests/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-fault-tests/CODING_HANDOFF.md](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-fault-tests/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-fault-tests/DOCS_GATE.md](implementation/slices/outbox-fault-tests/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-fault-tests/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-fault-tests/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-fault-tests/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-fault-tests/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-fault-tests/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-fault-tests/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-fault-tests/GATES.md](implementation/slices/outbox-fault-tests/GATES.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-fault-tests/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-fault-tests/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-fault-tests/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-fault-tests/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-fault-tests/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-fault-tests/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-fault-tests](implementation/slices/outbox-fault-tests/slice.md)
+
+Path: `docs/implementation/slices/outbox-fault-tests/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-fault-tests/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-fault-tests/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-fault-tests/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-fault-tests/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-fault-tests/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-fault-tests/slice.md#state)
+- [Handoffs](implementation/slices/outbox-fault-tests/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-fault-tests/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-fault-tests/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-fault-tests/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-libuv-relay
+
+### [docs/implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-libuv-relay/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-libuv-relay/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-libuv-relay/DOCS_GATE.md](implementation/slices/outbox-libuv-relay/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-libuv-relay/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-libuv-relay/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-libuv-relay/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-libuv-relay/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-libuv-relay/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-libuv-relay/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-libuv-relay/GATES.md](implementation/slices/outbox-libuv-relay/GATES.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-libuv-relay/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-libuv-relay/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-libuv-relay/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-libuv-relay/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-libuv-relay/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-libuv-relay/SCOPE.md](implementation/slices/outbox-libuv-relay/SCOPE.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/SCOPE.md`
+
+- [Findings](implementation/slices/outbox-libuv-relay/SCOPE.md#findings)
+
+### [docs/implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-libuv-relay/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-libuv-relay](implementation/slices/outbox-libuv-relay/slice.md)
+
+Path: `docs/implementation/slices/outbox-libuv-relay/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-libuv-relay/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-libuv-relay/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-libuv-relay/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-libuv-relay/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-libuv-relay/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-libuv-relay/slice.md#state)
+- [Handoffs](implementation/slices/outbox-libuv-relay/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-libuv-relay/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-libuv-relay/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-libuv-relay/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-load-tests
+
+### [docs/implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-load-tests/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-load-tests/CODING_HANDOFF.md](implementation/slices/outbox-load-tests/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-load-tests/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-load-tests/DOCS_GATE.md](implementation/slices/outbox-load-tests/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-load-tests/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-load-tests/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-load-tests/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-load-tests/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-load-tests/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-load-tests/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-load-tests/GATES.md](implementation/slices/outbox-load-tests/GATES.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-load-tests/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-load-tests/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-load-tests/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-load-tests/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-load-tests/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-load-tests/TESTING_HANDOFF.md](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-load-tests/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-load-tests](implementation/slices/outbox-load-tests/slice.md)
+
+Path: `docs/implementation/slices/outbox-load-tests/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-load-tests/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-load-tests/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-load-tests/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-load-tests/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-load-tests/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-load-tests/slice.md#state)
+- [Handoffs](implementation/slices/outbox-load-tests/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-load-tests/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-load-tests/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-load-tests/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-mqtt-integration
+
+### [docs/implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-mqtt-integration/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-mqtt-integration/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-mqtt-integration/DOCS_GATE.md](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-mqtt-integration/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-mqtt-integration/GATES.md](implementation/slices/outbox-mqtt-integration/GATES.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-mqtt-integration/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-mqtt-integration/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-mqtt-integration/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-mqtt-integration/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-mqtt-integration/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-mqtt-integration/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-mqtt-integration](implementation/slices/outbox-mqtt-integration/slice.md)
+
+Path: `docs/implementation/slices/outbox-mqtt-integration/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-mqtt-integration/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-mqtt-integration/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-mqtt-integration/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-mqtt-integration/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-mqtt-integration/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-mqtt-integration/slice.md#state)
+- [Handoffs](implementation/slices/outbox-mqtt-integration/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-mqtt-integration/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-mqtt-integration/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-mqtt-integration/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-quickjs-bridge
+
+### [docs/implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-quickjs-bridge/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-quickjs-bridge/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-quickjs-bridge/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-quickjs-bridge/GATES.md](implementation/slices/outbox-quickjs-bridge/GATES.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-quickjs-bridge/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-quickjs-bridge/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-quickjs-bridge/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-quickjs-bridge/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-quickjs-bridge/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-quickjs-bridge/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-quickjs-bridge](implementation/slices/outbox-quickjs-bridge/slice.md)
+
+Path: `docs/implementation/slices/outbox-quickjs-bridge/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-quickjs-bridge/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-quickjs-bridge/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-quickjs-bridge/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-quickjs-bridge/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-quickjs-bridge/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-quickjs-bridge/slice.md#state)
+- [Handoffs](implementation/slices/outbox-quickjs-bridge/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-quickjs-bridge/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-quickjs-bridge/slice.md#remaining-limitations)
+
+</details>
+
+## docs/implementation/slices/outbox-relay-claims
+
+### [docs/implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-relay-claims/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-relay-claims/CODING_HANDOFF.md](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-relay-claims/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-relay-claims/DOCS_GATE.md](implementation/slices/outbox-relay-claims/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-relay-claims/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-relay-claims/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-relay-claims/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-relay-claims/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-relay-claims/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-relay-claims/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-relay-claims/GATES.md](implementation/slices/outbox-relay-claims/GATES.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-relay-claims/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-relay-claims/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-relay-claims/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-relay-claims/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-relay-claims/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-relay-claims/SCOPE.md](implementation/slices/outbox-relay-claims/SCOPE.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/SCOPE.md`
+
+- [Findings](implementation/slices/outbox-relay-claims/SCOPE.md#findings)
+
+### [docs/implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-relay-claims/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-relay-claims](implementation/slices/outbox-relay-claims/slice.md)
+
+Path: `docs/implementation/slices/outbox-relay-claims/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-relay-claims/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-relay-claims/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-relay-claims/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-relay-claims/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-relay-claims/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-relay-claims/slice.md#state)
+- [Handoffs](implementation/slices/outbox-relay-claims/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-relay-claims/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-relay-claims/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-relay-claims/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-retries-operations
+
+### [docs/implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-retries-operations/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-retries-operations/CODING_HANDOFF.md](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-retries-operations/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-retries-operations/DOCS_GATE.md](implementation/slices/outbox-retries-operations/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-retries-operations/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-retries-operations/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-retries-operations/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-retries-operations/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-retries-operations/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-retries-operations/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-retries-operations/GATES.md](implementation/slices/outbox-retries-operations/GATES.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-retries-operations/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-retries-operations/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-retries-operations/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-retries-operations/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-retries-operations/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-retries-operations/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-retries-operations](implementation/slices/outbox-retries-operations/slice.md)
+
+Path: `docs/implementation/slices/outbox-retries-operations/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-retries-operations/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-retries-operations/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-retries-operations/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-retries-operations/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-retries-operations/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-retries-operations/slice.md#state)
+- [Handoffs](implementation/slices/outbox-retries-operations/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-retries-operations/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-retries-operations/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-retries-operations/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-schema-migration
+
+### [docs/implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-schema-migration/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-schema-migration/CODING_HANDOFF.md](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-schema-migration/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-schema-migration/DOCS_GATE.md](implementation/slices/outbox-schema-migration/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-schema-migration/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-schema-migration/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-schema-migration/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-schema-migration/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-schema-migration/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-schema-migration/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-schema-migration/GATES.md](implementation/slices/outbox-schema-migration/GATES.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-schema-migration/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-schema-migration/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-schema-migration/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-schema-migration/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-schema-migration/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-schema-migration/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-schema-migration](implementation/slices/outbox-schema-migration/slice.md)
+
+Path: `docs/implementation/slices/outbox-schema-migration/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-schema-migration/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-schema-migration/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-schema-migration/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-schema-migration/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-schema-migration/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-schema-migration/slice.md#state)
+- [Handoffs](implementation/slices/outbox-schema-migration/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-schema-migration/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-schema-migration/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-schema-migration/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-transaction-api
+
+### [docs/implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transaction-api/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transaction-api/CODING_HANDOFF.md](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transaction-api/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transaction-api/DOCS_GATE.md](implementation/slices/outbox-transaction-api/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transaction-api/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-transaction-api/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-transaction-api/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-transaction-api/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-transaction-api/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-transaction-api/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transaction-api/GATES.md](implementation/slices/outbox-transaction-api/GATES.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transaction-api/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-transaction-api/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transaction-api/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-transaction-api/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transaction-api/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transaction-api/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-transaction-api](implementation/slices/outbox-transaction-api/slice.md)
+
+Path: `docs/implementation/slices/outbox-transaction-api/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-transaction-api/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-transaction-api/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-transaction-api/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-transaction-api/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-transaction-api/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-transaction-api/slice.md#state)
+- [Handoffs](implementation/slices/outbox-transaction-api/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-transaction-api/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-transaction-api/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-transaction-api/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/outbox-transport-adapters
+
+### [docs/implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transport-adapters/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transport-adapters/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transport-adapters/DOCS_GATE.md](implementation/slices/outbox-transport-adapters/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transport-adapters/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/outbox-transport-adapters/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/outbox-transport-adapters/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/outbox-transport-adapters/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/outbox-transport-adapters/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/outbox-transport-adapters/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transport-adapters/GATES.md](implementation/slices/outbox-transport-adapters/GATES.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transport-adapters/GATES.md#session)
+- [Commands and results](implementation/slices/outbox-transport-adapters/GATES.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transport-adapters/GATES.md#findings)
+- [Next handoff](implementation/slices/outbox-transport-adapters/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transport-adapters/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/outbox-transport-adapters/SCOPE.md](implementation/slices/outbox-transport-adapters/SCOPE.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/SCOPE.md`
+
+- [Findings](implementation/slices/outbox-transport-adapters/SCOPE.md#findings)
+
+### [docs/implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/outbox-transport-adapters/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: outbox-transport-adapters](implementation/slices/outbox-transport-adapters/slice.md)
+
+Path: `docs/implementation/slices/outbox-transport-adapters/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/outbox-transport-adapters/slice.md#objective)
+- [Requirement IDs](implementation/slices/outbox-transport-adapters/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/outbox-transport-adapters/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/outbox-transport-adapters/slice.md#scope)
+- [Acceptance gates](implementation/slices/outbox-transport-adapters/slice.md#acceptance-gates)
+- [State](implementation/slices/outbox-transport-adapters/slice.md#state)
+- [Handoffs](implementation/slices/outbox-transport-adapters/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/outbox-transport-adapters/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/outbox-transport-adapters/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/outbox-transport-adapters/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/quickjs-module-extraction
+
+### [docs/implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-module-extraction/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-module-extraction/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-module-extraction/DOCS_GATE.md](implementation/slices/quickjs-module-extraction/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-module-extraction/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/quickjs-module-extraction/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/quickjs-module-extraction/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/quickjs-module-extraction/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/quickjs-module-extraction/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/quickjs-module-extraction/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-module-extraction/GATES.md](implementation/slices/quickjs-module-extraction/GATES.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-module-extraction/GATES.md#session)
+- [Commands and results](implementation/slices/quickjs-module-extraction/GATES.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-module-extraction/GATES.md#findings)
+- [Next handoff](implementation/slices/quickjs-module-extraction/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-module-extraction/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-module-extraction/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: quickjs-module-extraction](implementation/slices/quickjs-module-extraction/slice.md)
+
+Path: `docs/implementation/slices/quickjs-module-extraction/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/quickjs-module-extraction/slice.md#objective)
+- [Requirement IDs](implementation/slices/quickjs-module-extraction/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/quickjs-module-extraction/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/quickjs-module-extraction/slice.md#scope)
+- [Acceptance gates](implementation/slices/quickjs-module-extraction/slice.md#acceptance-gates)
+- [State](implementation/slices/quickjs-module-extraction/slice.md#state)
+- [Handoffs](implementation/slices/quickjs-module-extraction/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/quickjs-module-extraction/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/quickjs-module-extraction/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/quickjs-module-extraction/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/quickjs-standalone-subproject
+
+### [docs/implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-standalone-subproject/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-standalone-subproject/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/quickjs-standalone-subproject/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-standalone-subproject/GATES.md](implementation/slices/quickjs-standalone-subproject/GATES.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-standalone-subproject/GATES.md#session)
+- [Commands and results](implementation/slices/quickjs-standalone-subproject/GATES.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-standalone-subproject/GATES.md#findings)
+- [Next handoff](implementation/slices/quickjs-standalone-subproject/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-standalone-subproject/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/quickjs-standalone-subproject/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: quickjs-standalone-subproject](implementation/slices/quickjs-standalone-subproject/slice.md)
+
+Path: `docs/implementation/slices/quickjs-standalone-subproject/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/quickjs-standalone-subproject/slice.md#objective)
+- [Requirement IDs](implementation/slices/quickjs-standalone-subproject/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/quickjs-standalone-subproject/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/quickjs-standalone-subproject/slice.md#scope)
+- [Acceptance gates](implementation/slices/quickjs-standalone-subproject/slice.md#acceptance-gates)
+- [State](implementation/slices/quickjs-standalone-subproject/slice.md#state)
+- [Handoffs](implementation/slices/quickjs-standalone-subproject/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/quickjs-standalone-subproject/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/quickjs-standalone-subproject/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/quickjs-standalone-subproject/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/tls-openssl-optional
+
+### [docs/implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/tls-openssl-optional/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/tls-openssl-optional/CODING_HANDOFF.md](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/tls-openssl-optional/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/tls-openssl-optional/DOCS_GATE.md](implementation/slices/tls-openssl-optional/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/tls-openssl-optional/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/tls-openssl-optional/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/tls-openssl-optional/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/tls-openssl-optional/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/tls-openssl-optional/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/tls-openssl-optional/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/tls-openssl-optional/GATES.md](implementation/slices/tls-openssl-optional/GATES.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/tls-openssl-optional/GATES.md#session)
+- [Commands and results](implementation/slices/tls-openssl-optional/GATES.md#commands-and-results)
+- [Findings](implementation/slices/tls-openssl-optional/GATES.md#findings)
+- [Next handoff](implementation/slices/tls-openssl-optional/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/tls-openssl-optional/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/tls-openssl-optional/SCOPE.md](implementation/slices/tls-openssl-optional/SCOPE.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/SCOPE.md`
+
+- [Findings](implementation/slices/tls-openssl-optional/SCOPE.md#findings)
+
+### [docs/implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/tls-openssl-optional/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: tls-openssl-optional](implementation/slices/tls-openssl-optional/slice.md)
+
+Path: `docs/implementation/slices/tls-openssl-optional/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/tls-openssl-optional/slice.md#objective)
+- [Requirement IDs](implementation/slices/tls-openssl-optional/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/tls-openssl-optional/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/tls-openssl-optional/slice.md#scope)
+- [Acceptance gates](implementation/slices/tls-openssl-optional/slice.md#acceptance-gates)
+- [State](implementation/slices/tls-openssl-optional/slice.md#state)
+- [Handoffs](implementation/slices/tls-openssl-optional/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/tls-openssl-optional/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/tls-openssl-optional/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/tls-openssl-optional/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/z0-baseline-fixtures
+
+### [docs/implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z0-baseline-fixtures/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z0-baseline-fixtures/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Z0 discovery report](implementation/slices/z0-baseline-fixtures/DISCOVERY.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/DISCOVERY.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Frozen references](implementation/slices/z0-baseline-fixtures/DISCOVERY.md#frozen-references)
+- [Lua inventory](implementation/slices/z0-baseline-fixtures/DISCOVERY.md#lua-inventory)
+- [Runner contract](implementation/slices/z0-baseline-fixtures/DISCOVERY.md#runner-contract)
+- [Zig foundation assessment](implementation/slices/z0-baseline-fixtures/DISCOVERY.md#zig-foundation-assessment)
+
+</details>
+
+### [docs/implementation/slices/z0-baseline-fixtures/DOCS_GATE.md](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/z0-baseline-fixtures/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z0-baseline-fixtures/GATES.md](implementation/slices/z0-baseline-fixtures/GATES.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z0-baseline-fixtures/GATES.md#session)
+- [Commands and results](implementation/slices/z0-baseline-fixtures/GATES.md#commands-and-results)
+- [Findings](implementation/slices/z0-baseline-fixtures/GATES.md#findings)
+- [Next handoff](implementation/slices/z0-baseline-fixtures/GATES.md#next-handoff)
+
+</details>
+
+### [Z0 parity ledger](implementation/slices/z0-baseline-fixtures/PARITY_LEDGER.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/PARITY_LEDGER.md`
+
+- [Required negative/restart evidence](implementation/slices/z0-baseline-fixtures/PARITY_LEDGER.md#required-negativerestart-evidence)
+- [Commands and evidence state](implementation/slices/z0-baseline-fixtures/PARITY_LEDGER.md#commands-and-evidence-state)
+
+### [docs/implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z0-baseline-fixtures/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z0-baseline-fixtures/SCOPE.md](implementation/slices/z0-baseline-fixtures/SCOPE.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/SCOPE.md`
+
+- [Findings](implementation/slices/z0-baseline-fixtures/SCOPE.md#findings)
+
+### [docs/implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z0-baseline-fixtures/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z0-baseline-fixtures](implementation/slices/z0-baseline-fixtures/slice.md)
+
+Path: `docs/implementation/slices/z0-baseline-fixtures/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z0-baseline-fixtures/slice.md#objective)
+- [Requirement IDs](implementation/slices/z0-baseline-fixtures/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z0-baseline-fixtures/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z0-baseline-fixtures/slice.md#scope)
+- [Acceptance gates](implementation/slices/z0-baseline-fixtures/slice.md#acceptance-gates)
+- [State](implementation/slices/z0-baseline-fixtures/slice.md#state)
+- [Handoffs](implementation/slices/z0-baseline-fixtures/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z0-baseline-fixtures/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/z0-baseline-fixtures/slice.md#remaining-limitations)
+
+</details>
+
+## docs/implementation/slices/z1-runtime-actor-shell
+
+### [docs/implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-actor-shell/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-actor-shell/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-actor-shell/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-actor-shell/GATES.md](implementation/slices/z1-runtime-actor-shell/GATES.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-actor-shell/GATES.md#session)
+- [Commands and results](implementation/slices/z1-runtime-actor-shell/GATES.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-actor-shell/GATES.md#findings)
+- [Next handoff](implementation/slices/z1-runtime-actor-shell/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-actor-shell/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-actor-shell/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z1-runtime-actor-shell](implementation/slices/z1-runtime-actor-shell/slice.md)
+
+Path: `docs/implementation/slices/z1-runtime-actor-shell/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z1-runtime-actor-shell/slice.md#objective)
+- [Requirement IDs](implementation/slices/z1-runtime-actor-shell/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z1-runtime-actor-shell/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z1-runtime-actor-shell/slice.md#scope)
+- [Acceptance gates](implementation/slices/z1-runtime-actor-shell/slice.md#acceptance-gates)
+- [State](implementation/slices/z1-runtime-actor-shell/slice.md#state)
+- [Handoffs](implementation/slices/z1-runtime-actor-shell/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z1-runtime-actor-shell/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/z1-runtime-actor-shell/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/z1-runtime-actor-shell/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/z1-runtime-storage-contracts
+
+### [docs/implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-storage-contracts/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-storage-contracts/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-storage-contracts/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-storage-contracts/GATES.md](implementation/slices/z1-runtime-storage-contracts/GATES.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-storage-contracts/GATES.md#session)
+- [Commands and results](implementation/slices/z1-runtime-storage-contracts/GATES.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-storage-contracts/GATES.md#findings)
+- [Next handoff](implementation/slices/z1-runtime-storage-contracts/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-storage-contracts/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-runtime-storage-contracts/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z1-runtime-storage-contracts](implementation/slices/z1-runtime-storage-contracts/slice.md)
+
+Path: `docs/implementation/slices/z1-runtime-storage-contracts/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z1-runtime-storage-contracts/slice.md#objective)
+- [Requirement IDs](implementation/slices/z1-runtime-storage-contracts/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z1-runtime-storage-contracts/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z1-runtime-storage-contracts/slice.md#scope)
+- [Acceptance gates](implementation/slices/z1-runtime-storage-contracts/slice.md#acceptance-gates)
+- [State](implementation/slices/z1-runtime-storage-contracts/slice.md#state)
+- [Handoffs](implementation/slices/z1-runtime-storage-contracts/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z1-runtime-storage-contracts/slice.md#failure-restart-and-resource-cases)
+- [Proposed slices](implementation/slices/z1-runtime-storage-contracts/slice.md#proposed-slices)
+- [Remaining limitations](implementation/slices/z1-runtime-storage-contracts/slice.md#remaining-limitations)
+
+</details>
+
+## docs/implementation/slices/z1-transactional-outbox
+
+### [docs/implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-transactional-outbox/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-transactional-outbox/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-transactional-outbox/DOCS_GATE.md](implementation/slices/z1-transactional-outbox/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-transactional-outbox/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/z1-transactional-outbox/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/z1-transactional-outbox/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/z1-transactional-outbox/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/z1-transactional-outbox/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/z1-transactional-outbox/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-transactional-outbox/GATES.md](implementation/slices/z1-transactional-outbox/GATES.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-transactional-outbox/GATES.md#session)
+- [Commands and results](implementation/slices/z1-transactional-outbox/GATES.md#commands-and-results)
+- [Findings](implementation/slices/z1-transactional-outbox/GATES.md#findings)
+- [Next handoff](implementation/slices/z1-transactional-outbox/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-transactional-outbox/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-transactional-outbox/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z1-transactional-outbox](implementation/slices/z1-transactional-outbox/slice.md)
+
+Path: `docs/implementation/slices/z1-transactional-outbox/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z1-transactional-outbox/slice.md#objective)
+- [Requirement IDs](implementation/slices/z1-transactional-outbox/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z1-transactional-outbox/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z1-transactional-outbox/slice.md#scope)
+- [Acceptance gates](implementation/slices/z1-transactional-outbox/slice.md#acceptance-gates)
+- [State](implementation/slices/z1-transactional-outbox/slice.md#state)
+- [Handoffs](implementation/slices/z1-transactional-outbox/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z1-transactional-outbox/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/z1-transactional-outbox/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/z1-transactional-outbox/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/z1-typed-kv-contracts
+
+### [docs/implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-typed-kv-contracts/ARCHITECTURE_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-typed-kv-contracts/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md#session)
+- [Commands and results](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md#commands-and-results)
+- [Errors](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md#errors)
+- [Findings](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md#findings)
+- [Limitations](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md#limitations)
+- [Next handoff](implementation/slices/z1-typed-kv-contracts/DOCS_GATE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-typed-kv-contracts/GATES.md](implementation/slices/z1-typed-kv-contracts/GATES.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/GATES.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-typed-kv-contracts/GATES.md#session)
+- [Commands and results](implementation/slices/z1-typed-kv-contracts/GATES.md#commands-and-results)
+- [Findings](implementation/slices/z1-typed-kv-contracts/GATES.md#findings)
+- [Next handoff](implementation/slices/z1-typed-kv-contracts/GATES.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-typed-kv-contracts/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z1-typed-kv-contracts/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z1-typed-kv-contracts](implementation/slices/z1-typed-kv-contracts/slice.md)
+
+Path: `docs/implementation/slices/z1-typed-kv-contracts/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z1-typed-kv-contracts/slice.md#objective)
+- [Owner architectural decision (2026-11-12)](implementation/slices/z1-typed-kv-contracts/slice.md#owner-architectural-decision-2026-11-12)
+- [Requirement IDs](implementation/slices/z1-typed-kv-contracts/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z1-typed-kv-contracts/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z1-typed-kv-contracts/slice.md#scope)
+- [Acceptance gates](implementation/slices/z1-typed-kv-contracts/slice.md#acceptance-gates)
+- [State](implementation/slices/z1-typed-kv-contracts/slice.md#state)
+- [Handoffs](implementation/slices/z1-typed-kv-contracts/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z1-typed-kv-contracts/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/z1-typed-kv-contracts/slice.md#remaining-limitations)
+
+</details>
+
+## docs/implementation/slices/z2-codec-crypto
+
+### [docs/implementation/slices/z2-codec-crypto/CODING_HANDOFF.md](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z2-codec-crypto/CODING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z2-codec-crypto/CODING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z2-codec-crypto/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z2-codec-crypto/SCOPE.md](implementation/slices/z2-codec-crypto/SCOPE.md)
+
+Path: `docs/implementation/slices/z2-codec-crypto/SCOPE.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z2-codec-crypto/SCOPE.md#session)
+- [Changed paths](implementation/slices/z2-codec-crypto/SCOPE.md#changed-paths)
+- [Findings](implementation/slices/z2-codec-crypto/SCOPE.md#findings)
+- [Next handoff](implementation/slices/z2-codec-crypto/SCOPE.md#next-handoff)
+
+</details>
+
+### [docs/implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z2-codec-crypto/TESTING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z2-codec-crypto](implementation/slices/z2-codec-crypto/slice.md)
+
+Path: `docs/implementation/slices/z2-codec-crypto/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z2-codec-crypto/slice.md#objective)
+- [Requirement IDs](implementation/slices/z2-codec-crypto/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z2-codec-crypto/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z2-codec-crypto/slice.md#scope)
+- [Acceptance gates](implementation/slices/z2-codec-crypto/slice.md#acceptance-gates)
+- [State](implementation/slices/z2-codec-crypto/slice.md#state)
+- [Handoffs](implementation/slices/z2-codec-crypto/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z2-codec-crypto/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/z2-codec-crypto/slice.md#remaining-limitations)
+
+</details>
+
+## docs/implementation/slices/z2-protocol-crypto-parity
+
+### [docs/implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md)
+
+Path: `docs/implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Session](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#session)
+- [Changed paths](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#changed-paths)
+- [Requirement mapping](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#requirement-mapping)
+- [Commands and results](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#commands-and-results)
+- [Findings](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#findings)
+- [Limitations](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#limitations)
+- [Next handoff](implementation/slices/z2-protocol-crypto-parity/PLANNING_HANDOFF.md#next-handoff)
+
+</details>
+
+### [Implementation slice: z2-protocol-crypto-parity](implementation/slices/z2-protocol-crypto-parity/slice.md)
+
+Path: `docs/implementation/slices/z2-protocol-crypto-parity/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/z2-protocol-crypto-parity/slice.md#objective)
+- [Requirement IDs](implementation/slices/z2-protocol-crypto-parity/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/z2-protocol-crypto-parity/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/z2-protocol-crypto-parity/slice.md#scope)
+- [Acceptance gates](implementation/slices/z2-protocol-crypto-parity/slice.md#acceptance-gates)
+- [State](implementation/slices/z2-protocol-crypto-parity/slice.md#state)
+- [Handoffs](implementation/slices/z2-protocol-crypto-parity/slice.md#handoffs)
+- [Failure, restart, and resource cases](implementation/slices/z2-protocol-crypto-parity/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/z2-protocol-crypto-parity/slice.md#remaining-limitations)
+- [Proposed slices](implementation/slices/z2-protocol-crypto-parity/slice.md#proposed-slices)
+
+</details>
+
 ## docs/memory
 
 ### [Memory](memory/README.md)
@@ -323,6 +4316,10 @@ Path: `docs/reference/README.md`
 - [What does not](reference/README.md#what-does-not)
 - [Documents](reference/README.md#documents)
 
+### [LoRaWAN codec and cryptography](reference/lorawan-codec-crypto.md)
+
+Path: `docs/reference/lorawan-codec-crypto.md`
+
 ### [Outbox load benchmark](reference/outbox-load-benchmark.md)
 
 Path: `docs/reference/outbox-load-benchmark.md`
@@ -345,1207 +4342,6 @@ Path: `kvstore/README.md`
 - [Asynchronous worker](../kvstore/README.md#asynchronous-worker)
 - [QuickJS integration](../kvstore/README.md#quickjs-integration)
 - [Recovery and performance validation](../kvstore/README.md#recovery-and-performance-validation)
-
-</details>
-
-## pigeon-lns-lua
-
-### [AGENTS.md](../pigeon-lns-lua/AGENTS.md)
-
-Path: `pigeon-lns-lua/AGENTS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Start here](../pigeon-lns-lua/AGENTS.md#start-here)
-- [Way of working](../pigeon-lns-lua/AGENTS.md#way-of-working)
-- [Build, run, test](../pigeon-lns-lua/AGENTS.md#build-run-test)
-- [Lua development rules (LuaJIT / Luvit)](../pigeon-lns-lua/AGENTS.md#lua-development-rules-luajit--luvit)
-- [C / C++ development rules (native library)](../pigeon-lns-lua/AGENTS.md#c--c-development-rules-native-library)
-- [Invariants you must not break](../pigeon-lns-lua/AGENTS.md#invariants-you-must-not-break)
-- [Elixir and documentation work](../pigeon-lns-lua/AGENTS.md#elixir-and-documentation-work)
-- [Definition of done for a change](../pigeon-lns-lua/AGENTS.md#definition-of-done-for-a-change)
-- [Small classes, mixins and traits](../pigeon-lns-lua/AGENTS.md#small-classes-mixins-and-traits)
-
-</details>
-
-### [Pigeon LNS](../pigeon-lns-lua/README.md)
-
-Path: `pigeon-lns-lua/README.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Created services](../pigeon-lns-lua/README.md#created-services)
-- [Requirements](../pigeon-lns-lua/README.md#requirements)
-- [Run](../pigeon-lns-lua/README.md#run)
-- [Direct commands](../pigeon-lns-lua/README.md#direct-commands)
-- [macOS notes](../pigeon-lns-lua/README.md#macos-notes)
-- [Linux notes](../pigeon-lns-lua/README.md#linux-notes)
-
-</details>
-
-### [Working in this codebase (coding-agent guide)](../pigeon-lns-lua/SKILL.md)
-
-Path: `pigeon-lns-lua/SKILL.md`
-
-<details>
-<summary>Sections</summary>
-
-- [1. What you're building](../pigeon-lns-lua/SKILL.md#1-what-youre-building)
-- [2. Build, run, test](../pigeon-lns-lua/SKILL.md#2-build-run-test)
-- [3. Runtime traps specific to this toolchain](../pigeon-lns-lua/SKILL.md#3-runtime-traps-specific-to-this-toolchain)
-- [4. Code conventions](../pigeon-lns-lua/SKILL.md#4-code-conventions)
-- [5. Architectural rules you must not break](../pigeon-lns-lua/SKILL.md#5-architectural-rules-you-must-not-break)
-- [6. Domain skills an implementer needs](../pigeon-lns-lua/SKILL.md#6-domain-skills-an-implementer-needs)
-- [7. Where things go](../pigeon-lns-lua/SKILL.md#7-where-things-go)
-
-</details>
-
-### [Pigeon LNS Implementation Specification](../pigeon-lns-lua/SPEC.md)
-
-Path: `pigeon-lns-lua/SPEC.md`
-
-<details>
-<summary>Sections</summary>
-
-- [0. How to use this specification](../pigeon-lns-lua/SPEC.md#0-how-to-use-this-specification)
-- [1. Purpose](../pigeon-lns-lua/SPEC.md#1-purpose)
-- [2. Product goals](../pigeon-lns-lua/SPEC.md#2-product-goals)
-- [3. Architectural principles](../pigeon-lns-lua/SPEC.md#3-architectural-principles)
-- [4. High-level topology](../pigeon-lns-lua/SPEC.md#4-high-level-topology)
-- [5. Runtime services](../pigeon-lns-lua/SPEC.md#5-runtime-services)
-- [5.1 pigeon-gateway](../pigeon-lns-lua/SPEC.md#51-pigeon-gateway)
-- [5.2 pigeon-deduplicator](../pigeon-lns-lua/SPEC.md#52-pigeon-deduplicator)
-- [5.3 pigeon-dispatcher](../pigeon-lns-lua/SPEC.md#53-pigeon-dispatcher)
-- [5.4 pigeon-router](../pigeon-lns-lua/SPEC.md#54-pigeon-router)
-- [5.5 pigeon-scheduler](../pigeon-lns-lua/SPEC.md#55-pigeon-scheduler)
-- [5.6 pigeon-integration](../pigeon-lns-lua/SPEC.md#56-pigeon-integration)
-- [5.7 pigeon-api](../pigeon-lns-lua/SPEC.md#57-pigeon-api)
-- [6. ZeroMQ topology](../pigeon-lns-lua/SPEC.md#6-zeromq-topology)
-- [6.1 Recommended socket patterns](../pigeon-lns-lua/SPEC.md#61-recommended-socket-patterns)
-- [6.2 Suggested connections](../pigeon-lns-lua/SPEC.md#62-suggested-connections)
-- [6.3 High-water marks](../pigeon-lns-lua/SPEC.md#63-high-water-marks)
-- [6.4 Linger](../pigeon-lns-lua/SPEC.md#64-linger)
-- [7. Internal message format](../pigeon-lns-lua/SPEC.md#7-internal-message-format)
-- [7.1 Encoding](../pigeon-lns-lua/SPEC.md#71-encoding)
-- [7.2 Common envelope (target)](../pigeon-lns-lua/SPEC.md#72-common-envelope-target)
-- [7.3 Core message types](../pigeon-lns-lua/SPEC.md#73-core-message-types)
-- [8. Native LoRaWAN library](../pigeon-lns-lua/SPEC.md#8-native-lorawan-library)
-- [8.1 Responsibilities](../pigeon-lns-lua/SPEC.md#81-responsibilities)
-- [8.2 API style](../pigeon-lns-lua/SPEC.md#82-api-style)
-- [8.3 Buffer lifetime](../pigeon-lns-lua/SPEC.md#83-buffer-lifetime)
-- [9. Persistence model](../pigeon-lns-lua/SPEC.md#9-persistence-model)
-- [9.1 Database responsibilities](../pigeon-lns-lua/SPEC.md#91-database-responsibilities)
-- [9.2 Session transaction](../pigeon-lns-lua/SPEC.md#92-session-transaction)
-- [9.3 Optimistic concurrency](../pigeon-lns-lua/SPEC.md#93-optimistic-concurrency)
-- [9.4 Key protection](../pigeon-lns-lua/SPEC.md#94-key-protection)
-- [10. Core LoRaWAN flows](../pigeon-lns-lua/SPEC.md#10-core-lorawan-flows)
-- [10.1 Uplink data flow](../pigeon-lns-lua/SPEC.md#101-uplink-data-flow)
-- [10.2 Join flow](../pigeon-lns-lua/SPEC.md#102-join-flow)
-- [10.3 Downlink flow](../pigeon-lns-lua/SPEC.md#103-downlink-flow)
-- [11. Actor mailbox semantics](../pigeon-lns-lua/SPEC.md#11-actor-mailbox-semantics)
-- [11.1 Mailbox implementation](../pigeon-lns-lua/SPEC.md#111-mailbox-implementation)
-- [11.2 Priority classes](../pigeon-lns-lua/SPEC.md#112-priority-classes)
-- [11.3 Capacity](../pigeon-lns-lua/SPEC.md#113-capacity)
-- [11.4 Expiry](../pigeon-lns-lua/SPEC.md#114-expiry)
-- [12. Reliability semantics](../pigeon-lns-lua/SPEC.md#12-reliability-semantics)
-- [12.1 Transport assumptions](../pigeon-lns-lua/SPEC.md#121-transport-assumptions)
-- [12.2 Idempotency](../pigeon-lns-lua/SPEC.md#122-idempotency)
-- [12.3 Durable outbox](../pigeon-lns-lua/SPEC.md#123-durable-outbox)
-- [12.4 Dead letters](../pigeon-lns-lua/SPEC.md#124-dead-letters)
-- [13. Backpressure and overload](../pigeon-lns-lua/SPEC.md#13-backpressure-and-overload)
-- [13.1 Overload signals](../pigeon-lns-lua/SPEC.md#131-overload-signals)
-- [13.2 Dispatch behavior](../pigeon-lns-lua/SPEC.md#132-dispatch-behavior)
-- [13.3 Load shedding](../pigeon-lns-lua/SPEC.md#133-load-shedding)
-- [14. Garbage collection requirements](../pigeon-lns-lua/SPEC.md#14-garbage-collection-requirements)
-- [14.1 General policy](../pigeon-lns-lua/SPEC.md#141-general-policy)
-- [14.2 Allocation guidance](../pigeon-lns-lua/SPEC.md#142-allocation-guidance)
-- [14.3 GC isolation](../pigeon-lns-lua/SPEC.md#143-gc-isolation)
-- [15. Supervision and process lifecycle](../pigeon-lns-lua/SPEC.md#15-supervision-and-process-lifecycle)
-- [15.1 Top-level supervision](../pigeon-lns-lua/SPEC.md#151-top-level-supervision)
-- [15.2 Graceful shutdown](../pigeon-lns-lua/SPEC.md#152-graceful-shutdown)
-- [15.3 Heartbeats](../pigeon-lns-lua/SPEC.md#153-heartbeats)
-- [16. Security](../pigeon-lns-lua/SPEC.md#16-security)
-- [16.1 Gateway authentication](../pigeon-lns-lua/SPEC.md#161-gateway-authentication)
-- [16.2 Service authentication](../pigeon-lns-lua/SPEC.md#162-service-authentication)
-- [16.3 Tenant isolation](../pigeon-lns-lua/SPEC.md#163-tenant-isolation)
-- [16.4 Secrets](../pigeon-lns-lua/SPEC.md#164-secrets)
-- [16.5 Native library safety](../pigeon-lns-lua/SPEC.md#165-native-library-safety)
-- [17. Observability](../pigeon-lns-lua/SPEC.md#17-observability)
-- [17.1 Metrics](../pigeon-lns-lua/SPEC.md#171-metrics)
-- [17.2 Tracing](../pigeon-lns-lua/SPEC.md#172-tracing)
-- [17.3 Logging](../pigeon-lns-lua/SPEC.md#173-logging)
-- [18. Configuration](../pigeon-lns-lua/SPEC.md#18-configuration)
-- [19. Repository layout](../pigeon-lns-lua/SPEC.md#19-repository-layout)
-- [20. Testing strategy](../pigeon-lns-lua/SPEC.md#20-testing-strategy)
-- [20.1 Unit tests](../pigeon-lns-lua/SPEC.md#201-unit-tests)
-- [20.2 Native protocol tests](../pigeon-lns-lua/SPEC.md#202-native-protocol-tests)
-- [20.3 Property and fuzz tests](../pigeon-lns-lua/SPEC.md#203-property-and-fuzz-tests)
-- [20.4 Integration tests](../pigeon-lns-lua/SPEC.md#204-integration-tests)
-- [20.5 Gateway simulation](../pigeon-lns-lua/SPEC.md#205-gateway-simulation)
-- [20.6 Load tests](../pigeon-lns-lua/SPEC.md#206-load-tests)
-- [21. Initial performance objectives](../pigeon-lns-lua/SPEC.md#21-initial-performance-objectives)
-- [22. Delivery milestones](../pigeon-lns-lua/SPEC.md#22-delivery-milestones)
-- [Milestone 1: Transport foundation](../pigeon-lns-lua/SPEC.md#milestone-1-transport-foundation)
-- [Milestone 2: Gateway ingress](../pigeon-lns-lua/SPEC.md#milestone-2-gateway-ingress)
-- [Milestone 3: Native codec](../pigeon-lns-lua/SPEC.md#milestone-3-native-codec)
-- [Milestone 4: Actor router](../pigeon-lns-lua/SPEC.md#milestone-4-actor-router)
-- [Milestone 5: OTAA and uplinks](../pigeon-lns-lua/SPEC.md#milestone-5-otaa-and-uplinks)
-- [Milestone 6: Downlinks](../pigeon-lns-lua/SPEC.md#milestone-6-downlinks)
-- [Milestone 7: Production hardening](../pigeon-lns-lua/SPEC.md#milestone-7-production-hardening)
-- [Milestone 8: Compatibility expansion](../pigeon-lns-lua/SPEC.md#milestone-8-compatibility-expansion)
-- [23. Acceptance criteria for release 0.1](../pigeon-lns-lua/SPEC.md#23-acceptance-criteria-for-release-01)
-- [24. Architectural decision summary](../pigeon-lns-lua/SPEC.md#24-architectural-decision-summary)
-
-</details>
-
-## pigeon-lns-lua/.agents/skills/pigeon-docs
-
-### [Pigeon documentation maintenance](../pigeon-lns-lua/.agents/skills/pigeon-docs/SKILL.md)
-
-Path: `pigeon-lns-lua/.agents/skills/pigeon-docs/SKILL.md`
-
-## pigeon-lns-lua/.agents/skills/pigeon-elixir-slice
-
-### [Pigeon Elixir slice](../pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md)
-
-Path: `pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md`
-
-- [Implement the boundary](../pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md#implement-the-boundary)
-- [Verify and hand over](../pigeon-lns-lua/.agents/skills/pigeon-elixir-slice/SKILL.md#verify-and-hand-over)
-
-## pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity
-
-### [Pigeon LoRaWAN parity](../pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity/SKILL.md)
-
-Path: `pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity/SKILL.md`
-
-- [Build observable evidence](../pigeon-lns-lua/.agents/skills/pigeon-lorawan-parity/SKILL.md#build-observable-evidence)
-
-## pigeon-lns-lua/.agents/skills/pigeon-nerves-integration
-
-### [Pigeon Nerves integration](../pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md)
-
-Path: `pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md`
-
-- [Integrate](../pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md#integrate)
-- [Qualify](../pigeon-lns-lua/.agents/skills/pigeon-nerves-integration/SKILL.md#qualify)
-
-## pigeon-lns-lua/docs
-
-### [Pigeon LNS architecture](../pigeon-lns-lua/docs/ARCHITECTURE.md)
-
-Path: `pigeon-lns-lua/docs/ARCHITECTURE.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Scope](../pigeon-lns-lua/docs/ARCHITECTURE.md#scope)
-- [Components](../pigeon-lns-lua/docs/ARCHITECTURE.md#components)
-- [Architectural rules](../pigeon-lns-lua/docs/ARCHITECTURE.md#architectural-rules)
-- [Actor and supervision model](../pigeon-lns-lua/docs/ARCHITECTURE.md#actor-and-supervision-model)
-- [ZeroMQ topology](../pigeon-lns-lua/docs/ARCHITECTURE.md#zeromq-topology)
-- [Storage](../pigeon-lns-lua/docs/ARCHITECTURE.md#storage)
-- [Production gaps](../pigeon-lns-lua/docs/ARCHITECTURE.md#production-gaps)
-- [Frozen release 0.1 boundaries](../pigeon-lns-lua/docs/ARCHITECTURE.md#frozen-release-01-boundaries)
-
-</details>
-
-### [Clean architecture and functional-style improvement plan](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md)
-
-Path: `pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Goals](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#goals)
-- [Target dependency shape](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#target-dependency-shape)
-- [Functional-style rules](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#functional-style-rules)
-- [Phased implementation plan](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#phased-implementation-plan)
-- [Definition of done for each slice](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#definition-of-done-for-each-slice)
-- [Suggested slice order](../pigeon-lns-lua/docs/CLEAN_ARCHITECTURE_PLAN.md#suggested-slice-order)
-
-</details>
-
-### [Complete documentation contents](../pigeon-lns-lua/docs/CONTENTS.md)
-
-Path: `pigeon-lns-lua/docs/CONTENTS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Repository entry points](../pigeon-lns-lua/docs/CONTENTS.md#repository-entry-points)
-- [.agents/skills/pigeon-docs](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-docs)
-- [.agents/skills/pigeon-elixir-slice](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-elixir-slice)
-- [.agents/skills/pigeon-lorawan-parity](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-lorawan-parity)
-- [.agents/skills/pigeon-nerves-integration](../pigeon-lns-lua/docs/CONTENTS.md#agentsskillspigeon-nerves-integration)
-- [docs](../pigeon-lns-lua/docs/CONTENTS.md#docs)
-- [docs/api](../pigeon-lns-lua/docs/CONTENTS.md#docsapi)
-- [docs/api/implementation](../pigeon-lns-lua/docs/CONTENTS.md#docsapiimplementation)
-- [docs/architecture/implementation](../pigeon-lns-lua/docs/CONTENTS.md#docsarchitectureimplementation)
-- [docs/deployment](../pigeon-lns-lua/docs/CONTENTS.md#docsdeployment)
-- [docs/lorawan](../pigeon-lns-lua/docs/CONTENTS.md#docslorawan)
-- [docs/lorawan/implementation](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanimplementation)
-- [docs/lorawan/implementation/areas](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanimplementationareas)
-- [docs/lorawan/protocol-implementation](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanprotocol-implementation)
-- [docs/lorawan/reference](../pigeon-lns-lua/docs/CONTENTS.md#docslorawanreference)
-- [docs/rewrite](../pigeon-lns-lua/docs/CONTENTS.md#docsrewrite)
-- [native/libpigeon-lorawan](../pigeon-lns-lua/docs/CONTENTS.md#nativelibpigeon-lorawan)
-
-</details>
-
-### [Database model](../pigeon-lns-lua/docs/DATABASE.md)
-
-Path: `pigeon-lns-lua/docs/DATABASE.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Model map](../pigeon-lns-lua/docs/DATABASE.md#model-map)
-- [Radio tenant resolution](../pigeon-lns-lua/docs/DATABASE.md#radio-tenant-resolution)
-- [Administration models](../pigeon-lns-lua/docs/DATABASE.md#administration-models)
-- [LoRaWAN state models](../pigeon-lns-lua/docs/DATABASE.md#lorawan-state-models)
-- [Mutation rules](../pigeon-lns-lua/docs/DATABASE.md#mutation-rules)
-
-</details>
-
-### [Application and library flows](../pigeon-lns-lua/docs/FLOWS.md)
-
-Path: `pigeon-lns-lua/docs/FLOWS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Start here](../pigeon-lns-lua/docs/FLOWS.md#start-here)
-- [Process startup and shared runtime](../pigeon-lns-lua/docs/FLOWS.md#process-startup-and-shared-runtime)
-- [Uplink, join, and application delivery](../pigeon-lns-lua/docs/FLOWS.md#uplink-join-and-application-delivery)
-- [Downlink and gateway outcome](../pigeon-lns-lua/docs/FLOWS.md#downlink-and-gateway-outcome)
-- [Messaging library](../pigeon-lns-lua/docs/FLOWS.md#messaging-library)
-- [Tenant supervision and actor library](../pigeon-lns-lua/docs/FLOWS.md#tenant-supervision-and-actor-library)
-- [Storage library and transactional transitions](../pigeon-lns-lua/docs/FLOWS.md#storage-library-and-transactional-transitions)
-- [LoRaWAN and native codec libraries](../pigeon-lns-lua/docs/FLOWS.md#lorawan-and-native-codec-libraries)
-- [Management API](../pigeon-lns-lua/docs/FLOWS.md#management-api)
-- [Utility library selection](../pigeon-lns-lua/docs/FLOWS.md#utility-library-selection)
-- [Finding the right layer](../pigeon-lns-lua/docs/FLOWS.md#finding-the-right-layer)
-
-</details>
-
-### [Lua library reference](../pigeon-lns-lua/docs/LIBRARIES.md)
-
-Path: `pigeon-lns-lua/docs/LIBRARIES.md`
-
-<details>
-<summary>Sections</summary>
-
-- [actor](../pigeon-lns-lua/docs/LIBRARIES.md#actor)
-- [http](../pigeon-lns-lua/docs/LIBRARIES.md#http)
-- [lorawan](../pigeon-lns-lua/docs/LIBRARIES.md#lorawan)
-- [management](../pigeon-lns-lua/docs/LIBRARIES.md#management)
-- [messaging](../pigeon-lns-lua/docs/LIBRARIES.md#messaging)
-- [runtime](../pigeon-lns-lua/docs/LIBRARIES.md#runtime)
-- [runtime_endpoints](../pigeon-lns-lua/docs/LIBRARIES.md#runtime_endpoints)
-- [runtime_lifecycle](../pigeon-lns-lua/docs/LIBRARIES.md#runtime_lifecycle)
-- [security](../pigeon-lns-lua/docs/LIBRARIES.md#security)
-- [storage](../pigeon-lns-lua/docs/LIBRARIES.md#storage)
-- [tenancy](../pigeon-lns-lua/docs/LIBRARIES.md#tenancy)
-- [util](../pigeon-lns-lua/docs/LIBRARIES.md#util)
-
-</details>
-
-### [Release 0.1 MVP implementation plan](../pigeon-lns-lua/docs/MVP.md)
-
-Path: `pigeon-lns-lua/docs/MVP.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Outcome](../pigeon-lns-lua/docs/MVP.md#outcome)
-- [Non-negotiable execution rules](../pigeon-lns-lua/docs/MVP.md#non-negotiable-execution-rules)
-- [Tenant resolution contract](../pigeon-lns-lua/docs/MVP.md#tenant-resolution-contract)
-- [Runtime topology](../pigeon-lns-lua/docs/MVP.md#runtime-topology)
-- [Dependency map](../pigeon-lns-lua/docs/MVP.md#dependency-map)
-- [Current phase status and next task](../pigeon-lns-lua/docs/MVP.md#current-phase-status-and-next-task)
-- [Delivery phases](../pigeon-lns-lua/docs/MVP.md#delivery-phases)
-- [Agent change protocol](../pigeon-lns-lua/docs/MVP.md#agent-change-protocol)
-- [Release acceptance checklist](../pigeon-lns-lua/docs/MVP.md#release-acceptance-checklist)
-- [Explicitly deferred](../pigeon-lns-lua/docs/MVP.md#explicitly-deferred)
-
-</details>
-
-### [Pigeon documentation](../pigeon-lns-lua/docs/README.md)
-
-Path: `pigeon-lns-lua/docs/README.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Choose a task](../pigeon-lns-lua/docs/README.md#choose-a-task)
-- [Authority and status](../pigeon-lns-lua/docs/README.md#authority-and-status)
-- [Document families](../pigeon-lns-lua/docs/README.md#document-families)
-- [Maintaining navigation](../pigeon-lns-lua/docs/README.md#maintaining-navigation)
-
-</details>
-
-### [Implementation roadmap](../pigeon-lns-lua/docs/ROADMAP.md)
-
-Path: `pigeon-lns-lua/docs/ROADMAP.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Milestone 1 — transport skeleton](../pigeon-lns-lua/docs/ROADMAP.md#milestone-1--transport-skeleton)
-- [Milestone 2 — secure uplinks](../pigeon-lns-lua/docs/ROADMAP.md#milestone-2--secure-uplinks)
-- [Milestone 3 — OTAA](../pigeon-lns-lua/docs/ROADMAP.md#milestone-3--otaa)
-- [Milestone 4 — Class A downlinks](../pigeon-lns-lua/docs/ROADMAP.md#milestone-4--class-a-downlinks)
-- [Milestone 5 — operational hardening](../pigeon-lns-lua/docs/ROADMAP.md#milestone-5--operational-hardening)
-
-</details>
-
-### [LoRaWAN implementation spec (MVP profile)](../pigeon-lns-lua/docs/SPEC.md)
-
-Path: `pigeon-lns-lua/docs/SPEC.md`
-
-<details>
-<summary>Sections</summary>
-
-- [1. Radio frame: PHYPayload](../pigeon-lns-lua/docs/SPEC.md#1-radio-frame-phypayload)
-- [2. Cryptographic primitives](../pigeon-lns-lua/docs/SPEC.md#2-cryptographic-primitives)
-- [3. OTAA join](../pigeon-lns-lua/docs/SPEC.md#3-otaa-join)
-- [4. Data uplink processing](../pigeon-lns-lua/docs/SPEC.md#4-data-uplink-processing)
-- [5. Frame-counter reconstruction & replay](../pigeon-lns-lua/docs/SPEC.md#5-frame-counter-reconstruction--replay)
-- [6. Class A receive windows & downlink scheduling (EU868)](../pigeon-lns-lua/docs/SPEC.md#6-class-a-receive-windows--downlink-scheduling-eu868)
-- [7. Semtech UDP packet-forwarder protocol (v2)](../pigeon-lns-lua/docs/SPEC.md#7-semtech-udp-packet-forwarder-protocol-v2)
-- [8. EU868 regional parameters (subset)](../pigeon-lns-lua/docs/SPEC.md#8-eu868-regional-parameters-subset)
-- [9. Reference test vectors (must-have before enabling crypto)](../pigeon-lns-lua/docs/SPEC.md#9-reference-test-vectors-must-have-before-enabling-crypto)
-
-</details>
-
-### [Pigeon LNS rewrite: Zig or Elixir/OTP?](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md)
-
-Path: `pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Recommendation](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#recommendation)
-- [Findings from the local projects](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#findings-from-the-local-projects)
-- [Decision tree](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#decision-tree)
-- [What “more reliable” means for this system](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#what-more-reliable-means-for-this-system)
-- [Relevant projects beyond the workspace](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#relevant-projects-beyond-the-workspace)
-- [Proposed rewrite approach](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#proposed-rewrite-approach)
-- [Validation before committing fully](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#validation-before-committing-fully)
-- [Decision and reconsideration criteria](../pigeon-lns-lua/docs/pigeon-lns-rewrite-decision.md#decision-and-reconsideration-criteria)
-
-</details>
-
-## pigeon-lns-lua/docs/api
-
-### [Administration API endpoint status](../pigeon-lns-lua/docs/api/ENDPOINT_STATUS.md)
-
-Path: `pigeon-lns-lua/docs/api/ENDPOINT_STATUS.md`
-
-- [Existing undocumented routes to migrate](../pigeon-lns-lua/docs/api/ENDPOINT_STATUS.md#existing-undocumented-routes-to-migrate)
-
-### [Administration API completion plan](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md)
-
-Path: `pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Baseline audit](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#baseline-audit)
-- [Contract decisions that gate implementation](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#contract-decisions-that-gate-implementation)
-- [Phased implementation](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#phased-implementation)
-- [Definition of done for one operation](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#definition-of-done-for-one-operation)
-- [Running the implementation loop](../pigeon-lns-lua/docs/api/IMPLEMENTATION_PLAN.md#running-the-implementation-loop)
-
-</details>
-
-### [Administration API](../pigeon-lns-lua/docs/api/README.md)
-
-Path: `pigeon-lns-lua/docs/api/README.md`
-
-### [Express/Koa-style router implementation plan](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md)
-
-Path: `pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md`
-
-- [Contract](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md#contract)
-- [Management API integration](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md#management-api-integration)
-- [Verification and follow-up](../pigeon-lns-lua/docs/api/ROUTER_IMPLEMENTATION_PLAN.md#verification-and-follow-up)
-
-### [Management REST API](../pigeon-lns-lua/docs/api/management.md)
-
-Path: `pigeon-lns-lua/docs/api/management.md`
-
-- [Process-level endpoint audit](../pigeon-lns-lua/docs/api/management.md#process-level-endpoint-audit)
-- [Endpoints](../pigeon-lns-lua/docs/api/management.md#endpoints)
-- [Management script](../pigeon-lns-lua/docs/api/management.md#management-script)
-
-## pigeon-lns-lua/docs/api/implementation
-
-### [API implementation blockers](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md)
-
-Path: `pigeon-lns-lua/docs/api/implementation/BLOCKERS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Resolved](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#resolved)
-- [2026-08-20 — Iteration 18: process listener unavailable](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#2026-08-20--iteration-18-process-listener-unavailable)
-- [Resolution — password KDF](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#resolution--password-kdf)
-- [2026-08-20 — Iteration 17: user creation KDF decision required](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#2026-08-20--iteration-17-user-creation-kdf-decision-required)
-- [2026-08-20 — Iteration 2: area delete process gate unavailable (historical)](../pigeon-lns-lua/docs/api/implementation/BLOCKERS.md#2026-08-20--iteration-2-area-delete-process-gate-unavailable-historical)
-
-</details>
-
-### [Administration API iteration prompt](../pigeon-lns-lua/docs/api/implementation/ITERATION_PROMPT.md)
-
-Path: `pigeon-lns-lua/docs/api/implementation/ITERATION_PROMPT.md`
-
-### [Management API Implementation Loop](../pigeon-lns-lua/docs/api/implementation/README.md)
-
-Path: `pigeon-lns-lua/docs/api/implementation/README.md`
-
-- [Run an iteration](../pigeon-lns-lua/docs/api/implementation/README.md#run-an-iteration)
-- [Control files](../pigeon-lns-lua/docs/api/implementation/README.md#control-files)
-
-### [API implementation loop status](../pigeon-lns-lua/docs/api/implementation/STATUS.md)
-
-Path: `pigeon-lns-lua/docs/api/implementation/STATUS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Current phase](../pigeon-lns-lua/docs/api/implementation/STATUS.md#current-phase)
-- [Completed slices](../pigeon-lns-lua/docs/api/implementation/STATUS.md#completed-slices)
-- [Active slice](../pigeon-lns-lua/docs/api/implementation/STATUS.md#active-slice)
-- [Recommended next step](../pigeon-lns-lua/docs/api/implementation/STATUS.md#recommended-next-step)
-- [Iteration 23 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-23-evidence)
-- [Iteration 22 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-22-evidence)
-- [Current iteration evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#current-iteration-evidence)
-- [Latest slice evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#latest-slice-evidence)
-- [Evidence required per slice](../pigeon-lns-lua/docs/api/implementation/STATUS.md#evidence-required-per-slice)
-- [Latest slice evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#latest-slice-evidence-1)
-- [Latest slice evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#latest-slice-evidence-2)
-- [Iteration 18 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-18-evidence)
-- [Iteration 19 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-19-evidence)
-- [Iteration 20 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-20-evidence)
-- [Overall completion criteria](../pigeon-lns-lua/docs/api/implementation/STATUS.md#overall-completion-criteria)
-- [Iteration 21 evidence](../pigeon-lns-lua/docs/api/implementation/STATUS.md#iteration-21-evidence)
-- [Finalization iteration](../pigeon-lns-lua/docs/api/implementation/STATUS.md#finalization-iteration)
-
-</details>
-
-## pigeon-lns-lua/docs/architecture/implementation
-
-### [Clean-architecture loop blockers](../pigeon-lns-lua/docs/architecture/implementation/BLOCKERS.md)
-
-Path: `pigeon-lns-lua/docs/architecture/implementation/BLOCKERS.md`
-
-### [Current Lua boundary map](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md)
-
-Path: `pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Inventory](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#inventory)
-- [Test roles](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#test-roles)
-- [Current boundary findings](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#current-boundary-findings)
-- [First candidate seam](../pigeon-lns-lua/docs/architecture/implementation/BOUNDARY_MAP.md#first-candidate-seam)
-
-</details>
-
-### [Lua architecture iteration prompt](../pigeon-lns-lua/docs/architecture/implementation/ITERATION_PROMPT.md)
-
-Path: `pigeon-lns-lua/docs/architecture/implementation/ITERATION_PROMPT.md`
-
-### [Clean-architecture implementation loop](../pigeon-lns-lua/docs/architecture/implementation/README.md)
-
-Path: `pigeon-lns-lua/docs/architecture/implementation/README.md`
-
-### [Clean-architecture loop status](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md)
-
-Path: `pigeon-lns-lua/docs/architecture/implementation/STATUS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Current phase](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-phase)
-- [Repository boundary refactor](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#repository-boundary-refactor)
-- [Completed slices](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#completed-slices)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-1)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-1)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-2)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-2)
-- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice)
-- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-1)
-- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-1)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-2)
-- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-2)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-3)
-- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-3)
-- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-4)
-- [Latest slice evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice-evidence-5)
-- [Iteration 1 evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#iteration-1-evidence)
-- [Iteration 2 evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#iteration-2-evidence)
-- [Iteration 3 evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#iteration-3-evidence)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-4)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-3)
-- [Evidence required per slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#evidence-required-per-slice)
-- [Latest slice — uplink crypto port](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--uplink-crypto-port)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-4)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-5)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-5)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-6)
-- [Latest slice — downlink MAC serialization boundary](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-mac-serialization-boundary)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-6)
-- [Latest slice — downlink crypto port](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-crypto-port)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-7)
-- [Latest slice — downlink request value policy](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-request-value-policy)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-8)
-- [Latest slice — management expected-revision value](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--management-expected-revision-value)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-9)
-- [Latest slice — management expiry timestamp value](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--management-expiry-timestamp-value)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-10)
-- [Latest slice — management downlink payload value](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--management-downlink-payload-value)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-11)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-7)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-3)
-- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-1)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-4)
-- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-2)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-12)
-- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-3)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-13)
-- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-4)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-14)
-- [Latest loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-loop-evidence-5)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-15)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-8)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-5)
-- [Validator naming refactor](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#validator-naming-refactor)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-9)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-6)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-10)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-7)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-11)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-8)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-12)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-9)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-13)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-10)
-- [Current loop evidence](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#current-loop-evidence-14)
-- [Next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#next-slice-11)
-- [Latest slice — application resource identifier](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--application-resource-identifier)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-16)
-- [Latest slice — HTTP and LoRaWAN router namespaces](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--http-and-lorawan-router-namespaces)
-- [Latest slice — downlink resource identifier consolidation](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--downlink-resource-identifier-consolidation)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-17)
-- [Latest slice — uplink resource identifier consolidation](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#latest-slice--uplink-resource-identifier-consolidation)
-- [Recommended next slice](../pigeon-lns-lua/docs/architecture/implementation/STATUS.md#recommended-next-slice-18)
-
-</details>
-
-## pigeon-lns-lua/docs/deployment
-
-### [Nerves integration for Raspberry Pi](../pigeon-lns-lua/docs/deployment/NERVES.md)
-
-Path: `pigeon-lns-lua/docs/deployment/NERVES.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Project and build contract](../pigeon-lns-lua/docs/deployment/NERVES.md#project-and-build-contract)
-- [Boot and durable storage](../pigeon-lns-lua/docs/deployment/NERVES.md#boot-and-durable-storage)
-- [Native and join integration](../pigeon-lns-lua/docs/deployment/NERVES.md#native-and-join-integration)
-- [Networking and operations](../pigeon-lns-lua/docs/deployment/NERVES.md#networking-and-operations)
-- [Firmware updates and recovery](../pigeon-lns-lua/docs/deployment/NERVES.md#firmware-updates-and-recovery)
-- [Hardware acceptance record](../pigeon-lns-lua/docs/deployment/NERVES.md#hardware-acceptance-record)
-
-</details>
-
-### [Deployment documentation](../pigeon-lns-lua/docs/deployment/README.md)
-
-Path: `pigeon-lns-lua/docs/deployment/README.md`
-
-## pigeon-lns-lua/docs/lorawan
-
-### [LoRaWAN engineering specification](../pigeon-lns-lua/docs/lorawan/README.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/README.md`
-
-- [Start here](../pigeon-lns-lua/docs/lorawan/README.md#start-here)
-- [Directory layout](../pigeon-lns-lua/docs/lorawan/README.md#directory-layout)
-- [Status vocabulary](../pigeon-lns-lua/docs/lorawan/README.md#status-vocabulary)
-
-## pigeon-lns-lua/docs/lorawan/implementation
-
-### [Maintaining the implementation specification](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/contributing.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Before implementation](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#before-implementation)
-- [During implementation](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#during-implementation)
-- [Review checklist](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#review-checklist)
-- [Adding another LoRaWAN document](../pigeon-lns-lua/docs/lorawan/implementation/contributing.md#adding-another-lorawan-document)
-
-</details>
-
-### [LoRaWAN implementation decisions](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/decisions.md`
-
-- [Decision template](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md#decision-template)
-- [Accepted decisions](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md#accepted-decisions)
-- [Proposed decisions](../pigeon-lns-lua/docs/lorawan/implementation/decisions.md#proposed-decisions)
-
-### [Implementation specification index](../pigeon-lns-lua/docs/lorawan/implementation/index.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/index.md`
-
-- [Completion rule](../pigeon-lns-lua/docs/lorawan/implementation/index.md#completion-rule)
-
-### [M0 specification-closure evidence](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/m0-review.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Source review](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#source-review)
-- [Deliverable checklist](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#deliverable-checklist)
-- [Residual work classification](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#residual-work-classification)
-- [Automated guard](../pigeon-lns-lua/docs/lorawan/implementation/m0-review.md#automated-guard)
-
-</details>
-
-### [M4 actor integration completion plan](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md`
-
-- [Current baseline](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md#current-baseline)
-- [Delivery order](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md#delivery-order)
-- [Final M4 exit gate](../pigeon-lns-lua/docs/lorawan/implementation/m4-completion-plan.md#final-m4-exit-gate)
-
-### [M4 actor integration review](../pigeon-lns-lua/docs/lorawan/implementation/m4-review.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/m4-review.md`
-
-- [Bound audit](../pigeon-lns-lua/docs/lorawan/implementation/m4-review.md#bound-audit)
-- [Exit-gate result](../pigeon-lns-lua/docs/lorawan/implementation/m4-review.md#exit-gate-result)
-
-### [M5–M8 protocol-path review](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md`
-
-<details>
-<summary>Sections</summary>
-
-- [M5 OTAA join](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m5-otaa-join)
-- [M6 Semtech UDP transport](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m6-semtech-udp-transport)
-- [M7 authenticated uplink and outbox](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m7-authenticated-uplink-and-outbox)
-- [M8 durable Class A RX1 downlink](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#m8-durable-class-a-rx1-downlink)
-- [Gate result](../pigeon-lns-lua/docs/lorawan/implementation/m5-m8-review.md#gate-result)
-
-</details>
-
-### [M9–M10 acceptance and release review](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md`
-
-<details>
-<summary>Sections</summary>
-
-- [M9 repeatable acceptance](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#m9-repeatable-acceptance)
-- [M10 qualification](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#m10-qualification)
-- [Operational limits](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#operational-limits)
-- [Gate result](../pigeon-lns-lua/docs/lorawan/implementation/m9-m10-review.md#gate-result)
-
-</details>
-
-### [Pigeon LNS implementation plan](../pigeon-lns-lua/docs/lorawan/implementation/plan.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/plan.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Outcome](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#outcome)
-- [Current baseline](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#current-baseline)
-- [Sequencing rules](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#sequencing-rules)
-- [Dependency map](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#dependency-map)
-- [Delivery units](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#delivery-units)
-- [Requirement-to-phase coverage](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#requirement-to-phase-coverage)
-- [Change and review contract](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#change-and-review-contract)
-- [Release acceptance checklist](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#release-acceptance-checklist)
-- [Plan maintenance](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#plan-maintenance)
-- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/plan.md#change-log)
-
-</details>
-
-### [PLNS-34 — TS014 end-device capabilities implementation plan](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Sources and precedence](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#sources-and-precedence)
-- [Normative findings](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#normative-findings)
-- [Pigeon compatibility policy](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#pigeon-compatibility-policy)
-- [Storage and identity](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#storage-and-identity)
-- [API changes](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#api-changes)
-- [Implementation sequence](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#implementation-sequence)
-- [Exit gate](../pigeon-lns-lua/docs/lorawan/implementation/plns-34-ts014-plan.md#exit-gate)
-
-</details>
-
-### [PLNS-35 — Existing gateway and end-device operation plan](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Objective](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#objective)
-- [Current readiness and blocking gap](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#current-readiness-and-blocking-gap)
-- [Required live topology](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#required-live-topology)
-- [Implementation phases](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#implementation-phases)
-- [Verification matrix](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#verification-matrix)
-- [Operational runbook deliverables](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#operational-runbook-deliverables)
-- [Explicit non-goals](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#explicit-non-goals)
-- [Completion definition](../pigeon-lns-lua/docs/lorawan/implementation/plns-35-existing-device-operation-plan.md#completion-definition)
-
-</details>
-
-### [Cross-cutting requirement registry](../pigeon-lns-lua/docs/lorawan/implementation/requirements.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/requirements.md`
-
-- [Requirement format](../pigeon-lns-lua/docs/lorawan/implementation/requirements.md#requirement-format)
-
-### [Supported LoRaWAN profile](../pigeon-lns-lua/docs/lorawan/implementation/scope.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/scope.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Current target](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#current-target)
-- [Source precedence](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#source-precedence)
-- [Normative language](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#normative-language)
-- [Non-negotiable processing order](../pigeon-lns-lua/docs/lorawan/implementation/scope.md#non-negotiable-processing-order)
-
-</details>
-
-### [ — Area title](../pigeon-lns-lua/docs/lorawan/implementation/template.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/template.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/template.md#purpose-and-boundaries)
-- [Wire format / inputs and outputs](../pigeon-lns-lua/docs/lorawan/implementation/template.md#wire-format--inputs-and-outputs)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/template.md#requirements)
-- [State and processing order](../pigeon-lns-lua/docs/lorawan/implementation/template.md#state-and-processing-order)
-- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/template.md#error-behavior)
-- [Security considerations](../pigeon-lns-lua/docs/lorawan/implementation/template.md#security-considerations)
-- [Interfaces and code mapping](../pigeon-lns-lua/docs/lorawan/implementation/template.md#interfaces-and-code-mapping)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/template.md#verification-evidence)
-- [Open questions](../pigeon-lns-lua/docs/lorawan/implementation/template.md#open-questions)
-- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/template.md#change-log)
-
-</details>
-
-### [Erlang source-comment review](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Method and precedence](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#method-and-precedence)
-- [Adopted lessons](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#adopted-lessons)
-- [Rejected legacy shortcuts](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#rejected-legacy-shortcuts)
-- [Deferred observations](../pigeon-lns-lua/docs/lorawan/implementation/upstream-code-comments.md#deferred-observations)
-
-</details>
-
-### [Verification and conformance evidence](../pigeon-lns-lua/docs/lorawan/implementation/verification.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/verification.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Evidence levels](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#evidence-levels)
-- [Required suites](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#required-suites)
-- [Evidence record](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#evidence-record)
-- [Standard commands](../pigeon-lns-lua/docs/lorawan/implementation/verification.md#standard-commands)
-
-</details>
-
-## pigeon-lns-lua/docs/lorawan/implementation/areas
-
-### [ACT — Lua actor runtime and supervision](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#purpose-and-boundaries)
-- [Current Lua implementation audit](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#current-lua-implementation-audit)
-- [Supervision topology](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#supervision-topology)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#requirements)
-- [Actor behavior contract](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#actor-behavior-contract)
-- [Worker protocol](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#worker-protocol)
-- [Failure and retry matrix](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#failure-and-retry-matrix)
-- [Practices not carried over from Erlang](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#practices-not-carried-over-from-erlang)
-- [M4 implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/actor-runtime.md#m4-implementation-work)
-
-</details>
-
-### [DNL — Class A receive windows and downlink](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#purpose-and-boundaries)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#requirements)
-- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#processing-order)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#verification-evidence)
-- [Implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/class-a-downlink.md#implementation-work)
-
-</details>
-
-### [CRY — Cryptographic primitives and key usage](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Boundary](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#boundary)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#requirements)
-- [Required evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#required-evidence)
-- [M1 evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/crypto.md#m1-evidence)
-
-</details>
-
-### [REG-EU — EU863-870 regional profile](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#purpose-and-boundaries)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#requirements)
-- [Frozen tables](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#frozen-tables)
-- [Interface shape](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#interface-shape)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#verification-evidence)
-- [Deferred behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/eu868.md#deferred-behavior)
-
-</details>
-
-### [FRM — PHYPayload and MAC frame codec](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#purpose-and-boundaries)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#requirements)
-- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#processing-order)
-- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#error-behavior)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#verification-evidence)
-- [M1 closure](../pigeon-lns-lua/docs/lorawan/implementation/areas/frame-codec.md#m1-closure)
-
-</details>
-
-### [MGT — Network and device management plane](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#purpose-and-boundaries)
-- [Reference analysis](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#reference-analysis)
-- [Resource model](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#resource-model)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#requirements)
-- [State and processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#state-and-processing-order)
-- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#error-behavior)
-- [Security and operational constraints](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#security-and-operational-constraints)
-- [Interfaces and code mapping](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#interfaces-and-code-mapping)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#verification-evidence)
-- [Delivery slices](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#delivery-slices)
-- [Scheduled implementation and deferred questions](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#scheduled-implementation-and-deferred-questions)
-- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/areas/management-plane.md#change-log)
-
-</details>
-
-### [JON — OTAA join and session creation](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#purpose-and-boundaries)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#requirements)
-- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#processing-order)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#verification-evidence)
-- [M5 implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/otaa-join.md#m5-implementation-work)
-
-</details>
-
-### [UPL — Secure data uplink and application handoff](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#purpose-and-boundaries)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#requirements)
-- [Processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#processing-order)
-- [Error and idempotency behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#error-and-idempotency-behavior)
-- [Version 1 application event](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#version-1-application-event)
-- [Implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/secure-uplink.md#implementation-work)
-
-</details>
-
-### [SEC — Tenant identity, counters and durable security state](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Boundary](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#boundary)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#requirements)
-- [Typed resolution outcomes](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#typed-resolution-outcomes)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/security-state.md#verification-evidence)
-
-</details>
-
-### [GWT — Semtech UDP packet-forwarder gateway transport](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose and boundaries](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#purpose-and-boundaries)
-- [Source analysis and scope](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#source-analysis-and-scope)
-- [Trust and transport model](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#trust-and-transport-model)
-- [Wire inputs and outputs](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#wire-inputs-and-outputs)
-- [Requirements](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#requirements)
-- [State and processing order](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#state-and-processing-order)
-- [Error behavior](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#error-behavior)
-- [Security and resource limits](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#security-and-resource-limits)
-- [Interfaces and code mapping](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#interfaces-and-code-mapping)
-- [Verification evidence](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#verification-evidence)
-- [Implementation work](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#implementation-work)
-- [Change log](../pigeon-lns-lua/docs/lorawan/implementation/areas/semtech-udp-gateway.md#change-log)
-
-</details>
-
-## pigeon-lns-lua/docs/lorawan/protocol-implementation
-
-### [Blockers](../pigeon-lns-lua/docs/lorawan/protocol-implementation/BLOCKERS.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/BLOCKERS.md`
-
-### [Lua protocol library iteration prompt](../pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md`
-
-- [Non-Negotiable Invariants](../pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md#non-negotiable-invariants)
-- [Iteration Procedure](../pigeon-lns-lua/docs/lorawan/protocol-implementation/ITERATION_PROMPT.md#iteration-procedure)
-
-### [Pure LoRaWAN Protocol & MAC Library Implementation Loop](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Purpose](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#purpose)
-- [Run an iteration](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#run-an-iteration)
-- [Control files](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#control-files)
-- [Invariants](../pigeon-lns-lua/docs/lorawan/protocol-implementation/README.md#invariants)
-
-</details>
-
-### [Pure LoRaWAN Protocol & MAC Library Specification](../pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md`
-
-- [1. Scope & Design Principles](../pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md#1-scope--design-principles)
-- [2. Module Boundaries](../pigeon-lns-lua/docs/lorawan/protocol-implementation/SPECIFICATION.md#2-module-boundaries)
-
-### [LoRaWAN Protocol & MAC Library Implementation Status](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Target](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#target)
-- [Completed Slices](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#completed-slices)
-- [Current Slice](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#current-slice)
-- [Candidate Slices](../pigeon-lns-lua/docs/lorawan/protocol-implementation/STATUS.md#candidate-slices)
-
-</details>
-
-## pigeon-lns-lua/docs/lorawan/reference
-
-### [Normative reference documents](../pigeon-lns-lua/docs/lorawan/reference/README.md)
-
-Path: `pigeon-lns-lua/docs/lorawan/reference/README.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Errata](../pigeon-lns-lua/docs/lorawan/reference/README.md#errata)
-- [Openspec implementation](../pigeon-lns-lua/docs/lorawan/reference/README.md#openspec-implementation)
-- [Citation format](../pigeon-lns-lua/docs/lorawan/reference/README.md#citation-format)
-- [Copyright](../pigeon-lns-lua/docs/lorawan/reference/README.md#copyright)
-
-</details>
-
-## pigeon-lns-lua/docs/rewrite
-
-### [Elixir target architecture](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Project layout](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#project-layout)
-- [Runtime and supervision](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#runtime-and-supervision)
-- [Lua to Elixir boundary map](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#lua-to-elixir-boundary-map)
-- [Transport and security boundary](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#transport-and-security-boundary)
-- [Crypto and storage](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#crypto-and-storage)
-- [Deployment dependency rule](../pigeon-lns-lua/docs/rewrite/ARCHITECTURE.md#deployment-dependency-rule)
-
-</details>
-
-### [Rewrite decisions](../pigeon-lns-lua/docs/rewrite/DECISIONS.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/DECISIONS.md`
-
-- [Open implementation choices](../pigeon-lns-lua/docs/rewrite/DECISIONS.md#open-implementation-choices)
-
-### [Rewrite parity matrix](../pigeon-lns-lua/docs/rewrite/PARITY.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/PARITY.md`
-
-- [Fixture contract](../pigeon-lns-lua/docs/rewrite/PARITY.md#fixture-contract)
-
-### [Elixir and Nerves rewrite plan](../pigeon-lns-lua/docs/rewrite/PLAN.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/PLAN.md`
-
-<details>
-<summary>Sections</summary>
-
-- [E0 — freeze behavior and fixtures](../pigeon-lns-lua/docs/rewrite/PLAN.md#e0--freeze-behavior-and-fixtures)
-- [E1 — host and firmware foundation](../pigeon-lns-lua/docs/rewrite/PLAN.md#e1--host-and-firmware-foundation)
-- [E2 — pure protocol parity](../pigeon-lns-lua/docs/rewrite/PLAN.md#e2--pure-protocol-parity)
-- [E3 — persistence and tenant identity](../pigeon-lns-lua/docs/rewrite/PLAN.md#e3--persistence-and-tenant-identity)
-- [E4 — supervised ownership and join](../pigeon-lns-lua/docs/rewrite/PLAN.md#e4--supervised-ownership-and-join)
-- [E5 — complete radio slice](../pigeon-lns-lua/docs/rewrite/PLAN.md#e5--complete-radio-slice)
-- [E6 — management and operational parity](../pigeon-lns-lua/docs/rewrite/PLAN.md#e6--management-and-operational-parity)
-- [E7 — Raspberry Pi qualification](../pigeon-lns-lua/docs/rewrite/PLAN.md#e7--raspberry-pi-qualification)
-- [E8 — cutover and rollback rehearsal](../pigeon-lns-lua/docs/rewrite/PLAN.md#e8--cutover-and-rollback-rehearsal)
-
-</details>
-
-### [Lua to Zig rewrite](../pigeon-lns-lua/docs/rewrite/README.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/README.md`
-
-- [Reading order](../pigeon-lns-lua/docs/rewrite/README.md#reading-order)
-- [Working loop](../pigeon-lns-lua/docs/rewrite/README.md#working-loop)
-- [First task](../pigeon-lns-lua/docs/rewrite/README.md#first-task)
-
-### [Rewrite skill catalog](../pigeon-lns-lua/docs/rewrite/SKILLS.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/SKILLS.md`
-
-- [Discovery and use](../pigeon-lns-lua/docs/rewrite/SKILLS.md#discovery-and-use)
-- [Expected result](../pigeon-lns-lua/docs/rewrite/SKILLS.md#expected-result)
-
-### [Rewrite slice template](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md`
-
-- [Contract](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md#contract)
-- [Verification](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md#verification)
-- [Completion](../pigeon-lns-lua/docs/rewrite/SLICE_TEMPLATE.md#completion)
-
-### [Rewrite status](../pigeon-lns-lua/docs/rewrite/STATUS.md)
-
-Path: `pigeon-lns-lua/docs/rewrite/STATUS.md`
-
-- [Evidence updates](../pigeon-lns-lua/docs/rewrite/STATUS.md#evidence-updates)
-- [Known documentation differences](../pigeon-lns-lua/docs/rewrite/STATUS.md#known-documentation-differences)
-- [Documentation preparation validation](../pigeon-lns-lua/docs/rewrite/STATUS.md#documentation-preparation-validation)
-
-## pigeon-lns-lua/native/libpigeon-lorawan
-
-### [libpigeon-lorawan](../pigeon-lns-lua/native/libpigeon-lorawan/README.md)
-
-Path: `pigeon-lns-lua/native/libpigeon-lorawan/README.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Layout](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#layout)
-- [Build & test](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#build--test)
-- [API overview](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#api-overview)
-- [LuaJIT usage](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#luajit-usage)
-- [Basic Station support](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#basic-station-support)
-- [Testing methodology (why you can trust the output)](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#testing-methodology-why-you-can-trust-the-output)
-- [Status / scope](../pigeon-lns-lua/native/libpigeon-lorawan/README.md#status--scope)
-
-</details>
-
-## pigeon-lns-zig-rewrite
-
-### [ADR-001: Rewrite pigeon-lns in Zig](../pigeon-lns-zig-rewrite/ADR-001-zig.md)
-
-Path: `pigeon-lns-zig-rewrite/ADR-001-zig.md`
-
-<details>
-<summary>Sections</summary>
-
-- [Context](../pigeon-lns-zig-rewrite/ADR-001-zig.md#context)
-- [Decision](../pigeon-lns-zig-rewrite/ADR-001-zig.md#decision)
-- [SQLite key/value persistence practices](../pigeon-lns-zig-rewrite/ADR-001-zig.md#sqlite-keyvalue-persistence-practices)
-- [Invariants](../pigeon-lns-zig-rewrite/ADR-001-zig.md#invariants)
-- [Proposed rewrite slices](../pigeon-lns-zig-rewrite/ADR-001-zig.md#proposed-rewrite-slices)
-- [Consequences](../pigeon-lns-zig-rewrite/ADR-001-zig.md#consequences)
-- [Reconsideration](../pigeon-lns-zig-rewrite/ADR-001-zig.md#reconsideration)
-- [References](../pigeon-lns-zig-rewrite/ADR-001-zig.md#references)
 
 </details>
 

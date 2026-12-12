@@ -28,7 +28,7 @@ pub const Loop = struct {
     }
 
     pub fn run(self: Loop, mode: RunMode) !void {
-        try check(c.uv_run(self.handle, @intFromEnum(mode)));
+        try check(c.uv_run(self.handle, @backingInt(mode)));
     }
 };
 
@@ -380,7 +380,7 @@ pub const Poll = struct {
             }
         };
 
-        try check(c.uv_poll_start(self.handle, @intFromEnum(event), Wrapper.callback));
+        try check(c.uv_poll_start(self.handle, @backingInt(event), Wrapper.callback));
     }
 };
 

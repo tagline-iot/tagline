@@ -8,17 +8,17 @@ fn pathFor(name: []const u8) ![]u8 {
 }
 
 fn removeArtifacts(path: []const u8) void {
-    const path_z = allocator.dupeZ(u8, path) catch return;
+    const path_z = allocator.dupeSentinel(u8, path, 0) catch return;
     defer allocator.free(path_z);
     _ = std.c.unlink(path_z.ptr);
     const wal = std.fmt.allocPrint(allocator, "{s}-wal", .{path}) catch return;
     defer allocator.free(wal);
-    const wal_z = allocator.dupeZ(u8, wal) catch return;
+    const wal_z = allocator.dupeSentinel(u8, wal, 0) catch return;
     defer allocator.free(wal_z);
     _ = std.c.unlink(wal_z.ptr);
     const shm = std.fmt.allocPrint(allocator, "{s}-shm", .{path}) catch return;
     defer allocator.free(shm);
-    const shm_z = allocator.dupeZ(u8, shm) catch return;
+    const shm_z = allocator.dupeSentinel(u8, shm, 0) catch return;
     defer allocator.free(shm_z);
     _ = std.c.unlink(shm_z.ptr);
 }
@@ -26,7 +26,7 @@ fn removeArtifacts(path: []const u8) void {
 fn artifactExists(path: []const u8, suffix: []const u8) bool {
     const full = std.fmt.allocPrint(allocator, "{s}{s}", .{ path, suffix }) catch return false;
     defer allocator.free(full);
-    const full_z = allocator.dupeZ(u8, full) catch return false;
+    const full_z = allocator.dupeSentinel(u8, full, 0) catch return false;
     defer allocator.free(full_z);
     return std.c.access(full_z.ptr, 0) == 0;
 }

@@ -83,7 +83,7 @@ fn log(level: Level, scope: []const u8, event: []const u8, message: []const u8, 
     lockMutex();
     defer mutex.unlock();
     if (!enabled) return;
-    if (@intFromEnum(level) < @intFromEnum(min_level)) return;
+    if (@backingInt(level) < @backingInt(min_level)) return;
 
     const record = .{
         .ts_ms = time_mod.milliTimestamp(),
@@ -117,7 +117,7 @@ fn writeFileRecord(encoded: []const u8) void {
     const path = std.fs.path.join(std.heap.page_allocator, &.{ dir, filename }) catch return;
     defer std.heap.page_allocator.free(path);
 
-    const path_z = std.heap.page_allocator.dupeZ(u8, path) catch return;
+    const path_z = std.heap.page_allocator.dupeSentinel(u8, path, 0) catch return;
     defer std.heap.page_allocator.free(path_z);
 
     const file = std.c.fopen(path_z.ptr, "ab") orelse return;
@@ -133,7 +133,7 @@ fn writeFileRecord(encoded: []const u8) void {
 
 fn restrictPathMode(allocator: std.mem.Allocator, path: []const u8, mode: std.c.mode_t) !void {
     if (builtin.os.tag == .windows) return;
-    const path_z = try allocator.dupeZ(u8, path);
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
     if (std.c.chmod(path_z.ptr, mode) != 0) return error.FilePermissionsFailed;
 }

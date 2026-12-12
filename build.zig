@@ -87,7 +87,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
-    if (b.args) |args| run_cmd.addArgs(args);
+    run_cmd.addPassthruArgs();
 
     const run_step = b.step("run", "Run the LoRaWAN UDP bridge");
     run_step.dependOn(&run_cmd.step);
@@ -149,7 +149,7 @@ pub fn build(b: *std.Build) void {
     });
     configureNativeDeps(b, outbox_benchmark, sqlite_lib, libuv_lib, sqlite_c_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     const outbox_benchmark_run = b.addRunArtifact(outbox_benchmark);
-    if (b.args) |args| outbox_benchmark_run.addArgs(args);
+    outbox_benchmark_run.addPassthruArgs();
     const outbox_benchmark_step = b.step("outbox-bench", "Run the opt-in sustained outbox benchmark");
     outbox_benchmark_step.dependOn(&outbox_benchmark_run.step);
 }

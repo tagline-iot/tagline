@@ -5,9 +5,7 @@
 //! than translating QuickJS headers independently.
 
 const std = @import("std");
-const qjs = @cImport({
-    @cInclude("quickjs.h");
-});
+const qjs = @import("quickjs_c");
 
 /// The one translated QuickJS API shared by all host-side adapters.
 pub const c_api = qjs;

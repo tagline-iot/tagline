@@ -215,7 +215,7 @@ pub const Store = struct {
         const ordered_migrations = try prepareMigrations(allocator, migrations);
         defer allocator.free(ordered_migrations);
 
-        const path_z = allocator.dupeZ(u8, path) catch return error.Sqlite;
+        const path_z = allocator.dupeSentinel(u8, path, 0) catch return error.Sqlite;
         defer allocator.free(path_z);
 
         var db: ?*sqlite.sqlite3 = null;
@@ -272,7 +272,7 @@ pub const Store = struct {
         const held = self.acquireAccess();
         defer self.releaseAccess(held);
         const db = try self.dbHandle();
-        const sql_z = self.allocator.dupeZ(u8, sql) catch return error.Sqlite;
+        const sql_z = self.allocator.dupeSentinel(u8, sql, 0) catch return error.Sqlite;
         defer self.allocator.free(sql_z);
 
         var message: [*c]u8 = null;
@@ -1812,7 +1812,7 @@ fn testDatabasePath(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
 }
 
 fn createLegacyDatabase(path: []const u8) Error!void {
-    const path_z = std.testing.allocator.dupeZ(u8, path) catch return error.Sqlite;
+    const path_z = std.testing.allocator.dupeSentinel(u8, path, 0) catch return error.Sqlite;
     defer std.testing.allocator.free(path_z);
     var db: ?*sqlite.sqlite3 = null;
     var result = sqlite.sqlite3_open(path_z.ptr, &db);

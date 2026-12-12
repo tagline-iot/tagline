@@ -1,5 +1,25 @@
 # Implementation slice: app-kv-outbox-atomicity
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+- [Slice sizing](#slice-sizing)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Add an application-owned KV schema migration and Db-backed repository transaction seam so KV mutations and outbox enqueue commit atomically on the same SQLite connection, with migration, rollback, reopen, and binary-value tests.

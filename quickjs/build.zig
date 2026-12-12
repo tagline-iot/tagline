@@ -9,12 +9,21 @@ pub fn build(b: *std.Build) void {
     const async_kvstore = kvstore_dep.module("kvstore_async");
     const sqlite_lib = kvstore_dep.artifact("sqlite3");
 
+    const quickjs_c = b.addTranslateC(.{
+        .root_source_file = quickjs_dep.path("quickjs.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    quickjs_c.addIncludePath(quickjs_dep.path("."));
+    const quickjs_c_module = quickjs_c.createModule();
+
     const quickjs_runtime = b.addModule("quickjs", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
     });
     quickjs_runtime.addIncludePath(quickjs_dep.path("."));
+    quickjs_runtime.addImport("quickjs_c", quickjs_c_module);
 
     const quickjs_lib = b.addLibrary(.{
         .name = "quickjs",
@@ -46,6 +55,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     ffi_tests.root_module.addIncludePath(quickjs_dep.path("."));
+    ffi_tests.root_module.addImport("quickjs_c", quickjs_c_module);
     ffi_tests.root_module.linkLibrary(quickjs_lib);
     const ffi_run = b.addRunArtifact(ffi_tests);
     const ffi_step = b.step("quickjs-ffi-test", "Run standalone QuickJS FFI tests");
@@ -77,9 +87,11 @@ pub fn build(b: *std.Build) void {
     example_tests.root_module.addImport("quickjs", quickjs_runtime);
     example_tests.root_module.addImport("kvstore_async", async_kvstore);
     example_tests.root_module.addImport("kvstore_quickjs", adapter);
-    const example_options = b.addOptions();
-    example_options.addOption([]const u8, "script", b.build_root.handle.readFileAlloc(b.graph.io, "examples/storage.js", std.heap.page_allocator, .limited(64 * 1024)) catch @panic("unable to read QuickJS example"));
-    example_tests.root_module.addOptions("build_options", example_options);
+    // Build scripts cannot read source files directly; embed the example via a generated module.
+    const example_files = b.addWriteFiles();
+    _ = example_files.addCopyFile(b.path("examples/storage.js"), "storage.js");
+    const example_options = example_files.add("build_options.zig", "pub const script: []const u8 = @embedFile(\"storage.js\");\n");
+    example_tests.root_module.addAnonymousImport("build_options", .{ .root_source_file = example_options });
     example_tests.root_module.linkLibrary(sqlite_lib);
     example_tests.root_module.linkLibrary(quickjs_lib);
     const example_step = b.step("quickjs-example-test", "Run the checked-in QuickJS storage example");

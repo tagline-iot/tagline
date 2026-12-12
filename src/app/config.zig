@@ -396,7 +396,7 @@ fn loadOptionalSentinelStringFromEnvMap(allocator: std.mem.Allocator, env_map: *
     if (value.len == 0) {
         return null;
     }
-    return try allocator.dupeZ(u8, value);
+    return try allocator.dupeSentinel(u8, value, 0);
 }
 
 test "validate accepts config even when frontend root is missing" {

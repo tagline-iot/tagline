@@ -1,5 +1,9 @@
 # Z0 parity ledger
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+<!-- docs-nav:end -->
+
 Owner for all unresolved rows: slice owner / Pigeon rewrite maintainer. Lua
 revision for every row is `16393b43b014ee6d48e0d7284a2ab56bae0c3893`.
 The local Zig evidence is workspace revision `646488e4cc8b0bcb499c920b114c6ed6bcf07355`,

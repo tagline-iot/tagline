@@ -254,7 +254,7 @@ pub fn createConflictMessage(comptime entity_name: []const u8) []const u8 {
 pub fn deinitRecord(allocator: std.mem.Allocator, record: anytype) void {
     if (@hasDecl(@TypeOf(record), "deinit")) {
         var mutable_record = record;
-        switch (@typeInfo(@TypeOf(@TypeOf(record).deinit)).@"fn".params.len) {
+        switch (@typeInfo(@TypeOf(@TypeOf(record).deinit)).@"fn".param_types.len) {
             1 => mutable_record.deinit(),
             2 => mutable_record.deinit(allocator),
             else => @compileError("record deinit must accept either self or self plus allocator"),
@@ -265,7 +265,7 @@ pub fn deinitRecord(allocator: std.mem.Allocator, record: anytype) void {
 pub fn deinitWriteInput(allocator: std.mem.Allocator, write_input: anytype) void {
     if (@hasDecl(@TypeOf(write_input), "deinit")) {
         var mutable_write_input = write_input;
-        switch (@typeInfo(@TypeOf(@TypeOf(write_input).deinit)).@"fn".params.len) {
+        switch (@typeInfo(@TypeOf(@TypeOf(write_input).deinit)).@"fn".param_types.len) {
             1 => mutable_write_input.deinit(),
             2 => mutable_write_input.deinit(allocator),
             else => @compileError("write input deinit must accept either self or self plus allocator"),

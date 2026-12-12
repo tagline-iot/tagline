@@ -1,5 +1,25 @@
 # Implementation slice: z1-runtime-storage-contracts
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Proposed slices](#proposed-slices)
+- [Remaining limitations](#remaining-limitations)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Establish the Pigeon-ready Zig application shell and durable storage contracts: bounded actor lifecycle, typed versioned SQLite KV persistence, indexed repositories, migrations, same-connection outbox support, restart recovery, and explicit resource limits without accepting Pigeon traffic.

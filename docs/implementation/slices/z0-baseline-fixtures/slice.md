@@ -1,5 +1,24 @@
 # Implementation slice: z0-baseline-fixtures
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Freeze the authoritative Lua and Zig revisions, inventory Pigeon behavior, and export a deterministic language-neutral parity fixture corpus with a completed parity ledger before any Pigeon traffic implementation.

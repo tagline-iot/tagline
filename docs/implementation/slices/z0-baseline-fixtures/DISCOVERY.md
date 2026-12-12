@@ -1,5 +1,19 @@
 # Z0 discovery report
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Frozen references](#frozen-references)
+- [Lua inventory](#lua-inventory)
+- [Runner contract](#runner-contract)
+- [Zig foundation assessment](#zig-foundation-assessment)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Frozen references
 
 | Reference | Revision or profile | Evidence | Status |

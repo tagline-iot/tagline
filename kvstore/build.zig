@@ -113,6 +113,6 @@ pub fn build(b: *std.Build) void {
     benchmark.root_module.linkLibrary(sqlite_lib);
     const benchmark_step = b.step("bench", "Run reproducible kvstore throughput and latency benchmark");
     const benchmark_run = b.addRunArtifact(benchmark);
-    if (b.args) |args| benchmark_run.addArgs(args);
+    benchmark_run.addPassthruArgs();
     benchmark_step.dependOn(&benchmark_run.step);
 }

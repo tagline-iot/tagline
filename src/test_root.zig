@@ -1,4 +1,10 @@
 test {
+    _ = @import("lib/lorawan/binary.zig");
+    _ = @import("lib/lorawan/eui.zig");
+    _ = @import("lib/lorawan/frame.zig");
+    _ = @import("lib/lorawan/join.zig");
+    _ = @import("lib/lorawan/crypto.zig");
+    _ = @import("lib/lorawan/test/codec_crypto_test.zig");
     _ = @import("lib/logger.zig");
     _ = @import("lib/time.zig");
     _ = @import("lib/uv.zig");

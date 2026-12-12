@@ -2,7 +2,7 @@
     .name = .zig_quickjs,
     .version = "0.1.0",
     .fingerprint = 0x50211470a6e9912d,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .quickjs = .{
             .url = "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.11.0.tar.gz",

@@ -21,5 +21,6 @@ Complete and dry; no tutorials and no opinions.
 ## Documents
 
 <!-- docs-list:start -->
+- [LoRaWAN codec and cryptography](lorawan-codec-crypto.md)
 - [Outbox load benchmark](outbox-load-benchmark.md)
 <!-- docs-list:end -->

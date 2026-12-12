@@ -42,7 +42,7 @@ pub const Context = struct {
 
     pub fn socket(self: *const Context, socket_type: SocketType) !Socket {
         const handle = self.handle orelse return error.ContextTerminated;
-        return .{ .handle = zmq_socket(handle, @intFromEnum(socket_type)) orelse return error.SocketCreationFailed };
+        return .{ .handle = zmq_socket(handle, @backingInt(socket_type)) orelse return error.SocketCreationFailed };
     }
 };
 

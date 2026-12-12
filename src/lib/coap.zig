@@ -106,7 +106,7 @@ pub fn encode(message: Message, out: []u8) EncodeError![]u8 {
     if (out.len < needed) return error.OutputTooSmall;
 
     out[0] = (@as(u8, message.version) << 6) |
-        (@as(u8, @intFromEnum(message.msg_type)) << 4) |
+        (@as(u8, @backingInt(message.msg_type)) << 4) |
         @as(u8, @intCast(message.token.len));
     out[1] = message.code;
     std.mem.writeInt(u16, out[2..4], message.message_id, .big);
@@ -140,7 +140,7 @@ pub fn parse(raw: []const u8, options_out: []Option) ParseError!Message {
 
     var message = Message{
         .version = version,
-        .msg_type = @enumFromInt((first >> 4) & 3),
+        .msg_type = @fromBackingInt(@intCast((first >> 4) & 3)),
         .code = raw[1],
         .message_id = std.mem.readInt(u16, raw[2..4], .big),
         .token = raw[4 .. 4 + token_len],

@@ -2,7 +2,7 @@
     .name = .zig_kvstore,
     .version = "0.1.0",
     .fingerprint = 0x8343c08f09ea46b0,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .sqlite = .{
             .url = "https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip",

@@ -323,14 +323,14 @@ pub fn main(init: std.process.Init) !void {
 
     const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ std.c.getpid(), nowNs() });
     defer allocator.free(database_path);
-    const path_z = try allocator.dupeZ(u8, database_path);
+    const path_z = try allocator.dupeSentinel(u8, database_path, 0);
     defer allocator.free(path_z);
     defer {
         _ = std.c.unlink(path_z.ptr);
         var suffix: [128]u8 = undefined;
         for ([_][]const u8{ "-wal", "-shm" }) |ending| {
             const suffix_path = std.fmt.bufPrint(&suffix, "{s}{s}", .{ database_path, ending }) catch continue;
-            const suffix_z = allocator.dupeZ(u8, suffix_path) catch continue;
+            const suffix_z = allocator.dupeSentinel(u8, suffix_path, 0) catch continue;
             defer allocator.free(suffix_z);
             _ = std.c.unlink(suffix_z.ptr);
         }

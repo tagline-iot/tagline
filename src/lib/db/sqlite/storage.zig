@@ -287,7 +287,7 @@ pub const SQLiteDb = struct {
     pub fn create(allocator: std.mem.Allocator, path: []const u8) !*Db {
         try ensureDbDir(path);
 
-        const path_z = try allocator.dupeZ(u8, path);
+        const path_z = try allocator.dupeSentinel(u8, path, 0);
         defer allocator.free(path_z);
 
         var db_ptr: ?*c.sqlite3 = null;
@@ -347,7 +347,7 @@ pub const SQLiteDb = struct {
     }
 
     fn execUnlocked(self: *SQLiteDb, sql: []const u8) !void {
-        const sql_z = try self.allocator.dupeZ(u8, sql);
+        const sql_z = try self.allocator.dupeSentinel(u8, sql, 0);
         defer self.allocator.free(sql_z);
 
         var err_msg: [*c]u8 = null;
@@ -390,7 +390,7 @@ fn ensureDbDir(path: []const u8) !void {
 
 fn restrictPathMode(allocator: std.mem.Allocator, path: []const u8, mode: std.c.mode_t) !void {
     if (@import("builtin").os.tag == .windows) return;
-    const path_z = try allocator.dupeZ(u8, path);
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
     defer allocator.free(path_z);
     if (std.c.chmod(path_z.ptr, mode) != 0) return error.FilePermissionsFailed;
 }

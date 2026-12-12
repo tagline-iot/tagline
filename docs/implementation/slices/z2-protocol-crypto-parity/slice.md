@@ -1,5 +1,25 @@
 # Implementation slice: z2-protocol-crypto-parity
 
+<!-- docs-nav:start -->
+[Docs](../../../README.md) · [All contents](../../../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Objective](#objective)
+- [Requirement IDs](#requirement-ids)
+- [Scope and source of truth](#scope-and-source-of-truth)
+- [Scope](#scope)
+- [Acceptance gates](#acceptance-gates)
+- [State](#state)
+- [Handoffs](#handoffs)
+- [Failure, restart, and resource cases](#failure-restart-and-resource-cases)
+- [Remaining limitations](#remaining-limitations)
+- [Proposed slices](#proposed-slices)
+
+</details>
+<!-- docs-nav:end -->
+
 ## Objective
 
 Port pure protocol and cryptographic behavior from the authoritative Lua implementation into a standalone Zig layer with fixture-verified codecs, counters, crypto, EU868/RX1 policy, MAC commands, and ADR behavior.
