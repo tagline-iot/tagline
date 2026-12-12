@@ -1,0 +1,721 @@
+//! Functions runtime composition (ADR-0006): deploys functions into the
+//! control database, runs HTTP invocations on the worker pool, and delivers
+//! asynchronous invocations from each tenant's outbox.
+//!
+//! Threads:
+//! - The event-loop thread deploys, starts HTTP invocations, runs the
+//!   scheduler, and finishes deferred HTTP responses.
+//! - Pool workers run JavaScript; a finished HTTP invocation is handed back
+//!   to the loop through a uv_async.
+//! - Each tenant's relay thread delivers `function:<name>` outbox events by
+//!   running the invocation on the pool and waiting for it.
+
+const std = @import("std");
+const functions = @import("functions");
+
+const db_mod = @import("../../lib/db.zig");
+const sqlite_mod = @import("../../lib/db/sqlite.zig");
+const uv_mod = @import("../../lib/uv.zig");
+const time_mod = @import("../../lib/time.zig");
+const logger_mod = @import("../../lib/logger.zig");
+const deferred_mod = @import("../../lib/http/deferred.zig");
+const response_mod = @import("../../lib/http/response.zig");
+const functions_repo = @import("../repository/impl/functions_repository.zig");
+const tenants_repo = @import("../repository/impl/tenants_repository.zig");
+const outbox = @import("../repository/impl/outbox_repository.zig");
+const relay_mod = @import("../outbox/relay.zig");
+const transport_mod = @import("../outbox/transport.zig");
+
+const Db = db_mod.Db;
+const Manifest = functions.Manifest;
+
+pub const Config = struct {
+    workers: usize = 2,
+    /// Directory for tenant databases created by deploy.
+    tenant_directory: []const u8,
+    scheduler_interval_ms: u64 = 1_000,
+    relay_scan_interval_ms: u64 = 1_000,
+    /// Longer than the largest invocation timeout, so a lease never expires
+    /// while its invocation still runs.
+    relay_lease_ms: i64 = 120_000,
+    relay_max_attempts: i64 = 5,
+    relay_retry_base_delay_ms: i64 = 1_000,
+};
+
+pub const Error = error{
+    InvalidName,
+    TenantNotFound,
+    FunctionNotFound,
+    NoHttpTrigger,
+    InvalidEvent,
+    Busy,
+    NotStarted,
+};
+
+pub const Deployment = struct {
+    version: i64,
+    sha256: [64]u8,
+};
+
+pub const Service = struct {
+    allocator: std.mem.Allocator,
+    control: *Db,
+    config: Config,
+    pool: *functions.Pool,
+    /// Delivers outbox events whose destination is not a function.
+    fallback: ?transport_mod.Transport,
+    io_backend: std.Io.Threaded,
+    loop: ?uv_mod.Loop = null,
+    async_handle: ?uv_mod.Async = null,
+    timer: ?uv_mod.Timer = null,
+    /// Finished HTTP invocations waiting for the loop thread; guarded by
+    /// `mutex`.
+    mutex: std.Io.Mutex = .init,
+    finished: ?*HttpInvocation = null,
+    /// HTTP invocations submitted and not yet answered (loop thread).
+    in_flight: usize = 0,
+    tenants: std.StringHashMapUnmanaged(*TenantRuntime) = .empty,
+    schedules: std.ArrayList(Schedule) = .empty,
+    schedules_dirty: bool = true,
+
+    pub fn init(allocator: std.mem.Allocator, control: *Db, config: Config, fallback: ?transport_mod.Transport) !*Service {
+        const self = try allocator.create(Service);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .control = control,
+            .config = config,
+            .pool = undefined,
+            .fallback = fallback,
+            .io_backend = std.Io.Threaded.init(allocator, .{}),
+        };
+        errdefer self.io_backend.deinit();
+        std.Io.Dir.cwd().createDirPath(self.io(), config.tenant_directory) catch return error.TenantDirectoryUnavailable;
+        self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers });
+        return self;
+    }
+
+    fn io(self: *Service) std.Io {
+        return self.io_backend.io();
+    }
+
+    /// Start the loop-side machinery and a relay for every tenant that has
+    /// functions. Call on the event-loop thread.
+    pub fn start(self: *Service, loop: uv_mod.Loop) !void {
+        self.loop = loop;
+        const async_memory = try self.allocator.create(uv_mod.c.uv_async_t);
+        self.async_handle = uv_mod.Async.init(async_memory, loop, onAsync) catch |err| {
+            self.allocator.destroy(async_memory);
+            return err;
+        };
+        self.async_handle.?.setData(self);
+        const timer_memory = try self.allocator.create(uv_mod.c.uv_timer_t);
+        self.timer = uv_mod.Timer.init(timer_memory, loop) catch |err| {
+            self.allocator.destroy(timer_memory);
+            return err;
+        };
+        self.timer.?.setData(self);
+        try self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
+
+        const active = try functions_repo.Repository.init(self.control).listActive(self.allocator, null);
+        defer functions_repo.freeVersions(self.allocator, active);
+        for (active) |version| {
+            _ = self.tenantRuntime(version.tenant_id) catch |err| logger_mod.err("functions", "tenant_start_failed", "could not start the tenant relay", .{
+                .tenant_id = version.tenant_id,
+                .error_name = @errorName(err),
+            });
+        }
+    }
+
+    /// Stops relays (finishing deliveries in progress), then the pool, then
+    /// answers or drops HTTP invocations still pending. Call after the HTTP
+    /// listener closed its connections.
+    pub fn deinit(self: *Service) void {
+        var tenants = self.tenants.valueIterator();
+        while (tenants.next()) |runtime| runtime.*.stop();
+        self.pool.deinit();
+        self.drainFinished();
+        tenants = self.tenants.valueIterator();
+        while (tenants.next()) |runtime| runtime.*.destroy();
+        self.tenants.deinit(self.allocator);
+        for (self.schedules.items) |*schedule| schedule.deinit(self.allocator);
+        self.schedules.deinit(self.allocator);
+        if (self.timer) |timer| timer.closeWith(onTimerClosed);
+        if (self.async_handle) |handle| handle.close(onAsyncClosed);
+        if (self.loop) |loop| loop.run(.nowait) catch {};
+        self.io_backend.deinit();
+        self.allocator.destroy(self);
+    }
+
+    pub fn metrics(self: *Service) functions.pool.Metrics {
+        return self.pool.metrics();
+    }
+
+    // --- deploy ------------------------------------------------------------
+
+    /// Validate and store a new version and make it active. Creates the
+    /// tenant (and its database) when it does not exist yet.
+    pub fn deploy(self: *Service, tenant_id: []const u8, name: []const u8, manifest_json: []const u8, source: []const u8) !Deployment {
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        var manifest = try functions.manifest.parse(self.allocator, manifest_json);
+        defer manifest.deinit();
+        const canonical = try manifest.canonicalJson(self.allocator);
+        defer self.allocator.free(canonical);
+        if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidBundle;
+        try self.ensureTenant(tenant_id);
+        const deployed = try functions_repo.Repository.init(self.control).deploy(tenant_id, name, canonical, source, time_mod.milliTimestamp());
+        self.schedules_dirty = true;
+        if (self.loop != null) _ = try self.tenantRuntime(tenant_id);
+        logger_mod.info("functions", "deployed", "function version deployed", .{ .tenant_id = tenant_id, .function = name, .version = deployed.version });
+        return .{ .version = deployed.version, .sha256 = deployed.sha256 };
+    }
+
+    fn ensureTenant(self: *Service, tenant_id: []const u8) !void {
+        const repo = tenants_repo.Repository.init(self.control);
+        if (try repo.get(self.allocator, tenant_id)) |existing| {
+            var tenant = existing;
+            tenant.deinit(self.allocator);
+            return;
+        }
+        const file_name = try std.fmt.allocPrint(self.allocator, "{s}.db", .{tenant_id});
+        defer self.allocator.free(file_name);
+        const path = try std.fs.path.join(self.allocator, &.{ self.config.tenant_directory, file_name });
+        defer self.allocator.free(path);
+        const now = time_mod.milliTimestamp();
+        try repo.create(.{ .tenant_id = tenant_id, .display_name = tenant_id, .database_path = path, .created_at_ms = now, .updated_at_ms = now });
+    }
+
+    pub fn list(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]functions_repo.Version {
+        return functions_repo.Repository.init(self.control).listActive(allocator, tenant_id);
+    }
+
+    // --- synchronous HTTP invocations ------------------------------------------
+
+    /// Start an HTTP-triggered invocation of the active version. Errors are
+    /// reported before anything runs. On success, set the returned
+    /// invocation's `deferred` before control returns to the event loop.
+    pub fn startHttp(self: *Service, tenant_id: []const u8, name: []const u8, event_json: []const u8, identity: ?[]const u8) !*HttpInvocation {
+        if (self.loop == null) return error.NotStarted;
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
+        var version = (try functions_repo.Repository.init(self.control).loadActive(self.allocator, tenant_id, name)) orelse return error.FunctionNotFound;
+        var manifest = functions.manifest.parse(self.allocator, version.manifest) catch |err| {
+            version.deinit(self.allocator);
+            return err;
+        };
+        const invocation = self.allocator.create(HttpInvocation) catch |err| {
+            manifest.deinit();
+            version.deinit(self.allocator);
+            return err;
+        };
+        // From here the invocation owns the version and manifest.
+        invocation.* = .{ .service = self, .version = version, .manifest = manifest, .job = undefined };
+        errdefer invocation.release();
+        if (!invocation.manifest.hasHttpTrigger()) return error.NoHttpTrigger;
+        const tenant = try self.tenantRuntime(tenant_id);
+        invocation.event_json = try self.allocator.dupe(u8, event_json);
+        invocation.filename = try std.fmt.allocPrint(self.allocator, "{s}.js", .{name});
+        if (identity) |value| invocation.identity = try self.allocator.dupe(u8, value);
+        randomId(&invocation.invocation_id);
+        invocation.job = self.job(&invocation.version, &invocation.manifest, tenant, .{
+            .invocation_id = &invocation.invocation_id,
+            .function_name = invocation.version.name,
+            .version = invocation.version.version,
+            .tenant = invocation.version.tenant_id,
+            .trigger = "http",
+            .identity = invocation.identity,
+        }, invocation.event_json, invocation.filename);
+        invocation.job.on_complete = HttpInvocation.complete;
+        invocation.job.user_data = invocation;
+        self.pool.submit(&invocation.job) catch |err| return switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.Busy,
+        };
+        self.in_flight += 1;
+        return invocation;
+    }
+
+    fn job(self: *Service, version: *const functions_repo.Version, manifest: *const Manifest, tenant: *TenantRuntime, context: functions.runtime.Context, event_json: []const u8, filename: []const u8) functions.Job {
+        return .{
+            .request = .{
+                .source = version.source,
+                .filename = filename,
+                .handler = manifest.handler,
+                .event_json = event_json,
+                .context = context,
+                .limits = manifest.runtimeLimits(),
+                .grants = manifest.grants(),
+                .log = .{ .context = self, .write = writeLog },
+                .resolver = .{ .context = self, .resolve = resolveVersion },
+            },
+            .database_path = tenant.database_path,
+            .concurrency_limit = manifest.limits.concurrency,
+            .on_complete = undefined,
+        };
+    }
+
+    fn drainFinished(self: *Service) void {
+        self.mutex.lockUncancelable(self.io());
+        var pending = self.finished;
+        self.finished = null;
+        self.mutex.unlock(self.io());
+        // The list is newest first; answer in completion order.
+        var ordered: ?*HttpInvocation = null;
+        while (pending) |item| {
+            pending = item.next;
+            item.next = ordered;
+            ordered = item;
+        }
+        while (ordered) |item| {
+            ordered = item.next;
+            self.in_flight -= 1;
+            item.respond();
+        }
+    }
+
+    fn onAsyncClosed(raw: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
+        const handle: *uv_mod.c.uv_async_t = @ptrCast(@alignCast(raw.?));
+        const self: *Service = @ptrCast(@alignCast(handle.data.?));
+        self.allocator.destroy(handle);
+    }
+
+    fn onTimerClosed(raw: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
+        const handle: *uv_mod.c.uv_timer_t = @ptrCast(@alignCast(raw.?));
+        const self: *Service = @ptrCast(@alignCast(handle.data.?));
+        self.allocator.destroy(handle);
+    }
+
+    fn onAsync(handle: *uv_mod.Async) void {
+        const self = handle.getData(Service) orelse return;
+        self.drainFinished();
+    }
+
+    // --- asynchronous invocations ----------------------------------------------
+
+    /// Enqueue an invocation of the active version in the tenant's outbox.
+    /// Returns the invocation ID (32 hex characters).
+    pub fn enqueue(self: *Service, tenant_id: []const u8, name: []const u8, trigger: []const u8, event_json: []const u8) ![32]u8 {
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
+        const version = (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, name)) orelse return error.FunctionNotFound;
+        const tenant = try self.tenantRuntime(tenant_id);
+        var id: [32]u8 = undefined;
+        randomId(&id);
+        try tenant.enqueue(&id, name, version, trigger, event_json);
+        return id;
+    }
+
+    // --- scheduler -----------------------------------------------------------
+
+    fn onTimer(timer: *uv_mod.Timer) void {
+        const self = timer.getData(Service) orelse return;
+        self.runSchedules(time_mod.milliTimestamp()) catch |err| logger_mod.err("functions", "scheduler_failed", "scheduler tick failed", .{ .error_name = @errorName(err) });
+    }
+
+    /// Enqueue one invocation per due slot. A slot's invocation ID is
+    /// derived from the slot, so enqueueing it twice (for example around a
+    /// restart) is a no-op. Missed slots are not replayed.
+    pub fn runSchedules(self: *Service, now_ms: i64) !void {
+        if (self.schedules_dirty) try self.reloadSchedules();
+        for (self.schedules.items) |*schedule| {
+            const every_ms = @as(i64, schedule.every_seconds) * std.time.ms_per_s;
+            const slot = @divFloor(now_ms, every_ms);
+            if (schedule.last_slot == slot) continue;
+            const tenant = self.tenantRuntime(schedule.tenant_id) catch |err| {
+                logger_mod.err("functions", "schedule_tenant_failed", "could not open the tenant for a schedule", .{ .tenant_id = schedule.tenant_id, .error_name = @errorName(err) });
+                continue;
+            };
+            var id_buffer: [160]u8 = undefined;
+            const id = try std.fmt.bufPrint(&id_buffer, "schedule:{s}:{d}:{d}", .{ schedule.name, schedule.every_seconds, slot });
+            var event_buffer: [96]u8 = undefined;
+            const event = try std.fmt.bufPrint(&event_buffer, "{{\"scheduledAtMs\":{d},\"everySeconds\":{d}}}", .{ slot * every_ms, schedule.every_seconds });
+            tenant.enqueue(id, schedule.name, schedule.version, "schedule", event) catch |err| switch (err) {
+                error.SqliteStepFailed => {}, // already enqueued for this slot
+                else => return err,
+            };
+            schedule.last_slot = slot;
+        }
+    }
+
+    fn reloadSchedules(self: *Service) !void {
+        const active = try functions_repo.Repository.init(self.control).listActive(self.allocator, null);
+        defer functions_repo.freeVersions(self.allocator, active);
+        var next: std.ArrayList(Schedule) = .empty;
+        errdefer {
+            for (next.items) |*schedule| schedule.deinit(self.allocator);
+            next.deinit(self.allocator);
+        }
+        for (active) |version| {
+            var manifest = functions.manifest.parse(self.allocator, version.manifest) catch continue;
+            defer manifest.deinit();
+            for (manifest.triggers) |trigger| switch (trigger) {
+                .schedule => |schedule| {
+                    var entry = Schedule{
+                        .tenant_id = try self.allocator.dupe(u8, version.tenant_id),
+                        .name = undefined,
+                        .version = version.version,
+                        .every_seconds = schedule.every_seconds,
+                    };
+                    entry.name = self.allocator.dupe(u8, version.name) catch |err| {
+                        self.allocator.free(entry.tenant_id);
+                        return err;
+                    };
+                    for (self.schedules.items) |previous| {
+                        if (previous.matches(entry)) entry.last_slot = previous.last_slot;
+                    }
+                    next.append(self.allocator, entry) catch |err| {
+                        entry.deinit(self.allocator);
+                        return err;
+                    };
+                },
+                else => {},
+            };
+        }
+        for (self.schedules.items) |*schedule| schedule.deinit(self.allocator);
+        self.schedules.deinit(self.allocator);
+        self.schedules = next;
+        self.schedules_dirty = false;
+    }
+
+    // --- tenants -------------------------------------------------------------
+
+    /// The tenant's database connection and relay, opened on first use. Call
+    /// on the event-loop thread.
+    fn tenantRuntime(self: *Service, tenant_id: []const u8) !*TenantRuntime {
+        if (self.tenants.get(tenant_id)) |existing| return existing;
+        const loop = self.loop orelse return error.NotStarted;
+        var tenant = (try tenants_repo.Repository.init(self.control).get(self.allocator, tenant_id)) orelse return error.TenantNotFound;
+        defer tenant.deinit(self.allocator);
+        if (tenant.status != .active) return error.TenantNotFound;
+        const runtime = try TenantRuntime.open(self, loop, tenant.tenant_id, tenant.database_path);
+        errdefer runtime.destroy();
+        try self.tenants.put(self.allocator, runtime.tenant_id, runtime);
+        runtime.relay.start() catch |err| {
+            _ = self.tenants.remove(runtime.tenant_id);
+            return err;
+        };
+        return runtime;
+    }
+
+    fn writeLog(context: ?*anyopaque, level: functions.runtime.LogLevel, invocation: *const functions.runtime.Context, message: []const u8) void {
+        _ = context;
+        const fields = .{ .tenant_id = invocation.tenant, .function = invocation.function_name, .version = invocation.version, .invocation_id = invocation.invocation_id };
+        switch (level) {
+            .debug => logger_mod.debug("function", "log", message, fields),
+            .info => logger_mod.info("function", "log", message, fields),
+            .warn => logger_mod.warn("function", "log", message, fields),
+            .@"error" => logger_mod.err("function", "log", message, fields),
+        }
+    }
+
+    fn resolveVersion(context: ?*anyopaque, tenant_id: []const u8, name: []const u8) ?i64 {
+        const self: *Service = @ptrCast(@alignCast(context.?));
+        return functions_repo.Repository.init(self.control).activeVersion(tenant_id, name) catch null;
+    }
+};
+
+const Schedule = struct {
+    tenant_id: []u8,
+    name: []u8,
+    version: i64,
+    every_seconds: u32,
+    last_slot: ?i64 = null,
+
+    fn matches(self: Schedule, other: Schedule) bool {
+        return self.every_seconds == other.every_seconds and std.mem.eql(u8, self.tenant_id, other.tenant_id) and std.mem.eql(u8, self.name, other.name);
+    }
+
+    fn deinit(self: *Schedule, allocator: std.mem.Allocator) void {
+        allocator.free(self.tenant_id);
+        allocator.free(self.name);
+    }
+};
+
+/// The outbox schema of a tenant database; the same shape as the control
+/// database's outbox (migrations 3-4) and kvstore's.
+const tenant_outbox_schema =
+    "CREATE TABLE IF NOT EXISTS outbox (" ++
+    "tenant_id TEXT NOT NULL, event_id TEXT NOT NULL, destination TEXT NOT NULL, " ++
+    "event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, payload BLOB NOT NULL, " ++
+    "state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'processing', 'delivered', 'dead')), " ++
+    "attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0), available_at_ms INTEGER NOT NULL, " ++
+    "created_at_ms INTEGER NOT NULL, lease_expires_at_ms INTEGER, lease_token TEXT, " ++
+    "delivered_at_ms INTEGER, last_error TEXT, " ++
+    "CHECK (lease_expires_at_ms IS NULL OR lease_expires_at_ms >= 0), " ++
+    "CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0), " ++
+    "PRIMARY KEY (tenant_id, event_id));" ++
+    "CREATE INDEX IF NOT EXISTS outbox_ready_by_available ON outbox(tenant_id, available_at_ms, created_at_ms, event_id) WHERE state = 'pending';" ++
+    "CREATE INDEX IF NOT EXISTS outbox_expired_leases_by_expiry ON outbox(tenant_id, lease_expires_at_ms) WHERE state = 'processing' AND lease_expires_at_ms IS NOT NULL;";
+
+/// A tenant's relay connection and relay. Heap-allocated: the relay's uv
+/// handles and its transport point at it.
+const TenantRuntime = struct {
+    service: *Service,
+    tenant_id: []u8,
+    database_path: []u8,
+    db: *Db,
+    relay: relay_mod.Relay,
+    stopped: bool = false,
+
+    fn open(service: *Service, loop: uv_mod.Loop, tenant_id: []const u8, database_path: []const u8) !*TenantRuntime {
+        const allocator = service.allocator;
+        const self = try allocator.create(TenantRuntime);
+        errdefer allocator.destroy(self);
+        const owned_id = try allocator.dupe(u8, tenant_id);
+        errdefer allocator.free(owned_id);
+        const owned_path = try allocator.dupe(u8, database_path);
+        errdefer allocator.free(owned_path);
+        const db = try sqlite_mod.create(allocator, database_path);
+        errdefer db.destroy();
+        try db.exec("PRAGMA journal_mode = WAL;");
+        try db.exec("PRAGMA synchronous = FULL;");
+        try db.exec("PRAGMA busy_timeout = 5000;");
+        try db.exec(tenant_outbox_schema);
+        self.* = .{ .service = service, .tenant_id = owned_id, .database_path = owned_path, .db = db, .relay = undefined };
+        const config = service.config;
+        self.relay = try relay_mod.Relay.init(allocator, loop, db, .{ .context = self, .publish_fn = publish }, .{
+            .tenant_id = owned_id,
+            .scan_interval_ms = config.relay_scan_interval_ms,
+            .lease_duration_ms = config.relay_lease_ms,
+            .max_attempts = config.relay_max_attempts,
+            .retry_base_delay_ms = config.relay_retry_base_delay_ms,
+            .retry_max_delay_ms = @max(config.relay_retry_base_delay_ms, 60_000),
+        });
+        return self;
+    }
+
+    fn stop(self: *TenantRuntime) void {
+        if (self.stopped) return;
+        self.relay.stop();
+        self.stopped = true;
+    }
+
+    fn destroy(self: *TenantRuntime) void {
+        const allocator = self.service.allocator;
+        self.relay.deinit();
+        self.db.destroy();
+        allocator.free(self.database_path);
+        allocator.free(self.tenant_id);
+        allocator.destroy(self);
+    }
+
+    /// Insert an invocation event and wake the relay. Call on the
+    /// event-loop thread. A duplicate `id` fails with `SqliteStepFailed`.
+    fn enqueue(self: *TenantRuntime, id: []const u8, name: []const u8, version: i64, trigger: []const u8, event_json: []const u8) !void {
+        const allocator = self.service.allocator;
+        const payload = try functions.envelope.encode(allocator, version, trigger, event_json);
+        defer allocator.free(payload);
+        const destination = try std.fmt.allocPrint(allocator, "{s}{s}", .{ functions.manifest.function_destination_prefix, name });
+        defer allocator.free(destination);
+        const now = time_mod.milliTimestamp();
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        try outbox.enqueueInTransaction(transaction.db(), .{
+            .tenant_id = self.tenant_id,
+            .event_id = id,
+            .destination = destination,
+            .event_type = trigger,
+            .aggregate_id = name,
+            .payload = payload,
+            .available_at_ms = now,
+            .created_at_ms = now,
+        });
+        try transaction.commit();
+        self.relay.wake();
+    }
+
+    /// Relay transport, on the relay thread: run function invocations on the
+    /// pool; hand anything else to the fallback transport.
+    fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
+        const self: *TenantRuntime = @ptrCast(@alignCast(context));
+        const name = functions.manifest.functionTarget(event.destination) orelse {
+            const fallback = self.service.fallback orelse return .permanent;
+            return fallback.publish(event);
+        };
+        return self.deliver(name, event);
+    }
+
+    fn deliver(self: *TenantRuntime, name: []const u8, event: outbox.Event) transport_mod.PublishResult {
+        const service = self.service;
+        const allocator = service.allocator;
+        var invocation = functions.envelope.decode(allocator, event.payload) catch return self.reject(event, name, "invalid invocation envelope");
+        defer invocation.deinit();
+        var version = (functions_repo.Repository.init(service.control).loadVersion(allocator, self.tenant_id, name, invocation.version) catch return .retryable) orelse
+            return self.reject(event, name, "the pinned function version does not exist");
+        defer version.deinit(allocator);
+        var manifest = functions.manifest.parse(allocator, version.manifest) catch return self.reject(event, name, "the stored manifest is invalid");
+        defer manifest.deinit();
+        const filename = std.fmt.allocPrint(allocator, "{s}.js", .{name}) catch return .retryable;
+        defer allocator.free(filename);
+        var job = service.job(&version, &manifest, self, .{
+            .invocation_id = event.event_id,
+            .function_name = version.name,
+            .version = version.version,
+            .tenant = self.tenant_id,
+            .trigger = invocation.trigger,
+            .attempt = event.attempts + 1,
+        }, invocation.event_json, filename);
+        var outcome = service.pool.invokeBlocking(&job) catch |err| {
+            logger_mod.warn("functions", "invocation_deferred", "the worker pool is busy; the invocation will be retried", .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id, .error_name = @errorName(err) });
+            return .retryable;
+        };
+        defer outcome.deinit();
+        logOutcome(self.tenant_id, name, event.event_id, invocation.trigger, &outcome, job.queue_ns);
+        const kind = outcome.failure orelse return .acknowledged;
+        return if (kind.retryable()) .retryable else .permanent;
+    }
+
+    fn reject(self: *TenantRuntime, event: outbox.Event, name: []const u8, reason: []const u8) transport_mod.PublishResult {
+        logger_mod.err("functions", "invocation_rejected", reason, .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id });
+        return .permanent;
+    }
+};
+
+fn logOutcome(tenant_id: []const u8, name: []const u8, invocation_id: []const u8, trigger: []const u8, outcome: *const functions.Outcome, queue_ns: u64) void {
+    const fields = .{
+        .tenant_id = tenant_id,
+        .function = name,
+        .invocation_id = invocation_id,
+        .trigger = trigger,
+        .duration_ms = outcome.duration_ns / std.time.ns_per_ms,
+        .queue_ms = queue_ns / std.time.ns_per_ms,
+        .result = if (outcome.failure) |kind| @tagName(kind) else "ok",
+    };
+    if (outcome.failure) |_| {
+        logger_mod.warn("functions", "invocation_failed", outcome.body, fields);
+    } else {
+        logger_mod.info("functions", "invocation_completed", "function invocation completed", fields);
+    }
+}
+
+fn randomId(out: *[32]u8) void {
+    var bytes: [16]u8 = undefined;
+    std.c.arc4random_buf(&bytes, bytes.len);
+    out.* = std.fmt.bytesToHex(bytes, .lower);
+}
+
+/// An HTTP invocation from submit until its response is sent.
+pub const HttpInvocation = struct {
+    service: *Service,
+    version: functions_repo.Version,
+    manifest: Manifest,
+    job: functions.Job,
+    invocation_id: [32]u8 = undefined,
+    event_json: []u8 = &.{},
+    filename: []u8 = &.{},
+    identity: ?[]u8 = null,
+    /// Where the response goes; null if the handler could not defer.
+    deferred: ?*deferred_mod.Deferred = null,
+    next: ?*HttpInvocation = null,
+
+    /// Worker thread: queue for the loop thread.
+    fn complete(job: *functions.Job) void {
+        const self: *HttpInvocation = @ptrCast(@alignCast(job.user_data.?));
+        const service = self.service;
+        service.mutex.lockUncancelable(service.io());
+        self.next = service.finished;
+        service.finished = self;
+        service.mutex.unlock(service.io());
+        if (service.async_handle) |handle| handle.send() catch {};
+    }
+
+    /// Loop thread: write the response and free the invocation.
+    fn respond(self: *HttpInvocation) void {
+        var outcome = self.job.outcome.?;
+        defer outcome.deinit();
+        logOutcome(self.version.tenant_id, self.version.name, &self.invocation_id, "http", &outcome, self.job.queue_ns);
+        if (self.deferred) |deferred| {
+            const res = deferred.response();
+            writeResponse(res, &outcome, &self.invocation_id) catch res.setText(.internal_server_error, "internal server error\n");
+            deferred.finish();
+        }
+        self.release();
+    }
+
+    fn release(self: *HttpInvocation) void {
+        const allocator = self.service.allocator;
+        self.version.deinit(allocator);
+        self.manifest.deinit();
+        allocator.free(self.event_json);
+        allocator.free(self.filename);
+        if (self.identity) |value| allocator.free(value);
+        allocator.destroy(self);
+    }
+};
+
+/// Map an outcome to an HTTP response. A result object with a numeric
+/// `statusCode` sets the status, `headers`, and `body` (strings as text,
+/// other values as JSON); any other result is sent as JSON with 200.
+pub fn writeResponse(res: *response_mod.Response, outcome: *const functions.Outcome, invocation_id: []const u8) !void {
+    try res.setOwnedHeader("X-Invocation-Id", invocation_id);
+    if (outcome.failure) |kind| {
+        const status: response_mod.Status = switch (kind) {
+            .invalid_input => .bad_request,
+            .timeout => .gateway_timeout,
+            .cancelled => .service_unavailable,
+            else => .internal_server_error,
+        };
+        return res.setJsonStatus(status, .{ .@"error" = @tagName(kind), .message = outcome.body });
+    }
+    var arena = std.heap.ArenaAllocator.init(res.allocator);
+    defer arena.deinit();
+    const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), outcome.body, .{}) catch {
+        res.setOwnedBody(.ok, "application/json", try res.allocator.dupe(u8, outcome.body));
+        return;
+    };
+    const object = switch (value) {
+        .object => |object| object,
+        else => return res.setOwnedBody(.ok, "application/json", try res.allocator.dupe(u8, outcome.body)),
+    };
+    const status_value = object.get("statusCode") orelse return res.setOwnedBody(.ok, "application/json", try res.allocator.dupe(u8, outcome.body));
+    const code: u16 = switch (status_value) {
+        .integer => |number| if (number >= 200 and number <= 599) @intCast(number) else return error.InvalidStatusCode,
+        else => return res.setJsonStatus(.internal_server_error, .{ .@"error" = "invalid_result", .message = "statusCode must be an integer" }),
+    };
+    var content_type: ?[]const u8 = null;
+    if (object.get("headers")) |headers| switch (headers) {
+        .object => |map| {
+            var it = map.iterator();
+            while (it.next()) |entry| {
+                const header_value = switch (entry.value_ptr.*) {
+                    .string => |text| text,
+                    else => continue,
+                };
+                if (!allowedHeader(entry.key_ptr.*, header_value)) continue;
+                if (std.ascii.eqlIgnoreCase(entry.key_ptr.*, "content-type")) {
+                    content_type = header_value;
+                    continue;
+                }
+                try res.setOwnedHeader(entry.key_ptr.*, header_value);
+            }
+        },
+        else => {},
+    };
+    const status: response_mod.Status = @fromBackingInt(code);
+    const body = object.get("body") orelse std.json.Value.null;
+    switch (body) {
+        .null => res.setOwnedBody(status, try ownedContentType(res, content_type orelse "text/plain; charset=utf-8"), try res.allocator.alloc(u8, 0)),
+        .string => |text| res.setOwnedBody(status, try ownedContentType(res, content_type orelse "text/plain; charset=utf-8"), try res.allocator.dupe(u8, text)),
+        else => {
+            const json = try std.json.Stringify.valueAlloc(res.allocator, body, .{});
+            errdefer res.allocator.free(json);
+            res.setOwnedBody(status, try ownedContentType(res, content_type orelse "application/json"), json);
+        },
+    }
+}
+
+fn ownedContentType(res: *response_mod.Response, value: []const u8) ![]const u8 {
+    const owned = try res.allocator.dupe(u8, value);
+    errdefer res.allocator.free(owned);
+    try res.owned_header_values.append(res.allocator, owned);
+    return owned;
+}
+
+/// Header names a function may set: tokens other than framing and
+/// connection headers; values without control characters.
+fn allowedHeader(name: []const u8, value: []const u8) bool {
+    if (name.len == 0 or name.len > 64 or value.len > 1024) return false;
+    for (name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return false;
+    for (value) |byte| if (byte < ' ' or byte == 0x7f) return false;
+    const forbidden = [_][]const u8{ "content-length", "transfer-encoding", "connection", "keep-alive", "upgrade", "x-invocation-id" };
+    for (forbidden) |item| if (std.ascii.eqlIgnoreCase(name, item)) return false;
+    return true;
+}

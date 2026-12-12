@@ -60,6 +60,9 @@ pub const Connection = struct {
     responding: bool = false,
     /// Application-owned state for a response whose body is sent in chunks.
     response_data: ?*anyopaque = null,
+    /// The `deferred.Deferred` awaiting this connection's response, if any.
+    /// Closing the connection detaches it so a late completion is dropped.
+    deferred: ?*anyopaque = null,
     pending_writes: usize = 0,
     queued_write_bytes: usize = 0,
     // Idle timer and the coordinated teardown it participates in. `timer` fires
@@ -128,7 +131,7 @@ pub const Connection = struct {
 
     /// (Re)arms the idle timer. Called on connection setup and on every read so
     /// an active client keeps its connection alive.
-    fn touchTimer(self: *Connection) void {
+    pub fn touchTimer(self: *Connection) void {
         if (self.closed) return;
         if (self.timer) |timer| timer.start(onTimerExpired, idle_timeout_ms) catch {};
     }

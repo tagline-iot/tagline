@@ -1,0 +1,6 @@
+{
+    "handler": "handler",
+    "limits": { "memory_mb": 16, "cpu_ms": 100, "timeout_ms": 5000, "concurrency": 4 },
+    "triggers": [{ "type": "http" }],
+    "grants": { "kv": { "read": true, "write": true }, "publish": [] }
+}

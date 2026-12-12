@@ -13,6 +13,8 @@ pub const env_mqtt_broker_port = "TAGLINE_MQTT_BROKER_PORT";
 /// composed.
 pub const env_relay_tenant_id = "TAGLINE_RELAY_TENANT_ID";
 pub const env_http_port = "TAGLINE_HTTP_PORT";
+/// Worker threads that run function invocations (ADR-0006).
+pub const env_function_workers = "TAGLINE_FUNCTION_WORKERS";
 /// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
 /// Without this setting the HTTP listener is restricted to loopback.
 pub const env_trusted_reverse_proxy = "TAGLINE_TRUSTED_REVERSE_PROXY";
@@ -35,6 +37,7 @@ pub const default_http_port: u16 = 8080;
 pub const default_udp_bind_address = "0.0.0.0";
 pub const default_http_bind_address = "127.0.0.1";
 pub const default_cleanup_period_ms: i64 = 5 * 60 * 1000; // 5 minutes
+pub const default_function_workers: u16 = 2;
 
 pub const AdminConfig = struct {
     const Self = @This();
@@ -62,6 +65,7 @@ pub const Config = struct {
     mqtt_broker_host: []const u8 = default_mqtt_broker_host,
     mqtt_broker_port: u16 = default_mqtt_broker_port,
     relay_tenant_id: []const u8 = "",
+    function_workers: u16 = default_function_workers,
     http_port: u16,
     db_path: []u8,
     frontend_path: []u8,
@@ -175,6 +179,8 @@ pub const Config = struct {
             ),
         );
         cfg.mqtt_port = try loadPortFromEnvMap(env_map, env_mqtt_port, default_mqtt_port);
+        cfg.function_workers = try loadPortFromEnvMap(env_map, env_function_workers, default_function_workers);
+        if (cfg.function_workers == 0 or cfg.function_workers > 64) return error.InvalidFunctionWorkers;
         cfg.mqtt_broker_host = try loadOwnedStringFromEnvMap(allocator, env_map, env_mqtt_broker_host, default_mqtt_broker_host);
         errdefer allocator.free(cfg.mqtt_broker_host);
         cfg.mqtt_broker_port = try loadPortFromEnvMap(env_map, env_mqtt_broker_port, default_mqtt_broker_port);
@@ -243,6 +249,7 @@ pub const Config = struct {
             .log_cleanup_period_ms = self.log_cleanup_period_ms,
             .metrics_cleanup_period_ms = self.metrics_cleanup_period_ms,
             .admin_auth = if (self.admin.isConfigured()) "enabled" else "disabled",
+            .function_workers = self.function_workers,
         });
     }
 
@@ -250,6 +257,12 @@ pub const Config = struct {
     /// default. Set TAGLINE_TRUSTED_REVERSE_PROXY=true only when a TLS
     /// reverse proxy and network policy prevent direct public access to this
     /// listener.
+    /// Tenant databases live next to the control database, in `tenants/`.
+    pub fn tenantDirectoryAlloc(self: Self, allocator: std.mem.Allocator) ![]u8 {
+        const parent = std.fs.path.dirname(self.db_path) orelse ".";
+        return std.fs.path.join(allocator, &.{ parent, "tenants" });
+    }
+
     pub fn httpBindAddress(self: Self) []const u8 {
         return if (self.trusted_reverse_proxy) self.bind_address else default_http_bind_address;
     }

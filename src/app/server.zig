@@ -5,6 +5,7 @@ const logger_mod = @import("../lib/logger.zig");
 const mqtt_mod = @import("mqtt/handler.zig");
 const mqtt_outbox_mod = @import("outbox/mqtt.zig");
 const relay_mod = @import("outbox/relay.zig");
+const functions_service_mod = @import("functions/service.zig");
 const tcp_mod = @import("../lib/tcp.zig");
 const udp_mod = @import("../lib/udp.zig");
 const lorawan_mod = @import("lorawan/handler.zig");
@@ -71,6 +72,31 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
     logger_mod.info("mqtt", "listener_started", "mqtt tcp listener started", .{
         .bind_address = "0.0.0.0",
         .port = runtime_config.mqtt_port,
+    });
+
+    // Declared before the HTTP listener so it is torn down after the
+    // listener has detached pending responses from closed connections.
+    const tenant_directory = runtime_config.tenantDirectoryAlloc(app.allocator) catch return error.ServerStartupFailed;
+    defer app.allocator.free(tenant_directory);
+    const functions_service = functions_service_mod.Service.init(app.allocator, app.db(), .{
+        .workers = runtime_config.function_workers,
+        .tenant_directory = tenant_directory,
+    }, publisher.transport()) catch |err| {
+        logger_mod.err("functions", "startup_failed", "the functions runtime could not start", .{ .error_name = @errorName(err) });
+        return error.ServerStartupFailed;
+    };
+    defer {
+        app.functions = null;
+        functions_service.deinit();
+    }
+    functions_service.start(loop) catch |err| {
+        logger_mod.err("functions", "startup_failed", "the functions runtime could not start", .{ .error_name = @errorName(err) });
+        return error.ServerStartupFailed;
+    };
+    app.functions = functions_service;
+    logger_mod.info("functions", "started", "functions runtime started", .{
+        .workers = runtime_config.function_workers,
+        .tenant_directory = tenant_directory,
     });
 
     var http_listener = http_mod.Listener.init(app, loop, runtime_config, &routes_mod.dispatcher);

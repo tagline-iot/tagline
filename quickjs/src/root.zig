@@ -41,11 +41,18 @@ pub const OwnedRuntime = struct {
         cpu_time_ns: ?u64 = 100 * std.time.ns_per_ms,
     };
 
+    /// Which limit stopped the last interrupted execution.
+    pub const Interrupt = enum { none, cpu_time, deadline };
+
     /// Lives in QuickJS-owned memory so its address stays stable while the
     /// `OwnedRuntime` value is moved.
     const CpuBudget = struct {
         limit_ns: ?u64,
         deadline_ns: u64 = std.math.maxInt(u64),
+        /// Absolute `monotonicNs` time after which every execution is
+        /// interrupted, independent of the CPU budget.
+        wall_deadline_ns: u64 = std.math.maxInt(u64),
+        tripped: Interrupt = .none,
     };
 
     /// A runtime with the default `Limits`.
@@ -83,6 +90,29 @@ pub const OwnedRuntime = struct {
         const budget = self.budget.?;
         const limit = budget.limit_ns orelse return;
         budget.deadline_ns = std.math.add(u64, threadCpuNs(), limit) catch std.math.maxInt(u64);
+    }
+
+    /// Interrupt any execution that runs past `deadline_ns`, an absolute
+    /// `monotonicNs` time; `null` clears it. Unlike the CPU budget, the
+    /// deadline is not re-armed per execution: it bounds the whole
+    /// invocation, including time spent between executions.
+    pub fn setDeadline(self: *const OwnedRuntime, deadline_ns: ?u64) void {
+        self.budget.?.wall_deadline_ns = deadline_ns orelse std.math.maxInt(u64);
+    }
+
+    /// The limit that interrupted the most recent interrupted execution, or
+    /// `.none`. Cleared by `clearInterrupt`.
+    pub fn lastInterrupt(self: *const OwnedRuntime) Interrupt {
+        return self.budget.?.tripped;
+    }
+
+    pub fn clearInterrupt(self: *const OwnedRuntime) void {
+        self.budget.?.tripped = .none;
+    }
+
+    /// Whether the wall-clock deadline has passed.
+    pub fn deadlineExpired(self: *const OwnedRuntime) bool {
+        return monotonicNs() >= self.budget.?.wall_deadline_ns;
     }
 
     /// Record the current native stack position as the top for the stack
@@ -128,10 +158,24 @@ pub const OwnedRuntime = struct {
 
     fn interruptHandler(_: ?*qjs.JSRuntime, opaque_ptr: ?*anyopaque) callconv(.c) c_int {
         const budget: *CpuBudget = @ptrCast(@alignCast(opaque_ptr orelse return 0));
+        if (budget.wall_deadline_ns != std.math.maxInt(u64) and monotonicNs() >= budget.wall_deadline_ns) {
+            budget.tripped = .deadline;
+            return 1;
+        }
         if (budget.limit_ns == null) return 0;
-        return @intFromBool(threadCpuNs() >= budget.deadline_ns);
+        if (threadCpuNs() < budget.deadline_ns) return 0;
+        budget.tripped = .cpu_time;
+        return 1;
     }
 };
+
+/// Monotonic wall-clock time in nanoseconds, the clock `setDeadline` uses.
+/// Returns maxInt on clock failure so deadlines fail closed.
+pub fn monotonicNs() u64 {
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts) != 0) return std.math.maxInt(u64);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
 
 /// CPU time consumed by the calling thread, in nanoseconds.
 fn threadCpuNs() u64 {
@@ -168,6 +212,14 @@ extern fn kvstore_js_null() qjs.JSValue;
 extern fn kvstore_js_exception() qjs.JSValue;
 extern fn kvstore_copy_bytes(dst: [*]u8, src: [*]const u8, len: usize) void;
 extern fn kvstore_to_bytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, dst: [*]u8, capacity: usize) c_int;
+extern fn tagline_js_module_def(value: qjs.JSValueConst) ?*qjs.JSModuleDef;
+
+/// The module record behind a value returned by compiling module source
+/// with `JS_EVAL_FLAG_COMPILE_ONLY`, or null for any other value.
+pub fn moduleDef(value: qjs.JSValueConst) ?*qjs.JSModuleDef {
+    if (!qjs.JS_IsModule(value)) return null;
+    return tagline_js_module_def(value);
+}
 
 pub fn undefinedValue() qjs.JSValue {
     return kvstore_js_undefined();
@@ -258,8 +310,36 @@ test "CPU budget interrupts a runaway script, cannot be caught, and re-arms" {
     defer owner.deinit();
 
     try std.testing.expect(try expectEvalThrows(&owner, "for (;;) {}", "interrupted"));
+    try std.testing.expectEqual(OwnedRuntime.Interrupt.cpu_time, owner.lastInterrupt());
     try std.testing.expect(try expectEvalThrows(&owner, "try { for (;;) {} } catch (e) {} 'escaped'", "interrupted"));
     try expectEvalInt(&owner, "let n = 0; for (let i = 0; i < 1000; i++) n += i; n", 499500);
+}
+
+test "wall-clock deadline interrupts and reports which limit tripped" {
+    var owner = try OwnedRuntime.initWithLimits(.{ .cpu_time_ns = null });
+    defer owner.deinit();
+
+    owner.setDeadline(monotonicNs() + 20 * std.time.ns_per_ms);
+    try std.testing.expect(try expectEvalThrows(&owner, "for (;;) {}", "interrupted"));
+    try std.testing.expectEqual(OwnedRuntime.Interrupt.deadline, owner.lastInterrupt());
+    try std.testing.expect(owner.deadlineExpired());
+    owner.clearInterrupt();
+    owner.setDeadline(null);
+    try expectEvalInt(&owner, "6 * 7", 42);
+    try std.testing.expectEqual(OwnedRuntime.Interrupt.none, owner.lastInterrupt());
+}
+
+test "module compilation exposes its module record" {
+    var owner = try OwnedRuntime.init();
+    defer owner.deinit();
+    const source = "export const answer = 42;";
+    const compiled = qjs.JS_Eval(owner.context(), source.ptr, source.len, "answer.js", qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+    try std.testing.expect(!qjs.JS_IsException(compiled));
+    try std.testing.expect(moduleDef(compiled) != null);
+    const evaluated = qjs.JS_EvalFunction(owner.context(), compiled);
+    defer qjs.JS_FreeValue(owner.context(), evaluated);
+    try std.testing.expect(!qjs.JS_IsException(evaluated));
+    try std.testing.expect(moduleDef(evaluated) == null);
 }
 
 test "a disabled CPU budget never interrupts" {

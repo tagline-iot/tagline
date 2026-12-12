@@ -1,0 +1,252 @@
+const std = @import("std");
+
+const app_mod = @import("../../app.zig");
+const uv_mod = @import("../../lib/uv.zig");
+const deferred_mod = @import("../../lib/http/deferred.zig");
+const service_mod = @import("service.zig");
+
+const testing = std.testing;
+
+const Fixture = struct {
+    tmp: std.testing.TmpDir,
+    directory: [:0]u8,
+    tenant_directory: []u8,
+    app: app_mod.App,
+    loop: uv_mod.Loop,
+    service: *service_mod.Service,
+
+    fn init(fixture: *Fixture) !void {
+        fixture.tmp = std.testing.tmpDir(.{});
+        errdefer fixture.tmp.cleanup();
+        fixture.directory = try fixture.tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
+        errdefer testing.allocator.free(fixture.directory);
+        const path = try std.fs.path.join(testing.allocator, &.{ fixture.directory, "control.db" });
+        defer testing.allocator.free(path);
+        fixture.tenant_directory = try std.fs.path.join(testing.allocator, &.{ fixture.directory, "tenants" });
+        errdefer testing.allocator.free(fixture.tenant_directory);
+        fixture.app = try app_mod.App.init(testing.allocator, path);
+        errdefer fixture.app.deinit();
+        fixture.loop = try uv_mod.Loop.default();
+        fixture.service = try service_mod.Service.init(testing.allocator, fixture.app.db(), .{
+            .workers = 2,
+            .tenant_directory = fixture.tenant_directory,
+            .scheduler_interval_ms = 60_000,
+            .relay_scan_interval_ms = 10,
+            .relay_retry_base_delay_ms = 10,
+        }, null);
+        errdefer fixture.service.deinit();
+        try fixture.service.start(fixture.loop);
+    }
+
+    fn deinit(fixture: *Fixture) void {
+        fixture.service.deinit();
+        fixture.app.deinit();
+        testing.allocator.free(fixture.tenant_directory);
+        testing.allocator.free(fixture.directory);
+        fixture.tmp.cleanup();
+    }
+
+    /// Run the loop until `done` or about five seconds pass.
+    fn runUntil(fixture: *Fixture, context: anytype, comptime done: fn (@TypeOf(context)) bool) !void {
+        for (0..5000) |_| {
+            try fixture.loop.run(.nowait);
+            if (done(context)) return;
+            sleepMs(1);
+        }
+        return error.TestTimedOut;
+    }
+
+    /// Invoke over the HTTP path with a deferred response that captures
+    /// what the server would send.
+    fn invokeHttp(fixture: *Fixture, tenant: []const u8, name: []const u8, event: []const u8) !Captured {
+        var captured = Captured{};
+        const invocation = try fixture.service.startHttp(tenant, name, event, "admin");
+        const deferred = try deferred_mod.Deferred.create(testing.allocator);
+        deferred.attached = true;
+        deferred.connection = &captured;
+        deferred.send_fn = Captured.send;
+        invocation.deferred = deferred;
+        try fixture.runUntil(&captured, Captured.isDone);
+        return captured;
+    }
+
+    fn kvGet(fixture: *Fixture, tenant: []const u8, key: []const u8) !?[]u8 {
+        const tenant_path = try std.fmt.allocPrint(testing.allocator, "{s}/{s}.db", .{ fixture.tenant_directory, tenant });
+        defer testing.allocator.free(tenant_path);
+        var store = try @import("kvstore").Store.open(testing.allocator, tenant_path, &.{});
+        defer store.close();
+        const scoped = try std.fmt.allocPrint(testing.allocator, "fn.kv/{s}", .{key});
+        defer testing.allocator.free(scoped);
+        const raw = (try store.getRaw(testing.allocator, scoped)) orelse return null;
+        defer testing.allocator.free(raw);
+        return try testing.allocator.dupe(u8, raw[1..]);
+    }
+};
+
+const Captured = struct {
+    status: u16 = 0,
+    body: [4096]u8 = undefined,
+    body_len: usize = 0,
+    content_type: [64]u8 = undefined,
+    content_type_len: usize = 0,
+    done: bool = false,
+
+    fn send(deferred: *deferred_mod.Deferred) void {
+        const self: *Captured = @ptrCast(@alignCast(deferred.connection.?));
+        const res = deferred.response();
+        self.status = res.status.code();
+        self.body_len = @min(res.body.len, self.body.len);
+        @memcpy(self.body[0..self.body_len], res.body[0..self.body_len]);
+        const content_type = res.content_type orelse "";
+        self.content_type_len = @min(content_type.len, self.content_type.len);
+        @memcpy(self.content_type[0..self.content_type_len], content_type[0..self.content_type_len]);
+        self.done = true;
+    }
+
+    fn isDone(self: *Captured) bool {
+        return self.done;
+    }
+
+    fn text(self: *const Captured) []const u8 {
+        return self.body[0..self.body_len];
+    }
+};
+
+fn sleepMs(ms: u64) void {
+    var remaining: std.c.timespec = .{ .sec = 0, .nsec = @intCast(ms * std.time.ns_per_ms) };
+    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
+}
+
+const hello_source =
+    \\import { kv } from "tagline:data";
+    \\export async function handler(event, context) {
+    \\  const count = await kv.increment("hello-count", 1);
+    \\  return { statusCode: 201, headers: { "x-greeting": "hi", "content-type": "application/vnd.test+json" },
+    \\           body: { message: `Hello ${event.name}`, count, trigger: context.trigger, identity: context.identity } };
+    \\}
+;
+
+const hello_manifest = "{\"grants\":{\"kv\":{\"write\":true}}}";
+
+test "deploy and invoke over HTTP with a deferred response" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+
+    const deployed = try fixture.service.deploy("acme", "hello", hello_manifest, hello_source);
+    try testing.expectEqual(@as(i64, 1), deployed.version);
+
+    var first = try fixture.invokeHttp("acme", "hello", "{\"name\":\"World\"}");
+    try testing.expectEqual(@as(u16, 201), first.status);
+    try testing.expectEqualStrings("{\"message\":\"Hello World\",\"count\":1,\"trigger\":\"http\",\"identity\":\"admin\"}", first.text());
+    try testing.expectEqualStrings("application/vnd.test+json", first.content_type[0..first.content_type_len]);
+    var second = try fixture.invokeHttp("acme", "hello", "{\"name\":\"again\"}");
+    try testing.expect(std.mem.find(u8, second.text(), "\"count\":2") != null);
+
+    // A new version takes over; errors map to HTTP statuses.
+    _ = try fixture.service.deploy("acme", "hello", hello_manifest, "export function handler() { throw new Error('broken'); }");
+    var broken = try fixture.invokeHttp("acme", "hello", "{}");
+    try testing.expectEqual(@as(u16, 500), broken.status);
+    try testing.expect(std.mem.find(u8, broken.text(), "Error: broken") != null);
+
+    try testing.expectError(error.FunctionNotFound, fixture.service.startHttp("acme", "missing", "{}", null));
+    _ = try fixture.service.deploy("acme", "quiet", "{\"triggers\":[]}", "export const handler = () => 1;");
+    try testing.expectError(error.NoHttpTrigger, fixture.service.startHttp("acme", "quiet", "{}", null));
+    try testing.expectError(error.InvalidName, fixture.service.deploy("Acme", "hello", "{}", "x"));
+    try testing.expectError(error.UnsupportedTrigger, fixture.service.deploy("acme", "hello", "{\"triggers\":[{\"type\":\"mqtt\"}]}", "x"));
+}
+
+const KvCheck = struct {
+    fixture: *Fixture,
+    key: []const u8,
+    expected: []const u8,
+
+    fn done(self: *KvCheck) bool {
+        const value = self.fixture.kvGet("acme", self.key) catch return false;
+        defer if (value) |bytes| testing.allocator.free(bytes);
+        return value != null and std.mem.eql(u8, value.?, self.expected);
+    }
+};
+
+test "asynchronous invocations run from the tenant outbox, including chained functions" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+
+    _ = try fixture.service.deploy("acme", "audit", "{\"triggers\":[],\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export async function handler(event, context) {
+        \\  await kv.put("audit/" + event.order, { trigger: context.trigger, attempt: context.attempt });
+        \\}
+    );
+    _ = try fixture.service.deploy("acme", "orders", "{\"grants\":{\"kv\":{\"write\":true},\"publish\":[\"function:audit\"]}}",
+        \\import { transaction } from "tagline:data";
+        \\export function handler(event) {
+        \\  transaction((tx) => {
+        \\    tx.put("order/" + event.id, event);
+        \\    tx.publish("function:audit", "order.created", { order: event.id });
+        \\  });
+        \\}
+    );
+    const id = try fixture.service.enqueue("acme", "orders", "http", "{\"id\":\"o-1\",\"total\":5}");
+    try testing.expectEqual(@as(usize, 32), id.len);
+
+    var order = KvCheck{ .fixture = &fixture, .key = "order/o-1", .expected = "{\"id\":\"o-1\",\"total\":5}" };
+    try fixture.runUntil(&order, KvCheck.done);
+    var audit = KvCheck{ .fixture = &fixture, .key = "audit/o-1", .expected = "{\"trigger\":\"event\",\"attempt\":1}" };
+    try fixture.runUntil(&audit, KvCheck.done);
+    try testing.expectError(error.FunctionNotFound, fixture.service.enqueue("acme", "missing", "http", "{}"));
+}
+
+test "failed asynchronous invocations are retried with the same invocation ID" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+
+    _ = try fixture.service.deploy("acme", "flaky", "{\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export async function handler(event, context) {
+        \\  const seen = await kv.increment("attempts:" + context.invocationId);
+        \\  if (context.attempt < 2) throw new Error("try again");
+        \\  await kv.put("done", { seen, attempt: context.attempt });
+        \\}
+    );
+    _ = try fixture.service.enqueue("acme", "flaky", "http", "{}");
+    var done = KvCheck{ .fixture = &fixture, .key = "done", .expected = "{\"seen\":2,\"attempt\":2}" };
+    try fixture.runUntil(&done, KvCheck.done);
+}
+
+test "schedules enqueue one invocation per slot" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+
+    _ = try fixture.service.deploy("acme", "tick", "{\"triggers\":[{\"type\":\"schedule\",\"every_seconds\":60}],\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export async function handler(event, context) {
+        \\  await kv.increment("ticks");
+        \\  await kv.put("last", { at: event.scheduledAtMs, trigger: context.trigger });
+        \\}
+    );
+    const minute: i64 = 60_000;
+    try fixture.service.runSchedules(100 * minute + 5);
+    try fixture.service.runSchedules(100 * minute + 30_000); // same slot
+    var first = KvCheck{ .fixture = &fixture, .key = "last", .expected = "{\"at\":6000000,\"trigger\":\"schedule\"}" };
+    try fixture.runUntil(&first, KvCheck.done);
+    try fixture.service.runSchedules(101 * minute);
+    var second = KvCheck{ .fixture = &fixture, .key = "ticks", .expected = "2" };
+    try fixture.runUntil(&second, KvCheck.done);
+    // A redeploy reloads schedules without re-running the current slot.
+    _ = try fixture.service.deploy("acme", "tick", "{\"triggers\":[{\"type\":\"schedule\",\"every_seconds\":60}],\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export const handler = () => kv.increment("ticks");
+    );
+    try fixture.service.runSchedules(101 * minute + 1);
+    for (0..50) |_| {
+        try fixture.loop.run(.nowait);
+        sleepMs(2);
+    }
+    const ticks = (try fixture.kvGet("acme", "ticks")).?;
+    defer testing.allocator.free(ticks);
+    try testing.expectEqualStrings("2", ticks);
+}

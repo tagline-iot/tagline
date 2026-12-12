@@ -931,7 +931,9 @@ pub const Store = struct {
         return statement.next();
     }
 
-    fn connection(self: *Store) Error!sqlite.Connection {
+    /// The store's connection, for lib-level adapters and tests that need
+    /// SQL the Store API does not offer.
+    pub fn connection(self: *Store) Error!sqlite.Connection {
         const opaque_state = self.state orelse return error.Sqlite;
         const state: *StoreState = @ptrCast(@alignCast(opaque_state));
         return state.conn orelse error.Sqlite;

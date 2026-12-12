@@ -7,6 +7,7 @@ const zeromq_mod = @import("lib/zeromq.zig");
 const actor_mod = @import("lib/actor/actor.zig");
 const db_mod = @import("lib/db.zig");
 const app_transaction = @import("app/repository/transaction.zig");
+const functions_service_mod = @import("app/functions/service.zig");
 
 pub const Db = @import("lib/db.zig").Db;
 pub const Config = config_mod.Config;
@@ -18,6 +19,8 @@ pub const App = struct {
     kv_database: db_mod.KvStore,
     zeromq_context: zeromq_mod.Context,
     actor_system: actor_mod.System,
+    /// The functions runtime, owned by the server composition while it runs.
+    functions: ?*functions_service_mod.Service = null,
 
     pub fn init(allocator: std.mem.Allocator, path: []const u8) !App {
         var actor_system = try actor_mod.System.init(allocator);

@@ -47,4 +47,9 @@ test {
     _ = @import("app/outbox/relay.zig");
     _ = @import("app/outbox/relay_test.zig");
     _ = @import("app/outbox/benchmark.zig");
+    _ = @import("app/repository/impl/functions_repository.zig");
+    _ = @import("app/functions/service.zig");
+    _ = @import("app/functions/service_test.zig");
+    _ = @import("app/http/impl/functions_handler.zig");
+    _ = @import("lib/http/deferred.zig");
 }

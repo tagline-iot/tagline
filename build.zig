@@ -32,6 +32,21 @@ pub fn build(b: *std.Build) void {
     });
     kvstore.addImport("sqlite", sqlite_module);
 
+    // QuickJS comes from the in-repo `quickjs` package; the functions runtime
+    // (ADR-0006) is compiled here against this build's kvstore module so the
+    // app and the runtime share one kvstore and one SQLite.
+    const quickjs_pkg = b.dependency("quickjs", .{ .target = target, .optimize = optimize });
+    const quickjs_lib = quickjs_pkg.artifact("quickjs");
+    const functions = b.createModule(.{
+        .root_source_file = b.path("functions/src/root.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    functions.addImport("quickjs", quickjs_pkg.module("quickjs"));
+    functions.addImport("kvstore", kvstore);
+    const native = NativeDeps{ .sqlite_lib = sqlite_lib, .quickjs_lib = quickjs_lib, .functions = functions };
+
     const uv_c = b.addTranslateC(.{
         .root_source_file = b.path("src/cshim/uv_translate.h"),
         .target = target,
@@ -58,7 +73,7 @@ pub fn build(b: *std.Build) void {
     });
     exe.linker_allow_shlib_undefined = true;
     exe.allow_so_scripts = true;
-    configureNativeDeps(b, exe, sqlite_lib, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    configureNativeDeps(b, exe, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -79,7 +94,7 @@ pub fn build(b: *std.Build) void {
     });
     unit_tests.linker_allow_shlib_undefined = true;
     unit_tests.allow_so_scripts = true;
-    configureNativeDeps(b, unit_tests, sqlite_lib, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    configureNativeDeps(b, unit_tests, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
 
     const run_unit_tests = b.addRunArtifact(unit_tests);
 
@@ -97,7 +112,7 @@ pub fn build(b: *std.Build) void {
     });
     acceptance_tests.linker_allow_shlib_undefined = true;
     acceptance_tests.allow_so_scripts = true;
-    configureNativeDeps(b, acceptance_tests, sqlite_lib, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    configureNativeDeps(b, acceptance_tests, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     const app_module = b.createModule(.{
         .root_source_file = .{ .cwd_relative = b.fmt("{s}/app.zig", .{src_dir}) },
         .target = target,
@@ -106,6 +121,7 @@ pub fn build(b: *std.Build) void {
     });
     app_module.addImport("sqlite", sqlite_module);
     app_module.addImport("kvstore", kvstore);
+    app_module.addImport("functions", functions);
     app_module.addImport("uv_c", uv_c.createModule());
     app_module.addImport("lw_uv_c", lw_uv_c.createModule());
     acceptance_tests.root_module.addImport("app", app_module);
@@ -122,18 +138,24 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    configureNativeDeps(b, outbox_benchmark, sqlite_lib, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    configureNativeDeps(b, outbox_benchmark, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
     const outbox_benchmark_run = b.addRunArtifact(outbox_benchmark);
     outbox_benchmark_run.addPassthruArgs();
     const outbox_benchmark_step = b.step("outbox-bench", "Run the opt-in sustained outbox benchmark");
     outbox_benchmark_step.dependOn(&outbox_benchmark_run.step);
 }
 
+const NativeDeps = struct {
+    sqlite_lib: *std.Build.Step.Compile,
+    quickjs_lib: *std.Build.Step.Compile,
+    functions: *std.Build.Module,
+};
+
 /// Link the vendored libraries and their translate-c generated Zig modules.
 fn configureNativeDeps(
     b: *std.Build,
     compile: *std.Build.Step.Compile,
-    sqlite_lib: *std.Build.Step.Compile,
+    native: NativeDeps,
     libuv_lib: *std.Build.Step.Compile,
     sqlite: *std.Build.Module,
     uv_c: *std.Build.Module,
@@ -147,11 +169,13 @@ fn configureNativeDeps(
     mod.addImport("uv_c", uv_c);
     mod.addImport("lw_uv_c", lw_uv_c);
     mod.addImport("kvstore", kvstore);
+    mod.addImport("functions", native.functions);
     mod.addCSourceFile(.{ .file = b.path("src/cshim/lw_uv.c"), .flags = &.{} });
     mod.addCMacro("TAGLINE_HAS_OPENSSL", if (openssl) "1" else "0");
     mod.addIncludePath(libuv_lib.getEmittedIncludeTree());
     mod.addIncludePath(b.path("src/cshim"));
-    mod.linkLibrary(sqlite_lib);
+    mod.linkLibrary(native.sqlite_lib);
+    mod.linkLibrary(native.quickjs_lib);
 
     // uv.h is exported by the libuv artifact's installed headers and propagated
     // through linkLibrary.

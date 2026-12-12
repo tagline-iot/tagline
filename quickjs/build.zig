@@ -41,6 +41,9 @@ pub fn build(b: *std.Build) void {
         quickjs_lib.root_module.addCSourceFile(.{ .file = quickjs_dep.path(source), .flags = &.{"-D_GNU_SOURCE"} });
     }
     quickjs_lib.root_module.addCSourceFile(.{ .file = b.path("src/cshim/quickjs_shim.c") });
+    // Exported so dependents (the functions package, the app) link the same
+    // engine build.
+    b.installArtifact(quickjs_lib);
 
     const adapter = b.addModule("kvstore_quickjs", .{
         .root_source_file = b.path("src/kvstore.zig"),

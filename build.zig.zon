@@ -11,6 +11,9 @@
         .sqlite = .{
             .path = "sqlite",
         },
+        .quickjs = .{
+            .path = "quickjs",
+        },
     },
     .paths = .{
         "build.zig",

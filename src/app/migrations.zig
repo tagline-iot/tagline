@@ -103,6 +103,27 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 5) {
+        // Function registry (ADR-0006). Bundles are immutable and addressed
+        // by the SHA-256 of their source; a version pins a bundle and the
+        // manifest it was deployed with; the active version is a pointer.
+        try tx.exec(
+            "CREATE TABLE function_bundles (" ++
+                "sha256 TEXT PRIMARY KEY, size INTEGER NOT NULL CHECK (size >= 0), source BLOB NOT NULL, created_at_ms INTEGER NOT NULL);" ++
+                "CREATE TABLE function_versions (" ++
+                "tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id), name TEXT NOT NULL, version INTEGER NOT NULL CHECK (version > 0), " ++
+                "bundle_sha256 TEXT NOT NULL REFERENCES function_bundles(sha256), manifest TEXT NOT NULL, created_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name, version));" ++
+                "CREATE TABLE functions (" ++
+                "tenant_id TEXT NOT NULL, name TEXT NOT NULL, active_version INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name), " ++
+                "FOREIGN KEY (tenant_id, name, active_version) REFERENCES function_versions(tenant_id, name, version));",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(5, 'functions');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 
@@ -236,7 +257,7 @@ test "outbox migration rolls back on schema failure" {
     const db = try sqlite.create(std.testing.allocator, path);
     defer db.destroy();
     try run(db);
-    try db.exec("DROP INDEX outbox_ready_by_available; DROP INDEX outbox_expired_leases_by_expiry; DROP TABLE outbox; DELETE FROM schema_migrations WHERE version = 3; DELETE FROM schema_migrations WHERE version = 4; CREATE TABLE outbox (event_id TEXT PRIMARY KEY);");
+    try db.exec("DROP INDEX outbox_ready_by_available; DROP INDEX outbox_expired_leases_by_expiry; DROP TABLE outbox; DROP TABLE functions; DROP TABLE function_versions; DROP TABLE function_bundles; DELETE FROM schema_migrations WHERE version >= 3; CREATE TABLE outbox (event_id TEXT PRIMARY KEY);");
     try std.testing.expectError(error.SqliteExecFailed, run(db));
 }
 

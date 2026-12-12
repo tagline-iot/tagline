@@ -11,6 +11,7 @@
 - [Alternatives considered](#alternatives-considered)
 - [Consequences](#consequences)
 - [Implementation plan](#implementation-plan)
+- [Implementation status](#implementation-status)
 - [Acceptance criteria](#acceptance-criteria)
 - [Open questions](#open-questions)
 
@@ -265,6 +266,51 @@ end-user authentication.
 7. Metrics, recovery tests, benchmarks.
 8. Process isolation, before any untrusted tenant.
 
+## Implementation status
+
+Steps 1–4 are implemented. The `functions/` package holds the runtime, the
+worker pool, the manifest parser and the `tagline-fn` CLI. The application
+side is `src/app/functions/`, the functions repository and handler, and
+migration 5. Where the build differs from the decision above:
+
+| Decision text | As built | Why |
+|---|---|---|
+| Workers are actors, each with a libuv loop | `functions.Pool`: plain threads behind a bounded queue, each owning its QuickJS runtimes and a cache of open tenant stores | Invocations need no inbox fan-out or loop yet; an actor wrapper can be added without changing scripts |
+| Async host operations through `CompletionQueue` | Storage runs synchronously on the worker thread; `kv` still returns Promises | Removes the cross-thread completion and teardown cases; scripts are unaffected if storage moves off-thread |
+| Deadline enforced by a libuv timer | Wall-clock deadline checked by the QuickJS interrupt handler, with the CPU budget | Without outstanding async I/O, an interrupt is enough to end any invocation |
+| YAML manifest | Strict JSON, unknown fields rejected; `mqtt` and `document` triggers are rejected as unsupported | No YAML parser in the tree |
+| Imports from inside the bundle | Single-file ES modules; relative imports are rejected | Resolves the bundle-format open question for now |
+| `db` in `tagline:data` | Only `kv` and `transaction()`; documents wait for ADR-0005 | Step 5 |
+
+Behavior worth knowing:
+
+- **HTTP.** `PUT /api/functions/:tenant/:name` takes `{manifest, source}`,
+  stores the bundle (max 1 MiB, content-addressed), creates the next
+  version and moves the active pointer. The tenant is created on first
+  deploy, with its database at `<db dir>/tenants/<tenant>.db`.
+  `POST /fn/:tenant/:name` answers through a deferred response: the router
+  returns, the worker completes, and the loop thread writes the response.
+  The HTTP idle timer does not close a connection with a response
+  pending. `POST /fn/:tenant/:name/async` returns 202 with the invocation ID.
+- **Failure mapping.** Invalid input gives 400; timeout and CPU time give 504;
+  a full queue or busy tenant or function gives 503 with `Retry-After`;
+  everything else gives 500. Every response carries `X-Invocation-Id`.
+- **Outbox.** Each tenant database has its own outbox and relay. The relay
+  transport sends `function:` destinations to the pool and everything else
+  to the MQTT publisher. Publishing to `function:<name>` pins the target's
+  active version at enqueue time, so redeploying does not change events
+  already queued. Failures are retryable unless the kind is invalid input,
+  load failure or invalid result.
+- **Schedules.** The scheduler enqueues one event per due slot, with the
+  deterministic ID `schedule:<name>:<every>:<slot>`, so a slot runs once
+  even across redeploys and restarts. Missed slots are not replayed.
+- **Configuration.** `TAGLINE_FUNCTION_WORKERS` (default 2, range 1–64).
+
+Known gaps: each tenant relay delivers serially; tenant outboxes have no
+retention sweep; a duplicate schedule slot is detected through a generic
+step failure rather than a typed constraint error; and the server has no
+signal handling, so shutdown only runs on a normal exit.
+
 ## Acceptance criteria
 
 - One executable runs synchronous and asynchronous handlers on Linux x86-64
@@ -288,4 +334,5 @@ end-user authentication.
 - How many worker actors per core, and how per-tenant concurrency is shared
   between them.
 - Does warm runtime reuse pay off for the target workloads?
-- Bundle format: a single file, or several files with relative imports?
+- Bundle format: single files for now (see Implementation status); when do
+  several files with relative imports become worth it?

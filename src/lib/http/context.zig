@@ -4,6 +4,9 @@ const request_mod = @import("request.zig");
 const response_mod = @import("response.zig");
 const services_mod = @import("services.zig");
 const uri_mod = @import("uri.zig");
+const deferred_mod = @import("deferred.zig");
+
+pub const Deferred = deferred_mod.Deferred;
 
 pub const RouteParam = struct {
     name: []const u8,
@@ -18,6 +21,8 @@ pub const Context = struct {
     user_id: ?[]const u8 = null,
     request_id: ?[]const u8 = null,
     params: std.ArrayListUnmanaged(RouteParam) = .empty,
+    /// Set by `deferResponse`; the server sends the response later.
+    deferred: ?*Deferred = null,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -36,6 +41,16 @@ pub const Context = struct {
         if (self.request_id) |request_id| self.allocator.free(request_id);
         self.params.deinit(self.allocator);
         self.res.deinit();
+    }
+
+    /// Keep the connection open and respond later through the returned
+    /// `Deferred` (see deferred.zig). Call it as the handler's last step:
+    /// once the handler returns, the server owns the connection until
+    /// `Deferred.finish` runs on the event-loop thread.
+    pub fn deferResponse(self: *Context) !*Deferred {
+        if (self.deferred) |existing| return existing;
+        self.deferred = try Deferred.create(self.allocator);
+        return self.deferred.?;
     }
 
     pub fn setParams(self: *Context, params: []const RouteParam) !void {

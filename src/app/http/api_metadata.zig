@@ -26,7 +26,12 @@ pub const user_update = api(.PUT, "/api/users/:id", "Update user", "Updated");
 pub const user_delete = api(.DELETE, "/api/users/:id", "Delete user", "Deleted");
 pub const scope_list = api(.GET, "/api/scopes", "List scopes", "Scope page");
 
-pub const documented_endpoints = [_]Endpoint{ health, user_list, user_create, user_get, user_update, user_delete, scope_list };
+pub const function_list = Endpoint{ .name = "function_list", .method = .GET, .path = "/api/functions/:tenant", .summary = "List a tenant's active functions", .requires_auth = true, .success_description = "Functions" };
+pub const function_deploy = Endpoint{ .name = "function_deploy", .method = .PUT, .path = "/api/functions/:tenant/:name", .summary = "Deploy a function version from {\"manifest\", \"source\"}", .requires_auth = true, .success_status = .created, .success_description = "Deployed" };
+pub const function_invoke = Endpoint{ .name = "function_invoke", .method = .POST, .path = "/fn/:tenant/:name", .summary = "Invoke a function; the JSON body is the event", .requires_auth = true, .success_description = "The function's response" };
+pub const function_invoke_async = Endpoint{ .name = "function_invoke_async", .method = .POST, .path = "/fn/:tenant/:name/async", .summary = "Enqueue an asynchronous invocation", .requires_auth = true, .success_status = .accepted, .success_description = "Enqueued" };
+
+pub const documented_endpoints = [_]Endpoint{ health, user_list, user_create, user_get, user_update, user_delete, scope_list, function_list, function_deploy, function_invoke, function_invoke_async };
 
 pub fn route(endpoint: Endpoint, handler: runtime_mod.HandlerFn, middlewares: []const runtime_mod.Middleware) router_mod.Route {
     return router_mod.Route.initNamed(endpoint.name, endpoint.method, endpoint.path, handler, middlewares);
@@ -90,9 +95,21 @@ fn writeOperation(writer: anytype, endpoint: Endpoint) !void {
     try writeJsonString(writer, methodName(endpoint.method));
     try writer.writeAll(":{\"summary\":");
     try writeJsonString(writer, endpoint.summary);
-    if (std.mem.indexOf(u8, endpoint.path, ":id") != null) {
-        try writer.writeAll(",\"parameters\":[{\"$ref\":\"#/components/parameters/id\"}]");
+    var first_parameter = true;
+    var segments = std.mem.splitScalar(u8, endpoint.path, '/');
+    while (segments.next()) |segment| {
+        if (segment.len < 2 or segment[0] != ':') continue;
+        try writer.writeAll(if (first_parameter) ",\"parameters\":[" else ",");
+        first_parameter = false;
+        if (std.mem.eql(u8, segment, ":id")) {
+            try writer.writeAll("{\"$ref\":\"#/components/parameters/id\"}");
+        } else {
+            try writer.writeAll("{\"name\":");
+            try writeJsonString(writer, segment[1..]);
+            try writer.writeAll(",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\"}}");
+        }
     }
+    if (!first_parameter) try writer.writeByte(']');
     if (endpoint.requires_auth) try writer.writeAll(",\"security\":[{\"basicAuth\":[]}]");
     try writer.writeAll(",\"responses\":{");
     var status_buf: [3]u8 = undefined;
@@ -109,10 +126,14 @@ fn writeJsonString(writer: anytype, value: []const u8) !void {
 
 fn writeOpenApiPath(writer: anytype, path: []const u8) !void {
     try writer.writeByte('"');
-    var parts = std.mem.splitSequence(u8, path, ":id");
-    while (parts.next()) |part| {
-        try writer.writeAll(part);
-        if (parts.peek() != null) try writer.writeAll("{id}");
+    var segments = std.mem.splitScalar(u8, path, '/');
+    var first = true;
+    while (segments.next()) |segment| {
+        if (!first) try writer.writeByte('/');
+        first = false;
+        if (segment.len >= 2 and segment[0] == ':') {
+            try writer.print("{{{s}}}", .{segment[1..]});
+        } else try writer.writeAll(segment);
     }
     try writer.writeByte('"');
 }

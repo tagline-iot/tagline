@@ -1,0 +1,26 @@
+//! The tagline functions runtime: Lambda-style handlers on QuickJS with
+//! tenant data in SQLite (ADR-0006).
+//!
+//! - `runtime` invokes one handler on the calling thread.
+//! - `pool` runs invocations on a bounded set of worker threads.
+//! - `manifest` validates what a function may do.
+//! - `envelope` is the outbox payload of an asynchronous invocation.
+
+pub const runtime = @import("runtime.zig");
+pub const pool = @import("pool.zig");
+pub const manifest = @import("manifest.zig");
+pub const envelope = @import("envelope.zig");
+
+pub const Request = runtime.Request;
+pub const Outcome = runtime.Outcome;
+pub const FailureKind = runtime.FailureKind;
+pub const Pool = pool.Pool;
+pub const Job = pool.Job;
+pub const Manifest = manifest.Manifest;
+
+test {
+    _ = runtime;
+    _ = pool;
+    _ = manifest;
+    _ = envelope;
+}

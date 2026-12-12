@@ -19,3 +19,7 @@ int kvstore_to_bytes(JSContext *ctx, JSValueConst value, uint8_t *dst, size_t ca
     JS_FreeCString(ctx, text);
     return (int)length;
 }
+
+JSModuleDef *tagline_js_module_def(JSValueConst value) {
+    return (JSModuleDef *)JS_VALUE_GET_PTR(value);
+}

@@ -1,0 +1,127 @@
+//! Function management and invocation endpoints (ADR-0006).
+//!
+//!     PUT  /api/functions/:tenant/:name   deploy {"manifest": {...}, "source": "..."}
+//!     GET  /api/functions/:tenant         list active versions
+//!     POST /fn/:tenant/:name              invoke synchronously (HTTP trigger)
+//!     POST /fn/:tenant/:name/async        enqueue an asynchronous invocation
+
+const std = @import("std");
+
+const context_mod = @import("../../../lib/http/context.zig");
+const response_mod = @import("../../../lib/http/response.zig");
+const service_mod = @import("../../functions/service.zig");
+const functions_repo = @import("../../repository/impl/functions_repository.zig");
+
+const Context = context_mod.Context;
+
+pub const max_event_bytes = 1024 * 1024;
+
+fn service(ctx: *Context) ?*service_mod.Service {
+    return ctx.services.functions;
+}
+
+fn unavailable(ctx: *Context) !void {
+    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "functions_unavailable", .message = "the functions runtime is not running" });
+}
+
+fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
+    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
+}
+
+fn params(ctx: *Context) ?struct { tenant: []const u8, name: []const u8 } {
+    return .{ .tenant = ctx.param("tenant") orelse return null, .name = ctx.param("name") orelse return null };
+}
+
+pub fn deploy(ctx: *Context) !void {
+    const functions = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const Body = struct { manifest: std.json.Value = .null, source: []const u8 };
+    const parsed = std.json.parseFromSlice(Body, ctx.allocator, ctx.req.body, .{ .ignore_unknown_fields = false }) catch
+        return fail(ctx, .bad_request, "invalid_body", "expected {\"manifest\": {...}, \"source\": \"...\"}");
+    defer parsed.deinit();
+    const manifest_json = switch (parsed.value.manifest) {
+        .null => try ctx.allocator.dupe(u8, "{}"),
+        .object => try std.json.Stringify.valueAlloc(ctx.allocator, parsed.value.manifest, .{}),
+        else => return fail(ctx, .bad_request, "invalid_manifest", "manifest must be an object"),
+    };
+    defer ctx.allocator.free(manifest_json);
+
+    const deployed = functions.deploy(target.tenant, target.name, manifest_json, parsed.value.source) catch |err| return switch (err) {
+        error.InvalidName => fail(ctx, .bad_request, "invalid_name", "tenant and function names use lowercase letters, digits, '-' and '_' (at most 64)"),
+        error.InvalidManifest => fail(ctx, .bad_request, "invalid_manifest", "the manifest has unknown fields or wrong types"),
+        error.InvalidHandler => fail(ctx, .bad_request, "invalid_manifest", "handler must be a JavaScript identifier"),
+        error.InvalidLimits => fail(ctx, .bad_request, "invalid_manifest", "a limit is out of range"),
+        error.InvalidTrigger => fail(ctx, .bad_request, "invalid_manifest", "a trigger is invalid"),
+        error.UnsupportedTrigger => fail(ctx, .bad_request, "invalid_manifest", "mqtt and document triggers are not supported yet"),
+        error.InvalidGrant => fail(ctx, .bad_request, "invalid_manifest", "a publish grant is invalid or duplicated"),
+        error.BundleTooLarge => fail(ctx, .bad_request, "invalid_source", "the source is larger than 1 MiB"),
+        error.InvalidBundle => fail(ctx, .bad_request, "invalid_source", "the source must be UTF-8"),
+        else => err,
+    };
+    try ctx.res.setJsonStatus(.created, .{
+        .tenant = target.tenant,
+        .name = target.name,
+        .version = deployed.version,
+        .sha256 = &deployed.sha256,
+    });
+}
+
+pub fn list(ctx: *Context) !void {
+    const functions = service(ctx) orelse return unavailable(ctx);
+    const tenant = ctx.param("tenant") orelse return error.BadRequest;
+    const versions = try functions.list(ctx.allocator, tenant);
+    defer functions_repo.freeVersions(ctx.allocator, versions);
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const Item = struct { name: []const u8, version: i64, sha256: []const u8, manifest: std.json.Value };
+    const items = try arena.allocator().alloc(Item, versions.len);
+    for (versions, items) |version, *item| {
+        item.* = .{
+            .name = version.name,
+            .version = version.version,
+            .sha256 = version.sha256,
+            .manifest = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), version.manifest, .{}) catch .null,
+        };
+    }
+    try ctx.res.setJson(.{ .tenant = tenant, .functions = items });
+}
+
+/// The request body is the event; an empty body is `{}`.
+fn eventJson(ctx: *Context) ?[]const u8 {
+    const body = std.mem.trim(u8, ctx.req.body, " \t\r\n");
+    if (body.len == 0) return "{}";
+    if (body.len > max_event_bytes) return null;
+    const valid = std.json.validate(ctx.allocator, body) catch return null;
+    return if (valid) body else null;
+}
+
+pub fn invoke(ctx: *Context) !void {
+    const functions = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const event = eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
+    const invocation = functions.startHttp(target.tenant, target.name, event, ctx.user_id) catch |err| return invocationError(ctx, err);
+    // Nothing touches the invocation's result before the handler returns:
+    // completions reach the event loop through a later callback.
+    invocation.deferred = ctx.deferResponse() catch null;
+}
+
+pub fn invokeAsync(ctx: *Context) !void {
+    const functions = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const event = eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
+    const id = functions.enqueue(target.tenant, target.name, "http", event) catch |err| return invocationError(ctx, err);
+    try ctx.res.setJsonStatus(.accepted, .{ .invocationId = &id });
+}
+
+fn invocationError(ctx: *Context, err: anyerror) !void {
+    return switch (err) {
+        error.FunctionNotFound, error.TenantNotFound => fail(ctx, .not_found, "function_not_found", "no such function"),
+        error.NoHttpTrigger => fail(ctx, .not_found, "no_http_trigger", "the function has no http trigger"),
+        error.Busy => {
+            try ctx.res.setHeader("Retry-After", "1");
+            try fail(ctx, .service_unavailable, "busy", "the function is at its concurrency limit; retry later");
+        },
+        error.NotStarted => unavailable(ctx),
+        else => err,
+    };
+}

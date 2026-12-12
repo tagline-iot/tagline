@@ -1,0 +1,21 @@
+.{
+    .name = .tagline_functions,
+    .version = "0.1.0",
+    .fingerprint = 0xb251e157655cd6bc,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .quickjs = .{
+            .path = "../quickjs",
+        },
+        .kvstore = .{
+            .path = "../kvstore",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "examples",
+        "README.md",
+    },
+}

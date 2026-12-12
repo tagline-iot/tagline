@@ -9,6 +9,7 @@ const pipeline_mod = @import("pipeline.zig");
 const request_mod = @import("request.zig");
 const response_mod = @import("response.zig");
 const services_mod = @import("services.zig");
+const deferred_mod = @import("deferred.zig");
 
 const App = app_mod.App;
 const Config = app_mod.Config;
@@ -72,7 +73,10 @@ pub const Listener = struct {
     }
 
     pub fn deinit(self: *Self) void {
-        for (self.conns.items) |conn| conn.close();
+        for (self.conns.items) |conn| {
+            detachDeferred(conn);
+            conn.close();
+        }
         self.conns.deinit(self.app.allocator);
     }
 };
@@ -137,6 +141,22 @@ pub fn serviceBufferedClient(
         });
         ctx.res.setText(.internal_server_error, "internal server error\n");
     };
+    if (ctx.deferred) |deferred| {
+        // The handler handed the work elsewhere: keep the connection, carry
+        // over headers middleware set, and wait for Deferred.finish.
+        deferred.res.deinit();
+        deferred.res = ctx.res;
+        ctx.res = Response.init(app.allocator);
+        deferred.method = req.method;
+        deferred.connection = conn;
+        deferred.send_fn = sendDeferred;
+        deferred.attached = true;
+        conn.deferred = deferred;
+        conn.responding = true;
+        conn.touchTimer();
+        return .responded;
+    }
+
     ctx.res.prepare(req) catch |err| {
         logger_mod.err("http", "response_prepare_failed", "failed to prepare http response", .{
             .path = req.path,
@@ -242,6 +262,34 @@ fn closeStreamingConnection(tcp: uv_mod.Tcp) void {
     closeAndRemove(state, conn);
 }
 
+fn sendDeferred(deferred: *deferred_mod.Deferred) void {
+    const conn: *Connection = @ptrCast(@alignCast(deferred.connection orelse return));
+    conn.deferred = null;
+    deferred.connection = null;
+    const req = request_mod.Request.init(deferred.method, "/", "/", "", &.{});
+    deferred.res.prepare(req) catch deferred.res.setText(.internal_server_error, "internal server error\n");
+    const bytes = deferred.res.renderFullResponse(conn.allocator) catch return abandonConnection(conn);
+    defer conn.allocator.free(bytes);
+    conn.send(bytes, onResponseWritten) catch abandonConnection(conn);
+}
+
+fn abandonConnection(conn: *Connection) void {
+    const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
+        conn.close();
+        return;
+    }));
+    closeAndRemove(state, conn);
+}
+
+/// A connection closing before its deferred response is ready drops the
+/// response when it arrives.
+fn detachDeferred(conn: *Connection) void {
+    const raw = conn.deferred orelse return;
+    const deferred: *deferred_mod.Deferred = @ptrCast(@alignCast(raw));
+    deferred.detach();
+    conn.deferred = null;
+}
+
 fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
     _ = status;
     const conn = tcp.getData(Connection) orelse return;
@@ -312,6 +360,12 @@ fn onIdleTimeout(conn: *Connection) void {
         conn.close();
         return;
     }));
+    // A deferred response is still being produced; whoever deferred it bounds
+    // the wait (functions enforce their own deadline), so keep the connection.
+    if (conn.deferred != null) {
+        conn.touchTimer();
+        return;
+    }
     logger_mod.debug("http", "connection_idle_timeout", "closing idle http connection", .{});
     closeAndRemove(state, conn);
 }
@@ -324,6 +378,7 @@ fn closeAndRemove(state: *Listener, conn: *Connection) void {
             break;
         }
     }
+    detachDeferred(conn);
     conn.close();
 }
 

@@ -308,6 +308,22 @@ pub const Response = struct {
         try self.headers.append(self.allocator, .{ .name = name, .value = value });
     }
 
+    /// Like `setHeader`, but copies the name and value, for headers built
+    /// from data that does not outlive the response.
+    pub fn setOwnedHeader(self: *Response, name: []const u8, value: []const u8) !void {
+        const owned_name = try self.allocator.dupe(u8, name);
+        self.owned_header_values.append(self.allocator, owned_name) catch |err| {
+            self.allocator.free(owned_name);
+            return err;
+        };
+        const owned_value = try self.allocator.dupe(u8, value);
+        self.owned_header_values.append(self.allocator, owned_value) catch |err| {
+            self.allocator.free(owned_value);
+            return err;
+        };
+        try self.setHeader(owned_name, owned_value);
+    }
+
     pub fn setCookie(self: *Response, cookie: Cookie) !void {
         if (!validCookiePart(cookie.name) or !validCookiePart(cookie.value)) return error.InvalidCookie;
         if (cookie.path) |path| if (!validCookiePart(path)) return error.InvalidCookie;

@@ -1,0 +1,174 @@
+//! tagline-fn: run one function handler locally.
+//!
+//!     tagline-fn run handler.js '{"name":"World"}'
+//!     tagline-fn run handler.js --event-file event.json --data dev.db --kv rw
+//!
+//! Prints the JSON result on stdout and exits 0, or prints the failure on
+//! stderr and exits 1. Logs go to stderr.
+
+const std = @import("std");
+const functions = @import("functions");
+const kvstore = @import("kvstore");
+
+const usage =
+    \\usage: tagline-fn run <handler.js> [event-json] [options]
+    \\
+    \\options:
+    \\  --event-file <path>    read the event JSON from a file
+    \\  --handler <name>       exported handler name (default: handler)
+    \\  --manifest <path>      take handler, limits, and grants from a manifest
+    \\  --data <path>          SQLite file for tagline:data and tagline:events
+    \\  --kv <none|r|rw>       kv grant when no manifest is given (default: rw with --data)
+    \\  --publish <dest>       allow publish to <dest>; repeatable
+    \\  --tenant <id>          context.tenant (default: local)
+    \\  --timeout-ms <n>       wall-clock limit (default: 5000)
+    \\  --cpu-ms <n>           CPU limit per execution step (default: 100)
+    \\  --memory-mb <n>        heap limit (default: 32)
+    \\
+;
+
+const Options = struct {
+    path: []const u8,
+    event: ?[]const u8 = null,
+    event_file: ?[]const u8 = null,
+    handler: ?[]const u8 = null,
+    manifest: ?[]const u8 = null,
+    data: ?[]const u8 = null,
+    kv: ?[]const u8 = null,
+    publish: std.ArrayList([]const u8) = .empty,
+    tenant: []const u8 = "local",
+    timeout_ms: ?u32 = null,
+    cpu_ms: ?u32 = null,
+    memory_mb: ?u32 = null,
+};
+
+pub fn main(init: std.process.Init) !u8 {
+    const allocator = init.gpa;
+    const io = init.io;
+    var arguments = std.process.Args.Iterator.init(init.minimal.args);
+    _ = arguments.next();
+    var options = parseArgs(allocator, &arguments) catch |err| {
+        if (err != error.Help) std.debug.print("error: {s}\n\n", .{@errorName(err)});
+        std.debug.print("{s}", .{usage});
+        return if (err == error.Help) 0 else 2;
+    };
+    defer options.publish.deinit(allocator);
+
+    const cwd = std.Io.Dir.cwd();
+    const source = cwd.readFileAlloc(io, options.path, allocator, .limited(1024 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ options.path, @errorName(err) });
+    defer allocator.free(source);
+    const event_owned: ?[]u8 = if (options.event_file) |path|
+        cwd.readFileAlloc(io, path, allocator, .limited(1024 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ path, @errorName(err) })
+    else
+        null;
+    defer if (event_owned) |bytes| allocator.free(bytes);
+
+    var manifest: ?functions.Manifest = null;
+    defer if (manifest) |*value| value.deinit();
+    if (options.manifest) |path| {
+        const json = cwd.readFileAlloc(io, path, allocator, .limited(64 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ path, @errorName(err) });
+        defer allocator.free(json);
+        manifest = functions.manifest.parse(allocator, json) catch |err| return fail("invalid manifest {s}: {s}", .{ path, @errorName(err) });
+    }
+
+    var request = functions.Request{
+        .source = source,
+        .filename = std.fs.path.basename(options.path),
+        .event_json = event_owned orelse options.event orelse "{}",
+        .context = .{ .invocation_id = "local", .function_name = std.fs.path.stem(options.path), .tenant = options.tenant, .trigger = "cli" },
+        .log = .{ .write = writeLog },
+    };
+    if (manifest) |*value| {
+        request.handler = value.handler;
+        request.limits = value.runtimeLimits();
+        request.grants = value.grants();
+    } else {
+        const kv = options.kv orelse (if (options.data != null) "rw" else "none");
+        request.grants = .{
+            .kv_read = !std.mem.eql(u8, kv, "none"),
+            .kv_write = std.mem.eql(u8, kv, "rw"),
+            .publish = options.publish.items,
+        };
+    }
+    if (options.handler) |handler| request.handler = handler;
+    if (options.timeout_ms) |ms| request.limits.timeout_ns = @as(u64, ms) * std.time.ns_per_ms;
+    if (options.cpu_ms) |ms| request.limits.cpu_time_ns = @as(u64, ms) * std.time.ns_per_ms;
+    if (options.memory_mb) |mb| request.limits.memory_bytes = @as(usize, mb) * 1024 * 1024;
+
+    var store: ?kvstore.Store = null;
+    defer if (store) |*value| value.close();
+    if (options.data) |path| {
+        store = kvstore.Store.open(allocator, path, &.{}) catch |err| return fail("cannot open {s}: {s}", .{ path, @errorName(err) });
+        request.store = &store.?;
+    }
+
+    var outcome = functions.runtime.invoke(allocator, request);
+    defer outcome.deinit();
+    if (outcome.failure) |kind| {
+        std.debug.print("{s}: {s}\n", .{ @tagName(kind), outcome.body });
+        return 1;
+    }
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    try stdout.interface.print("{s}\n", .{outcome.body});
+    try stdout.interface.flush();
+    return 0;
+}
+
+fn fail(comptime format: []const u8, args: anytype) u8 {
+    std.debug.print("error: " ++ format ++ "\n", args);
+    return 1;
+}
+
+fn writeLog(_: ?*anyopaque, level: functions.runtime.LogLevel, _: *const functions.runtime.Context, message: []const u8) void {
+    std.debug.print("[{s}] {s}\n", .{ @tagName(level), message });
+}
+
+fn parseArgs(allocator: std.mem.Allocator, arguments: *std.process.Args.Iterator) !Options {
+    const command = arguments.next() orelse return error.Help;
+    if (std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h")) return error.Help;
+    if (!std.mem.eql(u8, command, "run")) return error.UnknownCommand;
+    var options = Options{ .path = "" };
+    errdefer options.publish.deinit(allocator);
+    while (arguments.next()) |argument| {
+        if (std.mem.eql(u8, argument, "--help") or std.mem.eql(u8, argument, "-h")) return error.Help;
+        if (std.mem.startsWith(u8, argument, "--")) {
+            const value = arguments.next() orelse return error.MissingOptionValue;
+            if (std.mem.eql(u8, argument, "--event-file")) {
+                options.event_file = value;
+            } else if (std.mem.eql(u8, argument, "--handler")) {
+                options.handler = value;
+            } else if (std.mem.eql(u8, argument, "--manifest")) {
+                options.manifest = value;
+            } else if (std.mem.eql(u8, argument, "--data")) {
+                options.data = value;
+            } else if (std.mem.eql(u8, argument, "--kv")) {
+                if (!std.mem.eql(u8, value, "none") and !std.mem.eql(u8, value, "r") and !std.mem.eql(u8, value, "rw")) return error.InvalidKvGrant;
+                options.kv = value;
+            } else if (std.mem.eql(u8, argument, "--publish")) {
+                try options.publish.append(allocator, value);
+            } else if (std.mem.eql(u8, argument, "--tenant")) {
+                options.tenant = value;
+            } else if (std.mem.eql(u8, argument, "--timeout-ms")) {
+                options.timeout_ms = try parsePositive(value);
+            } else if (std.mem.eql(u8, argument, "--cpu-ms")) {
+                options.cpu_ms = try parsePositive(value);
+            } else if (std.mem.eql(u8, argument, "--memory-mb")) {
+                options.memory_mb = try parsePositive(value);
+            } else return error.UnknownOption;
+        } else if (options.path.len == 0) {
+            options.path = argument;
+        } else if (options.event == null) {
+            options.event = argument;
+        } else return error.UnexpectedArgument;
+    }
+    if (options.path.len == 0) return error.MissingHandlerPath;
+    if (options.event != null and options.event_file != null) return error.EventGivenTwice;
+    return options;
+}
+
+fn parsePositive(value: []const u8) !u32 {
+    const parsed = std.fmt.parseInt(u32, value, 10) catch return error.InvalidNumber;
+    if (parsed == 0) return error.InvalidNumber;
+    return parsed;
+}
