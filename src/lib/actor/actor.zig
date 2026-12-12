@@ -444,7 +444,8 @@ test "actor admission, tenant mismatch, and failure restart hooks are bounded" {
     const pid = try system.spawnForTenant("tenant-a", "same-resource", behavior, null, .{ .context = &counters, .on_failure = failure, .on_restart = restart });
     try std.testing.expectError(error.TenantMismatch, pid.send(.{ .message_id = "m", .tenant_id = "tenant-b", .kind = "work" }));
     try pid.send(.{ .message_id = "m-1", .tenant_id = "tenant-a", .kind = "work" });
-    while (counters.failures.load(.acquire) == 0) std.Thread.yield() catch {};
+    // on_restart runs after on_failure on the actor thread; wait for the last hook.
+    while (counters.restarts.load(.acquire) == 0) std.Thread.yield() catch {};
     try std.testing.expectEqual(@as(usize, 1), counters.failures.load(.monotonic));
     try std.testing.expectEqual(@as(usize, 1), counters.restarts.load(.monotonic));
     try pid.stop();

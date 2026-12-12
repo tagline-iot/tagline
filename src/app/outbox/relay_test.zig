@@ -258,6 +258,13 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     try std.testing.expectEqual(@as(usize, 0), publisher.published.load(.acquire));
     try waitFor(loop, &publisher, 1);
     try std.testing.expect(publisher.attempts.load(.acquire) >= 2);
+    // The publisher counts before the relay commits the acknowledgement and
+    // bumps its metric; wait for the relay's side too.
+    for (0..200) |_| {
+        if (relay.metrics().acknowledgements >= 1) break;
+        try loop.run(.nowait);
+        sleepNs(std.time.ns_per_ms);
+    }
 
     const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'retry-event';");
     defer state.deinit();

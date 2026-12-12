@@ -144,7 +144,8 @@ test "application outbox relay delivers a committed MQTT event after PUBACK" {
             try state.expectRow();
             delivered = std.mem.eql(u8, state.readText(0).?, "delivered");
         }
-        if (delivered) break;
+        // acknowledgements is bumped just after the row is persisted.
+        if (delivered and relay.metrics().acknowledgements == 1) break;
         sleepOneMillisecond();
     }
 
@@ -199,7 +200,7 @@ test "MQTT relay retry preserves event payload and identity" {
         const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-retry-event';");
         defer state.deinit();
         try state.expectRow();
-        if (std.mem.eql(u8, state.readText(0).?, "delivered")) break;
+        if (std.mem.eql(u8, state.readText(0).?, "delivered") and relay.metrics().acknowledgements == 1) break;
         sleepOneMillisecond();
     }
 
@@ -253,7 +254,8 @@ test "MQTT relay permanently dead-letters an invalid destination before opening 
         const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-invalid-event';");
         defer state.deinit();
         try state.expectRow();
-        if (std.mem.eql(u8, state.readText(0).?, "dead")) break;
+        // Metrics are bumped after the row is persisted; wait for both.
+        if (std.mem.eql(u8, state.readText(0).?, "dead") and relay.metrics().permanent_failures == 1) break;
         sleepOneMillisecond();
     }
 

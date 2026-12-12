@@ -293,11 +293,14 @@ pub const Relay = struct {
                     const updated = repository.acknowledgeDelivered(event.tenant_id, event.event_id, event.lease_token, self.config.clock(self.config.clock_context)) catch false;
                     if (updated) _ = self.acknowledgements.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
                 },
+                // Each outcome is persisted before any metric moves, so a
+                // reader that observes a metric also observes the row state.
+                // Failure counters move before dead_letters/stale_updates.
                 .retryable => {
-                    _ = self.retryable_failures.fetchAdd(1, .release);
                     const current_attempt = if (event.attempts == std.math.maxInt(i64)) self.config.max_attempts else event.attempts + 1;
                     if (current_attempt >= self.config.max_attempts) {
                         const updated = repository.deadLetter(event.tenant_id, event.event_id, event.lease_token, "maximum retry attempts exceeded") catch false;
+                        _ = self.retryable_failures.fetchAdd(1, .release);
                         if (updated) _ = self.dead_letters.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
                     } else {
                         const delay = retryDelay(.{
@@ -305,15 +308,19 @@ pub const Relay = struct {
                             .max_delay_ms = self.config.retry_max_delay_ms,
                             .jitter_ms = self.config.retry_jitter_ms,
                             .max_attempts = self.config.max_attempts,
-                        }, current_attempt, self.config.jitter, self.config.jitter_context) catch continue;
+                        }, current_attempt, self.config.jitter, self.config.jitter_context) catch {
+                            _ = self.retryable_failures.fetchAdd(1, .release);
+                            continue;
+                        };
                         const available = if (now > std.math.maxInt(i64) - delay) std.math.maxInt(i64) else now + delay;
                         const updated = repository.scheduleRetry(event.tenant_id, event.event_id, event.lease_token, available, "retryable publish failure") catch false;
+                        _ = self.retryable_failures.fetchAdd(1, .release);
                         if (!updated) _ = self.stale_updates.fetchAdd(1, .release);
                     }
                 },
                 .permanent => {
-                    _ = self.permanent_failures.fetchAdd(1, .release);
                     const updated = repository.deadLetter(event.tenant_id, event.event_id, event.lease_token, "permanent publish failure") catch false;
+                    _ = self.permanent_failures.fetchAdd(1, .release);
                     if (updated) _ = self.dead_letters.fetchAdd(1, .release) else _ = self.stale_updates.fetchAdd(1, .release);
                 },
             }
