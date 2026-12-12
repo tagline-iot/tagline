@@ -21,4 +21,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0003](0003-transactional-outbox.md) | Proposed | Transactional Outbox for Zig Key-Value Storage |
 | [ADR-0004](0004-pigeon-lns-zig-rewrite.md) | Proposed | Pigeon LNS Zig Rewrite |
 | [ADR-0005](0005-document-collections-and-change-feed-on-sqlite.md) | Proposed | Document collections and change feed on SQLite |
+| [ADR-0006](0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md) | Proposed | Functions runtime: Lambda-style handlers on QuickJS and SQLite |
 <!-- adr-index:end -->

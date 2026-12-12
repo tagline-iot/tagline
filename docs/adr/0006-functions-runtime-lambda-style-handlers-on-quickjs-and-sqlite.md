@@ -1,0 +1,291 @@
+# ADR-0006: Functions runtime: Lambda-style handlers on QuickJS and SQLite
+
+<!-- docs-nav:start -->
+[Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Context](#context)
+- [Decision](#decision)
+- [Alternatives considered](#alternatives-considered)
+- [Consequences](#consequences)
+- [Implementation plan](#implementation-plan)
+- [Acceptance criteria](#acceptance-criteria)
+- [Open questions](#open-questions)
+
+</details>
+<!-- docs-nav:end -->
+
+**Status:** Proposed  
+**Date:** 2026-12-12  
+**Scope:** Self-hosted function execution for web, edge, and IoT workloads
+
+## Context
+
+Tagline is becoming a single-binary backend that combines a Firebase-style
+data layer with Lambda-style functions. Data lives in SQLite; user code runs
+in QuickJS. It targets Linux x86-64 and ARM64, including Raspberry Pi 4,
+without Node.js or Kubernetes. It integrates with the separate OCaml LoRaWAN
+network server over MQTT and HTTP rather than replacing it.
+
+Much of the runtime already exists in this repository:
+
+| Need | What exists |
+|---|---|
+| Pinned toolchain | Zig 0.17.1, QuickJS-NG 0.11.0, libuv 1.53.0, SQLite 3.53.4, all fetched by hash in `build.zig.zon` files |
+| SQLite layer | The `sqlite` package: one SQLite build, checked `Connection`/`Statement`, the lockable `Db` |
+| Durable state | `kvstore` (ADR-0002): binary KV, CAS, counters, expiry, typed records, async worker |
+| Durable delivery | Transactional outbox and relay (ADR-0003): leases, fencing tokens, backoff, dead letters, HTTP and MQTT-over-TLS transports |
+| Documents and change feed | Proposed in ADR-0005 |
+| JS engine | `quickjs` package: `OwnedRuntime` with memory, stack, and thread-CPU limits; capability-scoped KV collections (Promise-based) and synchronous transactions with `enqueue` |
+| HTTP ingress | libuv HTTP server with router, middleware, OpenAPI; authentication is HTTP Basic for one admin user |
+| Threads | ZeroMQ-backed actor system: one thread and inbox per actor |
+| Tenancy | `tenants` table with a per-tenant `database_path` |
+
+Facts the design relies on:
+
+- QuickJS is compiled without `quickjs-libc`, so its `std` and `os` modules
+  do not exist in this build. Scripts see only what the host installs.
+- The CPU budget in `OwnedRuntime` uses the calling thread's CPU clock, so a
+  runtime must be armed and run on the thread that executes it.
+- kvstore's `CompletionQueue` hands async results from its SQLite worker to
+  an owner thread, which resolves the Promises.
+- The existing MQTT code only publishes. Nothing in the repository
+  subscribes to MQTT.
+- A kvstore `Transaction` must not be held across an `await` (ADR-0003).
+
+## Decision
+
+We will add a **functions runtime** to tagline: user-defined ES-module
+handlers that run in QuickJS in response to HTTP requests, MQTT messages,
+schedules, and document changes. Handlers read and write tenant data through
+capability-scoped host modules. The handler contract is inspired by AWS
+Lambda; we do not promise AWS or Node.js compatibility.
+
+### Architecture
+
+```mermaid
+flowchart TD
+    HTTP[HTTP trigger] --> D[Dispatcher]
+    MQTT[MQTT subscriber] --> Q
+    TIMER[Schedule] --> Q
+    FEED[Change feed ADR-0005] --> Q
+    Q[(Invocation outbox, tenant DB)] --> R[Relay]
+    R --> D
+    D --> W[Worker actors]
+    W --> J[QuickJS runtime per invocation]
+    J --> H[tagline: host modules]
+    H --> T[(Tenant SQLite: kv, documents, outbox)]
+    REG[(Function registry, control DB)] --> D
+```
+
+- **Two kinds of database.** The control database (today's app database)
+  holds users, tenants, the function registry, and function bundles. Each
+  tenant's database holds its KV, documents, change feed, and outbox
+  (ADR-0002 default of one file per tenant).
+- **Workers are actors.** A fixed pool of worker actors, each on its own
+  thread, owns everything JavaScript-related on that thread: QuickJS
+  runtimes, a kvstore `CompletionQueue`, and a libuv loop for timers and
+  outbound I/O. No JS value, runtime, or completion queue crosses threads.
+- **Fresh runtime per invocation** for the MVP. Warm reuse comes only after
+  benchmarks and a defined state-reset rule.
+- **Bounded everywhere.** The dispatcher rejects work when the worker
+  inboxes, per-function concurrency, or per-tenant concurrency are full.
+
+### Function contract
+
+```javascript
+import { kv, db } from "tagline:data";
+
+export async function handler(event, context) {
+    const count = await kv.increment("hello-count", 1);
+    return { statusCode: 200, body: { message: `Hello ${event.name}`, count } };
+}
+```
+
+- The runtime loads the bundle as an ES module, resolves the export named in
+  the manifest, passes JSON input and a context object, awaits the result,
+  and serializes it as JSON.
+- `context` holds `invocationId`, `functionName`, `version`, `tenant`,
+  `deadlineMs`, `attempt`, the trigger type, and the caller's identity when
+  one is authenticated.
+- HTTP triggers map `{ statusCode, headers, body }` to a response; a `body`
+  that is not a string is sent as JSON. Other triggers may return any JSON
+  value; it is recorded, not delivered.
+
+### Triggers and delivery
+
+| Trigger | Semantics |
+|---|---|
+| `http` | Synchronous. `POST /fn/:tenant/:name` through the existing router and middleware. Returns the result or an explicit error; no retry. |
+| `mqtt` | At least once. A new libuv MQTT subscriber writes the message into the invocation outbox, then sends the QoS 1 acknowledgement after commit. |
+| `schedule` | At least once. A scheduler enqueues one invocation per due slot. |
+| `document` | At least once. A change-feed consumer (ADR-0005) with a durable cursor enqueues an invocation for each matching change. |
+
+Asynchronous invocations **reuse the transactional outbox** instead of adding
+a second queue. An invocation is an outbox event whose destination is
+`function:<name>` and whose payload holds the trigger event and the function
+version resolved at enqueue time. A new `function` transport, beside the HTTP
+and MQTT transports, hands the event to the dispatcher and maps the outcome:
+success → acknowledged, timeout or uncaught error → retryable, invalid input
+or a missing version → permanent. The relay already provides leases,
+fencing, bounded exponential backoff, dead-lettering, and metrics. Handlers
+must tolerate duplicates; `context.invocationId` is stable across retries.
+
+### Host modules
+
+Imports resolve only to `tagline:` host modules and to files inside the
+deployed bundle. Bytecode is never loaded.
+
+| Module | Backed by |
+|---|---|
+| `tagline:data` | `kv` (existing collection binding), `db` (documents, ADR-0005), and `transaction()` |
+| `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest |
+| `tagline:log` | Structured logging tagged with the invocation ID |
+| `tagline:http` | Restricted outbound `fetch` (later; see below) |
+| `tagline:secrets` | Secrets granted in the manifest (later) |
+
+**Transactions are synchronous by design.** `transaction(fn)` runs `fn`
+synchronously with a transaction object that offers KV, document, and
+`publish` operations. The host commits when `fn` returns and rolls back if it
+throws. If `fn` returns a Promise, the host rolls back and throws, because a
+SQLite write transaction must never stay open across an `await`.
+
+Every operation is checked against the function's grants and the tenant
+bound to the invocation; scripts never choose their tenant or an outbox
+destination directly (the same rule as the existing QuickJS bindings).
+
+### Limits
+
+- `OwnedRuntime.Limits`: memory (heap), stack, and CPU time per execution
+  step, from the manifest.
+- A wall-clock deadline per invocation, enforced by the worker's libuv timer.
+  When it fires, the worker cancels outstanding host operations, arms an
+  immediate interrupt, and rejects the invocation as timed out. CPU time
+  alone is not enough: a handler can wait on I/O indefinitely.
+- Bounds on pending jobs, outstanding host operations, input size, output
+  size, events published per invocation, and KV/document quotas.
+- The QuickJS heap limit does not cover native allocations; host operations
+  keep their own byte budgets (as the QuickJS collection binding does today).
+- Teardown: outstanding async operations are cancelled or detached before
+  the runtime is freed. A late completion finds its invocation gone and
+  releases its result without touching JS values.
+
+### Manifest and versions
+
+```yaml
+name: temperature-alert
+entrypoint: handler.js
+handler: handler
+limits:
+  memory_mb: 16
+  cpu_ms: 100
+  timeout_ms: 5000
+  concurrency: 4
+triggers:
+  - type: mqtt
+    topic: devices/+/telemetry
+  - type: document
+    collection: devices
+    ops: [update]
+grants:
+  kv: { read: true, write: true }
+  documents: { devices: [read, write], alerts: [write] }
+  publish: [alerts-webhook]
+  http: false
+```
+
+Deploying validates the manifest, stores the bundle in the control database
+as an immutable, content-addressed blob (bounded size), and records a new
+version. A function's active version is a pointer that changes atomically.
+Asynchronous invocations keep the version they were enqueued with.
+
+### Security model
+
+The MVP accepts only **trusted function authors**. Separate QuickJS runtimes
+give heap separation, not a boundary against hostile code. Before running
+untrusted or multi-tenant code, execution moves into sandboxed worker
+processes (namespaces, seccomp, cgroups, no ambient filesystem or network),
+with the supervisor outside the sandbox and allowed to kill stuck workers.
+That change gets its own ADR and independent review.
+
+Management and invocation APIs require authentication. Today that is a single
+admin over HTTP Basic, which is enough for the MVP. End-user identity in
+`context` and per-document security rules belong to the auth and rules ADRs.
+Logs never include payloads or secrets by default.
+
+### Observability
+
+Per invocation: ID, function, version, tenant, trigger, queue latency,
+duration, CPU time, result, and any limit hit. Counters for success, failure,
+timeout, retry, dead letter, rejection, and queue depth, reusing the relay's
+metrics for asynchronous invocations.
+
+### Out of scope for the MVP
+
+Outbound `fetch`, secrets, untrusted multi-tenancy, warm runtime reuse, npm
+compatibility (pure-JS dependencies may be bundled offline), WebAssembly, and
+end-user authentication.
+
+## Alternatives considered
+
+| Alternative | Why not |
+|---|---|
+| A separate invocation queue | The outbox already has leases, fencing, backoff, and dead letters; a second queue would duplicate them and could not commit atomically with the triggering write |
+| Node.js subprocesses | Larger footprint and a much broader API surface to restrict |
+| V8 isolates | Faster JavaScript, but heavy to embed and cross-compile for ARM64 |
+| WebAssembly | Stronger sandbox; worth revisiting for untrusted code, but a different authoring model |
+| Running functions in the OCaml stack | Keeps one language, but the data layer (kvstore, outbox, QuickJS bindings) already lives here |
+
+## Consequences
+
+- **Easier.** A write, its outbox events, and the function invocations it
+  triggers commit together. One binary and SQLite files are the whole
+  deployment. Existing tested pieces (limits, collections, outbox relay,
+  actors) carry most of the load.
+- **Harder.** Tagline now owns a module loader, per-worker event loops,
+  Promise and cancellation lifecycles, manifest validation, and an MQTT
+  subscriber. Fresh runtimes per invocation cost startup time.
+- **Unproven.** Latency, memory footprint, and throughput, especially on
+  Raspberry Pi 4, are hypotheses until measured.
+
+## Implementation plan
+
+1. `tagline-fn run handler.js '{"name":"World"}'`: load an ES module, call the
+   handler, await it, print JSON or the exception. Uses `OwnedRuntime`.
+2. Worker actors with per-thread runtime ownership, wall-clock deadlines, and
+   cancellation; `tagline:data` KV and `transaction()` on a tenant database.
+3. Function registry and bundle storage in the control database; deploy API;
+   `POST /fn/:tenant/:name`.
+4. `function` outbox transport and schedule trigger.
+5. Document collections and change feed (ADR-0005), then the `document`
+   trigger.
+6. MQTT subscriber and the `mqtt` trigger.
+7. Metrics, recovery tests, benchmarks.
+8. Process isolation, before any untrusted tenant.
+
+## Acceptance criteria
+
+- One executable runs synchronous and asynchronous handlers on Linux x86-64
+  and ARM64.
+- Infinite loops, excessive allocation, deep recursion, and never-settling
+  Promises end within the configured limits, and the worker stays usable.
+- Concurrent invocations share no JS state; a completion arriving after its
+  runtime is destroyed is released safely.
+- Imports outside `tagline:` modules and the bundle, and operations outside
+  the grants, are rejected.
+- A transaction callback that returns a Promise is rolled back.
+- Asynchronous invocations survive a restart and retry with their original
+  version and invocation ID.
+- Benchmarks report cold-invocation latency, RSS, and throughput on
+  Raspberry Pi 4 and x86-64.
+
+## Open questions
+
+- MQTT subscriber: write a small MQTT 3.1.1 client on libuv, or link an
+  existing C client?
+- How many worker actors per core, and how per-tenant concurrency is shared
+  between them.
+- Does warm runtime reuse pay off for the target workloads?
+- Bundle format: a single file, or several files with relative imports?

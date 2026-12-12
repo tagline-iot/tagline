@@ -86,6 +86,23 @@ Path: `docs/adr/0005-document-collections-and-change-feed-on-sqlite.md`
 - [Decision](adr/0005-document-collections-and-change-feed-on-sqlite.md#decision)
 - [Consequences](adr/0005-document-collections-and-change-feed-on-sqlite.md#consequences)
 
+### [ADR-0006: Functions runtime: Lambda-style handlers on QuickJS and SQLite](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md)
+
+Path: `docs/adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Context](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#context)
+- [Decision](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#decision)
+- [Alternatives considered](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#alternatives-considered)
+- [Consequences](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#consequences)
+- [Implementation plan](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#implementation-plan)
+- [Acceptance criteria](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#acceptance-criteria)
+- [Open questions](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#open-questions)
+
+</details>
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -4352,3 +4369,9 @@ Path: `kvstore/README.md`
 Path: `quickjs/README.md`
 
 - [Synchronous transactions and outbox](../quickjs/README.md#synchronous-transactions-and-outbox)
+
+## sqlite
+
+### [sqlite](../sqlite/README.md)
+
+Path: `sqlite/README.md`
