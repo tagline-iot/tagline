@@ -1,0 +1,682 @@
+//! Shared SQLite layer for tagline packages.
+//!
+//! This package owns the vendored SQLite build and the one Zig binding used by
+//! `kvstore` and the application. It has two levels:
+//!
+//! - `Connection` and `Statement`: allocation-free wrappers with checked
+//!   binds and steps that map SQLite result codes to `Error`.
+//! - `Db`, `Transaction`, and `SQLiteDb`: the lockable, vtable-backed handle
+//!   that application repositories receive, with a deterministic commit fault
+//!   seam for failure tests.
+//!
+//! The package has no application, logging, or protocol dependencies. Callers
+//! that want to log failed statements pass `Options.on_exec_error`.
+
+const std = @import("std");
+const builtin = @import("builtin");
+
+/// The translated SQLite C API, for lib-level adapters and tests only.
+pub const c = @import("sqlite3_c");
+
+/// Stable errors for statement-level failures.
+pub const Error = error{ Busy, Constraint, Corrupt, Sqlite };
+
+/// `Connection.open` can additionally fail because the file cannot be opened.
+pub const OpenError = Error || error{CantOpen};
+
+/// Map a SQLite primary or extended result code to `Error`.
+pub fn mapCode(code: c_int) Error {
+    return switch (code & 0xff) {
+        c.SQLITE_BUSY, c.SQLITE_LOCKED => error.Busy,
+        c.SQLITE_CONSTRAINT => error.Constraint,
+        c.SQLITE_CORRUPT, c.SQLITE_NOTADB => error.Corrupt,
+        else => error.Sqlite,
+    };
+}
+
+fn check(code: c_int) Error!void {
+    if (code != c.SQLITE_OK) return mapCode(code);
+}
+
+pub fn libVersion() [*:0]const u8 {
+    return c.sqlite3_libversion();
+}
+
+/// Connection settings for state that must survive crashes. These are the
+/// defaults both the application and `kvstore` use.
+pub const Durability = struct {
+    busy_timeout_ms: u32 = 5_000,
+    wal: bool = true,
+    synchronous_full: bool = true,
+    foreign_keys: bool = true,
+};
+
+/// A SQLite connection handle. Copying the value does not copy the
+/// connection; exactly one owner calls `close`.
+pub const Connection = struct {
+    handle: *c.sqlite3,
+
+    pub fn open(path: [:0]const u8) OpenError!Connection {
+        var handle: ?*c.sqlite3 = null;
+        const result = c.sqlite3_open(path.ptr, &handle);
+        if (result != c.SQLITE_OK or handle == null) {
+            if (handle) |opened| _ = c.sqlite3_close(opened);
+            if ((result & 0xff) == c.SQLITE_CANTOPEN) return error.CantOpen;
+            return mapCode(result);
+        }
+        return .{ .handle = handle.? };
+    }
+
+    /// Wrap a connection owned elsewhere. Do not call `close` on the result.
+    pub fn borrow(handle: *c.sqlite3) Connection {
+        return .{ .handle = handle };
+    }
+
+    /// Close the connection. Fails, leaving it open, while statements remain
+    /// unfinalized.
+    pub fn close(self: Connection) Error!void {
+        try check(c.sqlite3_close(self.handle));
+    }
+
+    /// Prepare exactly one statement. `sql` need not be NUL-terminated.
+    pub fn prepare(self: Connection, sql: []const u8) Error!Statement {
+        var raw: ?*c.sqlite3_stmt = null;
+        try check(c.sqlite3_prepare_v2(self.handle, sql.ptr, @intCast(sql.len), &raw, null));
+        return .{ .raw = raw orelse return error.Sqlite };
+    }
+
+    /// Run every statement in `sql`, discarding result rows. `sql` need not
+    /// be NUL-terminated, and no memory is allocated.
+    pub fn exec(self: Connection, sql: []const u8) Error!void {
+        var rest = sql;
+        while (rest.len != 0) {
+            var raw: ?*c.sqlite3_stmt = null;
+            var tail: [*c]const u8 = null;
+            try check(c.sqlite3_prepare_v2(self.handle, rest.ptr, @intCast(rest.len), &raw, &tail));
+            const consumed = if (tail == null) rest.len else @intFromPtr(tail) - @intFromPtr(rest.ptr);
+            rest = rest[consumed..];
+            // A null statement is whitespace or a comment.
+            const statement = Statement{ .raw = raw orelse {
+                if (consumed == 0) break;
+                continue;
+            } };
+            defer statement.deinit();
+            while (try statement.next()) {}
+        }
+    }
+
+    pub fn changes(self: Connection) i64 {
+        return c.sqlite3_changes(self.handle);
+    }
+
+    pub fn errorCode(self: Connection) c_int {
+        return c.sqlite3_errcode(self.handle);
+    }
+
+    /// The message for the most recent failure on this connection. Valid
+    /// until the next call on the connection.
+    pub fn errorMessage(self: Connection) [:0]const u8 {
+        return std.mem.span(c.sqlite3_errmsg(self.handle));
+    }
+
+    pub fn setBusyTimeout(self: Connection, milliseconds: u32) Error!void {
+        try check(c.sqlite3_busy_timeout(self.handle, @intCast(milliseconds)));
+    }
+
+    pub fn applyDurability(self: Connection, durability: Durability) Error!void {
+        try self.setBusyTimeout(durability.busy_timeout_ms);
+        if (durability.wal) try self.exec("PRAGMA journal_mode=WAL;");
+        try self.exec(if (durability.synchronous_full) "PRAGMA synchronous=FULL;" else "PRAGMA synchronous=NORMAL;");
+        try self.exec(if (durability.foreign_keys) "PRAGMA foreign_keys=ON;" else "PRAGMA foreign_keys=OFF;");
+    }
+};
+
+/// SQLite reads zero bytes from this pointer; a non-null pointer keeps an
+/// empty blob or text distinct from SQL NULL.
+const empty_bytes: [1]u8 = .{0};
+
+fn bytesPointer(bytes: []const u8) *const anyopaque {
+    return if (bytes.len == 0) &empty_bytes else bytes.ptr;
+}
+
+/// A prepared statement. Bound slices are not copied: they must stay valid
+/// until the statement is stepped to completion, reset, or finalized.
+pub const Statement = struct {
+    raw: *c.sqlite3_stmt,
+
+    pub const Step = enum {
+        row,
+        done,
+        other,
+
+        fn fromSqlite(value: c_int) Step {
+            return switch (value) {
+                c.SQLITE_ROW => .row,
+                c.SQLITE_DONE => .done,
+                else => .other,
+            };
+        }
+    };
+
+    pub const ColumnType = enum {
+        integer,
+        float,
+        text,
+        blob,
+        null,
+        other,
+
+        fn fromSqlite(value: c_int) ColumnType {
+            return switch (value) {
+                c.SQLITE_INTEGER => .integer,
+                c.SQLITE_FLOAT => .float,
+                c.SQLITE_TEXT => .text,
+                c.SQLITE_BLOB => .blob,
+                c.SQLITE_NULL => .null,
+                else => .other,
+            };
+        }
+    };
+
+    pub fn prepare(handle: *c.sqlite3, sql: []const u8) Error!Statement {
+        return Connection.borrow(handle).prepare(sql);
+    }
+
+    pub fn deinit(self: Statement) void {
+        _ = c.sqlite3_finalize(self.raw);
+    }
+
+    pub fn reset(self: Statement) Error!void {
+        try check(c.sqlite3_reset(self.raw));
+    }
+
+    pub fn bindText(self: Statement, index: usize, value: []const u8) Error!void {
+        try check(c.sqlite3_bind_text(self.raw, @intCast(index), @ptrCast(bytesPointer(value)), @intCast(value.len), null));
+    }
+
+    pub fn bindBlob(self: Statement, index: usize, value: []const u8) Error!void {
+        try check(c.sqlite3_bind_blob(self.raw, @intCast(index), bytesPointer(value), @intCast(value.len), null));
+    }
+
+    pub fn bindInt(self: Statement, index: usize, value: anytype) Error!void {
+        try check(c.sqlite3_bind_int(self.raw, @intCast(index), @as(c_int, @intCast(value))));
+    }
+
+    pub fn bindInt64(self: Statement, index: usize, value: anytype) Error!void {
+        try check(c.sqlite3_bind_int64(self.raw, @intCast(index), @as(c.sqlite3_int64, @intCast(value))));
+    }
+
+    pub fn bindNull(self: Statement, index: usize) Error!void {
+        try check(c.sqlite3_bind_null(self.raw, @intCast(index)));
+    }
+
+    pub fn bindOptionalText(self: Statement, index: usize, value: ?[]const u8) Error!void {
+        if (value) |text| return self.bindText(index, text);
+        return self.bindNull(index);
+    }
+
+    pub fn bindOptionalInt64(self: Statement, index: usize, value: ?i64) Error!void {
+        if (value) |number| return self.bindInt64(index, number);
+        return self.bindNull(index);
+    }
+
+    /// Advance the statement: `true` for a row, `false` when it completed.
+    pub fn next(self: Statement) Error!bool {
+        const result = c.sqlite3_step(self.raw);
+        return switch (result) {
+            c.SQLITE_ROW => true,
+            c.SQLITE_DONE => false,
+            else => mapCode(result),
+        };
+    }
+
+    /// Step a statement that returns no rows.
+    pub fn run(self: Statement) Error!void {
+        if (try self.next()) return error.Sqlite;
+    }
+
+    /// Step without error detail; failures are reported as `.other`.
+    pub fn step(self: Statement) Step {
+        return Step.fromSqlite(c.sqlite3_step(self.raw));
+    }
+
+    pub fn expectDone(self: Statement) !void {
+        if (self.step() != .done) return error.SqliteStepFailed;
+    }
+
+    pub fn expectRow(self: Statement) !void {
+        if (self.step() != .row) return error.SqliteStepFailed;
+    }
+
+    pub fn readInt(self: Statement, column: usize) i32 {
+        return c.sqlite3_column_int(self.raw, @intCast(column));
+    }
+
+    pub fn readInt64(self: Statement, column: usize) i64 {
+        return c.sqlite3_column_int64(self.raw, @intCast(column));
+    }
+
+    /// Text of a column, or `null` for SQL NULL. Binary-safe: the length
+    /// comes from SQLite, not from a terminator. Valid until the next step.
+    pub fn readText(self: Statement, column: usize) ?[]const u8 {
+        const value = c.sqlite3_column_text(self.raw, @intCast(column)) orelse return null;
+        const length: usize = @intCast(c.sqlite3_column_bytes(self.raw, @intCast(column)));
+        return @as([*]const u8, @ptrCast(value))[0..length];
+    }
+
+    /// Bytes of a column, or `null` for SQL NULL. Valid until the next step.
+    pub fn readBlob(self: Statement, column: usize) ?[]const u8 {
+        const length = c.sqlite3_column_bytes(self.raw, @intCast(column));
+        if (length == 0) {
+            if (c.sqlite3_column_type(self.raw, @intCast(column)) == c.SQLITE_NULL) return null;
+            return &[_]u8{};
+        }
+        const value = c.sqlite3_column_blob(self.raw, @intCast(column)) orelse return null;
+        return @as([*]const u8, @ptrCast(value))[0..@intCast(length)];
+    }
+
+    pub fn columnBytes(self: Statement, column: usize) usize {
+        return @intCast(c.sqlite3_column_bytes(self.raw, @intCast(column)));
+    }
+
+    pub fn columnType(self: Statement, column: usize) ColumnType {
+        return ColumnType.fromSqlite(c.sqlite3_column_type(self.raw, @intCast(column)));
+    }
+
+    pub fn isNull(self: Statement, column: usize) bool {
+        return c.sqlite3_column_type(self.raw, @intCast(column)) == c.SQLITE_NULL;
+    }
+};
+
+pub fn changes(handle: *c.sqlite3) i64 {
+    return c.sqlite3_changes(handle);
+}
+
+/// Deterministic transaction fault points used by failure-injection tests.
+/// Normal callers use `Transaction.commit`, which never invokes a hook.
+pub const FaultPoint = enum { commit };
+pub const FaultHook = *const fn (?*anyopaque, FaultPoint) anyerror!void;
+
+/// Runtime storage interface. Concrete implementations embed this field and
+/// application code only receives a pointer to it.
+pub const Db = struct {
+    allocator: std.mem.Allocator,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        lock: *const fn (*Db) void,
+        unlock: *const fn (*Db) void,
+        exec: *const fn (*Db, []const u8) anyerror!void,
+        prepare: *const fn (*Db, []const u8) anyerror!Statement,
+        changes: *const fn (*Db) i64,
+        destroy: *const fn (*Db) void,
+        rawHandle: *const fn (*Db) *c.sqlite3,
+    };
+
+    pub fn lock(self: *Db) void {
+        self.vtable.lock(self);
+    }
+
+    pub fn unlock(self: *Db) void {
+        self.vtable.unlock(self);
+    }
+
+    pub fn exec(self: *Db, sql: []const u8) !void {
+        self.lock();
+        defer self.unlock();
+        return self.vtable.exec(self, sql);
+    }
+
+    pub fn prepare(self: *Db, sql: []const u8) !Statement {
+        return self.vtable.prepare(self, sql);
+    }
+
+    pub fn changes(self: *Db) i64 {
+        return self.vtable.changes(self);
+    }
+
+    pub fn destroy(self: *Db) void {
+        self.vtable.destroy(self);
+    }
+
+    /// Exposes the concrete connection only to lib-level adapters such as
+    /// `kvstore`. Application code must continue to use Db's SQL boundary.
+    pub fn rawHandle(self: *Db) *c.sqlite3 {
+        return self.vtable.rawHandle(self);
+    }
+
+    pub fn beginTransaction(self: *Db) !Transaction {
+        self.lock();
+        errdefer self.unlock();
+        try executeStatement(self, "BEGIN IMMEDIATE;");
+        return Transaction.init(self);
+    }
+};
+
+pub const Transaction = struct {
+    interface: Db,
+    parent: *Db,
+    active: bool = true,
+
+    const vtable = Db.VTable{
+        .lock = lock,
+        .unlock = unlock,
+        .exec = exec,
+        .prepare = prepare,
+        .changes = transactionChanges,
+        .destroy = destroy,
+        .rawHandle = rawHandle,
+    };
+
+    fn init(parent: *Db) Transaction {
+        return .{
+            .interface = .{ .allocator = parent.allocator, .vtable = &vtable },
+            .parent = parent,
+        };
+    }
+
+    pub fn db(self: *Transaction) *Db {
+        return &self.interface;
+    }
+
+    pub fn commit(self: *Transaction) !void {
+        if (!self.active) return error.TransactionNotActive;
+        try executeStatement(&self.interface, "COMMIT;");
+        self.active = false;
+        self.parent.unlock();
+    }
+
+    /// Commit with an optional deterministic test fault immediately before
+    /// SQLite receives COMMIT. An injected failure rolls the transaction back
+    /// and releases the parent connection just like a failed commit.
+    pub fn commitWithFault(
+        self: *Transaction,
+        hook: ?FaultHook,
+        context: ?*anyopaque,
+    ) !void {
+        if (!self.active) return error.TransactionNotActive;
+        if (hook) |fault| {
+            fault(context, .commit) catch |err| {
+                self.rollback();
+                return err;
+            };
+        }
+        try executeStatement(&self.interface, "COMMIT;");
+        self.active = false;
+        self.parent.unlock();
+    }
+
+    pub fn rollback(self: *Transaction) void {
+        if (!self.active) return;
+        executeStatement(&self.interface, "ROLLBACK;") catch {};
+        self.active = false;
+        self.parent.unlock();
+    }
+
+    fn fromInterface(value: *Db) *Transaction {
+        return @fieldParentPtr("interface", value);
+    }
+    fn lock(_: *Db) void {}
+    fn unlock(_: *Db) void {}
+    fn exec(value: *Db, sql: []const u8) !void {
+        return fromInterface(value).parent.vtable.exec(fromInterface(value).parent, sql);
+    }
+    fn prepare(value: *Db, sql: []const u8) !Statement {
+        return fromInterface(value).parent.prepare(sql);
+    }
+    fn transactionChanges(value: *Db) i64 {
+        return fromInterface(value).parent.changes();
+    }
+    fn destroy(_: *Db) void {
+        unreachable;
+    }
+    fn rawHandle(value: *Db) *c.sqlite3 {
+        return fromInterface(value).parent.rawHandle();
+    }
+};
+
+fn executeStatement(storage: *Db, sql: []const u8) !void {
+    const stmt = try storage.prepare(sql);
+    defer stmt.deinit();
+    try stmt.expectDone();
+}
+
+/// A file-backed `Db`: one connection guarded by a non-reentrant lock.
+pub const SQLiteDb = struct {
+    allocator: std.mem.Allocator,
+    conn: Connection,
+    options: Options,
+    mutex: std.atomic.Mutex = .unlocked,
+    interface: Db,
+
+    pub const Options = struct {
+        /// Called with SQLite's message when `Db.exec` fails.
+        on_exec_error: ?*const fn (message: []const u8) void = null,
+    };
+
+    const vtable = Db.VTable{
+        .lock = lock,
+        .unlock = unlock,
+        .exec = exec,
+        .prepare = prepare,
+        .changes = sqliteChanges,
+        .destroy = destroy,
+        .rawHandle = rawHandle,
+    };
+
+    pub fn create(allocator: std.mem.Allocator, path: []const u8) !*Db {
+        return SQLiteDb.createWithOptions(allocator, path, .{});
+    }
+
+    /// Open `path`, creating its directory (mode 0700) and restricting the
+    /// database file to mode 0600.
+    pub fn createWithOptions(allocator: std.mem.Allocator, path: []const u8, options: Options) !*Db {
+        try ensureDbDir(path);
+
+        const path_z = try allocator.dupeSentinel(u8, path, 0);
+        defer allocator.free(path_z);
+
+        const conn = Connection.open(path_z) catch return error.SqliteOpenFailed;
+        errdefer conn.close() catch {};
+        try restrictPathMode(allocator, path, 0o600);
+
+        const self = try allocator.create(SQLiteDb);
+        errdefer allocator.destroy(self);
+
+        self.* = .{
+            .allocator = allocator,
+            .conn = conn,
+            .options = options,
+            .interface = .{
+                .allocator = allocator,
+                .vtable = &vtable,
+            },
+        };
+        return &self.interface;
+    }
+
+    fn fromDb(db: *Db) *SQLiteDb {
+        return @fieldParentPtr("interface", db);
+    }
+
+    fn lock(db: *Db) void {
+        lockMutex(&fromDb(db).mutex);
+    }
+
+    fn unlock(db: *Db) void {
+        fromDb(db).mutex.unlock();
+    }
+
+    fn exec(db: *Db, sql: []const u8) !void {
+        const self = fromDb(db);
+        self.conn.exec(sql) catch {
+            if (self.options.on_exec_error) |report| report(self.conn.errorMessage());
+            return error.SqliteExecFailed;
+        };
+    }
+
+    fn prepare(db: *Db, sql: []const u8) !Statement {
+        return fromDb(db).conn.prepare(sql) catch error.SqlitePrepareFailed;
+    }
+
+    fn sqliteChanges(db: *Db) i64 {
+        return fromDb(db).conn.changes();
+    }
+
+    fn destroy(db: *Db) void {
+        const self = fromDb(db);
+        self.conn.close() catch {};
+        self.allocator.destroy(self);
+    }
+
+    fn rawHandle(db: *Db) *c.sqlite3 {
+        return fromDb(db).conn.handle;
+    }
+};
+
+pub const create = SQLiteDb.create;
+pub const createWithOptions = SQLiteDb.createWithOptions;
+
+fn lockMutex(mutex: *std.atomic.Mutex) void {
+    while (!mutex.tryLock()) {
+        std.atomic.spinLoopHint();
+    }
+}
+
+fn ensureDbDir(path: []const u8) !void {
+    const dir_path = std.fs.path.dirname(path) orelse return;
+    var io_backend = std.Io.Threaded.init(std.heap.page_allocator, .{});
+    defer io_backend.deinit();
+    const io = io_backend.io();
+
+    // If the directory already exists there is nothing to create. This also
+    // handles the case where a path component is a symlink to a directory
+    // (e.g. /tmp -> /private/tmp on macOS): createDirPath would otherwise
+    // reject the symlink component with error.NotDir. statFile follows
+    // symlinks, so a symlinked directory reports kind == .directory.
+    if (std.Io.Dir.cwd().statFile(io, dir_path, .{})) |st| {
+        if (st.kind == .directory) return;
+    } else |_| {}
+
+    try std.Io.Dir.cwd().createDirPath(io, dir_path);
+    try restrictPathMode(std.heap.page_allocator, dir_path, 0o700);
+}
+
+fn restrictPathMode(allocator: std.mem.Allocator, path: []const u8, mode: std.c.mode_t) !void {
+    if (builtin.os.tag == .windows) return;
+    const path_z = try allocator.dupeSentinel(u8, path, 0);
+    defer allocator.free(path_z);
+    if (std.c.chmod(path_z.ptr, mode) != 0) return error.FilePermissionsFailed;
+}
+
+test "result codes map to stable errors" {
+    try std.testing.expectEqual(error.Busy, mapCode(c.SQLITE_BUSY));
+    try std.testing.expectEqual(error.Busy, mapCode(c.SQLITE_LOCKED));
+    try std.testing.expectEqual(error.Constraint, mapCode(c.SQLITE_CONSTRAINT));
+    try std.testing.expectEqual(error.Constraint, mapCode(c.SQLITE_CONSTRAINT_PRIMARYKEY));
+    try std.testing.expectEqual(error.Corrupt, mapCode(c.SQLITE_CORRUPT));
+    try std.testing.expectEqual(error.Corrupt, mapCode(c.SQLITE_NOTADB));
+    try std.testing.expectEqual(error.Sqlite, mapCode(c.SQLITE_ERROR));
+}
+
+test "exec runs several statements without a terminator and checked steps map errors" {
+    const conn = try Connection.open(":memory:");
+    defer conn.close() catch unreachable;
+
+    const script = "CREATE TABLE t (k TEXT PRIMARY KEY, v BLOB); -- comment\n INSERT INTO t VALUES ('a', x'00ff');   ";
+    try conn.exec(script[0..script.len]);
+    try std.testing.expectError(error.Sqlite, conn.exec("SELEC nonsense;"));
+
+    const insert = try conn.prepare("INSERT INTO t VALUES (?1, ?2);");
+    defer insert.deinit();
+    try insert.bindText(1, "a");
+    try insert.bindBlob(2, "");
+    try std.testing.expectError(error.Constraint, insert.run());
+    try std.testing.expectError(error.Sqlite, insert.bindText(3, "out of range"));
+}
+
+test "binary-safe reads keep empty values distinct from NULL" {
+    const conn = try Connection.open(":memory:");
+    defer conn.close() catch unreachable;
+    try conn.exec("CREATE TABLE t (id INTEGER, text_value TEXT, blob_value BLOB);");
+
+    const insert = try conn.prepare("INSERT INTO t VALUES (?1, ?2, ?3);");
+    defer insert.deinit();
+    try insert.bindInt64(1, 1);
+    try insert.bindText(2, "a\x00b");
+    try insert.bindBlob(3, "");
+    try insert.run();
+    try insert.reset();
+    try insert.bindInt64(1, 2);
+    try insert.bindOptionalText(2, null);
+    try insert.bindNull(3);
+    try insert.run();
+
+    const select = try conn.prepare("SELECT text_value, blob_value FROM t ORDER BY id;");
+    defer select.deinit();
+    try std.testing.expect(try select.next());
+    try std.testing.expectEqualStrings("a\x00b", select.readText(0).?);
+    try std.testing.expectEqual(@as(usize, 0), select.readBlob(1).?.len);
+    try std.testing.expect(try select.next());
+    try std.testing.expect(select.readText(0) == null);
+    try std.testing.expect(select.readBlob(1) == null);
+    try std.testing.expect(select.isNull(1));
+    try std.testing.expect(!try select.next());
+}
+
+test "durability defaults apply WAL, full sync, foreign keys, and busy timeout" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.joinZ(std.testing.allocator, &.{ directory, "durable.db" });
+    defer std.testing.allocator.free(path);
+
+    const conn = try Connection.open(path);
+    defer conn.close() catch unreachable;
+    try conn.applyDurability(.{});
+
+    inline for (.{ .{ "PRAGMA journal_mode;", "wal" }, .{ "PRAGMA synchronous;", "2" }, .{ "PRAGMA foreign_keys;", "1" }, .{ "PRAGMA busy_timeout;", "5000" } }) |case| {
+        const statement = try conn.prepare(case[0]);
+        defer statement.deinit();
+        try std.testing.expect(try statement.next());
+        try std.testing.expectEqualStrings(case[1], statement.readText(0).?);
+    }
+}
+
+fn recordExecError(message: []const u8) void {
+    last_exec_error_len = @min(message.len, last_exec_error.len);
+    @memcpy(last_exec_error[0..last_exec_error_len], message[0..last_exec_error_len]);
+}
+var last_exec_error: [128]u8 = undefined;
+var last_exec_error_len: usize = 0;
+
+test "Db transactions commit, roll back, and report exec failures" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "nested", "app.db" });
+    defer std.testing.allocator.free(path);
+
+    const db = try createWithOptions(std.testing.allocator, path, .{ .on_exec_error = recordExecError });
+    defer db.destroy();
+    try db.exec("CREATE TABLE t (v INTEGER NOT NULL);");
+
+    var committed = try db.beginTransaction();
+    try committed.db().exec("INSERT INTO t VALUES (1);");
+    try committed.commit();
+    var rolled_back = try db.beginTransaction();
+    try rolled_back.db().exec("INSERT INTO t VALUES (2);");
+    rolled_back.rollback();
+    try std.testing.expectEqual(db.rawHandle(), rolled_back.db().rawHandle());
+
+    const count = try db.prepare("SELECT count(*), sum(v) FROM t;");
+    defer count.deinit();
+    try count.expectRow();
+    try std.testing.expectEqual(@as(i64, 1), count.readInt64(0));
+    try std.testing.expectEqual(@as(i64, 1), count.readInt64(1));
+
+    try std.testing.expectError(error.SqliteExecFailed, db.exec("INSERT INTO t VALUES (NULL);"));
+    try std.testing.expect(std.mem.find(u8, last_exec_error[0..last_exec_error_len], "NOT NULL") != null);
+}

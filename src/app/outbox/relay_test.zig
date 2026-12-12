@@ -75,7 +75,7 @@ fn insertEvent(app: *app_mod.App, id: []const u8) !void {
             "VALUES('tenant-a', ?, 'topic', 'updated', 'aggregate', X'01', 0, 0);",
     );
     defer stmt.deinit();
-    stmt.bindText(1, id);
+    try stmt.bindText(1, id);
     try stmt.expectDone();
 }
 

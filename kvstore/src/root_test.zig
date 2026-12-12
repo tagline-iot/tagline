@@ -119,6 +119,7 @@ test "public transaction commits KV delete and outbox identity on one lifecycle"
     try std.testing.expectEqual(true, try transaction.deleteRaw("remove"));
     try transaction.putRaw("created", "new");
     try transaction.enqueue(.{
+        .tenant_id = "tenant-a",
         .event_id = &event_id,
         .destination = "mqtt",
         .event_type = "updated",
@@ -141,6 +142,7 @@ test "public transaction commits KV delete and outbox identity on one lifecycle"
     // The original event identity was copied before the caller changed its buffer.
     var duplicate = try reopened.beginTransaction();
     try std.testing.expectError(error.Constraint, duplicate.enqueue(.{
+        .tenant_id = "tenant-a",
         .event_id = "event",
         .destination = "mqtt",
         .event_type = "updated",
@@ -161,7 +163,7 @@ test "public transaction rollback and failed enqueue leave store reusable" {
     var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
     var rolled_back = try store.beginTransaction();
     try rolled_back.putRaw("rolled-back", "value");
-    try rolled_back.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
+    try rolled_back.enqueue(.{ .tenant_id = "tenant-a", .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
     try rolled_back.rollback();
     try std.testing.expectError(error.TransactionClosed, rolled_back.rollback());
     try std.testing.expectError(error.TransactionClosed, rolled_back.commit());
@@ -170,12 +172,12 @@ test "public transaction rollback and failed enqueue leave store reusable" {
 
     // Reusing the same event identity proves the rolled-back outbox row was not retained.
     var after_rollback = try store.beginTransaction();
-    try after_rollback.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
+    try after_rollback.enqueue(.{ .tenant_id = "tenant-a", .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} });
     try after_rollback.commit();
 
     var failed = try store.beginTransaction();
     try failed.putRaw("failed", "value");
-    try std.testing.expectError(error.Constraint, failed.enqueue(.{ .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} }));
+    try std.testing.expectError(error.Constraint, failed.enqueue(.{ .tenant_id = "tenant-a", .event_id = "rollback-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = &.{} }));
     try std.testing.expectError(error.TransactionClosed, failed.putRaw("after-failure", "nope"));
     try std.testing.expect(!(try store.exists("failed")));
 
@@ -208,7 +210,7 @@ test "public transaction commit fault rolls back both sides and consumes handle"
     var store = try kvstore.Store.openWithFaultHook(std.testing.allocator, path, &.{}, PublicCommitFault.inject, &fault);
     var transaction = try store.beginTransaction();
     try transaction.putRaw("injected", "value");
-    try transaction.enqueue(.{ .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
+    try transaction.enqueue(.{ .tenant_id = "tenant-a", .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
     try std.testing.expectError(error.FaultInjected, transaction.commit());
     try std.testing.expectEqual(@as(usize, 1), fault.calls);
     try std.testing.expectError(error.TransactionClosed, transaction.rollback());
@@ -220,7 +222,7 @@ test "public transaction commit fault rolls back both sides and consumes handle"
     var recovered_store = try kvstore.Store.open(std.testing.allocator, path, &.{});
     defer recovered_store.close();
     var recovered = try recovered_store.beginTransaction();
-    try recovered.enqueue(.{ .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
+    try recovered.enqueue(.{ .tenant_id = "tenant-a", .event_id = "injected-event", .destination = "d", .event_type = "t", .aggregate_id = "a", .payload = "payload" });
     try recovered.commit();
     store.close();
 }

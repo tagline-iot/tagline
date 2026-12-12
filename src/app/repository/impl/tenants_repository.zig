@@ -49,13 +49,13 @@ pub const Repository = struct {
 
         const stmt = try self.db.prepare(create_sql);
         defer stmt.deinit();
-        stmt.bindText(1, input.tenant_id);
-        stmt.bindText(2, input.display_name);
-        stmt.bindText(3, input.database_path);
-        stmt.bindText(4, @tagName(input.status));
-        stmt.bindInt64(5, input.schema_version);
-        stmt.bindInt64(6, input.created_at_ms);
-        stmt.bindInt64(7, input.updated_at_ms);
+        try stmt.bindText(1, input.tenant_id);
+        try stmt.bindText(2, input.display_name);
+        try stmt.bindText(3, input.database_path);
+        try stmt.bindText(4, @tagName(input.status));
+        try stmt.bindInt64(5, input.schema_version);
+        try stmt.bindInt64(6, input.created_at_ms);
+        try stmt.bindInt64(7, input.updated_at_ms);
         try stmt.expectDone();
     }
 
@@ -66,7 +66,7 @@ pub const Repository = struct {
 
         const stmt = try self.db.prepare(select_sql);
         defer stmt.deinit();
-        stmt.bindText(1, tenant_id);
+        try stmt.bindText(1, tenant_id);
         if (stmt.step() != .row) return null;
         return try readEntity(stmt, allocator);
     }
@@ -77,9 +77,9 @@ pub const Repository = struct {
         defer self.db.unlock();
         const stmt = try self.db.prepare(update_status_sql);
         defer stmt.deinit();
-        stmt.bindText(1, @tagName(status));
-        stmt.bindInt64(2, updated_at_ms);
-        stmt.bindText(3, tenant_id);
+        try stmt.bindText(1, @tagName(status));
+        try stmt.bindInt64(2, updated_at_ms);
+        try stmt.bindText(3, tenant_id);
         try stmt.expectDone();
         return self.db.changes() != 0;
     }

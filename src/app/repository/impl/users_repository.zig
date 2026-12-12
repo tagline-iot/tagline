@@ -83,8 +83,8 @@ pub const Repository = struct {
         const stmt = try self.storage.prepare(sql);
         defer stmt.deinit();
 
-        stmt.bindInt64(1, params.page_size);
-        stmt.bindInt64(2, params.offset());
+        try stmt.bindInt64(1, params.page_size);
+        try stmt.bindInt64(2, params.offset());
 
         var out = std.ArrayList(Entity).empty;
         errdefer {
@@ -116,7 +116,7 @@ pub const Repository = struct {
         const stmt = try self.storage.prepare(sql);
         defer stmt.deinit();
 
-        stmt.bindText(1, name);
+        try stmt.bindText(1, name);
         if (stmt.step() != .row) return null;
 
         return .{
@@ -143,10 +143,10 @@ pub const Repository = struct {
         const stmt = try self.storage.prepare(sql);
         defer stmt.deinit();
 
-        stmt.bindText(1, payload.name);
-        stmt.bindText(2, password_hash);
-        stmt.bindText(3, payload.email);
-        stmt.bindInt(4, @intFromBool(payload.send_alerts));
+        try stmt.bindText(1, payload.name);
+        try stmt.bindText(2, password_hash);
+        try stmt.bindText(3, payload.email);
+        try stmt.bindInt(4, @intFromBool(payload.send_alerts));
         stmt.expectDone() catch return error.UserCreateFailed;
         try replaceScopes(self.storage, payload.name, payload.scopes);
     }
@@ -167,11 +167,11 @@ pub const Repository = struct {
             const stmt = try self.storage.prepare(sql);
             defer stmt.deinit();
 
-            stmt.bindText(1, payload.name);
-            stmt.bindText(2, password_hash_value);
-            stmt.bindText(3, payload.email);
-            stmt.bindInt(4, @intFromBool(payload.send_alerts));
-            stmt.bindText(5, name);
+            try stmt.bindText(1, payload.name);
+            try stmt.bindText(2, password_hash_value);
+            try stmt.bindText(3, payload.email);
+            try stmt.bindInt(4, @intFromBool(payload.send_alerts));
+            try stmt.bindText(5, name);
             stmt.expectDone() catch return error.UserUpdateFailed;
         } else {
             const sql =
@@ -180,10 +180,10 @@ pub const Repository = struct {
             const stmt = try self.storage.prepare(sql);
             defer stmt.deinit();
 
-            stmt.bindText(1, payload.name);
-            stmt.bindText(2, payload.email);
-            stmt.bindInt(3, @intFromBool(payload.send_alerts));
-            stmt.bindText(4, name);
+            try stmt.bindText(1, payload.name);
+            try stmt.bindText(2, payload.email);
+            try stmt.bindInt(3, @intFromBool(payload.send_alerts));
+            try stmt.bindText(4, name);
             stmt.expectDone() catch return error.UserUpdateFailed;
         }
 
@@ -199,7 +199,7 @@ pub const Repository = struct {
         const stmt = try self.storage.prepare("DELETE FROM users WHERE name = ?;");
         defer stmt.deinit();
 
-        stmt.bindText(1, name);
+        try stmt.bindText(1, name);
         stmt.expectDone() catch return error.UserDeleteFailed;
         return self.storage.changes() != 0;
     }
@@ -237,7 +237,7 @@ fn sqlSortDirection(sort_order: SortOrder) []const u8 {
 fn loadScopes(storage: *Db, allocator: std.mem.Allocator, user_id: i64) ![][]u8 {
     const stmt = try storage.prepare("SELECT scope FROM user_scopes WHERE user_id = ? ORDER BY scope;");
     defer stmt.deinit();
-    stmt.bindInt64(1, user_id);
+    try stmt.bindInt64(1, user_id);
     var values = std.ArrayList([]u8).empty;
     errdefer {
         for (values.items) |scope| allocator.free(scope);
@@ -250,13 +250,13 @@ fn loadScopes(storage: *Db, allocator: std.mem.Allocator, user_id: i64) ![][]u8 
 fn replaceScopes(storage: *Db, user_name: []const u8, scope_values: []const []const u8) !void {
     const delete_stmt = try storage.prepare("DELETE FROM user_scopes WHERE user_id = (SELECT id FROM users WHERE name = ?);");
     defer delete_stmt.deinit();
-    delete_stmt.bindText(1, user_name);
+    try delete_stmt.bindText(1, user_name);
     try delete_stmt.expectDone();
     for (scope_values) |scope| {
         const insert_stmt = try storage.prepare("INSERT INTO user_scopes(user_id, scope) SELECT id, ? FROM users WHERE name = ?;");
         defer insert_stmt.deinit();
-        insert_stmt.bindText(1, scope);
-        insert_stmt.bindText(2, user_name);
+        try insert_stmt.bindText(1, scope);
+        try insert_stmt.bindText(2, user_name);
         try insert_stmt.expectDone();
     }
 }

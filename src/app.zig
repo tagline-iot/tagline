@@ -28,13 +28,7 @@ pub const App = struct {
         errdefer database.destroy();
         try configureDatabase(database);
         try migrations_mod.run(database);
-        var kv_database = try db_mod.KvStore.openWithHandleAndAccess(
-            allocator,
-            database.rawHandle(),
-            &.{},
-            false,
-            .{ .context = database, .lock = lockDatabase, .unlock = unlockDatabase },
-        );
+        var kv_database = try db_mod.KvStore.openShared(allocator, database, &.{}, false);
         errdefer kv_database.close();
         return .{
             .allocator = allocator,
@@ -76,16 +70,6 @@ pub const App = struct {
         return &self.actor_system;
     }
 };
-
-fn lockDatabase(context: ?*anyopaque) void {
-    const database: *Db = @ptrCast(@alignCast(context.?));
-    database.lock();
-}
-
-fn unlockDatabase(context: ?*anyopaque) void {
-    const database: *Db = @ptrCast(@alignCast(context.?));
-    database.unlock();
-}
 
 test "application owns a ZeroMQ context through its lifecycle" {
     var tmp = std.testing.tmpDir(.{});

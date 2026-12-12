@@ -220,6 +220,8 @@ const TransactionState = struct {
     ctx: *qjs.JSContext,
     store: *kvstore.Store,
     prefix: []u8,
+    /// Copied from the capability; every enqueued event belongs to this tenant.
+    tenant: []u8,
     destination: []u8,
     policy: TransactionPolicy,
     class_id: qjs.JSClassID,
@@ -234,6 +236,7 @@ const TransactionState = struct {
     fn maybeDestroy(self: *TransactionState) void {
         if (self.destroyed or !self.deinit_requested or self.object_refs != 0 or self.tx != null) return;
         self.allocator.free(self.prefix);
+        self.allocator.free(self.tenant);
         self.allocator.free(self.destination);
         self.destroyed = true;
         self.allocator.destroy(self);
@@ -276,9 +279,11 @@ pub const TransactionRuntime = struct {
         const collection_offset = 4 + tenant.len;
         writeU32(prefix[collection_offset .. collection_offset + 4], @intCast(collection.len));
         @memcpy(prefix[collection_offset + 4 ..], collection);
+        const owned_tenant = allocator.dupe(u8, tenant) catch return error.OutOfMemory;
+        errdefer allocator.free(owned_tenant);
         const destination = allocator.dupe(u8, policy.destination) catch return error.OutOfMemory;
         errdefer allocator.free(destination);
-        self.* = .{ .allocator = allocator, .ctx = ctx, .store = store, .prefix = prefix, .destination = destination, .policy = policy, .class_id = 0 };
+        self.* = .{ .allocator = allocator, .ctx = ctx, .store = store, .prefix = prefix, .tenant = owned_tenant, .destination = destination, .policy = policy, .class_id = 0 };
         const runtime = qjs.JS_GetRuntime(ctx);
         _ = qjs.JS_NewClassID(runtime, &self.class_id);
         if (qjs.JS_NewClass(runtime, self.class_id, &transaction_class_def) < 0) return error.Storage;
@@ -436,7 +441,7 @@ fn transactionEnqueue(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c
     const event_bytes_with_aggregate = std.math.add(usize, base_event_bytes, aggregate.len) catch return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
     const event_bytes = std.math.add(usize, event_bytes_with_aggregate, payload.len) catch return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
     if (state.event_count >= state.policy.max_events or event_bytes > state.policy.max_event_bytes or state.event_bytes > state.policy.max_event_bytes - event_bytes) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
-    state.tx.?.enqueue(.{ .event_id = event_id, .destination = state.destination, .event_type = event_type, .aggregate_id = aggregate, .payload = payload }) catch |err| {
+    state.tx.?.enqueue(.{ .tenant_id = state.tenant, .event_id = event_id, .destination = state.destination, .event_type = event_type, .aggregate_id = aggregate, .payload = payload }) catch |err| {
         state.tx = null;
         return transactionError(ctx, err);
     };

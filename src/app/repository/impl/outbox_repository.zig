@@ -48,14 +48,14 @@ pub fn enqueueInTransaction(db: *Db, event: EnqueueInput) !void {
         "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?);",
     );
     defer stmt.deinit();
-    stmt.bindText(1, event.tenant_id);
-    stmt.bindText(2, event.event_id);
-    stmt.bindText(3, event.destination);
-    stmt.bindText(4, event.event_type);
-    stmt.bindText(5, event.aggregate_id);
-    stmt.bindBlob(6, event.payload);
-    stmt.bindInt64(7, event.available_at_ms);
-    stmt.bindInt64(8, event.created_at_ms);
+    try stmt.bindText(1, event.tenant_id);
+    try stmt.bindText(2, event.event_id);
+    try stmt.bindText(3, event.destination);
+    try stmt.bindText(4, event.event_type);
+    try stmt.bindText(5, event.aggregate_id);
+    try stmt.bindBlob(6, event.payload);
+    try stmt.bindInt64(7, event.available_at_ms);
+    try stmt.bindInt64(8, event.created_at_ms);
     try stmt.expectDone();
 }
 
@@ -87,8 +87,8 @@ pub const Repository = struct {
                 "WHERE tenant_id = ? AND state = 'processing' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?;",
         );
         defer stmt.deinit();
-        stmt.bindText(1, tenant_id);
-        stmt.bindInt64(2, now_ms);
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindInt64(2, now_ms);
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -137,7 +137,7 @@ pub const Repository = struct {
             const queue_limit_i64 = std.math.cast(i64, value) orelse return error.InvalidQueueDepth;
             const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state IN ('pending', 'processing');");
             defer depth.deinit();
-            depth.bindText(1, tenant_id);
+            try depth.bindText(1, tenant_id);
             try depth.expectRow();
             const active_depth = depth.readInt64(0);
             if (active_depth >= queue_limit_i64) return error.QueueLimitReached;
@@ -150,9 +150,9 @@ pub const Repository = struct {
                 "ORDER BY available_at_ms, created_at_ms, event_id LIMIT ?;",
         );
         defer select.deinit();
-        select.bindText(1, tenant_id);
-        select.bindInt64(2, now_ms);
-        select.bindInt64(3, @as(i64, @intCast(claim_limit)));
+        try select.bindText(1, tenant_id);
+        try select.bindInt64(2, now_ms);
+        try select.bindInt64(3, @as(i64, @intCast(claim_limit)));
 
         var events = std.ArrayList(Event).empty;
         errdefer {
@@ -211,10 +211,10 @@ pub const Repository = struct {
                 "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
         );
         defer stmt.deinit();
-        stmt.bindInt64(1, delivered_at_ms);
-        stmt.bindText(2, tenant_id);
-        stmt.bindText(3, event_id);
-        stmt.bindText(4, lease_token);
+        try stmt.bindInt64(1, delivered_at_ms);
+        try stmt.bindText(2, tenant_id);
+        try stmt.bindText(3, event_id);
+        try stmt.bindText(4, lease_token);
         try stmt.expectDone();
         const matched = tx.changes() == 1;
         try transaction.commit();
@@ -242,11 +242,11 @@ pub const Repository = struct {
                 "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
         );
         defer stmt.deinit();
-        stmt.bindInt64(1, available_at_ms);
-        stmt.bindText(2, last_error);
-        stmt.bindText(3, tenant_id);
-        stmt.bindText(4, event_id);
-        stmt.bindText(5, lease_token);
+        try stmt.bindInt64(1, available_at_ms);
+        try stmt.bindText(2, last_error);
+        try stmt.bindText(3, tenant_id);
+        try stmt.bindText(4, event_id);
+        try stmt.bindText(5, lease_token);
         try stmt.expectDone();
         const matched = tx.changes() == 1;
         try transaction.commit();
@@ -264,10 +264,10 @@ pub const Repository = struct {
                 "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
         );
         defer stmt.deinit();
-        stmt.bindText(1, last_error);
-        stmt.bindText(2, tenant_id);
-        stmt.bindText(3, event_id);
-        stmt.bindText(4, lease_token);
+        try stmt.bindText(1, last_error);
+        try stmt.bindText(2, tenant_id);
+        try stmt.bindText(3, event_id);
+        try stmt.bindText(4, lease_token);
         try stmt.expectDone();
         const matched = tx.changes() == 1;
         try transaction.commit();
@@ -288,11 +288,11 @@ pub const Repository = struct {
                 "AND rowid IN (SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?);",
         );
         defer stmt.deinit();
-        stmt.bindText(1, tenant_id);
-        stmt.bindInt64(2, cutoff_ms);
-        stmt.bindText(3, tenant_id);
-        stmt.bindInt64(4, cutoff_ms);
-        stmt.bindInt64(5, @as(i64, @intCast(limit)));
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindInt64(2, cutoff_ms);
+        try stmt.bindText(3, tenant_id);
+        try stmt.bindInt64(4, cutoff_ms);
+        try stmt.bindInt64(5, @as(i64, @intCast(limit)));
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -313,10 +313,10 @@ pub const Repository = struct {
                 "WHERE tenant_id = ? AND rowid IN (SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?);",
         );
         defer stmt.deinit();
-        stmt.bindInt64(1, now_ms);
-        stmt.bindText(2, tenant_id);
-        stmt.bindText(3, tenant_id);
-        stmt.bindInt64(4, @as(i64, @intCast(limit)));
+        try stmt.bindInt64(1, now_ms);
+        try stmt.bindText(2, tenant_id);
+        try stmt.bindText(3, tenant_id);
+        try stmt.bindInt64(4, @as(i64, @intCast(limit)));
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -333,7 +333,7 @@ pub const Repository = struct {
 
         const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state IN ('pending', 'processing');");
         defer stmt.deinit();
-        stmt.bindText(1, tenant_id);
+        try stmt.bindText(1, tenant_id);
         try stmt.expectRow();
         return @intCast(stmt.readInt64(0));
     }
@@ -361,8 +361,8 @@ fn recoverExpiredInTransaction(tx: *Db, tenant_id: []const u8, now_ms: i64) !voi
             "WHERE tenant_id = ? AND state = 'processing' AND lease_expires_at_ms IS NOT NULL AND lease_expires_at_ms <= ?;",
     );
     defer stmt.deinit();
-    stmt.bindText(1, tenant_id);
-    stmt.bindInt64(2, now_ms);
+    try stmt.bindText(1, tenant_id);
+    try stmt.bindInt64(2, now_ms);
     try stmt.expectDone();
 }
 
@@ -372,10 +372,10 @@ fn claimOne(tx: *Db, tenant_id: []const u8, event_id: []const u8, token: []const
             "WHERE tenant_id = ? AND event_id = ? AND state = 'pending';",
     );
     defer stmt.deinit();
-    stmt.bindInt64(1, expiry);
-    stmt.bindText(2, token);
-    stmt.bindText(3, tenant_id);
-    stmt.bindText(4, event_id);
+    try stmt.bindInt64(1, expiry);
+    try stmt.bindText(2, token);
+    try stmt.bindText(3, tenant_id);
+    try stmt.bindText(4, event_id);
     try stmt.expectDone();
     if (tx.changes() != 1) return error.OutboxClaimLost;
 }

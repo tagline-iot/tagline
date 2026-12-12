@@ -16,17 +16,56 @@ pub const c_api = qjs;
 /// this small owner is the reusable lifecycle boundary for hosts that want
 /// the standalone module to establish and tear down the engine. `deinit` is
 /// idempotent and releases the context before the runtime.
+///
+/// Every runtime is bounded by `Limits`. Scripts are untrusted: a script that
+/// exceeds the memory limit or the stack limit gets a JavaScript exception,
+/// and one that exceeds its CPU budget is interrupted with an uncatchable
+/// error. The runtime stays usable afterwards.
 pub const OwnedRuntime = struct {
     runtime_ptr: ?*qjs.JSRuntime,
     ctx_ptr: ?*qjs.JSContext,
+    budget: ?*CpuBudget,
 
     pub const Error = error{OutOfMemory};
 
+    pub const Limits = struct {
+        /// Upper bound on memory QuickJS allocates for this runtime.
+        memory_bytes: usize = 32 * 1024 * 1024,
+        /// Upper bound on native stack used by JavaScript calls, measured
+        /// from the stack top recorded at init or by `updateStackTop`.
+        /// QuickJS's own default; about 900 nested calls with the
+        /// optimized engine build.
+        stack_bytes: usize = 1024 * 1024,
+        /// CPU time one execution may use, measured with the calling
+        /// thread's CPU clock. `null` disables the budget.
+        cpu_time_ns: ?u64 = 100 * std.time.ns_per_ms,
+    };
+
+    /// Lives in QuickJS-owned memory so its address stays stable while the
+    /// `OwnedRuntime` value is moved.
+    const CpuBudget = struct {
+        limit_ns: ?u64,
+        deadline_ns: u64 = std.math.maxInt(u64),
+    };
+
+    /// A runtime with the default `Limits`.
     pub fn init() Error!OwnedRuntime {
+        return initWithLimits(.{});
+    }
+
+    pub fn initWithLimits(limits: Limits) Error!OwnedRuntime {
         const rt = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
         errdefer qjs.JS_FreeRuntime(rt);
+        // Allocate the budget before the memory limit applies.
+        const raw = qjs.js_malloc_rt(rt, @sizeOf(CpuBudget)) orelse return error.OutOfMemory;
+        errdefer qjs.js_free_rt(rt, raw);
+        const budget: *CpuBudget = @ptrCast(@alignCast(raw));
+        budget.* = .{ .limit_ns = limits.cpu_time_ns };
+        qjs.JS_SetInterruptHandler(rt, &interruptHandler, budget);
+        qjs.JS_SetMaxStackSize(rt, limits.stack_bytes);
+        qjs.JS_SetMemoryLimit(rt, limits.memory_bytes);
         const ctx = qjs.JS_NewContext(rt) orelse return error.OutOfMemory;
-        return .{ .runtime_ptr = rt, .ctx_ptr = ctx };
+        return .{ .runtime_ptr = rt, .ctx_ptr = ctx, .budget = budget };
     }
 
     pub fn context(self: *const OwnedRuntime) *qjs.JSContext {
@@ -37,11 +76,36 @@ pub const OwnedRuntime = struct {
         return self.runtime_ptr.?;
     }
 
+    /// Start a fresh CPU budget for the next execution. `eval` and
+    /// `executePendingJobs` call this themselves; a host that calls QuickJS
+    /// directly (for example `JS_Call`) must call it first.
+    pub fn armCpuBudget(self: *const OwnedRuntime) void {
+        const budget = self.budget.?;
+        const limit = budget.limit_ns orelse return;
+        budget.deadline_ns = std.math.add(u64, threadCpuNs(), limit) catch std.math.maxInt(u64);
+    }
+
+    /// Record the current native stack position as the top for the stack
+    /// limit. Call it before running JavaScript on a thread other than the
+    /// one that created the runtime.
+    pub fn updateStackTop(self: *const OwnedRuntime) void {
+        qjs.JS_UpdateStackTop(self.runtime());
+    }
+
+    /// Evaluate global code under a fresh CPU budget. The caller owns the
+    /// returned value, which may be an exception.
+    pub fn eval(self: *const OwnedRuntime, source: []const u8, filename: [:0]const u8) qjs.JSValue {
+        self.armCpuBudget();
+        return qjs.JS_Eval(self.context(), source.ptr, source.len, filename.ptr, qjs.JS_EVAL_TYPE_GLOBAL);
+    }
+
     pub fn runGC(self: *const OwnedRuntime) void {
         qjs.JS_RunGC(self.runtime());
     }
 
+    /// Run one pending job under a fresh CPU budget.
     pub fn executePendingJobs(self: *const OwnedRuntime) bool {
+        self.armCpuBudget();
         var job_ctx: ?*qjs.JSContext = null;
         return qjs.JS_ExecutePendingJob(self.runtime(), &job_ctx) > 0;
     }
@@ -52,11 +116,29 @@ pub const OwnedRuntime = struct {
             self.ctx_ptr = null;
         }
         if (self.runtime_ptr) |rt| {
+            if (self.budget) |budget| {
+                qjs.JS_SetInterruptHandler(rt, null, null);
+                qjs.js_free_rt(rt, budget);
+                self.budget = null;
+            }
             qjs.JS_FreeRuntime(rt);
             self.runtime_ptr = null;
         }
     }
+
+    fn interruptHandler(_: ?*qjs.JSRuntime, opaque_ptr: ?*anyopaque) callconv(.c) c_int {
+        const budget: *CpuBudget = @ptrCast(@alignCast(opaque_ptr orelse return 0));
+        if (budget.limit_ns == null) return 0;
+        return @intFromBool(threadCpuNs() >= budget.deadline_ns);
+    }
 };
+
+/// CPU time consumed by the calling thread, in nanoseconds.
+fn threadCpuNs() u64 {
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(std.c.CLOCK.THREAD_CPUTIME_ID, &ts) != 0) return std.math.maxInt(u64);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
 
 /// Keeps a QuickJS value rooted until the owner explicitly releases it.
 /// The value is tied to its context and is intentionally not copyable by API.
@@ -132,4 +214,81 @@ test "standalone runtime owns context, jobs, roots, and repeated teardown" {
     root.deinit();
     owner.deinit();
     owner.deinit();
+}
+
+fn expectEvalInt(owner: *const OwnedRuntime, source: []const u8, expected: i32) !void {
+    const value = owner.eval(source, "limits-test.js");
+    defer qjs.JS_FreeValue(owner.context(), value);
+    if (qjs.JS_IsException(value)) {
+        const exception = qjs.JS_GetException(owner.context());
+        defer qjs.JS_FreeValue(owner.context(), exception);
+        var len: usize = 0;
+        if (qjs.JS_ToCStringLen2(owner.context(), &len, exception, false)) |text| {
+            defer qjs.JS_FreeCString(owner.context(), text);
+            std.debug.print("unexpected exception: {s}\n", .{text[0..len]});
+        }
+        return error.TestUnexpectedException;
+    }
+    var actual: i32 = 0;
+    try std.testing.expect(qjs.JS_ToInt32(owner.context(), &actual, value) == 0);
+    try std.testing.expectEqual(expected, actual);
+}
+
+/// Evaluates `source`, expects an exception whose message contains
+/// `message`, and returns whether the exception was uncatchable.
+fn expectEvalThrows(owner: *const OwnedRuntime, source: []const u8, message: []const u8) !bool {
+    const value = owner.eval(source, "limits-test.js");
+    defer qjs.JS_FreeValue(owner.context(), value);
+    try std.testing.expect(qjs.JS_IsException(value));
+    const exception = qjs.JS_GetException(owner.context());
+    defer qjs.JS_FreeValue(owner.context(), exception);
+    var len: usize = 0;
+    const text = qjs.JS_ToCStringLen2(owner.context(), &len, exception, false) orelse return error.TestUnexpectedResult;
+    defer qjs.JS_FreeCString(owner.context(), text);
+    const actual = text[0..len];
+    if (std.mem.find(u8, actual, message) == null) {
+        std.debug.print("expected exception containing \"{s}\", got \"{s}\"\n", .{ message, actual });
+        return error.TestUnexpectedResult;
+    }
+    return qjs.JS_IsUncatchableError(exception);
+}
+
+test "CPU budget interrupts a runaway script, cannot be caught, and re-arms" {
+    var owner = try OwnedRuntime.initWithLimits(.{ .cpu_time_ns = 20 * std.time.ns_per_ms });
+    defer owner.deinit();
+
+    try std.testing.expect(try expectEvalThrows(&owner, "for (;;) {}", "interrupted"));
+    try std.testing.expect(try expectEvalThrows(&owner, "try { for (;;) {} } catch (e) {} 'escaped'", "interrupted"));
+    try expectEvalInt(&owner, "let n = 0; for (let i = 0; i < 1000; i++) n += i; n", 499500);
+}
+
+test "a disabled CPU budget never interrupts" {
+    var owner = try OwnedRuntime.initWithLimits(.{ .cpu_time_ns = null });
+    defer owner.deinit();
+
+    try expectEvalInt(&owner, "let n = 0; for (let i = 0; i < 2000000; i++) n = (n + i) | 0; n > 0 ? 1 : 1", 1);
+}
+
+test "memory limit fails allocation and leaves the runtime usable" {
+    var owner = try OwnedRuntime.initWithLimits(.{ .memory_bytes = 4 * 1024 * 1024, .cpu_time_ns = null });
+    defer owner.deinit();
+
+    _ = try expectEvalThrows(&owner, "const chunks = []; for (;;) chunks.push(new Array(4096).fill(1));", "out of memory");
+    owner.runGC();
+    try expectEvalInt(&owner, "40 + 2", 42);
+}
+
+test "stack limit turns deep recursion into a catchable RangeError" {
+    var owner = try OwnedRuntime.initWithLimits(.{ .stack_bytes = 64 * 1024 });
+    defer owner.deinit();
+
+    try std.testing.expect(!try expectEvalThrows(&owner, "(function f() { return f() + 1; })()", "Maximum call stack size exceeded"));
+    try expectEvalInt(&owner, "try { (function f() { return f() + 1; })(); 0 } catch (e) { e instanceof RangeError ? 1 : 0 }", 1);
+}
+
+test "default limits allow ordinary recursion depth" {
+    var owner = try OwnedRuntime.init();
+    defer owner.deinit();
+
+    try expectEvalInt(&owner, "(function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); })(500)", 500);
 }

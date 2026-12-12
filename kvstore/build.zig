@@ -3,33 +3,12 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const sqlite_dep = b.dependency("sqlite", .{});
-
-    const sqlite_lib = b.addLibrary(.{
-        .name = "sqlite3",
-        .linkage = .static,
-        .root_module = b.createModule(.{
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    sqlite_lib.root_module.addCSourceFile(.{
-        .file = sqlite_dep.path("sqlite3.c"),
-        .flags = &.{
-            "-DSQLITE_THREADSAFE=1",
-            "-DSQLITE_DQS=0",
-        },
-    });
-    sqlite_lib.root_module.addIncludePath(sqlite_dep.path("."));
+    // SQLite and its Zig binding come from the shared `sqlite` package.
+    const sqlite_pkg = b.dependency("sqlite", .{ .target = target, .optimize = optimize });
+    const sqlite = sqlite_pkg.module("sqlite");
+    const sqlite_lib = sqlite_pkg.artifact("sqlite3");
+    // Re-export the library so dependents of kvstore can link it.
     b.installArtifact(sqlite_lib);
-
-    const sqlite_c = b.addTranslateC(.{
-        .root_source_file = sqlite_dep.path("sqlite3.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    sqlite_c.addIncludePath(sqlite_dep.path("."));
 
     const kvstore = b.addModule("kvstore", .{
         .root_source_file = b.path("src/root.zig"),
@@ -37,7 +16,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    kvstore.addImport("sqlite3_c", sqlite_c.createModule());
+    kvstore.addImport("sqlite", sqlite);
 
     const async_kvstore = b.addModule("kvstore_async", .{
         .root_source_file = b.path("src/async.zig"),
@@ -66,7 +45,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    lifecycle_tests.root_module.addImport("sqlite3_c", sqlite_c.createModule());
+    lifecycle_tests.root_module.addImport("sqlite", sqlite);
     lifecycle_tests.root_module.linkLibrary(sqlite_lib);
     test_step.dependOn(&b.addRunArtifact(lifecycle_tests).step);
 

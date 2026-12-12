@@ -116,8 +116,8 @@ fn currentVersion(db: *Db) !i64 {
 fn hasColumn(db: *Db, table_name: []const u8, column_name: []const u8) !bool {
     const stmt = try db.prepare("SELECT name FROM pragma_table_info(?) WHERE name = ?;");
     defer stmt.deinit();
-    stmt.bindText(1, table_name);
-    stmt.bindText(2, column_name);
+    try stmt.bindText(1, table_name);
+    try stmt.bindText(2, column_name);
     return stmt.step() == .row;
 }
 

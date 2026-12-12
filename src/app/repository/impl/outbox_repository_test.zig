@@ -45,7 +45,7 @@ fn state(db: *@import("../../../lib/db.zig").Db, event_id: []const u8) !Snapshot
         "SELECT state, attempts, lease_token, lease_expires_at_ms, delivered_at_ms FROM outbox WHERE event_id = ?;",
     );
     defer stmt.deinit();
-    stmt.bindText(1, event_id);
+    try stmt.bindText(1, event_id);
     try stmt.expectRow();
     const state_copy = try std.testing.allocator.dupe(u8, stmt.readText(0).?);
     errdefer std.testing.allocator.free(state_copy);

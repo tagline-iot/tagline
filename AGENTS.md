@@ -15,7 +15,10 @@ callbacks; application modules decide what a message means.
 ## Database and migrations
 
 Use `lib/db.zig` from repositories and migrations. Application code must not
-depend on SQLite C types or `storage.zig`.
+depend on SQLite C types or import the `sqlite` package directly. That package
+(`sqlite/` at the repository root) owns the SQLite build and the shared
+`Db`/`Statement` layer used by both the app and `kvstore`. Statement binds
+return errors: call them with `try`.
 
 ```zig
 const db_mod = @import("lib/db.zig");

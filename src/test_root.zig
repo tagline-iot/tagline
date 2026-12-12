@@ -12,7 +12,6 @@ test {
     _ = @import("lib/actor/actor.zig");
     _ = @import("lib/db/memory.zig");
     _ = @import("lib/db/sqlite.zig");
-    _ = @import("lib/db/sqlite/storage.zig");
     _ = @import("lib/udp.zig");
     _ = @import("lib/tcp.zig");
     _ = @import("lib/coap.zig");

@@ -2,6 +2,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const app_mod = @import("../../app.zig");
+const db_mod = @import("../../lib/db.zig");
 const sqlite_mod = @import("../../lib/db/sqlite.zig");
 const time_mod = @import("../../lib/time.zig");
 const uv_mod = @import("../../lib/uv.zig");
@@ -147,6 +148,15 @@ fn recordSample(samples: []u64, index: *std.atomic.Value(usize), value: u64) boo
     }
 }
 
+fn bindEvent(statement: db_mod.Statement, tenant_id: []const u8, event_id: []const u8, aggregate_id: []const u8, payload: []const u8, created_at_ms: i64) !void {
+    try statement.bindText(1, tenant_id);
+    try statement.bindText(2, event_id);
+    try statement.bindText(3, aggregate_id);
+    try statement.bindText(4, payload);
+    try statement.bindInt64(5, created_at_ms);
+    try statement.bindInt64(6, created_at_ms);
+}
+
 fn recordWriterFailure(metrics: *Metrics, err: anyerror) void {
     _ = metrics.writer_errors.fetchAdd(1, .release);
     if (err == error.SqliteBeginFailed) _ = metrics.busy_errors.fetchAdd(1, .release);
@@ -237,13 +247,10 @@ fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePo
         defer statement.deinit();
         var tenant_text: [32]u8 = undefined;
         const tenant_id_text = std.fmt.bufPrint(&tenant_text, "tenant-{d}", .{tenant}) catch break;
-        statement.bindText(1, tenant_id_text);
-        statement.bindText(2, event_id_text);
-        statement.bindText(3, aggregate_text);
-        statement.bindText(4, context.payload);
-        const created = time_mod.milliTimestamp();
-        statement.bindInt64(5, created);
-        statement.bindInt64(6, created);
+        bindEvent(statement, tenant_id_text, event_id_text, aggregate_text, context.payload, time_mod.milliTimestamp()) catch |err| {
+            recordWriterFailure(context.metrics, err);
+            continue;
+        };
         if (failure_point == .before_step) {
             recordWriterFailure(context.metrics, error.SqliteStepFailed);
             continue;
