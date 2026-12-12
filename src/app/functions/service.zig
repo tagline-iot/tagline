@@ -9,6 +9,12 @@
 //!   to the loop through a uv_async.
 //! - Each tenant's relay thread delivers `function:<name>` outbox events by
 //!   running the invocation on the pool and waiting for it.
+//!
+//! Documents (ADR-0005): each tenant runtime holds a document store over
+//! its connection. On the loop thread, after a write through the data API
+//! and on every scheduler tick, each function with a `document` trigger
+//! reads the change feed from its cursor and enqueues one invocation per
+//! matching change (see `change_feed.zig`). The same tick prunes the feed.
 
 const std = @import("std");
 const functions = @import("functions");
@@ -24,10 +30,13 @@ const functions_repo = @import("../repository/impl/functions_repository.zig");
 const tenants_repo = @import("../repository/impl/tenants_repository.zig");
 const outbox = @import("../repository/impl/outbox_repository.zig");
 const relay_mod = @import("../outbox/relay.zig");
+const kv = @import("../../lib/db/kv.zig");
+const change_feed = @import("change_feed.zig");
 const transport_mod = @import("../outbox/transport.zig");
 
 const Db = db_mod.Db;
 const Manifest = functions.Manifest;
+const documents = kv.documents;
 
 pub const Config = struct {
     workers: usize = 2,
@@ -40,6 +49,20 @@ pub const Config = struct {
     relay_lease_ms: i64 = 120_000,
     relay_max_attempts: i64 = 5,
     relay_retry_base_delay_ms: i64 = 1_000,
+    /// Where handlers run (ADR-0007). `.process` is required before
+    /// running code the operator does not trust.
+    isolation: functions.pool.Isolation = .thread,
+    sandbox: functions.sandbox.Config = .{},
+    /// Limits for documents written through the data API; the same bound
+    /// functions get, so every document fits in an event.
+    document_limits: documents.Limits = .{ .max_document_bytes = 256 * 1024 },
+    /// Changes read per page by a document-trigger consumer, and pages per
+    /// consumer per pass.
+    change_batch: usize = 100,
+    change_pages_per_pass: usize = 10,
+    change_retention: documents.Retention = .{},
+    prune_interval_ms: i64 = 60_000,
+    optimize_interval_ms: i64 = 60 * 60_000,
 };
 
 pub const Error = error{
@@ -77,6 +100,9 @@ pub const Service = struct {
     tenants: std.StringHashMapUnmanaged(*TenantRuntime) = .empty,
     schedules: std.ArrayList(Schedule) = .empty,
     schedules_dirty: bool = true,
+    /// Bumped by deploy; tenant runtimes reload their document consumers
+    /// when theirs differs.
+    trigger_generation: u64 = 1,
 
     pub fn init(allocator: std.mem.Allocator, control: *Db, config: Config, fallback: ?transport_mod.Transport) !*Service {
         const self = try allocator.create(Service);
@@ -91,7 +117,7 @@ pub const Service = struct {
         };
         errdefer self.io_backend.deinit();
         std.Io.Dir.cwd().createDirPath(self.io(), config.tenant_directory) catch return error.TenantDirectoryUnavailable;
-        self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers });
+        self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers, .isolation = config.isolation, .sandbox = config.sandbox });
         return self;
     }
 
@@ -165,7 +191,9 @@ pub const Service = struct {
         try self.ensureTenant(tenant_id);
         const deployed = try functions_repo.Repository.init(self.control).deploy(tenant_id, name, canonical, source, time_mod.milliTimestamp());
         self.schedules_dirty = true;
-        if (self.loop != null) _ = try self.tenantRuntime(tenant_id);
+        self.trigger_generation += 1;
+        // A new document consumer starts at the head of the feed now.
+        if (self.loop != null) (try self.tenantRuntime(tenant_id)).pumpChanges();
         logger_mod.info("functions", "deployed", "function version deployed", .{ .tenant_id = tenant_id, .function = name, .version = deployed.version });
         return .{ .version = deployed.version, .sha256 = deployed.sha256 };
     }
@@ -307,7 +335,19 @@ pub const Service = struct {
 
     fn onTimer(timer: *uv_mod.Timer) void {
         const self = timer.getData(Service) orelse return;
-        self.runSchedules(time_mod.milliTimestamp()) catch |err| logger_mod.err("functions", "scheduler_failed", "scheduler tick failed", .{ .error_name = @errorName(err) });
+        self.tick(time_mod.milliTimestamp());
+    }
+
+    /// The periodic work: due schedules, document changes written by
+    /// functions (on worker connections), and change-feed maintenance.
+    /// Call on the event-loop thread.
+    pub fn tick(self: *Service, now_ms: i64) void {
+        self.runSchedules(now_ms) catch |err| logger_mod.err("functions", "scheduler_failed", "scheduler tick failed", .{ .error_name = @errorName(err) });
+        var tenants = self.tenants.valueIterator();
+        while (tenants.next()) |tenant| {
+            tenant.*.pumpChanges();
+            tenant.*.maintain(now_ms);
+        }
     }
 
     /// Enqueue one invocation per due slot. A slot's invocation ID is
@@ -373,6 +413,28 @@ pub const Service = struct {
         self.schedules.deinit(self.allocator);
         self.schedules = next;
         self.schedules_dirty = false;
+    }
+
+    // --- documents -------------------------------------------------------------
+
+    /// The tenant's document store, for the data API. With `create`, a
+    /// missing tenant is provisioned. Call on the event-loop thread; the
+    /// store is valid until the service is deinitialized.
+    pub fn documentStore(self: *Service, tenant_id: []const u8, create: bool) !*kv.Store {
+        if (!functions.manifest.validName(tenant_id)) return error.InvalidName;
+        if (create) try self.ensureTenant(tenant_id);
+        return &(try self.tenantRuntime(tenant_id)).store;
+    }
+
+    /// Feed changes just written through `documentStore` to document
+    /// triggers now rather than at the next tick.
+    pub fn documentsChanged(self: *Service, tenant_id: []const u8) void {
+        const tenant = self.tenants.get(tenant_id) orelse return;
+        tenant.pumpChanges();
+    }
+
+    pub fn documentLimits(self: *const Service) documents.Limits {
+        return self.config.document_limits;
     }
 
     // --- tenants -------------------------------------------------------------
@@ -445,15 +507,39 @@ const tenant_outbox_schema =
     "CREATE INDEX IF NOT EXISTS outbox_ready_by_available ON outbox(tenant_id, available_at_ms, created_at_ms, event_id) WHERE state = 'pending';" ++
     "CREATE INDEX IF NOT EXISTS outbox_expired_leases_by_expiry ON outbox(tenant_id, lease_expires_at_ms) WHERE state = 'processing' AND lease_expires_at_ms IS NOT NULL;";
 
-/// A tenant's relay connection and relay. Heap-allocated: the relay's uv
-/// handles and its transport point at it.
+/// A function with a `document` trigger, reading the change feed.
+const Consumer = struct {
+    name: []u8,
+    version: i64,
+    triggers: []functions.manifest.DocumentTrigger,
+
+    fn matches(self: Consumer, change: documents.Change) bool {
+        for (self.triggers) |trigger| if (trigger.matches(change.collection, change.op)) return true;
+        return false;
+    }
+
+    fn deinit(self: *Consumer, allocator: std.mem.Allocator) void {
+        for (self.triggers) |trigger| allocator.free(trigger.collection);
+        allocator.free(self.triggers);
+        allocator.free(self.name);
+    }
+};
+
+/// A tenant's connection, with its relay and document store. Heap-allocated:
+/// the relay's uv handles and its transport point at it.
 const TenantRuntime = struct {
     service: *Service,
     tenant_id: []u8,
     database_path: []u8,
     db: *Db,
+    /// Documents and the change feed over `db`'s connection (loop thread).
+    store: kv.Store,
     relay: relay_mod.Relay,
     stopped: bool = false,
+    consumers: std.ArrayList(Consumer) = .empty,
+    consumers_generation: u64 = 0,
+    last_prune_ms: i64 = 0,
+    last_optimize_ms: i64 = 0,
 
     fn open(service: *Service, loop: uv_mod.Loop, tenant_id: []const u8, database_path: []const u8) !*TenantRuntime {
         const allocator = service.allocator;
@@ -469,7 +555,10 @@ const TenantRuntime = struct {
         try db.exec("PRAGMA synchronous = FULL;");
         try db.exec("PRAGMA busy_timeout = 5000;");
         try db.exec(tenant_outbox_schema);
-        self.* = .{ .service = service, .tenant_id = owned_id, .database_path = owned_path, .db = db, .relay = undefined };
+        var store = try kv.Store.openShared(allocator, db, &.{}, false);
+        errdefer store.close();
+        const now = time_mod.milliTimestamp();
+        self.* = .{ .service = service, .tenant_id = owned_id, .database_path = owned_path, .db = db, .store = store, .relay = undefined, .last_prune_ms = now, .last_optimize_ms = now };
         const config = service.config;
         self.relay = try relay_mod.Relay.init(allocator, loop, db, .{ .context = self, .publish_fn = publish }, .{
             .tenant_id = owned_id,
@@ -491,6 +580,9 @@ const TenantRuntime = struct {
     fn destroy(self: *TenantRuntime) void {
         const allocator = self.service.allocator;
         self.relay.deinit();
+        for (self.consumers.items) |*consumer| consumer.deinit(allocator);
+        self.consumers.deinit(allocator);
+        self.store.close();
         self.db.destroy();
         allocator.free(self.database_path);
         allocator.free(self.tenant_id);
@@ -520,6 +612,181 @@ const TenantRuntime = struct {
         });
         try transaction.commit();
         self.relay.wake();
+    }
+
+    // --- document triggers (loop thread) ------------------------------------------
+
+    /// Enqueue invocations for changes past each consumer's cursor. Errors
+    /// are logged; the next pass retries from the cursor.
+    fn pumpChanges(self: *TenantRuntime) void {
+        if (self.consumers_generation != self.service.trigger_generation) {
+            self.reloadConsumers() catch |err| {
+                logger_mod.err("functions", "document_consumers_failed", "could not load document triggers", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
+                return;
+            };
+        }
+        var enqueued: usize = 0;
+        for (self.consumers.items) |*consumer| {
+            enqueued += self.pumpConsumer(consumer) catch |err| blk: {
+                logger_mod.err("functions", "document_trigger_failed", "could not enqueue document changes", .{ .tenant_id = self.tenant_id, .function = consumer.name, .error_name = @errorName(err) });
+                break :blk 0;
+            };
+        }
+        if (enqueued > 0) self.relay.wake();
+    }
+
+    fn reloadConsumers(self: *TenantRuntime) !void {
+        const allocator = self.service.allocator;
+        const generation = self.service.trigger_generation;
+        const active = try functions_repo.Repository.init(self.service.control).listActive(allocator, self.tenant_id);
+        defer functions_repo.freeVersions(allocator, active);
+        var next: std.ArrayList(Consumer) = .empty;
+        errdefer {
+            for (next.items) |*consumer| consumer.deinit(allocator);
+            next.deinit(allocator);
+        }
+        for (active) |version| {
+            var manifest = functions.manifest.parse(allocator, version.manifest) catch continue;
+            defer manifest.deinit();
+            var triggers: std.ArrayList(functions.manifest.DocumentTrigger) = .empty;
+            defer {
+                for (triggers.items) |trigger| allocator.free(trigger.collection);
+                triggers.deinit(allocator);
+            }
+            for (manifest.triggers) |trigger| switch (trigger) {
+                .document => |document| {
+                    var owned = document;
+                    owned.collection = try allocator.dupe(u8, document.collection);
+                    triggers.append(allocator, owned) catch |err| {
+                        allocator.free(owned.collection);
+                        return err;
+                    };
+                },
+                else => {},
+            };
+            if (triggers.items.len == 0) continue;
+            const name = try allocator.dupe(u8, version.name);
+            errdefer allocator.free(name);
+            const owned_triggers = try triggers.toOwnedSlice(allocator);
+            next.append(allocator, .{ .name = name, .version = version.version, .triggers = owned_triggers }) catch |err| {
+                for (owned_triggers) |trigger| allocator.free(trigger.collection);
+                allocator.free(owned_triggers);
+                return err;
+            };
+        }
+        // A function that lost its document trigger stops holding back
+        // retention.
+        for (self.consumers.items) |previous| {
+            const kept = for (next.items) |consumer| {
+                if (std.mem.eql(u8, consumer.name, previous.name)) break true;
+            } else false;
+            if (!kept) self.dropCursor(previous.name) catch |err| logger_mod.warn("functions", "document_cursor_drop_failed", "could not remove a document trigger's cursor", .{ .tenant_id = self.tenant_id, .function = previous.name, .error_name = @errorName(err) });
+        }
+        for (self.consumers.items) |*consumer| consumer.deinit(allocator);
+        self.consumers.deinit(allocator);
+        self.consumers = next;
+        self.consumers_generation = generation;
+    }
+
+    fn pumpConsumer(self: *TenantRuntime, consumer: *const Consumer) !usize {
+        const service = self.service;
+        const allocator = service.allocator;
+        var cursor_buffer: [80]u8 = undefined;
+        const cursor = try change_feed.cursorName(&cursor_buffer, consumer.name);
+        var after = (try documents.getCursor(&self.store, cursor)) orelse {
+            // A new consumer sees changes from now on.
+            try self.saveCursor(cursor, try documents.headSeq(&self.store));
+            return 0;
+        };
+        var enqueued: usize = 0;
+        var pages: usize = 0;
+        while (pages < service.config.change_pages_per_pass) : (pages += 1) {
+            var page = documents.changesSince(&self.store, allocator, after, service.config.change_batch) catch |err| switch (err) {
+                error.ChangeFeedTruncated => {
+                    const head = try documents.headSeq(&self.store);
+                    logger_mod.err("functions", "document_trigger_truncated", "changes were pruned before this function received them; resuming at the head", .{ .tenant_id = self.tenant_id, .function = consumer.name, .cursor = after, .head = head });
+                    try self.saveCursor(cursor, head);
+                    return enqueued;
+                },
+                else => return err,
+            };
+            defer page.deinit();
+            if (page.changes.len == 0) break;
+            enqueued += try self.enqueueChanges(consumer, page.changes);
+            after = page.next(after);
+            try self.saveCursor(cursor, after);
+            if (page.changes.len < service.config.change_batch) break;
+        }
+        return enqueued;
+    }
+
+    /// One transaction per page. Event IDs derive from the change, so a
+    /// page enqueued again after a crash adds nothing.
+    fn enqueueChanges(self: *TenantRuntime, consumer: *const Consumer, changes: []const documents.Change) !usize {
+        const allocator = self.service.allocator;
+        const destination = try std.fmt.allocPrint(allocator, "{s}{s}", .{ functions.manifest.function_destination_prefix, consumer.name });
+        defer allocator.free(destination);
+        const now = time_mod.milliTimestamp();
+        var count: usize = 0;
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        for (changes) |change| {
+            if (!consumer.matches(change)) continue;
+            const event_json = try change_feed.eventJson(allocator, change);
+            defer allocator.free(event_json);
+            const payload = try functions.envelope.encode(allocator, consumer.version, change_feed.trigger_name, event_json);
+            defer allocator.free(payload);
+            var id_buffer: [128]u8 = undefined;
+            try outbox.enqueueIfAbsentInTransaction(transaction.db(), .{
+                .tenant_id = self.tenant_id,
+                .event_id = try change_feed.eventId(&id_buffer, consumer.name, change.seq),
+                .destination = destination,
+                .event_type = change_feed.trigger_name,
+                .aggregate_id = change.id,
+                .payload = payload,
+                .available_at_ms = now,
+                .created_at_ms = now,
+            });
+            count += 1;
+        }
+        try transaction.commit();
+        return count;
+    }
+
+    fn saveCursor(self: *TenantRuntime, cursor: []const u8, seq: i64) !void {
+        var transaction = try self.store.beginTransaction();
+        errdefer transaction.rollback() catch {};
+        try documents.setCursor(&transaction, cursor, seq);
+        try transaction.commit();
+    }
+
+    fn dropCursor(self: *TenantRuntime, name: []const u8) !void {
+        var cursor_buffer: [80]u8 = undefined;
+        const cursor = try change_feed.cursorName(&cursor_buffer, name);
+        var transaction = try self.store.beginTransaction();
+        errdefer transaction.rollback() catch {};
+        _ = try documents.deleteCursor(&transaction, cursor);
+        try transaction.commit();
+    }
+
+    /// Prune the change feed and refresh planner statistics, each on its
+    /// own interval.
+    fn maintain(self: *TenantRuntime, now: i64) void {
+        const config = self.service.config;
+        if (now - self.last_prune_ms >= config.prune_interval_ms) {
+            self.last_prune_ms = now;
+            if (documents.prune(&self.store, config.change_retention, now)) |result| {
+                if (result.lagging_consumers > 0) {
+                    logger_mod.warn("functions", "change_feed_lagging", "consumers fell behind the change feed's hard limit and lost changes", .{ .tenant_id = self.tenant_id, .consumers = result.lagging_consumers, .pruned_through = result.pruned_through });
+                } else if (result.deleted > 0) {
+                    logger_mod.debug("functions", "change_feed_pruned", "pruned the change feed", .{ .tenant_id = self.tenant_id, .deleted = result.deleted, .pruned_through = result.pruned_through });
+                }
+            } else |err| logger_mod.err("functions", "change_feed_prune_failed", "could not prune the change feed", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
+        }
+        if (now - self.last_optimize_ms >= config.optimize_interval_ms) {
+            self.last_optimize_ms = now;
+            documents.optimize(&self.store) catch |err| logger_mod.warn("functions", "optimize_failed", "could not refresh planner statistics", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
+        }
     }
 
     /// Relay transport, on the relay thread: run function invocations on the

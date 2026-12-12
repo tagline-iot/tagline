@@ -3,6 +3,9 @@
 //!     tagline-fn run handler.js '{"name":"World"}'
 //!     tagline-fn run handler.js --event-file event.json --data dev.db --kv rw
 //!
+//!     tagline-fn run handler.js --isolate      (in a confined child process)
+//!     tagline-fn sandbox-check                 (verify the sandbox policy)
+//!
 //! Prints the JSON result on stdout and exits 0, or prints the failure on
 //! stderr and exits 1. Logs go to stderr.
 
@@ -12,6 +15,7 @@ const kvstore = @import("kvstore");
 
 const usage =
     \\usage: tagline-fn run <handler.js> [event-json] [options]
+    \\       tagline-fn sandbox-check
     \\
     \\options:
     \\  --event-file <path>    read the event JSON from a file
@@ -24,6 +28,7 @@ const usage =
     \\  --timeout-ms <n>       wall-clock limit (default: 5000)
     \\  --cpu-ms <n>           CPU limit per execution step (default: 100)
     \\  --memory-mb <n>        heap limit (default: 32)
+    \\  --isolate              run in a confined child process (ADR-0007)
     \\
 ;
 
@@ -40,11 +45,18 @@ const Options = struct {
     timeout_ms: ?u32 = null,
     cpu_ms: ?u32 = null,
     memory_mb: ?u32 = null,
+    isolate: bool = false,
 };
 
 pub fn main(init: std.process.Init) !u8 {
+    if (functions.sandbox.main(init.minimal.args.vector)) |status| return status;
     const allocator = init.gpa;
     const io = init.io;
+    if (init.minimal.args.vector.len == 2 and std.mem.eql(u8, std.mem.span(init.minimal.args.vector[1]), "sandbox-check")) {
+        functions.sandbox.selftest(.{}) catch |err| return fail("the sandbox policy is not enforced: {s}", .{@errorName(err)});
+        std.debug.print("ok: file and socket calls are refused, other system calls are fatal\n", .{});
+        return 0;
+    }
     var arguments = std.process.Args.Iterator.init(init.minimal.args);
     _ = arguments.next();
     var options = parseArgs(allocator, &arguments) catch |err| {
@@ -102,7 +114,9 @@ pub fn main(init: std.process.Init) !u8 {
         request.store = &store.?;
     }
 
-    var outcome = functions.runtime.invoke(allocator, request);
+    var supervisor = functions.sandbox.Supervisor.init(allocator, .{});
+    defer supervisor.deinit();
+    var outcome = if (options.isolate) supervisor.invoke(request) else functions.runtime.invoke(allocator, request);
     defer outcome.deinit();
     if (outcome.failure) |kind| {
         std.debug.print("{s}: {s}\n", .{ @tagName(kind), outcome.body });
@@ -132,7 +146,9 @@ fn parseArgs(allocator: std.mem.Allocator, arguments: *std.process.Args.Iterator
     errdefer options.publish.deinit(allocator);
     while (arguments.next()) |argument| {
         if (std.mem.eql(u8, argument, "--help") or std.mem.eql(u8, argument, "-h")) return error.Help;
-        if (std.mem.startsWith(u8, argument, "--")) {
+        if (std.mem.eql(u8, argument, "--isolate")) {
+            options.isolate = true;
+        } else if (std.mem.startsWith(u8, argument, "--")) {
             const value = arguments.next() orelse return error.MissingOptionValue;
             if (std.mem.eql(u8, argument, "--event-file")) {
                 options.event_file = value;

@@ -1,0 +1,250 @@
+//! Tenant documents over HTTP (ADR-0005).
+//!
+//!     GET    /api/data/:tenant/:collection/:id     read; ETag is the version
+//!     PUT    /api/data/:tenant/:collection/:id     replace or create
+//!     PATCH  /api/data/:tenant/:collection/:id     RFC 7396 merge patch
+//!     DELETE /api/data/:tenant/:collection/:id     delete
+//!     POST   /api/data/:tenant/:collection         create with a generated id
+//!     POST   /api/query/:tenant/:collection        {where, orderBy, limit, cursor}
+//!     GET    /api/changes/:tenant?after=&limit=    the change feed
+//!     GET    /api/indexes/:tenant/:collection      declared indexes
+//!     PUT    /api/indexes/:tenant/:collection/:field
+//!     DELETE /api/indexes/:tenant/:collection/:field
+//!
+//! Writes take an optional `If-Match: <version>`; `If-Match: 0` on PUT
+//! means "only if it does not exist". Writes provision a missing tenant;
+//! reads of a missing tenant are 404.
+
+const std = @import("std");
+const functions = @import("functions");
+
+const context_mod = @import("../../../lib/http/context.zig");
+const response_mod = @import("../../../lib/http/response.zig");
+const kv = @import("../../../lib/db/kv.zig");
+const service_mod = @import("../../functions/service.zig");
+const change_feed = @import("../../functions/change_feed.zig");
+
+const Context = context_mod.Context;
+const documents = kv.documents;
+
+pub const max_change_page: usize = 1000;
+
+fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
+    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
+}
+
+fn unavailable(ctx: *Context) !void {
+    try fail(ctx, .service_unavailable, "data_unavailable", "the data service is not running");
+}
+
+const Target = struct {
+    service: *service_mod.Service,
+    store: *kv.Store,
+    tenant: []const u8,
+};
+
+/// Resolve the tenant's store, or answer the request and return null.
+fn target(ctx: *Context, provision: bool) !?Target {
+    const service = ctx.services.functions orelse {
+        try unavailable(ctx);
+        return null;
+    };
+    const tenant = ctx.param("tenant") orelse return error.BadRequest;
+    const store = service.documentStore(tenant, provision) catch |err| {
+        switch (err) {
+            error.InvalidName => try fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)"),
+            error.TenantNotFound => try fail(ctx, .not_found, "tenant_not_found", "no such tenant"),
+            error.NotStarted => try unavailable(ctx),
+            else => return err,
+        }
+        return null;
+    };
+    return .{ .service = service, .store = store, .tenant = tenant };
+}
+
+fn documentError(ctx: *Context, err: anyerror) !void {
+    return switch (err) {
+        error.NotFound => fail(ctx, .not_found, "not_found", "no such document"),
+        error.DuplicateKey => fail(ctx, .conflict, "already_exists", "the document already exists"),
+        error.Conflict => fail(ctx, .conflict, "conflict", "the document's version does not match If-Match"),
+        error.InvalidCollection => fail(ctx, .bad_request, "invalid_collection", "collection names use letters, digits, '-' and '_', start with a letter or digit, and are at most 64 bytes"),
+        error.InvalidDocumentId => fail(ctx, .bad_request, "invalid_id", "document ids are UTF-8 without '/' or NUL, at most 256 bytes"),
+        error.InvalidDocument => fail(ctx, .bad_request, "invalid_document", "the body must be a JSON object"),
+        error.DocumentTooLarge => fail(ctx, .bad_request, "document_too_large", "the document is larger than the limit"),
+        error.InvalidQuery, error.InvalidLimit => fail(ctx, .bad_request, "invalid_query", "expected {\"where\": [[field, op, value]], \"orderBy\": field | [field, \"asc\"|\"desc\"], \"limit\": n, \"cursor\": c}"),
+        error.InvalidField => fail(ctx, .bad_request, "invalid_field", "field paths are dot-separated names"),
+        error.InvalidCursor => fail(ctx, .bad_request, "invalid_cursor", "the cursor does not belong to this query"),
+        error.QueryTooExpensive => fail(ctx, .unprocessable_entity, "query_too_expensive", "the query scanned too much; declare an index on the filtered or ordered field"),
+        error.IndexRequired => fail(ctx, .unprocessable_entity, "index_required", "declare an index on the filtered or ordered field"),
+        error.ChangeFeedTruncated => fail(ctx, .gone, "change_feed_truncated", "changes after this position were pruned; resume from the head"),
+        error.Busy => {
+            try ctx.res.setHeader("Retry-After", "1");
+            try fail(ctx, .service_unavailable, "busy", "the tenant database is busy; retry later");
+        },
+        else => err,
+    };
+}
+
+/// `If-Match` as a version: absent is null, `*` is null, `"3"` and `3` are 3.
+fn ifMatch(ctx: *Context) !?i64 {
+    const raw = ctx.req.header("If-Match") orelse return null;
+    const value = std.mem.trim(u8, std.mem.trim(u8, raw, " \t"), "\"");
+    if (std.mem.eql(u8, value, "*")) return null;
+    return std.fmt.parseInt(i64, value, 10) catch error.InvalidIfMatch;
+}
+
+fn setVersionHeader(ctx: *Context, version: i64) !void {
+    var buffer: [24]u8 = undefined;
+    try ctx.res.setOwnedHeader("ETag", try std.fmt.bufPrint(&buffer, "\"{d}\"", .{version}));
+}
+
+fn sendOwnedJson(ctx: *Context, status: response_mod.Status, out: *std.ArrayList(u8)) !void {
+    const body = try out.toOwnedSlice(ctx.res.allocator);
+    ctx.res.setOwnedBody(status, "application/json", body);
+}
+
+fn writeResult(ctx: *Context, t: Target, id: []const u8, result: ?documents.Write, created_status: response_mod.Status) !void {
+    const written = result orelse {
+        ctx.res.setText(.no_content, "");
+        return;
+    };
+    t.service.documentsChanged(t.tenant);
+    if (written.op != .delete) try setVersionHeader(ctx, written.version);
+    if (written.op == .delete) {
+        ctx.res.setText(.no_content, "");
+        return;
+    }
+    try ctx.res.setJsonStatus(if (written.op == .create) created_status else .ok, .{ .id = id, .version = written.version, .seq = written.seq });
+}
+
+pub fn get(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const id = ctx.param("id") orelse return error.BadRequest;
+    var document = (documents.get(t.store, ctx.allocator, collection, id, t.service.documentLimits()) catch |err| return documentError(ctx, err)) orelse
+        return fail(ctx, .not_found, "not_found", "no such document");
+    defer document.deinit();
+    try setVersionHeader(ctx, document.version);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ctx.res.allocator);
+    try functions.host.writeDocumentJson(&out, ctx.res.allocator, document);
+    try sendOwnedJson(ctx, .ok, &out);
+}
+
+pub fn put(ctx: *Context) !void {
+    const expected = ifMatch(ctx) catch return fail(ctx, .bad_request, "invalid_if_match", "If-Match must be a version number or *");
+    const t = (try target(ctx, true)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const id = ctx.param("id") orelse return error.BadRequest;
+    const result = documents.write(t.store, .{ .set = .{ .collection = collection, .id = id, .data = ctx.req.body, .expected_version = expected } }, t.service.documentLimits()) catch |err| return documentError(ctx, err);
+    try writeResult(ctx, t, id, result, .created);
+}
+
+pub fn patch(ctx: *Context) !void {
+    const expected = ifMatch(ctx) catch return fail(ctx, .bad_request, "invalid_if_match", "If-Match must be a version number or *");
+    const t = (try target(ctx, true)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const id = ctx.param("id") orelse return error.BadRequest;
+    const result = documents.write(t.store, .{ .update = .{ .collection = collection, .id = id, .patch = ctx.req.body, .expected_version = expected } }, t.service.documentLimits()) catch |err| return documentError(ctx, err);
+    try writeResult(ctx, t, id, result, .ok);
+}
+
+pub fn delete(ctx: *Context) !void {
+    const expected = ifMatch(ctx) catch return fail(ctx, .bad_request, "invalid_if_match", "If-Match must be a version number or *");
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const id = ctx.param("id") orelse return error.BadRequest;
+    const result = documents.write(t.store, .{ .delete = .{ .collection = collection, .id = id, .expected_version = expected } }, t.service.documentLimits()) catch |err| return documentError(ctx, err);
+    if (result == null) return fail(ctx, .not_found, "not_found", "no such document");
+    try writeResult(ctx, t, id, result, .ok);
+}
+
+pub fn create(ctx: *Context) !void {
+    const t = (try target(ctx, true)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    var bytes: [16]u8 = undefined;
+    std.c.arc4random_buf(&bytes, bytes.len);
+    const id = std.fmt.bytesToHex(bytes, .lower);
+    const result = documents.write(t.store, .{ .create = .{ .collection = collection, .id = &id, .data = ctx.req.body } }, t.service.documentLimits()) catch |err| return documentError(ctx, err);
+    try writeResult(ctx, t, &id, result, .created);
+}
+
+pub fn query(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const limits = t.service.documentLimits();
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const body = std.mem.trim(u8, ctx.req.body, " \t\r\n");
+    const spec = documents.parseQuery(arena.allocator(), if (body.len == 0) "{}" else body, limits) catch |err| return documentError(ctx, err);
+    var page = documents.query(t.store, ctx.allocator, collection, spec, limits) catch |err| return documentError(ctx, err);
+    defer page.deinit();
+    const allocator = ctx.res.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    try out.appendSlice(allocator, "{\"docs\":[");
+    for (page.documents, 0..) |document, index| {
+        if (index != 0) try out.append(allocator, ',');
+        try functions.host.writeDocumentJson(&out, allocator, document);
+    }
+    try out.appendSlice(allocator, "],\"cursor\":");
+    if (page.cursor) |cursor| try functions.host.appendJsonString(&out, allocator, cursor) else try out.appendSlice(allocator, "null");
+    try out.append(allocator, '}');
+    try sendOwnedJson(ctx, .ok, &out);
+}
+
+pub fn changes(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const after = if (ctx.req.queryParam("after")) |raw| std.fmt.parseInt(i64, raw, 10) catch return fail(ctx, .bad_request, "invalid_after", "after must be a sequence number") else 0;
+    const limit = if (ctx.req.queryParam("limit")) |raw| std.fmt.parseInt(usize, raw, 10) catch return fail(ctx, .bad_request, "invalid_limit", "limit must be a positive number") else 100;
+    if (after < 0 or limit == 0 or limit > max_change_page) return fail(ctx, .bad_request, "invalid_limit", "after must be at least 0 and limit between 1 and 1000");
+    var page = documents.changesSince(t.store, ctx.allocator, after, limit) catch |err| return documentError(ctx, err);
+    defer page.deinit();
+    const allocator = ctx.res.allocator;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    try out.appendSlice(allocator, "{\"changes\":[");
+    for (page.changes, 0..) |change, index| {
+        if (index != 0) try out.append(allocator, ',');
+        const json = try change_feed.eventJson(allocator, change);
+        defer allocator.free(json);
+        try out.appendSlice(allocator, json);
+    }
+    try out.print(allocator, "],\"head\":{d},\"next\":{d}}}", .{ page.head, page.next(after) });
+    try sendOwnedJson(ctx, .ok, &out);
+}
+
+pub fn listIndexes(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const fields = documents.listIndexes(t.store, ctx.allocator, collection) catch |err| return documentError(ctx, err);
+    defer documents.freeStrings(ctx.allocator, fields);
+    try ctx.res.setJson(.{ .collection = collection, .fields = fields });
+}
+
+pub fn ensureIndex(ctx: *Context) !void {
+    const t = (try target(ctx, true)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const field = ctx.param("field") orelse return error.BadRequest;
+    var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
+    documents.ensureIndex(&transaction, collection, field, t.service.documentLimits()) catch |err| {
+        transaction.rollback() catch {};
+        return documentError(ctx, err);
+    };
+    transaction.commit() catch |err| return documentError(ctx, err);
+    try ctx.res.setJson(.{ .collection = collection, .field = field });
+}
+
+pub fn dropIndex(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const field = ctx.param("field") orelse return error.BadRequest;
+    var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
+    const dropped = documents.dropIndex(&transaction, collection, field, t.service.documentLimits()) catch |err| {
+        transaction.rollback() catch {};
+        return documentError(ctx, err);
+    };
+    transaction.commit() catch |err| return documentError(ctx, err);
+    if (!dropped) return fail(ctx, .not_found, "not_found", "no such index");
+    ctx.res.setText(.no_content, "");
+}

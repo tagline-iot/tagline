@@ -7,6 +7,7 @@ const openapi_mod = @import("impl/openapi_handler.zig");
 const users_mod = @import("impl/users_handler.zig");
 const frontend_mod = @import("impl/frontend_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
+const data_mod = @import("impl/data_handler.zig");
 const recover_mod = @import("../../lib/http/middleware/recover.zig");
 const logger_mod = @import("../../lib/http/middleware/logger.zig");
 const request_id_mod = @import("../../lib/http/middleware/request_id.zig");
@@ -35,6 +36,16 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.function_deploy, functions_mod.deploy, &authenticated),
     api_mod.route(api_mod.function_invoke, functions_mod.invoke, &authenticated),
     api_mod.route(api_mod.function_invoke_async, functions_mod.invokeAsync, &authenticated),
+    api_mod.route(api_mod.data_get, data_mod.get, &authenticated),
+    api_mod.route(api_mod.data_put, data_mod.put, &authenticated),
+    api_mod.route(api_mod.data_patch, data_mod.patch, &authenticated),
+    api_mod.route(api_mod.data_delete, data_mod.delete, &authenticated),
+    api_mod.route(api_mod.data_create, data_mod.create, &authenticated),
+    api_mod.route(api_mod.data_query, data_mod.query, &authenticated),
+    api_mod.route(api_mod.data_changes, data_mod.changes, &authenticated),
+    api_mod.route(api_mod.index_list, data_mod.listIndexes, &authenticated),
+    api_mod.route(api_mod.index_ensure, data_mod.ensureIndex, &authenticated),
+    api_mod.route(api_mod.index_drop, data_mod.dropIndex, &authenticated),
     // Keep this last: API and operational routes take precedence over the SPA.
     router_mod.Route.init(.GET, "/*", frontend_mod.handle, &.{}),
 };

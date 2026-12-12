@@ -5,6 +5,7 @@ const logger_mod = @import("../lib/logger.zig");
 const mqtt_mod = @import("mqtt/handler.zig");
 const mqtt_outbox_mod = @import("outbox/mqtt.zig");
 const relay_mod = @import("outbox/relay.zig");
+const functions = @import("functions");
 const functions_service_mod = @import("functions/service.zig");
 const tcp_mod = @import("../lib/tcp.zig");
 const udp_mod = @import("../lib/udp.zig");
@@ -78,9 +79,28 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
     // listener has detached pending responses from closed connections.
     const tenant_directory = runtime_config.tenantDirectoryAlloc(app.allocator) catch return error.ServerStartupFailed;
     defer app.allocator.free(tenant_directory);
+    const sandbox_config = functions.sandbox.Config{
+        .namespaces = switch (runtime_config.function_namespaces) {
+            .disabled => .disabled,
+            .optional => .optional,
+            .required => .required,
+        },
+    };
+    if (runtime_config.function_isolation == .process) {
+        // Fail closed: never run functions unconfined when isolation was asked for.
+        functions.sandbox.selftest(sandbox_config) catch |err| {
+            logger_mod.err("functions", "sandbox_unavailable", "process isolation was requested but the sandbox policy is not enforced", .{ .error_name = @errorName(err) });
+            return error.ServerStartupFailed;
+        };
+    }
     const functions_service = functions_service_mod.Service.init(app.allocator, app.db(), .{
         .workers = runtime_config.function_workers,
         .tenant_directory = tenant_directory,
+        .isolation = switch (runtime_config.function_isolation) {
+            .thread => .thread,
+            .process => .process,
+        },
+        .sandbox = sandbox_config,
     }, publisher.transport()) catch |err| {
         logger_mod.err("functions", "startup_failed", "the functions runtime could not start", .{ .error_name = @errorName(err) });
         return error.ServerStartupFailed;
@@ -96,6 +116,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
     app.functions = functions_service;
     logger_mod.info("functions", "started", "functions runtime started", .{
         .workers = runtime_config.function_workers,
+        .isolation = @tagName(runtime_config.function_isolation),
         .tenant_directory = tenant_directory,
     });
 

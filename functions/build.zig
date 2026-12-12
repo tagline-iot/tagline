@@ -49,5 +49,9 @@ pub fn build(b: *std.Build) void {
     tests.root_module.addImport("kvstore", kvstore);
     tests.root_module.linkLibrary(quickjs_lib);
     tests.root_module.linkLibrary(sqlite_lib);
+    // The sandbox tests execute tagline-fn, which hosts sandbox processes.
+    const sandbox_options = b.addOptions();
+    sandbox_options.addOptionPath("executable", cli.getEmittedBin());
+    tests.root_module.addOptions("sandbox_options", sandbox_options);
     b.step("test", "Run the functions runtime tests").dependOn(&b.addRunArtifact(tests).step);
 }

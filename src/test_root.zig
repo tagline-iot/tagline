@@ -51,5 +51,7 @@ test {
     _ = @import("app/functions/service.zig");
     _ = @import("app/functions/service_test.zig");
     _ = @import("app/http/impl/functions_handler.zig");
+    _ = @import("app/http/impl/data_handler.zig");
+    _ = @import("app/functions/change_feed.zig");
     _ = @import("lib/http/deferred.zig");
 }

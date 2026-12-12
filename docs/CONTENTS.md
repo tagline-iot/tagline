@@ -82,9 +82,15 @@ Path: `docs/adr/0004-pigeon-lns-zig-rewrite.md`
 
 Path: `docs/adr/0005-document-collections-and-change-feed-on-sqlite.md`
 
+<details>
+<summary>Sections</summary>
+
 - [Context](adr/0005-document-collections-and-change-feed-on-sqlite.md#context)
 - [Decision](adr/0005-document-collections-and-change-feed-on-sqlite.md#decision)
 - [Consequences](adr/0005-document-collections-and-change-feed-on-sqlite.md#consequences)
+- [Implementation status](adr/0005-document-collections-and-change-feed-on-sqlite.md#implementation-status)
+
+</details>
 
 ### [ADR-0006: Functions runtime: Lambda-style handlers on QuickJS and SQLite](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md)
 
@@ -98,10 +104,19 @@ Path: `docs/adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqli
 - [Alternatives considered](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#alternatives-considered)
 - [Consequences](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#consequences)
 - [Implementation plan](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#implementation-plan)
+- [Implementation status](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#implementation-status)
 - [Acceptance criteria](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#acceptance-criteria)
 - [Open questions](adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#open-questions)
 
 </details>
+
+### [ADR-0007: Process isolation for function execution](adr/0007-process-isolation-for-function-execution.md)
+
+Path: `docs/adr/0007-process-isolation-for-function-execution.md`
+
+- [Context](adr/0007-process-isolation-for-function-execution.md#context)
+- [Decision](adr/0007-process-isolation-for-function-execution.md#decision)
+- [Consequences](adr/0007-process-isolation-for-function-execution.md#consequences)
 
 ### [Decision records](adr/README.md)
 

@@ -2,17 +2,28 @@
 //!
 //! A manifest is JSON. `parse` validates it and `canonicalJson` writes the
 //! normalized form that the registry stores, so a stored manifest always
-//! parses again. Unknown fields are rejected: the ADR's mqtt and document
-//! triggers, and document grants, are not implemented yet and must not be
-//! silently ignored.
+//! parses again. Unknown fields are rejected, and the ADR's mqtt trigger is
+//! refused as unsupported rather than silently ignored.
+//!
+//! ```json
+//! {"handler": "handler",
+//!  "limits": {"memory_mb": 16, "cpu_ms": 100, "timeout_ms": 5000, "concurrency": 4},
+//!  "triggers": [{"type": "http"}, {"type": "schedule", "every_seconds": 60},
+//!               {"type": "document", "collection": "devices", "ops": ["create", "update"]}],
+//!  "grants": {"kv": {"read": true, "write": true},
+//!             "documents": {"devices": ["read", "write"], "alerts": ["write"]},
+//!             "publish": ["alerts-webhook", "function:audit"]}}
+//! ```
 
 const std = @import("std");
+const kvstore = @import("kvstore");
 const runtime = @import("runtime.zig");
 
 pub const max_name_bytes = 64;
 pub const max_destination_bytes = 128;
 pub const max_publish_grants = 32;
 pub const max_triggers = 16;
+pub const max_collection_grants = 32;
 pub const function_destination_prefix = "function:";
 
 pub const Error = error{
@@ -28,6 +39,25 @@ pub const Error = error{
 pub const Trigger = union(enum) {
     http,
     schedule: struct { every_seconds: u32 },
+    /// Invoke the function for each committed change to the collection.
+    document: DocumentTrigger,
+};
+
+pub const DocumentTrigger = struct {
+    /// A collection name, or `*` for every collection.
+    collection: []const u8,
+    create: bool = true,
+    update: bool = true,
+    delete: bool = true,
+
+    pub fn matches(self: DocumentTrigger, collection: []const u8, op: kvstore.documents.ChangeOp) bool {
+        if (!std.mem.eql(u8, self.collection, "*") and !std.mem.eql(u8, self.collection, collection)) return false;
+        return switch (op) {
+            .create => self.create,
+            .update => self.update,
+            .delete => self.delete,
+        };
+    }
 };
 
 pub const Limits = struct {
@@ -51,6 +81,7 @@ pub const Manifest = struct {
     kv_read: bool,
     kv_write: bool,
     publish: []const []const u8,
+    documents: []const runtime.CollectionGrant,
 
     pub fn deinit(self: *Manifest) void {
         self.arena.deinit();
@@ -70,7 +101,7 @@ pub const Manifest = struct {
     }
 
     pub fn grants(self: *const Manifest) runtime.Grants {
-        return .{ .kv_read = self.kv_read, .kv_write = self.kv_write, .publish = self.publish };
+        return .{ .kv_read = self.kv_read, .kv_write = self.kv_write, .publish = self.publish, .documents = self.documents };
     }
 
     /// The normalized JSON form; the caller owns the result.
@@ -95,9 +126,29 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
         switch (trigger) {
             .http => try w.writeAll("{\"type\":\"http\"}"),
             .schedule => |schedule| try w.print("{{\"type\":\"schedule\",\"every_seconds\":{d}}}", .{schedule.every_seconds}),
+            .document => |document| {
+                try w.writeAll("{\"type\":\"document\",\"collection\":");
+                try std.json.Stringify.value(document.collection, .{}, w);
+                try w.writeAll(",\"ops\":[");
+                var first = true;
+                inline for (.{ "create", "update", "delete" }) |name| {
+                    if (@field(document, name)) {
+                        if (!first) try w.writeByte(',');
+                        first = false;
+                        try w.writeAll("\"" ++ name ++ "\"");
+                    }
+                }
+                try w.writeAll("]}");
+            },
         }
     }
-    try w.print("],\"grants\":{{\"kv\":{{\"read\":{},\"write\":{}}},\"publish\":", .{ self.kv_read, self.kv_write });
+    try w.print("],\"grants\":{{\"kv\":{{\"read\":{},\"write\":{}}},\"documents\":{{", .{ self.kv_read, self.kv_write });
+    for (self.documents, 0..) |grant, index| {
+        if (index != 0) try w.writeByte(',');
+        try std.json.Stringify.value(grant.collection, .{}, w);
+        try w.writeAll(if (grant.read and grant.write) ":[\"read\",\"write\"]" else if (grant.write) ":[\"write\"]" else ":[\"read\"]");
+    }
+    try w.writeAll("},\"publish\":");
     try std.json.Stringify.value(self.publish, .{}, w);
     try w.writeAll("}}");
 }
@@ -105,6 +156,8 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
 const RawTrigger = struct {
     type: []const u8,
     every_seconds: ?u32 = null,
+    collection: ?[]const u8 = null,
+    ops: ?[]const []const u8 = null,
 };
 
 const RawKvGrant = struct {
@@ -114,6 +167,8 @@ const RawKvGrant = struct {
 
 const RawGrants = struct {
     kv: RawKvGrant = .{},
+    /// Collection name (or `*`) to a list of `read` and `write`.
+    documents: std.json.ArrayHashMap([]const []const u8) = .{},
     publish: []const []const u8 = &.{},
 };
 
@@ -148,15 +203,20 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
     const triggers = try a.alloc(Trigger, raw_triggers.len);
     var http_seen = false;
     for (raw_triggers, triggers) |raw_trigger, *trigger| {
+        const has_document_fields = raw_trigger.collection != null or raw_trigger.ops != null;
         if (std.mem.eql(u8, raw_trigger.type, "http")) {
-            if (raw_trigger.every_seconds != null or http_seen) return error.InvalidTrigger;
+            if (raw_trigger.every_seconds != null or has_document_fields or http_seen) return error.InvalidTrigger;
             http_seen = true;
             trigger.* = .http;
         } else if (std.mem.eql(u8, raw_trigger.type, "schedule")) {
+            if (has_document_fields) return error.InvalidTrigger;
             const every = raw_trigger.every_seconds orelse return error.InvalidTrigger;
             if (every == 0 or every > 7 * 24 * 3600) return error.InvalidTrigger;
             trigger.* = .{ .schedule = .{ .every_seconds = every } };
-        } else if (std.mem.eql(u8, raw_trigger.type, "mqtt") or std.mem.eql(u8, raw_trigger.type, "document")) {
+        } else if (std.mem.eql(u8, raw_trigger.type, "document")) {
+            if (raw_trigger.every_seconds != null) return error.InvalidTrigger;
+            trigger.* = .{ .document = try parseDocumentTrigger(raw_trigger) };
+        } else if (std.mem.eql(u8, raw_trigger.type, "mqtt")) {
             return error.UnsupportedTrigger;
         } else return error.InvalidTrigger;
     }
@@ -168,6 +228,8 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         for (publish[0..index]) |earlier| if (std.mem.eql(u8, earlier, destination)) return error.InvalidGrant;
     }
 
+    const document_grants = try parseDocumentGrants(a, raw.grants.documents);
+
     return .{
         .arena = arena,
         .handler = raw.handler,
@@ -176,7 +238,59 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         .kv_read = raw.grants.kv.read or raw.grants.kv.write,
         .kv_write = raw.grants.kv.write,
         .publish = publish,
+        .documents = document_grants,
     };
+}
+
+fn validCollection(name: []const u8) bool {
+    return std.mem.eql(u8, name, "*") or kvstore.documents.validCollection(name, .{});
+}
+
+fn parseDocumentTrigger(raw: RawTrigger) Error!DocumentTrigger {
+    const collection = raw.collection orelse return error.InvalidTrigger;
+    if (!validCollection(collection)) return error.InvalidTrigger;
+    var trigger = DocumentTrigger{ .collection = collection };
+    const ops = raw.ops orelse return trigger;
+    if (ops.len == 0) return error.InvalidTrigger;
+    trigger.create = false;
+    trigger.update = false;
+    trigger.delete = false;
+    for (ops) |op| {
+        const field = std.meta.stringToEnum(kvstore.documents.ChangeOp, op) orelse return error.InvalidTrigger;
+        switch (field) {
+            inline else => |tag| {
+                if (@field(trigger, @tagName(tag))) return error.InvalidTrigger;
+                @field(trigger, @tagName(tag)) = true;
+            },
+        }
+    }
+    return trigger;
+}
+
+/// Collection grants, sorted by collection so the canonical form is stable.
+fn parseDocumentGrants(a: std.mem.Allocator, raw: std.json.ArrayHashMap([]const []const u8)) Error![]const runtime.CollectionGrant {
+    const entries = raw.map;
+    if (entries.count() > max_collection_grants) return error.InvalidGrant;
+    const grants = try a.alloc(runtime.CollectionGrant, entries.count());
+    for (entries.keys(), entries.values(), grants) |collection, access, *grant| {
+        if (!validCollection(collection) or access.len == 0) return error.InvalidGrant;
+        grant.* = .{ .collection = collection };
+        for (access) |right| {
+            if (std.mem.eql(u8, right, "read")) {
+                if (grant.read) return error.InvalidGrant;
+                grant.read = true;
+            } else if (std.mem.eql(u8, right, "write")) {
+                if (grant.write) return error.InvalidGrant;
+                grant.write = true;
+            } else return error.InvalidGrant;
+        }
+    }
+    std.mem.sort(runtime.CollectionGrant, grants, {}, struct {
+        fn lessThan(_: void, left: runtime.CollectionGrant, right: runtime.CollectionGrant) bool {
+            return std.mem.lessThan(u8, left.collection, right.collection);
+        }
+    }.lessThan);
+    return grants;
 }
 
 /// Function and tenant names: lowercase ASCII letters, digits, `-` and `_`,
@@ -253,10 +367,43 @@ test "invalid manifests are rejected with the failing part" {
     try std.testing.expectError(error.InvalidLimits, parse(a, "{\"limits\":{\"timeout_ms\":0}}"));
     try std.testing.expectError(error.InvalidLimits, parse(a, "{\"limits\":{\"memory_mb\":1024}}"));
     try std.testing.expectError(error.UnsupportedTrigger, parse(a, "{\"triggers\":[{\"type\":\"mqtt\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"a'b\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"ops\":[\"create\",\"create\"]}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"ops\":[\"upsert\"]}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"http\",\"collection\":\"c\"}]}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"documents\":{\"c\":[\"admin\"]}}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"documents\":{\"c\":[]}}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"documents\":{\"bad name\":[\"read\"]}}}"));
     try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"schedule\"}]}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"a b\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"x\",\"x\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"function:Bad\"]}}"));
+}
+
+test "document triggers and collection grants round-trip canonically" {
+    const source =
+        \\{"triggers":[{"type":"document","collection":"devices","ops":["update","create"]},{"type":"document","collection":"*"}],
+        \\ "grants":{"documents":{"zones":["read"],"devices":["write","read"],"*":["read"]}}}
+    ;
+    var manifest = try parse(std.testing.allocator, source);
+    defer manifest.deinit();
+    const devices = manifest.triggers[0].document;
+    try std.testing.expect(devices.matches("devices", .create) and devices.matches("devices", .update));
+    try std.testing.expect(!devices.matches("devices", .delete) and !devices.matches("zones", .create));
+    try std.testing.expect(manifest.triggers[1].document.matches("anything", .delete));
+    const grants = manifest.grants();
+    try std.testing.expect(grants.allowsDocuments("devices", true) and grants.allowsDocuments("zones", false));
+    try std.testing.expect(!grants.allowsDocuments("zones", true) and grants.allowsDocuments("other", false));
+    const canonical = try manifest.canonicalJson(std.testing.allocator);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "\"ops\":[\"create\",\"update\"]") != null);
+    try std.testing.expect(std.mem.find(u8, canonical, "\"documents\":{\"*\":[\"read\"],\"devices\":[\"read\",\"write\"],\"zones\":[\"read\"]}") != null);
+    var again = try parse(std.testing.allocator, canonical);
+    defer again.deinit();
+    const second = try again.canonicalJson(std.testing.allocator);
+    defer std.testing.allocator.free(second);
+    try std.testing.expectEqualStrings(canonical, second);
 }
 
 test "names are restricted to URL- and file-safe characters" {

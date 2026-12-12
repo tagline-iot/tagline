@@ -13,6 +13,14 @@
 const std = @import("std");
 const kvstore = @import("kvstore");
 const runtime = @import("runtime.zig");
+const sandbox = @import("sandbox.zig");
+
+pub const Isolation = enum {
+    /// Run handlers on the worker thread, in the server process.
+    thread,
+    /// Run handlers in a confined child process per worker (ADR-0007).
+    process,
+};
 
 pub const Config = struct {
     workers: usize = 2,
@@ -22,6 +30,9 @@ pub const Config = struct {
     /// Open tenant stores each worker keeps.
     max_open_stores: usize = 16,
     thread_stack_bytes: usize = 16 * 1024 * 1024,
+    isolation: Isolation = .thread,
+    /// Used with `.process` isolation.
+    sandbox: sandbox.Config = .{},
 };
 
 pub const SubmitError = error{ QueueFull, TenantBusy, FunctionBusy, ShuttingDown, OutOfMemory };
@@ -232,10 +243,12 @@ pub const Pool = struct {
     fn workerMain(self: *Pool) void {
         var stores = StoreCache{ .allocator = self.allocator, .capacity = self.config.max_open_stores };
         defer stores.deinit();
-        while (self.next()) |job| self.run(job, &stores);
+        var supervisor: ?sandbox.Supervisor = if (self.config.isolation == .process) sandbox.Supervisor.init(self.allocator, self.config.sandbox) else null;
+        defer if (supervisor) |*value| value.deinit();
+        while (self.next()) |job| self.run(job, &stores, if (supervisor) |*value| value else null);
     }
 
-    fn run(self: *Pool, job: *Job, stores: *StoreCache) void {
+    fn run(self: *Pool, job: *Job, stores: *StoreCache, supervisor: ?*sandbox.Supervisor) void {
         job.queue_ns = monotonicNs() -| job.submitted_ns;
         var request = job.request;
         request.store = null;
@@ -243,6 +256,7 @@ pub const Pool = struct {
             if (job.database_path) |path| {
                 request.store = stores.get(path) catch break :blk runtime.Outcome.fail(self.allocator, .internal, "the tenant database could not be opened");
             }
+            if (supervisor) |value| break :blk value.invoke(request);
             break :blk runtime.invoke(self.allocator, request);
         };
         if (outcome.failure) |kind| {

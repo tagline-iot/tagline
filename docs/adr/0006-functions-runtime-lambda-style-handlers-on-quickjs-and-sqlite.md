@@ -268,8 +268,9 @@ end-user authentication.
 
 ## Implementation status
 
-Steps 1–4 are implemented. The `functions/` package holds the runtime, the
-worker pool, the manifest parser and the `tagline-fn` CLI. The application
+Steps 1–5 and 8 are implemented. The `functions/` package holds the
+runtime, the worker pool, the manifest parser, the sandbox and the
+`tagline-fn` CLI. The application
 side is `src/app/functions/`, the functions repository and handler, and
 migration 5. Where the build differs from the decision above:
 
@@ -278,9 +279,10 @@ migration 5. Where the build differs from the decision above:
 | Workers are actors, each with a libuv loop | `functions.Pool`: plain threads behind a bounded queue, each owning its QuickJS runtimes and a cache of open tenant stores | Invocations need no inbox fan-out or loop yet; an actor wrapper can be added without changing scripts |
 | Async host operations through `CompletionQueue` | Storage runs synchronously on the worker thread; `kv` still returns Promises | Removes the cross-thread completion and teardown cases; scripts are unaffected if storage moves off-thread |
 | Deadline enforced by a libuv timer | Wall-clock deadline checked by the QuickJS interrupt handler, with the CPU budget | Without outstanding async I/O, an interrupt is enough to end any invocation |
-| YAML manifest | Strict JSON, unknown fields rejected; `mqtt` and `document` triggers are rejected as unsupported | No YAML parser in the tree |
+| YAML manifest | Strict JSON, unknown fields rejected; `mqtt` triggers are rejected as unsupported | No YAML parser in the tree |
 | Imports from inside the bundle | Single-file ES modules; relative imports are rejected | Resolves the bundle-format open question for now |
-| `db` in `tagline:data` | Only `kv` and `transaction()`; documents wait for ADR-0005 | Step 5 |
+| `db` in `tagline:data` | `db.get/create/set/update/delete/query`, async like `kv`; inside `transaction()` the tx object has `tx.db` with synchronous calls. Errors carry `.code` (`not-found`, `already-exists`, `conflict`, `permission-denied`, `invalid-argument`, `resource-exhausted`, `failed-precondition`) | Firebase-like ergonomics; one transaction covers KV, documents and `publish` |
+| Process isolation in its own ADR | ADR-0007: `TAGLINE_FUNCTION_ISOLATION=process` runs each worker's invocations in a confined, tenant-bound child process | Thread mode stays the default for trusted code |
 
 Behavior worth knowing:
 
@@ -304,9 +306,38 @@ Behavior worth knowing:
 - **Schedules.** The scheduler enqueues one event per due slot, with the
   deterministic ID `schedule:<name>:<every>:<slot>`, so a slot runs once
   even across redeploys and restarts. Missed slots are not replayed.
-- **Configuration.** `TAGLINE_FUNCTION_WORKERS` (default 2, range 1–64).
+- **Documents.** Grants are per collection:
+  `"grants": {"documents": {"orders": ["read", "write"], "*": ["read"]}}`
+  (at most 32 entries). A `document` trigger is
+  `{"type": "document", "collection": "orders" | "*", "ops": ["create", "update", "delete"]}`
+  (`ops` defaults to all three). Each such function is a change-feed
+  consumer with cursor `fn:<name>`. It starts at the feed's head when the
+  trigger is first seen, so earlier changes are not replayed. It enqueues
+  one outbox event per matching change with the ID `change:<name>:<seq>`,
+  so a crash between enqueue and cursor update enqueues nothing twice. The
+  event is `{collection, id, op, seq, version, data, committedAtMs}`, with
+  `data` the post-image or null for a delete, and `context.trigger` is
+  `document`. Changes are picked up immediately after a write through the
+  data API and on every scheduler tick (1 s) for writes made by functions.
+  The same tick prunes the feed every minute, with the ADR-0005 retention
+  defaults, and runs `PRAGMA optimize` hourly. A consumer that falls behind
+  the hard retention limit is logged and resumes at the head.
+- **Data API.** `GET/PUT/PATCH/DELETE /api/data/:tenant/:collection/:id`
+  (ETag = version, `If-Match` for compare-and-swap, `If-Match: 0` on PUT =
+  create only), `POST /api/data/:tenant/:collection` (generated id),
+  `POST /api/query/:tenant/:collection`,
+  `GET /api/changes/:tenant?after=&limit=`, and
+  `GET /api/indexes/:tenant/:collection` with
+  `PUT/DELETE /api/indexes/:tenant/:collection/:field`. Writes create a
+  missing tenant; a change feed position older than retention gives 410.
+  Documents written over HTTP are limited to 256 KiB, the same as from
+  functions, so every change fits in an event.
+- **Configuration.** `TAGLINE_FUNCTION_WORKERS` (default 2, range 1–64),
+  `TAGLINE_FUNCTION_ISOLATION` (`thread` or `process`) and
+  `TAGLINE_FUNCTION_NAMESPACES` (`disabled`, `optional` or `required`).
 
-Known gaps: each tenant relay delivers serially; tenant outboxes have no
+Known gaps: a function triggered by a collection it also writes re-triggers
+itself, and nothing detects the loop; each tenant relay delivers serially; tenant outboxes have no
 retention sweep; a duplicate schedule slot is detected through a generic
 step failure rather than a typed constraint error; and the server has no
 signal handling, so shutdown only runs on a normal exit.

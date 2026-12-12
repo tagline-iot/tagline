@@ -43,10 +43,19 @@ pub const EnqueueInput = struct {
 };
 
 pub fn enqueueInTransaction(db: *Db, event: EnqueueInput) !void {
+    try insertEvent(db, event, "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?);");
+}
+
+/// Enqueue unless an event with the same ID exists, delivered or not. For
+/// producers that derive the ID from their input and may produce it again
+/// after a crash.
+pub fn enqueueIfAbsentInTransaction(db: *Db, event: EnqueueInput) !void {
+    try insertEvent(db, event, "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tenant_id, event_id) DO NOTHING;");
+}
+
+fn insertEvent(db: *Db, event: EnqueueInput, sql: []const u8) !void {
     if (event.tenant_id.len == 0) return error.InvalidTenantId;
-    const stmt = try db.prepare(
-        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES(?, ?, ?, ?, ?, ?, ?, ?);",
-    );
+    const stmt = try db.prepare(sql);
     defer stmt.deinit();
     try stmt.bindText(1, event.tenant_id);
     try stmt.bindText(2, event.event_id);

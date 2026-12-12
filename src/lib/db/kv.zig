@@ -11,3 +11,5 @@ pub const Error = engine.Error;
 pub const FaultPoint = engine.FaultPoint;
 pub const FaultHook = engine.FaultHook;
 pub const RecordInput = engine.RecordInput;
+/// Documents and the change feed (ADR-0005), stored in the same database.
+pub const documents = engine.documents;

@@ -1,0 +1,535 @@
+//! The services an invocation uses: KV, documents, events and transactions.
+//!
+//! `Host` is an interface so the same runtime code runs in two places:
+//!
+//! - in-process, with a `LocalHost` over the tenant's `kvstore.Store`;
+//! - in a sandbox process, with `sandbox.RemoteHost`, which forwards every
+//!   call to a `LocalHost` in the supervisor.
+//!
+//! `LocalHost` is the enforcement point: grants, the KV namespace, the
+//! tenant binding and publish limits are checked here, outside the sandbox.
+//! The runtime checks nothing a compromised sandbox could skip to gain
+//! access.
+
+const std = @import("std");
+const kvstore = @import("kvstore");
+const envelope = @import("envelope.zig");
+const manifest_mod = @import("manifest.zig");
+
+const documents = kvstore.documents;
+
+pub const Limits = struct {
+    memory_bytes: usize = 32 * 1024 * 1024,
+    stack_bytes: usize = 1024 * 1024,
+    /// CPU time for each execution step (the handler call and each job).
+    cpu_time_ns: ?u64 = 100 * std.time.ns_per_ms,
+    /// Wall-clock bound on the whole invocation.
+    timeout_ns: u64 = 5 * std.time.ns_per_s,
+    max_source_bytes: usize = 1024 * 1024,
+    max_event_bytes: usize = 1024 * 1024,
+    max_result_bytes: usize = 1024 * 1024,
+    max_log_bytes: usize = 64 * 1024,
+    max_published_events: usize = 64,
+    max_key_bytes: usize = 1024,
+    max_value_bytes: usize = 256 * 1024,
+    max_payload_bytes: usize = 256 * 1024,
+    max_scan_limit: usize = 1000,
+    documents: documents.Limits = .{ .max_document_bytes = 256 * 1024 },
+};
+
+pub const CollectionGrant = struct {
+    /// A collection name, or `*` for every collection.
+    collection: []const u8,
+    read: bool = false,
+    write: bool = false,
+};
+
+pub const Grants = struct {
+    kv_read: bool = false,
+    kv_write: bool = false,
+    /// Destinations `publish` may target, matched exactly.
+    publish: []const []const u8 = &.{},
+    documents: []const CollectionGrant = &.{},
+
+    pub fn allowsPublish(self: Grants, destination: []const u8) bool {
+        for (self.publish) |granted| if (std.mem.eql(u8, granted, destination)) return true;
+        return false;
+    }
+
+    pub fn allowsDocuments(self: Grants, collection: []const u8, write: bool) bool {
+        for (self.documents) |grant| {
+            if (!std.mem.eql(u8, grant.collection, collection) and !std.mem.eql(u8, grant.collection, "*")) continue;
+            if (if (write) grant.write else grant.read) return true;
+        }
+        return false;
+    }
+};
+
+/// Resolves the active version of another function of the same tenant, so
+/// a `function:<name>` event pins the version at enqueue time.
+pub const FunctionResolver = struct {
+    context: ?*anyopaque = null,
+    resolve: *const fn (context: ?*anyopaque, tenant: []const u8, name: []const u8) ?i64,
+};
+
+pub const Error = error{
+    OutOfMemory,
+    /// The invocation has no tenant store.
+    NoStore,
+    KvReadDenied,
+    KvWriteDenied,
+    PublishDenied,
+    DocumentReadDenied,
+    DocumentWriteDenied,
+    InvalidKey,
+    KeyTooLarge,
+    ValueTooLarge,
+    PayloadTooLarge,
+    InvalidDestination,
+    InvalidEventType,
+    TooManyEvents,
+    UnknownFunction,
+    FunctionDestinationsUnavailable,
+    NestedTransaction,
+    NoTransaction,
+    /// A write inside the transaction failed and it was rolled back.
+    TransactionFailed,
+    NotAnInteger,
+    CounterOverflow,
+    InvalidLimit,
+    NotFound,
+    AlreadyExists,
+    Conflict,
+    InvalidCollection,
+    InvalidDocumentId,
+    InvalidDocument,
+    DocumentTooLarge,
+    InvalidQuery,
+    InvalidField,
+    InvalidCursor,
+    QueryTooExpensive,
+    IndexRequired,
+    Busy,
+    Storage,
+    /// The connection to the supervisor failed (sandbox only).
+    HostUnavailable,
+};
+
+/// The tag byte of a stored KV value.
+pub const ValueTag = struct {
+    pub const json = 1;
+    pub const bytes = 2;
+};
+
+pub const ScanEntry = struct {
+    /// The script's key, without the namespace prefix.
+    key: []u8,
+    /// The tagged stored value.
+    value: []u8,
+};
+
+pub fn freeScan(allocator: std.mem.Allocator, entries: []ScanEntry) void {
+    for (entries) |entry| {
+        allocator.free(entry.key);
+        allocator.free(entry.value);
+    }
+    allocator.free(entries);
+}
+
+/// An event payload. `json` is always the JSON encoding of the script's
+/// value; `raw` holds its bytes when it was a string or a Uint8Array.
+/// Function destinations receive `json`; other destinations `raw` when set.
+pub const Payload = struct {
+    json: []const u8,
+    raw: ?[]const u8 = null,
+};
+
+pub const Host = struct {
+    ptr: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        kv_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
+        kv_put: *const fn (*anyopaque, []const u8, []const u8) Error!void,
+        kv_delete: *const fn (*anyopaque, []const u8) Error!bool,
+        kv_increment: *const fn (*anyopaque, []const u8, i64) Error!i64,
+        kv_scan: *const fn (*anyopaque, std.mem.Allocator, []const u8, usize) Error![]ScanEntry,
+        publish: *const fn (*anyopaque, []const u8, []const u8, Payload) Error![32]u8,
+        begin: *const fn (*anyopaque) Error!void,
+        commit: *const fn (*anyopaque) Error!void,
+        rollback: *const fn (*anyopaque) void,
+        doc_get: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error!?[]u8,
+        doc_write: *const fn (*anyopaque, documents.WriteOp) Error!?documents.Write,
+        doc_query: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
+    };
+
+    /// The tagged value under `key`, owned by the caller.
+    pub fn kvGet(self: Host, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
+        return self.vtable.kv_get(self.ptr, allocator, key);
+    }
+    pub fn kvPut(self: Host, key: []const u8, value: []const u8) Error!void {
+        return self.vtable.kv_put(self.ptr, key, value);
+    }
+    pub fn kvDelete(self: Host, key: []const u8) Error!bool {
+        return self.vtable.kv_delete(self.ptr, key);
+    }
+    /// Add `by` to the JSON integer under `key` (0 when missing).
+    pub fn kvIncrement(self: Host, key: []const u8, by: i64) Error!i64 {
+        return self.vtable.kv_increment(self.ptr, key, by);
+    }
+    /// Entries whose key starts with `prefix`; free with `freeScan`.
+    pub fn kvScan(self: Host, allocator: std.mem.Allocator, prefix: []const u8, limit: usize) Error![]ScanEntry {
+        return self.vtable.kv_scan(self.ptr, allocator, prefix, limit);
+    }
+    /// Enqueue an outbox event; returns its event ID.
+    pub fn publish(self: Host, destination: []const u8, event_type: []const u8, payload: Payload) Error![32]u8 {
+        return self.vtable.publish(self.ptr, destination, event_type, payload);
+    }
+    /// Start a write transaction: calls until `commit` or `rollback` join it.
+    pub fn begin(self: Host) Error!void {
+        return self.vtable.begin(self.ptr);
+    }
+    pub fn commit(self: Host) Error!void {
+        return self.vtable.commit(self.ptr);
+    }
+    pub fn rollback(self: Host) void {
+        self.vtable.rollback(self.ptr);
+    }
+    /// `{"id","data","version","createdAtMs","updatedAtMs"}` as JSON.
+    pub fn docGet(self: Host, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) Error!?[]u8 {
+        return self.vtable.doc_get(self.ptr, allocator, collection, id);
+    }
+    pub fn docWrite(self: Host, op: documents.WriteOp) Error!?documents.Write {
+        return self.vtable.doc_write(self.ptr, op);
+    }
+    /// Run a JSON query spec; returns `{"docs":[...],"cursor":...}` as JSON.
+    pub fn docQuery(self: Host, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {
+        return self.vtable.doc_query(self.ptr, allocator, collection, spec_json);
+    }
+};
+
+/// The key prefix of the function KV namespace in a tenant store.
+pub const kv_prefix = "fn.kv/";
+
+/// Serves an invocation from a tenant store owned by the calling thread.
+pub const LocalHost = struct {
+    allocator: std.mem.Allocator,
+    store: ?*kvstore.Store,
+    tenant: []const u8,
+    function_name: []const u8,
+    grants: Grants,
+    limits: Limits,
+    resolver: ?FunctionResolver = null,
+    tx: ?kvstore.Transaction = null,
+    published: usize = 0,
+
+    /// Roll back a transaction left open (by a failed or killed invocation).
+    pub fn finish(self: *LocalHost) void {
+        if (self.tx) |*tx| if (tx.isActive()) tx.rollback() catch {};
+        self.tx = null;
+    }
+
+    pub fn host(self: *LocalHost) Host {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    const vtable = Host.VTable{
+        .kv_get = kvGet,
+        .kv_put = kvPut,
+        .kv_delete = kvDelete,
+        .kv_increment = kvIncrement,
+        .kv_scan = kvScan,
+        .publish = publish,
+        .begin = begin,
+        .commit = commit,
+        .rollback = rollback,
+        .doc_get = docGet,
+        .doc_write = docWrite,
+        .doc_query = docQuery,
+    };
+
+    fn of(ptr: *anyopaque) *LocalHost {
+        return @ptrCast(@alignCast(ptr));
+    }
+
+    fn requireStore(self: *LocalHost) Error!*kvstore.Store {
+        return self.store orelse error.NoStore;
+    }
+
+    /// The active transaction, or null; a transaction that failed is an
+    /// error until the script ends it.
+    fn activeTx(self: *LocalHost) Error!?*kvstore.Transaction {
+        const tx = if (self.tx) |*tx| tx else return null;
+        if (!tx.isActive()) return error.TransactionFailed;
+        return tx;
+    }
+
+    fn scopedKey(self: *LocalHost, key: []const u8) Error![]u8 {
+        if (key.len > self.limits.max_key_bytes) return error.KeyTooLarge;
+        const scoped = try self.allocator.alloc(u8, kv_prefix.len + key.len);
+        @memcpy(scoped[0..kv_prefix.len], kv_prefix);
+        @memcpy(scoped[kv_prefix.len..], key);
+        return scoped;
+    }
+
+    fn kvGet(ptr: *anyopaque, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
+        const self = of(ptr);
+        if (!self.grants.kv_read) return error.KvReadDenied;
+        const store = try self.requireStore();
+        _ = try self.activeTx();
+        const scoped = try self.scopedKey(key);
+        defer self.allocator.free(scoped);
+        return store.getRaw(allocator, scoped) catch |err| storageError(err);
+    }
+
+    fn kvPut(ptr: *anyopaque, key: []const u8, value: []const u8) Error!void {
+        const self = of(ptr);
+        if (!self.grants.kv_write) return error.KvWriteDenied;
+        const store = try self.requireStore();
+        if (value.len > self.limits.max_value_bytes + 1) return error.ValueTooLarge;
+        const scoped = try self.scopedKey(key);
+        defer self.allocator.free(scoped);
+        if (try self.activeTx()) |tx| {
+            tx.putRaw(scoped, value) catch |err| return storageError(err);
+        } else store.putRaw(scoped, value) catch |err| return storageError(err);
+    }
+
+    fn kvDelete(ptr: *anyopaque, key: []const u8) Error!bool {
+        const self = of(ptr);
+        if (!self.grants.kv_write) return error.KvWriteDenied;
+        const store = try self.requireStore();
+        const scoped = try self.scopedKey(key);
+        defer self.allocator.free(scoped);
+        if (try self.activeTx()) |tx| return tx.deleteRaw(scoped) catch |err| storageError(err);
+        return store.deleteRaw(scoped) catch |err| storageError(err);
+    }
+
+    fn kvIncrement(ptr: *anyopaque, key: []const u8, by: i64) Error!i64 {
+        const self = of(ptr);
+        if (!self.grants.kv_write) return error.KvWriteDenied;
+        const store = try self.requireStore();
+        const scoped = try self.scopedKey(key);
+        defer self.allocator.free(scoped);
+        var own_tx: ?kvstore.Transaction = null;
+        const tx: *kvstore.Transaction = if (try self.activeTx()) |tx| tx else blk: {
+            own_tx = store.beginTransaction() catch |err| return storageError(err);
+            break :blk &own_tx.?;
+        };
+        errdefer if (own_tx) |*owned| owned.rollback() catch {};
+
+        const current = store.getRaw(self.allocator, scoped) catch |err| return storageError(err);
+        defer if (current) |bytes| self.allocator.free(bytes);
+        var value: i64 = 0;
+        if (current) |bytes| {
+            if (bytes.len < 2 or bytes[0] != ValueTag.json) return error.NotAnInteger;
+            value = std.fmt.parseInt(i64, bytes[1..], 10) catch return error.NotAnInteger;
+        }
+        const next = std.math.add(i64, value, by) catch return error.CounterOverflow;
+        if (@abs(next) > max_safe_integer) return error.CounterOverflow;
+        var buffer: [24]u8 = undefined;
+        buffer[0] = ValueTag.json;
+        const digits = std.fmt.bufPrint(buffer[1..], "{d}", .{next}) catch unreachable;
+        tx.putRaw(scoped, buffer[0 .. digits.len + 1]) catch |err| return storageError(err);
+        if (own_tx) |owned_value| {
+            var owned = owned_value;
+            own_tx = null;
+            owned.commit() catch |err| return storageError(err);
+        }
+        return next;
+    }
+
+    fn kvScan(ptr: *anyopaque, allocator: std.mem.Allocator, prefix: []const u8, limit: usize) Error![]ScanEntry {
+        const self = of(ptr);
+        if (!self.grants.kv_read) return error.KvReadDenied;
+        const store = try self.requireStore();
+        _ = try self.activeTx();
+        if (limit == 0 or limit > self.limits.max_scan_limit) return error.InvalidLimit;
+        const scoped = try self.scopedKey(prefix);
+        defer self.allocator.free(scoped);
+        var page = store.scan(self.allocator, scoped, null, limit, unixMs()) catch |err| return storageError(err);
+        defer page.deinit();
+        const entries = try allocator.alloc(ScanEntry, page.entries.len);
+        var filled: usize = 0;
+        errdefer freeScan(allocator, entries[0..filled]);
+        for (page.entries, entries) |entry, *out| {
+            const out_key = try allocator.dupe(u8, entry.key[kv_prefix.len..]);
+            errdefer allocator.free(out_key);
+            out.* = .{ .key = out_key, .value = try allocator.dupe(u8, entry.value) };
+            filled += 1;
+        }
+        return entries;
+    }
+
+    fn publish(ptr: *anyopaque, destination: []const u8, event_type: []const u8, payload: Payload) Error![32]u8 {
+        const self = of(ptr);
+        if (!manifest_mod.validDestination(destination)) return error.InvalidDestination;
+        if (!self.grants.allowsPublish(destination)) return error.PublishDenied;
+        if (event_type.len == 0 or event_type.len > 128 or std.mem.findScalar(u8, event_type, 0) != null) return error.InvalidEventType;
+        const store = try self.requireStore();
+        if (self.published >= self.limits.max_published_events) return error.TooManyEvents;
+
+        const target = manifest_mod.functionTarget(destination);
+        var owned_payload: ?[]u8 = null;
+        defer if (owned_payload) |bytes| self.allocator.free(bytes);
+        const bytes = if (target) |name| blk: {
+            const resolver = self.resolver orelse return error.FunctionDestinationsUnavailable;
+            const version = resolver.resolve(resolver.context, self.tenant, name) orelse return error.UnknownFunction;
+            owned_payload = envelope.encode(self.allocator, version, "event", payload.json) catch |err| return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                error.InvalidEnvelope => error.PayloadTooLarge,
+            };
+            break :blk owned_payload.?;
+        } else payload.raw orelse payload.json;
+        if (bytes.len > self.limits.max_payload_bytes) return error.PayloadTooLarge;
+
+        var id_bytes: [16]u8 = undefined;
+        std.c.arc4random_buf(&id_bytes, id_bytes.len);
+        const event_id = std.fmt.bytesToHex(id_bytes, .lower);
+        const event: kvstore.OutboxEvent = .{
+            .tenant_id = self.tenant,
+            .event_id = &event_id,
+            .destination = destination,
+            .event_type = event_type,
+            .aggregate_id = target orelse self.function_name,
+            .payload = bytes,
+        };
+        if (try self.activeTx()) |tx| {
+            tx.enqueue(event) catch |err| return storageError(err);
+        } else {
+            var tx = store.beginTransaction() catch |err| return storageError(err);
+            tx.enqueue(event) catch |err| return storageError(err);
+            tx.commit() catch |err| return storageError(err);
+        }
+        self.published += 1;
+        return event_id;
+    }
+
+    fn begin(ptr: *anyopaque) Error!void {
+        const self = of(ptr);
+        const store = try self.requireStore();
+        if (self.tx != null) return error.NestedTransaction;
+        self.tx = store.beginTransaction() catch |err| return storageError(err);
+    }
+
+    fn commit(ptr: *anyopaque) Error!void {
+        const self = of(ptr);
+        var tx = self.tx orelse return error.NoTransaction;
+        self.tx = null;
+        if (!tx.isActive()) return error.TransactionFailed;
+        tx.commit() catch |err| return storageError(err);
+    }
+
+    fn rollback(ptr: *anyopaque) void {
+        of(ptr).finish();
+    }
+
+    fn checkDocuments(self: *LocalHost, collection: []const u8, write: bool) Error!*kvstore.Store {
+        if (!documents.validCollection(collection, self.limits.documents)) return error.InvalidCollection;
+        if (!self.grants.allowsDocuments(collection, write)) return if (write) error.DocumentWriteDenied else error.DocumentReadDenied;
+        return self.requireStore();
+    }
+
+    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) Error!?[]u8 {
+        const self = of(ptr);
+        const store = try self.checkDocuments(collection, false);
+        _ = try self.activeTx();
+        var document = (documents.get(store, self.allocator, collection, id, self.limits.documents) catch |err| return documentError(err)) orelse return null;
+        defer document.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try writeDocumentJson(&out, allocator, document);
+        return try out.toOwnedSlice(allocator);
+    }
+
+    fn docWrite(ptr: *anyopaque, op: documents.WriteOp) Error!?documents.Write {
+        const self = of(ptr);
+        const collection = switch (op) {
+            inline else => |value| value.collection,
+        };
+        const store = try self.checkDocuments(collection, true);
+        if (try self.activeTx()) |tx| return documents.writeIn(tx, op, self.limits.documents) catch |err| documentError(err);
+        return documents.write(store, op, self.limits.documents) catch |err| documentError(err);
+    }
+
+    fn docQuery(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {
+        const self = of(ptr);
+        const store = try self.checkDocuments(collection, false);
+        _ = try self.activeTx();
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const spec = documents.parseQuery(arena.allocator(), spec_json, self.limits.documents) catch |err| return documentError(err);
+        var page = documents.query(store, self.allocator, collection, spec, self.limits.documents) catch |err| return documentError(err);
+        defer page.deinit();
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.appendSlice(allocator, "{\"docs\":[");
+        for (page.documents, 0..) |document, index| {
+            if (index != 0) try out.append(allocator, ',');
+            try writeDocumentJson(&out, allocator, document);
+        }
+        try out.appendSlice(allocator, "],\"cursor\":");
+        if (page.cursor) |cursor| try appendJsonString(&out, allocator, cursor) else try out.appendSlice(allocator, "null");
+        try out.append(allocator, '}');
+        return out.toOwnedSlice(allocator);
+    }
+};
+
+const max_safe_integer: u64 = 9007199254740991;
+
+/// A document as `{"id","data","version","createdAtMs","updatedAtMs"}`.
+pub fn writeDocumentJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, document: documents.Document) error{OutOfMemory}!void {
+    try out.appendSlice(allocator, "{\"id\":");
+    try appendJsonString(out, allocator, document.id);
+    try out.print(allocator, ",\"data\":{s},\"version\":{d},\"createdAtMs\":{d},\"updatedAtMs\":{d}}}", .{ document.data, document.version, document.created_at_ms, document.updated_at_ms });
+}
+
+/// Append `text` (valid UTF-8) as a JSON string.
+pub fn appendJsonString(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u8) error{OutOfMemory}!void {
+    try out.append(allocator, '"');
+    for (text) |byte| switch (byte) {
+        '"' => try out.appendSlice(allocator, "\\\""),
+        '\\' => try out.appendSlice(allocator, "\\\\"),
+        '\n' => try out.appendSlice(allocator, "\\n"),
+        '\r' => try out.appendSlice(allocator, "\\r"),
+        '\t' => try out.appendSlice(allocator, "\\t"),
+        0...8, 11, 12, 14...0x1f => try out.print(allocator, "\\u{x:0>4}", .{byte}),
+        else => try out.append(allocator, byte),
+    };
+    try out.append(allocator, '"');
+}
+
+fn storageError(err: anyerror) Error {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.Busy => error.Busy,
+        error.TransactionClosed => error.TransactionFailed,
+        error.TransactionActive => error.NestedTransaction,
+        else => error.Storage,
+    };
+}
+
+fn documentError(err: documents.Error) Error {
+    return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.NotFound => error.NotFound,
+        error.DuplicateKey => error.AlreadyExists,
+        error.Conflict => error.Conflict,
+        error.InvalidCollection => error.InvalidCollection,
+        error.InvalidDocumentId => error.InvalidDocumentId,
+        error.InvalidDocument => error.InvalidDocument,
+        error.DocumentTooLarge => error.DocumentTooLarge,
+        error.InvalidQuery => error.InvalidQuery,
+        error.InvalidField => error.InvalidField,
+        error.InvalidCursor => error.InvalidCursor,
+        error.InvalidLimit => error.InvalidLimit,
+        error.QueryTooExpensive => error.QueryTooExpensive,
+        error.IndexRequired => error.IndexRequired,
+        else => storageError(err),
+    };
+}
+
+fn unixMs() i64 {
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(std.c.CLOCK.REALTIME, &ts) != 0) return 0;
+    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
+}

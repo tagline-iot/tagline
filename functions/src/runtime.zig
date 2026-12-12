@@ -6,54 +6,38 @@
 //! Scripts can import only the `tagline:` host modules:
 //!
 //! - `tagline:data` exports `kv` (Promise-returning get/put/delete/increment/
-//!   scan) and `transaction(fn)`, which runs `fn(tx)` synchronously inside a
-//!   SQLite write transaction.
+//!   scan), `db` (Promise-returning document get/create/set/update/delete/
+//!   query, ADR-0005), and `transaction(fn)`, which runs `fn(tx)`
+//!   synchronously inside a SQLite write transaction; `tx` offers the KV
+//!   operations, `publish`, and `tx.db`.
 //! - `tagline:events` exports `publish(destination, type, payload)`, which
 //!   enqueues an outbox event to a destination granted by the manifest.
 //! - `tagline:log` exports `log` (and `debug`/`info`/`warn`/`error`);
 //!   `console` logs to the same sink.
 //!
-//! Storage calls run synchronously on the calling thread, which owns the
-//! store; the `kv` API returns Promises so storage can move off-thread later
-//! without changing scripts. Nothing is outstanding when `invoke` returns, so
-//! the runtime is freed immediately.
+//! Storage goes through a `Host` (see host.zig), which enforces grants and
+//! the tenant binding. Calls are synchronous on the calling thread; the
+//! `kv` and `db` APIs return Promises so storage can move elsewhere without
+//! changing scripts. Nothing is outstanding when `invoke` returns, so the
+//! runtime is freed immediately.
 
 const std = @import("std");
 const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const envelope = @import("envelope.zig");
-const manifest_mod = @import("manifest.zig");
+const host_mod = @import("host.zig");
 const qjs = quickjs.c_api;
 
-pub const Limits = struct {
-    memory_bytes: usize = 32 * 1024 * 1024,
-    stack_bytes: usize = 1024 * 1024,
-    /// CPU time for each execution step (the handler call and each job).
-    cpu_time_ns: ?u64 = 100 * std.time.ns_per_ms,
-    /// Wall-clock bound on the whole invocation.
-    timeout_ns: u64 = 5 * std.time.ns_per_s,
-    max_source_bytes: usize = 1024 * 1024,
-    max_event_bytes: usize = 1024 * 1024,
-    max_result_bytes: usize = 1024 * 1024,
-    max_log_bytes: usize = 64 * 1024,
-    max_published_events: usize = 64,
-    max_key_bytes: usize = 1024,
-    max_value_bytes: usize = 256 * 1024,
-    max_payload_bytes: usize = 256 * 1024,
-    max_scan_limit: usize = 1000,
-};
+const documents = kvstore.documents;
 
-pub const Grants = struct {
-    kv_read: bool = false,
-    kv_write: bool = false,
-    /// Destinations `publish` may target, matched exactly.
-    publish: []const []const u8 = &.{},
+pub const Limits = host_mod.Limits;
+pub const Grants = host_mod.Grants;
+pub const CollectionGrant = host_mod.CollectionGrant;
+pub const FunctionResolver = host_mod.FunctionResolver;
+pub const Host = host_mod.Host;
 
-    fn allowsPublish(self: Grants, destination: []const u8) bool {
-        for (self.publish) |granted| if (std.mem.eql(u8, granted, destination)) return true;
-        return false;
-    }
-};
+/// The key prefix of the function KV namespace in a tenant store.
+pub const kv_prefix = host_mod.kv_prefix;
 
 /// Fields of the `context` argument. Borrowed for the invocation.
 pub const Context = struct {
@@ -61,7 +45,7 @@ pub const Context = struct {
     function_name: []const u8,
     version: i64 = 1,
     tenant: []const u8,
-    /// `http`, `schedule`, `event`, `cli`, ...
+    /// `http`, `schedule`, `event`, `document`, `cli`, ...
     trigger: []const u8,
     attempt: i64 = 1,
     /// The authenticated caller, when there is one.
@@ -76,14 +60,6 @@ pub const LogSink = struct {
     write: *const fn (context: ?*anyopaque, level: LogLevel, invocation: *const Context, message: []const u8) void,
 };
 
-/// Resolves the active version of another function of the same tenant, so
-/// a `function:<name>` event pins the version at enqueue time. Called on the
-/// invoking thread.
-pub const FunctionResolver = struct {
-    context: ?*anyopaque = null,
-    resolve: *const fn (context: ?*anyopaque, tenant: []const u8, name: []const u8) ?i64,
-};
-
 pub const Request = struct {
     /// ES module source. It is copied before evaluation.
     source: []const u8,
@@ -96,8 +72,11 @@ pub const Request = struct {
     context: Context,
     limits: Limits = .{},
     grants: Grants = .{},
-    /// The tenant store `tagline:data` and `tagline:events` use. It must be
-    /// owned by the invoking thread. Without one, those calls throw.
+    /// The services storage calls go to. When null, a `LocalHost` over
+    /// `store` (with `grants`, `limits` and `resolver`) serves them.
+    host: ?Host = null,
+    /// The tenant store, owned by the invoking thread. Without a host or a
+    /// store, storage calls throw.
     store: ?*kvstore.Store = null,
     log: ?LogSink = null,
     resolver: ?FunctionResolver = null,
@@ -152,9 +131,6 @@ pub const Outcome = struct {
     }
 };
 
-/// The key prefix of the function KV namespace in a tenant store.
-pub const kv_prefix = "fn.kv/";
-
 const max_message_bytes = 4096;
 
 /// Run one invocation to completion on the calling thread.
@@ -186,10 +162,21 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request) Outcome {
     const deadline_ns = quickjs.monotonicNs() +| request.limits.timeout_ns;
     owner.setDeadline(deadline_ns);
 
+    var local = host_mod.LocalHost{
+        .allocator = allocator,
+        .store = request.store,
+        .tenant = request.context.tenant,
+        .function_name = request.context.function_name,
+        .grants = request.grants,
+        .limits = request.limits,
+        .resolver = request.resolver,
+    };
+    defer local.finish();
     var invocation = Invocation{
         .allocator = allocator,
         .request = &request,
         .owner = &owner,
+        .host = request.host orelse local.host(),
         .deadline_unix_ms = unixMs() +| @as(i64, @intCast(request.limits.timeout_ns / std.time.ns_per_ms)),
     };
     defer invocation.finish();
@@ -252,15 +239,16 @@ const Invocation = struct {
     deadline_unix_ms: i64,
     log_bytes: usize = 0,
     log_truncated: bool = false,
-    published: usize = 0,
-    tx: ?kvstore.Transaction = null,
+    host: host_mod.Host,
+    /// A `transaction()` callback is running.
+    tx_open: bool = false,
     /// Identifies the transaction a `tx` object belongs to; a `tx` object
     /// used after its transaction ended throws.
     tx_generation: i32 = 0,
 
     fn finish(self: *Invocation) void {
-        if (self.tx) |*tx| tx.rollback() catch {};
-        self.tx = null;
+        if (self.tx_open) self.host.rollback();
+        self.tx_open = false;
     }
 
     fn ctx(self: *Invocation) *qjs.JSContext {
@@ -445,7 +433,7 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     const name = std.mem.span(@as([*:0]const u8, @ptrCast(name_ptr)));
     const Module = struct { name: []const u8, init: *const fn (?*qjs.JSContext, ?*qjs.JSModuleDef) callconv(.c) c_int, exports: []const [*:0]const u8 };
     const modules = [_]Module{
-        .{ .name = "tagline:data", .init = &initDataModule, .exports = &.{ "kv", "transaction" } },
+        .{ .name = "tagline:data", .init = &initDataModule, .exports = &.{ "kv", "db", "transaction" } },
         .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{"publish"} },
         .{ .name = "tagline:log", .init = &initLogModule, .exports = &.{ "log", "debug", "info", "warn", "error" } },
     };
@@ -475,12 +463,24 @@ const Op = enum(c_int) {
     log_info,
     log_warn,
     log_error,
+    db_get,
+    db_create,
+    db_set,
+    db_update,
+    db_delete,
+    db_query,
     transaction,
     tx_get,
     tx_put,
     tx_delete,
     tx_increment,
     tx_publish,
+    tx_db_get,
+    tx_db_create,
+    tx_db_set,
+    tx_db_update,
+    tx_db_delete,
+    tx_db_query,
 };
 
 fn nativeFunction(context: *qjs.JSContext, op: Op, name: [*:0]const u8, length: c_int, data: ?qjs.JSValue) qjs.JSValue {
@@ -526,6 +526,9 @@ fn initDataModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) cal
     }, null) orelse return -1;
     const kv = callWrapper(context, kv_wrapper_source, natives) orelse return -1;
     if (qjs.JS_SetModuleExport(context, module, "kv", kv) < 0) return -1;
+    const db_natives = nativeObject(context, &db_entries, null) orelse return -1;
+    const db = callWrapper(context, db_wrapper_source, db_natives) orelse return -1;
+    if (qjs.JS_SetModuleExport(context, module, "db", db) < 0) return -1;
     const transaction_function = nativeFunction(context, .transaction, "transaction", 1, null);
     if (qjs.JS_IsException(transaction_function)) return -1;
     return qjs.JS_SetModuleExport(context, module, "transaction", transaction_function);
@@ -593,8 +596,25 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .kv_increment => kvIncrement(self, args, false),
         .kv_scan => kvScan(self, args),
         .publish => publish(self, args, false),
+        .db_get => dbGet(self, args),
+        .db_create => dbWrite(self, .create, args, false),
+        .db_set => dbWrite(self, .set, args, false),
+        .db_update => dbWrite(self, .update, args, false),
+        .db_delete => dbWrite(self, .delete, args, false),
+        .db_query => dbQuery(self, args),
         .transaction => transaction(self, args),
-        .tx_get, .tx_put, .tx_delete, .tx_increment, .tx_publish => txCall(self, op, args, data[0]),
+        .tx_get,
+        .tx_put,
+        .tx_delete,
+        .tx_increment,
+        .tx_publish,
+        .tx_db_get,
+        .tx_db_create,
+        .tx_db_set,
+        .tx_db_update,
+        .tx_db_delete,
+        .tx_db_query,
+        => txCall(self, op, args, data[0]),
     };
 }
 
@@ -604,17 +624,6 @@ fn throwType(context: *qjs.JSContext, message: [*:0]const u8) qjs.JSValue {
 
 fn throwRange(context: *qjs.JSContext, message: [*:0]const u8) qjs.JSValue {
     return qjs.JS_ThrowRangeError(context, "%s", message);
-}
-
-fn throwStorage(context: *qjs.JSContext, err: anyerror) qjs.JSValue {
-    return switch (err) {
-        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
-        error.Busy => qjs.JS_ThrowInternalError(context, "%s", "storage is busy"),
-        error.TransactionActive => throwType(context, "a transaction is active; use the tx object inside transaction()"),
-        error.TransactionClosed => throwType(context, "the transaction has failed and was rolled back"),
-        error.Constraint => throwType(context, "storage constraint failed"),
-        else => qjs.JS_ThrowInternalError(context, "storage failure: %s", @errorName(err).ptr),
-    };
 }
 
 fn logCall(self: *Invocation, level: LogLevel, args: []const qjs.JSValue) qjs.JSValue {
@@ -643,29 +652,91 @@ fn appendDisplay(allocator: std.mem.Allocator, out: *std.ArrayList(u8), context:
     return appendString(allocator, out, context, json);
 }
 
-// --- kv ----------------------------------------------------------------------
+// --- host errors -----------------------------------------------------------------
 
-const StoredValue = struct {
-    /// Tag byte of the shared kvstore value encoding: 1 = JSON, 2 = bytes.
-    const json_tag = 1;
-    const bytes_tag = 2;
-};
-
-fn requireStore(self: *Invocation) ?*kvstore.Store {
-    return self.request.store;
+/// Throw an Error whose `code` property names the failure, for failures a
+/// script is expected to handle (conflicts, missing documents, ...).
+fn throwCoded(context: *qjs.JSContext, code: [:0]const u8, message: [:0]const u8) qjs.JSValue {
+    const err = qjs.JS_NewError(context);
+    if (qjs.JS_IsException(err)) return err;
+    if (!setString(context, err, "message", message) or !setString(context, err, "code", code)) {
+        qjs.JS_FreeValue(context, err);
+        return quickjs.exceptionValue();
+    }
+    return qjs.JS_Throw(context, err);
 }
 
-/// The scoped storage key for a script key, owned by the caller.
-fn scopedKey(self: *Invocation, value: qjs.JSValue) error{ InvalidKey, KeyTooLarge, OutOfMemory }![]u8 {
+fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
+    return switch (err) {
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+        error.NoStore => throwType(context, "no data store is available to this invocation"),
+        error.KvReadDenied => throwType(context, "the function has no kv read grant"),
+        error.KvWriteDenied => throwType(context, "the function has no kv write grant"),
+        error.PublishDenied => throwType(context, "the function has no grant to publish to this destination"),
+        error.DocumentReadDenied => throwCoded(context, "permission-denied", "the function has no read grant for this collection"),
+        error.DocumentWriteDenied => throwCoded(context, "permission-denied", "the function has no write grant for this collection"),
+        error.InvalidKey => throwType(context, "key must be a string"),
+        error.KeyTooLarge => throwRange(context, "key is too large"),
+        error.ValueTooLarge => throwRange(context, "value is too large"),
+        error.PayloadTooLarge => throwRange(context, "payload is too large"),
+        error.InvalidDestination => throwType(context, "destination must be a non-empty string"),
+        error.InvalidEventType => throwType(context, "event type must be a non-empty string of at most 128 bytes"),
+        error.TooManyEvents => throwRange(context, "too many events published by this invocation"),
+        error.UnknownFunction => throwType(context, "the target function does not exist"),
+        error.FunctionDestinationsUnavailable => throwType(context, "function destinations are not available here"),
+        error.NestedTransaction => throwType(context, "transactions cannot be nested"),
+        error.NoTransaction => throwType(context, "no transaction is active"),
+        error.TransactionFailed => throwType(context, "the transaction has failed and was rolled back"),
+        error.NotAnInteger => throwType(context, "the stored value is not an integer"),
+        error.CounterOverflow => throwRange(context, "counter exceeds the safe integer range"),
+        error.InvalidLimit => throwRange(context, "limit is out of range"),
+        error.NotFound => throwCoded(context, "not-found", "the document does not exist"),
+        error.AlreadyExists => throwCoded(context, "already-exists", "the document already exists"),
+        error.Conflict => throwCoded(context, "conflict", "the document's version does not match"),
+        error.InvalidCollection => throwCoded(context, "invalid-argument", "invalid collection name"),
+        error.InvalidDocumentId => throwCoded(context, "invalid-argument", "invalid document id"),
+        error.InvalidDocument => throwCoded(context, "invalid-argument", "a document must be a JSON object"),
+        error.DocumentTooLarge => throwCoded(context, "invalid-argument", "the document is too large"),
+        error.InvalidQuery => throwCoded(context, "invalid-argument", "invalid query"),
+        error.InvalidField => throwCoded(context, "invalid-argument", "invalid field path"),
+        error.InvalidCursor => throwCoded(context, "invalid-argument", "invalid cursor"),
+        error.QueryTooExpensive => throwCoded(context, "resource-exhausted", "the query scanned too much data; add an index"),
+        error.IndexRequired => throwCoded(context, "failed-precondition", "the query needs an index on every queried field"),
+        error.Busy => qjs.JS_ThrowInternalError(context, "%s", "storage is busy"),
+        error.Storage => qjs.JS_ThrowInternalError(context, "%s", "storage failure"),
+        error.HostUnavailable => qjs.JS_ThrowInternalError(context, "%s", "the host is unavailable"),
+    };
+}
+
+/// Writes outside the `tx` object are refused while a transaction runs:
+/// they would silently join it.
+fn checkOutsideTransaction(self: *Invocation, in_tx: bool) ?qjs.JSValue {
+    if (self.tx_open and !in_tx) return throwType(self.ctx(), "a transaction is active; use the tx object inside transaction()");
+    return null;
+}
+
+// --- kv ----------------------------------------------------------------------
+
+/// A string argument's bytes, owned by the caller; null when the value is
+/// not a string.
+fn stringArgument(self: *Invocation, value: qjs.JSValue) error{ NotString, OutOfMemory }![]u8 {
     const context = self.ctx();
-    if (!qjs.JS_IsString(value)) return error.InvalidKey;
+    if (!qjs.JS_IsString(value)) return error.NotString;
     var len: usize = 0;
     const text = qjs.JS_ToCStringLen2(context, &len, value, false) orelse return error.OutOfMemory;
     defer qjs.JS_FreeCString(context, text);
-    if (len > self.request.limits.max_key_bytes) return error.KeyTooLarge;
-    const key = try self.allocator.alloc(u8, kv_prefix.len + len);
-    @memcpy(key[0..kv_prefix.len], kv_prefix);
-    @memcpy(key[kv_prefix.len..], text[0..len]);
+    return self.allocator.dupe(u8, text[0..len]);
+}
+
+fn keyArgument(self: *Invocation, value: qjs.JSValue) error{ InvalidKey, KeyTooLarge, OutOfMemory }![]u8 {
+    const key = stringArgument(self, value) catch |err| return switch (err) {
+        error.NotString => error.InvalidKey,
+        error.OutOfMemory => error.OutOfMemory,
+    };
+    if (key.len > self.request.limits.max_key_bytes) {
+        self.allocator.free(key);
+        return error.KeyTooLarge;
+    }
     return key;
 }
 
@@ -677,20 +748,8 @@ fn keyError(context: *qjs.JSContext, err: anyerror) qjs.JSValue {
     };
 }
 
-fn checkRead(self: *Invocation) ?qjs.JSValue {
-    if (!self.request.grants.kv_read) return throwType(self.ctx(), "the function has no kv read grant");
-    if (requireStore(self) == null) return throwType(self.ctx(), "no data store is available to this invocation");
-    return null;
-}
-
-fn checkWrite(self: *Invocation) ?qjs.JSValue {
-    if (!self.request.grants.kv_write) return throwType(self.ctx(), "the function has no kv write grant");
-    if (requireStore(self) == null) return throwType(self.ctx(), "no data store is available to this invocation");
-    return null;
-}
-
-/// JSON-encode a script value for storage; the caller owns the result.
-fn encodeValue(self: *Invocation, value: qjs.JSValue) error{ InvalidValue, ValueTooLarge, OutOfMemory }![]u8 {
+/// JSON-encode a script value; the caller owns the result.
+fn jsonValue(self: *Invocation, value: qjs.JSValue, max: usize) error{ InvalidValue, ValueTooLarge, OutOfMemory }![]u8 {
     const context = self.ctx();
     const json = qjs.JS_JSONStringify(context, value, quickjs.undefinedValue(), quickjs.undefinedValue());
     if (qjs.JS_IsException(json)) {
@@ -702,10 +761,17 @@ fn encodeValue(self: *Invocation, value: qjs.JSValue) error{ InvalidValue, Value
     var len: usize = 0;
     const text = qjs.JS_ToCStringLen2(context, &len, json, false) orelse return error.OutOfMemory;
     defer qjs.JS_FreeCString(context, text);
-    if (len > self.request.limits.max_value_bytes) return error.ValueTooLarge;
-    const encoded = try self.allocator.alloc(u8, len + 1);
-    encoded[0] = StoredValue.json_tag;
-    @memcpy(encoded[1..], text[0..len]);
+    if (len > max) return error.ValueTooLarge;
+    return self.allocator.dupe(u8, text[0..len]);
+}
+
+/// A tagged KV value for storage; the caller owns the result.
+fn encodeValue(self: *Invocation, value: qjs.JSValue) error{ InvalidValue, ValueTooLarge, OutOfMemory }![]u8 {
+    const json = try jsonValue(self, value, self.request.limits.max_value_bytes);
+    defer self.allocator.free(json);
+    const encoded = try self.allocator.alloc(u8, json.len + 1);
+    encoded[0] = host_mod.ValueTag.json;
+    @memcpy(encoded[1..], json);
     return encoded;
 }
 
@@ -721,57 +787,51 @@ fn decodeValue(self: *Invocation, stored: []const u8) qjs.JSValue {
     const context = self.ctx();
     if (stored.len == 0) return throwType(context, "stored value has an unknown format");
     switch (stored[0]) {
-        StoredValue.json_tag => {
-            const text = self.allocator.dupeSentinel(u8, stored[1..], 0) catch return qjs.JS_ThrowOutOfMemory(context);
-            defer self.allocator.free(text);
-            return qjs.JS_ParseJSON(context, text.ptr, text.len, "kv");
-        },
-        StoredValue.bytes_tag => return qjs.JS_NewUint8ArrayCopy(context, stored[1..].ptr, stored.len - 1),
+        host_mod.ValueTag.json => return parseJson(self, stored[1..], "kv"),
+        host_mod.ValueTag.bytes => return qjs.JS_NewUint8ArrayCopy(context, stored[1..].ptr, stored.len - 1),
         else => return throwType(context, "stored value has an unknown format"),
     }
 }
 
+fn parseJson(self: *Invocation, json: []const u8, name: [*:0]const u8) qjs.JSValue {
+    const text = self.allocator.dupeSentinel(u8, json, 0) catch return qjs.JS_ThrowOutOfMemory(self.ctx());
+    defer self.allocator.free(text);
+    return qjs.JS_ParseJSON(self.ctx(), text.ptr, text.len, name);
+}
+
 fn kvGet(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
-    if (checkRead(self)) |thrown| return thrown;
     if (args.len < 1) return throwType(self.ctx(), "get(key) needs a key");
-    const key = scopedKey(self, args[0]) catch |err| return keyError(self.ctx(), err);
+    const key = keyArgument(self, args[0]) catch |err| return keyError(self.ctx(), err);
     defer self.allocator.free(key);
-    const stored = self.request.store.?.getRaw(self.allocator, key) catch |err| return throwStorage(self.ctx(), err);
+    const stored = self.host.kvGet(self.allocator, key) catch |err| return throwHost(self.ctx(), err);
     const bytes = stored orelse return quickjs.nullValue();
     defer self.allocator.free(bytes);
     return decodeValue(self, bytes);
 }
 
 fn kvPut(self: *Invocation, args: []const qjs.JSValue, in_tx: bool) qjs.JSValue {
-    if (checkWrite(self)) |thrown| return thrown;
+    if (checkOutsideTransaction(self, in_tx)) |thrown| return thrown;
     if (args.len < 2) return throwType(self.ctx(), "put(key, value) needs a key and a value");
-    const key = scopedKey(self, args[0]) catch |err| return keyError(self.ctx(), err);
+    const key = keyArgument(self, args[0]) catch |err| return keyError(self.ctx(), err);
     defer self.allocator.free(key);
     const value = encodeValue(self, args[1]) catch |err| return valueError(self.ctx(), err);
     defer self.allocator.free(value);
-    if (in_tx) {
-        self.tx.?.putRaw(key, value) catch |err| return throwStorage(self.ctx(), err);
-    } else {
-        self.request.store.?.putRaw(key, value) catch |err| return throwStorage(self.ctx(), err);
-    }
+    self.host.kvPut(key, value) catch |err| return throwHost(self.ctx(), err);
     return quickjs.undefinedValue();
 }
 
 fn kvDelete(self: *Invocation, args: []const qjs.JSValue, in_tx: bool) qjs.JSValue {
-    if (checkWrite(self)) |thrown| return thrown;
+    if (checkOutsideTransaction(self, in_tx)) |thrown| return thrown;
     if (args.len < 1) return throwType(self.ctx(), "delete(key) needs a key");
-    const key = scopedKey(self, args[0]) catch |err| return keyError(self.ctx(), err);
+    const key = keyArgument(self, args[0]) catch |err| return keyError(self.ctx(), err);
     defer self.allocator.free(key);
-    const deleted = if (in_tx)
-        self.tx.?.deleteRaw(key) catch |err| return throwStorage(self.ctx(), err)
-    else
-        self.request.store.?.deleteRaw(key) catch |err| return throwStorage(self.ctx(), err);
+    const deleted = self.host.kvDelete(key) catch |err| return throwHost(self.ctx(), err);
     return qjs.JS_NewBool(self.ctx(), deleted);
 }
 
 fn kvIncrement(self: *Invocation, args: []const qjs.JSValue, in_tx: bool) qjs.JSValue {
     const context = self.ctx();
-    if (checkWrite(self)) |thrown| return thrown;
+    if (checkOutsideTransaction(self, in_tx)) |thrown| return thrown;
     if (args.len < 1) return throwType(context, "increment(key, by) needs a key");
     var by: i64 = 1;
     if (args.len >= 2 and !qjs.JS_IsUndefined(args[1])) {
@@ -781,49 +841,19 @@ fn kvIncrement(self: *Invocation, args: []const qjs.JSValue, in_tx: bool) qjs.JS
         if (number != @trunc(number) or @abs(number) > 9007199254740991.0) return throwRange(context, "increment amount must be a safe integer");
         by = @intFromFloat(number);
     }
-    const key = scopedKey(self, args[0]) catch |err| return keyError(context, err);
+    const key = keyArgument(self, args[0]) catch |err| return keyError(context, err);
     defer self.allocator.free(key);
-
-    const store = self.request.store.?;
-    var own_tx: ?kvstore.Transaction = null;
-    if (!in_tx) own_tx = store.beginTransaction() catch |err| return throwStorage(context, err);
-    defer if (own_tx) |*tx| tx.rollback() catch {};
-    const tx: *kvstore.Transaction = if (own_tx) |*tx| tx else &self.tx.?;
-
-    const current = store.getRaw(self.allocator, key) catch |err| return throwStorage(context, err);
-    defer if (current) |bytes| self.allocator.free(bytes);
-    var value: i64 = 0;
-    if (current) |bytes| {
-        if (bytes.len < 2 or bytes[0] != StoredValue.json_tag) return throwType(context, "the stored value is not an integer");
-        value = std.fmt.parseInt(i64, bytes[1..], 10) catch return throwType(context, "the stored value is not an integer");
-    }
-    const next = std.math.add(i64, value, by) catch return throwRange(context, "counter overflow");
-    if (@abs(next) > 9007199254740991) return throwRange(context, "counter exceeds the safe integer range");
-    var buffer: [24]u8 = undefined;
-    buffer[0] = StoredValue.json_tag;
-    const digits = std.fmt.bufPrint(buffer[1..], "{d}", .{next}) catch unreachable;
-    tx.putRaw(key, buffer[0 .. digits.len + 1]) catch |err| {
-        if (own_tx != null) own_tx = null;
-        return throwStorage(context, err);
-    };
-    if (own_tx) |*owned| {
-        owned.commit() catch |err| {
-            own_tx = null;
-            return throwStorage(context, err);
-        };
-        own_tx = null;
-    }
+    const next = self.host.kvIncrement(key, by) catch |err| return throwHost(context, err);
     return qjs.JS_NewInt64(context, next);
 }
 
 fn kvScan(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     const context = self.ctx();
-    if (checkRead(self)) |thrown| return thrown;
     const prefix_value = if (args.len >= 1) args[0] else quickjs.undefinedValue();
     const prefix = if (qjs.JS_IsUndefined(prefix_value))
-        self.allocator.dupe(u8, kv_prefix) catch return qjs.JS_ThrowOutOfMemory(context)
+        self.allocator.dupe(u8, "") catch return qjs.JS_ThrowOutOfMemory(context)
     else
-        scopedKey(self, prefix_value) catch |err| return keyError(context, err);
+        keyArgument(self, prefix_value) catch |err| return keyError(context, err);
     defer self.allocator.free(prefix);
     var limit: usize = 100;
     if (args.len >= 2 and !qjs.JS_IsUndefined(args[1])) {
@@ -832,15 +862,15 @@ fn kvScan(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
         if (number <= 0 or number > self.request.limits.max_scan_limit) return throwRange(context, "scan limit is out of range");
         limit = @intCast(number);
     }
-    var page = self.request.store.?.scan(self.allocator, prefix, null, limit, unixMs()) catch |err| return throwStorage(context, err);
-    defer page.deinit();
+    const entries = self.host.kvScan(self.allocator, prefix, limit) catch |err| return throwHost(context, err);
+    defer host_mod.freeScan(self.allocator, entries);
     const array = qjs.JS_NewArray(context);
     if (qjs.JS_IsException(array)) return array;
-    for (page.entries, 0..) |entry, index| {
+    for (entries, 0..) |entry, index| {
         const object = qjs.JS_NewObject(context);
         if (qjs.JS_IsException(object)) return releaseException(context, array);
         if (qjs.JS_SetPropertyUint32(context, array, @intCast(index), object) < 0) return releaseException(context, array);
-        if (!setString(context, object, "key", entry.key[kv_prefix.len..])) return releaseException(context, array);
+        if (!setString(context, object, "key", entry.key)) return releaseException(context, array);
         const value = decodeValue(self, entry.value);
         if (qjs.JS_IsException(value) or qjs.JS_SetPropertyStr(context, object, "value", value) < 0) return releaseException(context, array);
     }
@@ -852,91 +882,186 @@ fn releaseException(context: *qjs.JSContext, value: qjs.JSValue) qjs.JSValue {
     return quickjs.exceptionValue();
 }
 
-// --- events --------------------------------------------------------------------
+// --- documents -------------------------------------------------------------------
 
-fn textArgument(self: *Invocation, value: qjs.JSValue, max: usize) ?[]u8 {
+const db_entries = [_]Entry{
+    .{ "get", .db_get, 2 },
+    .{ "create", .db_create, 3 },
+    .{ "set", .db_set, 4 },
+    .{ "update", .db_update, 4 },
+    .{ "delete", .db_delete, 3 },
+    .{ "query", .db_query, 2 },
+};
+
+const tx_db_entries = [_]Entry{
+    .{ "get", .tx_db_get, 2 },
+    .{ "create", .tx_db_create, 3 },
+    .{ "set", .tx_db_set, 4 },
+    .{ "update", .tx_db_update, 4 },
+    .{ "delete", .tx_db_delete, 3 },
+    .{ "query", .tx_db_query, 2 },
+};
+
+/// The async document API over the synchronous natives.
+const db_wrapper_source =
+    \\(n) => Object.freeze({
+    \\  get: async (collection, id) => n.get(collection, id),
+    \\  create: async (collection, id, data) => n.create(collection, id, data),
+    \\  set: async (collection, id, data, options) => n.set(collection, id, data, options),
+    \\  update: async (collection, id, patch, options) => n.update(collection, id, patch, options),
+    \\  delete: async (collection, id, options) => n.delete(collection, id, options),
+    \\  query: async (collection, spec) => n.query(collection, spec),
+    \\})
+;
+
+const DocumentArgs = struct {
+    collection: []u8,
+    id: []u8,
+
+    fn deinit(self: DocumentArgs, allocator: std.mem.Allocator) void {
+        allocator.free(self.collection);
+        allocator.free(self.id);
+    }
+};
+
+fn documentArgs(self: *Invocation, args: []const qjs.JSValue, name: [:0]const u8) union(enum) { ok: DocumentArgs, thrown: qjs.JSValue } {
     const context = self.ctx();
-    if (!qjs.JS_IsString(value)) return null;
-    var len: usize = 0;
-    const text = qjs.JS_ToCStringLen2(context, &len, value, false) orelse {
-        clearException(context);
-        return null;
+    if (args.len < 2) return .{ .thrown = qjs.JS_ThrowTypeError(context, "%s needs a collection and an id", name.ptr) };
+    const collection = stringArgument(self, args[0]) catch |err| return .{ .thrown = switch (err) {
+        error.NotString => throwType(context, "collection must be a string"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+    } };
+    const id = stringArgument(self, args[1]) catch |err| {
+        self.allocator.free(collection);
+        return .{ .thrown = switch (err) {
+            error.NotString => throwType(context, "document id must be a string"),
+            error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+        } };
     };
-    defer qjs.JS_FreeCString(context, text);
-    if (len == 0 or len > max or std.mem.findScalar(u8, text[0..len], 0) != null) return null;
-    return self.allocator.dupe(u8, text[0..len]) catch null;
+    return .{ .ok = .{ .collection = collection, .id = id } };
 }
+
+/// An expected version: a number, `{ version }`, or nothing.
+fn versionArgument(self: *Invocation, args: []const qjs.JSValue, index: usize) error{ Invalid, Exception }!?i64 {
+    const context = self.ctx();
+    if (args.len <= index) return null;
+    var value = args[index];
+    var owned: ?qjs.JSValue = null;
+    defer if (owned) |v| qjs.JS_FreeValue(context, v);
+    if (qjs.JS_IsUndefined(value) or qjs.JS_IsNull(value)) return null;
+    if (qjs.JS_IsObject(value)) {
+        owned = qjs.JS_GetPropertyStr(context, value, "version");
+        value = owned.?;
+        if (qjs.JS_IsException(value)) return error.Exception;
+        if (qjs.JS_IsUndefined(value) or qjs.JS_IsNull(value)) return null;
+    }
+    if (!qjs.JS_IsNumber(value)) return error.Invalid;
+    var number: f64 = 0;
+    if (qjs.JS_ToFloat64(context, &number, value) < 0) return error.Exception;
+    if (number != @trunc(number) or number < 0 or number > 9007199254740991.0) return error.Invalid;
+    return @intFromFloat(number);
+}
+
+fn dbGet(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const names = switch (documentArgs(self, args, "get(collection, id)")) {
+        .ok => |value| value,
+        .thrown => |thrown| return thrown,
+    };
+    defer names.deinit(self.allocator);
+    const json = self.host.docGet(self.allocator, names.collection, names.id) catch |err| return throwHost(self.ctx(), err);
+    const text = json orelse return quickjs.nullValue();
+    defer self.allocator.free(text);
+    return parseJson(self, text, "document");
+}
+
+fn dbWrite(self: *Invocation, comptime kind: std.meta.Tag(documents.WriteOp), args: []const qjs.JSValue, in_tx: bool) qjs.JSValue {
+    const context = self.ctx();
+    if (checkOutsideTransaction(self, in_tx)) |thrown| return thrown;
+    const names = switch (documentArgs(self, args, @tagName(kind) ++ "(collection, id, ...)")) {
+        .ok => |value| value,
+        .thrown => |thrown| return thrown,
+    };
+    defer names.deinit(self.allocator);
+    const body_index: usize = 2;
+    const version_index: usize = if (kind == .delete) 2 else 3;
+    var body: ?[]u8 = null;
+    defer if (body) |bytes| self.allocator.free(bytes);
+    if (kind != .delete) {
+        if (args.len <= body_index) return throwType(context, "the document body is missing");
+        body = jsonValue(self, args[body_index], self.request.limits.documents.max_document_bytes) catch |err| return switch (err) {
+            error.InvalidValue => throwCoded(context, "invalid-argument", "a document must be a JSON object"),
+            error.ValueTooLarge => throwCoded(context, "invalid-argument", "the document is too large"),
+            error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+        };
+    }
+    const expected: ?i64 = if (kind == .create) null else versionArgument(self, args, version_index) catch |err| return switch (err) {
+        error.Invalid => throwType(context, "version must be a non-negative integer"),
+        error.Exception => quickjs.exceptionValue(),
+    };
+    const op: documents.WriteOp = switch (kind) {
+        .create => .{ .create = .{ .collection = names.collection, .id = names.id, .data = body.? } },
+        .set => .{ .set = .{ .collection = names.collection, .id = names.id, .data = body.?, .expected_version = expected } },
+        .update => .{ .update = .{ .collection = names.collection, .id = names.id, .patch = body.?, .expected_version = expected } },
+        .delete => .{ .delete = .{ .collection = names.collection, .id = names.id, .expected_version = expected } },
+    };
+    const written = self.host.docWrite(op) catch |err| return throwHost(context, err);
+    if (kind == .delete) return qjs.JS_NewBool(context, written != null);
+    const object = qjs.JS_NewObject(context);
+    if (qjs.JS_IsException(object)) return object;
+    if (qjs.JS_SetPropertyStr(context, object, "version", qjs.JS_NewInt64(context, written.?.version)) < 0) return releaseException(context, object);
+    return object;
+}
+
+fn dbQuery(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const context = self.ctx();
+    if (args.len < 1) return throwType(context, "query(collection, spec) needs a collection");
+    const collection = stringArgument(self, args[0]) catch |err| return switch (err) {
+        error.NotString => throwType(context, "collection must be a string"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+    };
+    defer self.allocator.free(collection);
+    const spec = if (args.len < 2 or qjs.JS_IsUndefined(args[1]))
+        self.allocator.dupe(u8, "{}") catch return qjs.JS_ThrowOutOfMemory(context)
+    else
+        jsonValue(self, args[1], 64 * 1024) catch |err| return switch (err) {
+            error.InvalidValue, error.ValueTooLarge => throwCoded(context, "invalid-argument", "invalid query"),
+            error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+        };
+    defer self.allocator.free(spec);
+    const json = self.host.docQuery(self.allocator, collection, spec) catch |err| return throwHost(context, err);
+    defer self.allocator.free(json);
+    return parseJson(self, json, "query");
+}
+
+// --- events --------------------------------------------------------------------
 
 fn publish(self: *Invocation, args: []const qjs.JSValue, in_tx: bool) qjs.JSValue {
     const context = self.ctx();
+    if (checkOutsideTransaction(self, in_tx)) |thrown| return thrown;
     if (args.len < 3) return throwType(context, "publish(destination, type, payload) needs three arguments");
-    const destination = textArgument(self, args[0], manifest_mod.max_destination_bytes) orelse return throwType(context, "destination must be a non-empty string");
+    const destination = stringArgument(self, args[0]) catch return throwType(context, "destination must be a non-empty string");
     defer self.allocator.free(destination);
-    if (!self.request.grants.allowsPublish(destination)) return throwType(context, "the function has no grant to publish to this destination");
-    const event_type = textArgument(self, args[1], 128) orelse return throwType(context, "event type must be a non-empty string of at most 128 bytes");
+    const event_type = stringArgument(self, args[1]) catch return throwType(context, "event type must be a non-empty string of at most 128 bytes");
     defer self.allocator.free(event_type);
-    const store = requireStore(self) orelse return throwType(context, "no data store is available to this invocation");
-    if (self.published >= self.request.limits.max_published_events) return throwRange(context, "too many events published by this invocation");
 
-    const target = manifest_mod.functionTarget(destination);
-    const payload = blk: {
-        if (target) |name| {
-            const resolver = self.request.resolver orelse return throwType(context, "function destinations are not available here");
-            const version = resolver.resolve(resolver.context, self.request.context.tenant, name) orelse return throwType(context, "the target function does not exist");
-            const event_json = payloadJson(self, args[2]) catch |err| return valueError(context, err);
-            defer self.allocator.free(event_json);
-            break :blk envelope.encode(self.allocator, version, "event", event_json) catch |err| switch (err) {
-                error.OutOfMemory => return qjs.JS_ThrowOutOfMemory(context),
-                error.InvalidEnvelope => return throwType(context, "invalid invocation envelope"),
-            };
-        }
-        break :blk payloadBytes(self, args[2]) catch |err| return valueError(context, err);
+    const json = jsonValue(self, args[2], self.request.limits.max_payload_bytes) catch |err| return switch (err) {
+        error.ValueTooLarge => throwRange(context, "payload is too large"),
+        else => valueError(context, err),
     };
-    defer self.allocator.free(payload);
-    if (payload.len > self.request.limits.max_payload_bytes) return throwRange(context, "payload is too large");
-
-    var id_bytes: [16]u8 = undefined;
-    std.c.arc4random_buf(&id_bytes, id_bytes.len);
-    const event_id = std.fmt.bytesToHex(id_bytes, .lower);
-    const event: kvstore.OutboxEvent = .{
-        .tenant_id = self.request.context.tenant,
-        .event_id = &event_id,
-        .destination = destination,
-        .event_type = event_type,
-        .aggregate_id = target orelse self.request.context.function_name,
-        .payload = payload,
-    };
-    if (in_tx) {
-        self.tx.?.enqueue(event) catch |err| return throwStorage(context, err);
+    defer self.allocator.free(json);
+    var raw: ?[]u8 = null;
+    defer if (raw) |bytes| self.allocator.free(bytes);
+    if (qjs.JS_IsString(args[2])) {
+        raw = stringArgument(self, args[2]) catch return qjs.JS_ThrowOutOfMemory(context);
     } else {
-        var tx = store.beginTransaction() catch |err| return throwStorage(context, err);
-        tx.enqueue(event) catch |err| return throwStorage(context, err);
-        tx.commit() catch |err| return throwStorage(context, err);
-    }
-    self.published += 1;
-    return qjs.JS_NewStringLen(context, &event_id, event_id.len);
-}
-
-/// Strings and Uint8Arrays are sent as their bytes; other values as JSON.
-fn payloadBytes(self: *Invocation, value: qjs.JSValue) error{ InvalidValue, ValueTooLarge, OutOfMemory }![]u8 {
-    const context = self.ctx();
-    if (qjs.JS_IsString(value)) {
         var len: usize = 0;
-        const text = qjs.JS_ToCStringLen2(context, &len, value, false) orelse return error.OutOfMemory;
-        defer qjs.JS_FreeCString(context, text);
-        return self.allocator.dupe(u8, text[0..len]);
+        const bytes = qjs.JS_GetUint8Array(context, &len, args[2]);
+        if (bytes != null) {
+            raw = self.allocator.dupe(u8, bytes[0..len]) catch return qjs.JS_ThrowOutOfMemory(context);
+        } else clearException(context);
     }
-    var len: usize = 0;
-    const bytes = qjs.JS_GetUint8Array(context, &len, value);
-    if (bytes != null) return self.allocator.dupe(u8, bytes[0..len]);
-    clearException(context);
-    return payloadJson(self, value);
-}
-
-fn payloadJson(self: *Invocation, value: qjs.JSValue) error{ InvalidValue, ValueTooLarge, OutOfMemory }![]u8 {
-    const encoded = try encodeValue(self, value);
-    defer self.allocator.free(encoded);
-    return self.allocator.dupe(u8, encoded[1..]);
+    const event_id = self.host.publish(destination, event_type, .{ .json = json, .raw = raw }) catch |err| return throwHost(context, err);
+    return qjs.JS_NewStringLen(context, &event_id, event_id.len);
 }
 
 // --- transactions -----------------------------------------------------------------
@@ -956,40 +1081,49 @@ const tx_entries = [_]Entry{
 fn transaction(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     const context = self.ctx();
     if (args.len < 1 or !qjs.JS_IsFunction(context, args[0])) return throwType(context, "transaction(fn) needs a function");
-    const store = requireStore(self) orelse return throwType(context, "no data store is available to this invocation");
-    if (self.tx != null) return throwType(context, "transactions cannot be nested");
+    if (self.tx_open) return throwType(context, "transactions cannot be nested");
 
-    self.tx = store.beginTransaction() catch |err| return throwStorage(context, err);
+    self.host.begin() catch |err| return throwHost(context, err);
+    self.tx_open = true;
     self.tx_generation +%= 1;
-    const generation = qjs.JS_NewInt32(context, self.tx_generation);
-    const tx_object = nativeObject(context, &tx_entries, generation) orelse {
-        endTransaction(self, false);
+    const tx_object = transactionObject(self) orelse {
+        endTransaction(self);
         return quickjs.exceptionValue();
     };
     var call_args = [_]qjs.JSValue{tx_object};
     const result = qjs.JS_Call(context, args[0], quickjs.undefinedValue(), 1, &call_args);
     qjs.JS_FreeValue(context, tx_object);
     if (qjs.JS_IsException(result)) {
-        endTransaction(self, false);
+        endTransaction(self);
         return result;
     }
     if (isThenable(context, result)) {
         qjs.JS_FreeValue(context, result);
-        endTransaction(self, false);
+        endTransaction(self);
         return throwType(context, "the transaction callback returned a Promise; it must be synchronous, so the transaction was rolled back");
     }
-    if (self.tx == null or !self.tx.?.active) {
+    self.tx_open = false;
+    self.host.commit() catch |err| {
         qjs.JS_FreeValue(context, result);
-        self.tx = null;
-        return throwType(context, "the transaction failed and was rolled back");
-    }
-    self.tx.?.commit() catch |err| {
-        qjs.JS_FreeValue(context, result);
-        self.tx = null;
-        return throwStorage(context, err);
+        return throwHost(context, err);
     };
-    self.tx = null;
     return result;
+}
+
+/// The `tx` object: KV and publish natives plus `tx.db`, each tagged with
+/// the transaction's generation.
+fn transactionObject(self: *Invocation) ?qjs.JSValue {
+    const context = self.ctx();
+    const tx_object = nativeObject(context, &tx_entries, qjs.JS_NewInt32(context, self.tx_generation)) orelse return null;
+    const db_object = nativeObject(context, &tx_db_entries, qjs.JS_NewInt32(context, self.tx_generation)) orelse {
+        qjs.JS_FreeValue(context, tx_object);
+        return null;
+    };
+    if (qjs.JS_SetPropertyStr(context, tx_object, "db", db_object) < 0) {
+        qjs.JS_FreeValue(context, tx_object);
+        return null;
+    }
+    return tx_object;
 }
 
 fn isThenable(context: *qjs.JSContext, value: qjs.JSValue) bool {
@@ -1004,25 +1138,28 @@ fn isThenable(context: *qjs.JSContext, value: qjs.JSValue) bool {
     return qjs.JS_IsFunction(context, then);
 }
 
-fn endTransaction(self: *Invocation, commit: bool) void {
-    if (self.tx) |*tx| {
-        if (commit) tx.commit() catch {} else tx.rollback() catch {};
-    }
-    self.tx = null;
+fn endTransaction(self: *Invocation) void {
+    if (self.tx_open) self.host.rollback();
+    self.tx_open = false;
 }
 
 fn txCall(self: *Invocation, op: Op, args: []const qjs.JSValue, generation: qjs.JSValue) qjs.JSValue {
     const context = self.ctx();
     var current: i32 = 0;
     _ = qjs.JS_ToInt32(context, &current, generation);
-    if (self.tx == null or current != self.tx_generation) return throwType(context, "this transaction has ended");
-    if (!self.tx.?.active) return throwType(context, "the transaction has failed and was rolled back");
+    if (!self.tx_open or current != self.tx_generation) return throwType(context, "this transaction has ended");
     return switch (op) {
         .tx_get => kvGet(self, args),
         .tx_put => kvPut(self, args, true),
         .tx_delete => kvDelete(self, args, true),
         .tx_increment => kvIncrement(self, args, true),
         .tx_publish => publish(self, args, true),
+        .tx_db_get => dbGet(self, args),
+        .tx_db_create => dbWrite(self, .create, args, true),
+        .tx_db_set => dbWrite(self, .set, args, true),
+        .tx_db_update => dbWrite(self, .update, args, true),
+        .tx_db_delete => dbWrite(self, .delete, args, true),
+        .tx_db_query => dbQuery(self, args),
         else => unreachable,
     };
 }
@@ -1350,4 +1487,79 @@ test "publish enqueues granted events and pins function versions" {
     defer decoded.deinit();
     try testing.expectEqual(@as(i64, 3), decoded.version);
     try testing.expectEqualStrings("{\"who\":\"x\"}", decoded.event_json);
+}
+
+fn documentRequest(store: *kvstore.Store, source: []const u8) Request {
+    var request = dataRequest(store, source);
+    request.grants.documents = &.{
+        .{ .collection = "devices", .read = true, .write = true },
+        .{ .collection = "audit", .read = true },
+    };
+    return request;
+}
+
+test "db: create, get, merge update, set with versions, query, delete" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var outcome = invoke(testing.allocator, documentRequest(&fixture.store,
+        \\import { db } from "tagline:data";
+        \\export async function handler() {
+        \\  const created = await db.create("devices", "d1", { name: "probe", temp: 20 });
+        \\  await db.create("devices", "d2", { name: "gate", temp: 31 });
+        \\  const updated = await db.update("devices", "d1", { temp: 25, extra: null }, { version: 1 });
+        \\  const doc = await db.get("devices", "d1");
+        \\  const missing = await db.get("devices", "nope");
+        \\  let conflict;
+        \\  try { await db.set("devices", "d1", { name: "x" }, 1); } catch (e) { conflict = e.code; }
+        \\  let exists;
+        \\  try { await db.create("devices", "d1", {}); } catch (e) { exists = e.code; }
+        \\  const hot = await db.query("devices", { where: [["temp", ">", 24]], orderBy: ["temp", "desc"] });
+        \\  const first = await db.query("devices", { orderBy: "name", limit: 1 });
+        \\  const second = await db.query("devices", { orderBy: "name", limit: 1, cursor: first.cursor });
+        \\  const deleted = await db.delete("devices", "d2", { version: 1 });
+        \\  const again = await db.delete("devices", "d2");
+        \\  return {
+        \\    created, updated, data: doc.data, version: doc.version, hasTimes: doc.createdAtMs > 0,
+        \\    missing, conflict, exists, hot: hot.docs.map((d) => d.id), pages: [first.docs[0].id, second.docs[0].id, second.cursor],
+        \\    deleted, again,
+        \\  };
+        \\}
+    ));
+    try expectSuccess(&outcome, "{\"created\":{\"version\":1},\"updated\":{\"version\":2},\"data\":{\"name\":\"probe\",\"temp\":25},\"version\":2,\"hasTimes\":true," ++
+        "\"missing\":null,\"conflict\":\"conflict\",\"exists\":\"already-exists\",\"hot\":[\"d2\",\"d1\"],\"pages\":[\"d2\",\"d1\",null]," ++
+        "\"deleted\":true,\"again\":false}");
+}
+
+test "db: collection grants, transactions with tx.db, and the change feed" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var outcome = invoke(testing.allocator, documentRequest(&fixture.store,
+        \\import { db, transaction } from "tagline:data";
+        \\export async function handler() {
+        \\  const denied = [];
+        \\  for (const f of [() => db.create("audit", "a", {}), () => db.get("secrets", "s"), () => db.create("devices", "x", [1])]) {
+        \\    try { await f(); denied.push("allowed"); } catch (e) { denied.push(e.code); }
+        \\  }
+        \\  transaction((tx) => {
+        \\    tx.db.create("devices", "d1", { n: 1 });
+        \\    tx.put("count", 1);
+        \\  });
+        \\  let rolledBack;
+        \\  try {
+        \\    transaction((tx) => { tx.db.update("devices", "d1", { n: 2 }); throw new Error("abort"); });
+        \\  } catch (e) { rolledBack = e.message; }
+        \\  let pending;
+        \\  transaction(() => { pending = db.create("devices", "d9", {}); });
+        \\  let outside;
+        \\  try { await pending; } catch (e) { outside = e.message; }
+        \\  const inTx = transaction((tx) => tx.db.get("devices", "d1").data.n);
+        \\  return { denied, rolledBack, outside, inTx, n: (await db.get("devices", "d1")).data.n, d9: await db.get("devices", "d9") };
+        \\}
+    ));
+    try expectSuccess(&outcome, "{\"denied\":[\"permission-denied\",\"permission-denied\",\"invalid-argument\"],\"rolledBack\":\"abort\"," ++
+        "\"outside\":\"a transaction is active; use the tx object inside transaction()\",\"inTx\":1,\"n\":1,\"d9\":null}");
+    var page = try documents.changesSince(&fixture.store, testing.allocator, 0, 10);
+    defer page.deinit();
+    try testing.expectEqual(@as(usize, 1), page.changes.len);
+    try testing.expectEqual(documents.ChangeOp.create, page.changes[0].op);
 }

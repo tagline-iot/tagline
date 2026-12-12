@@ -1,0 +1,184 @@
+//! End-to-end tests of process isolation. They execute the `tagline-fn`
+//! binary built alongside the tests, which dispatches the sandbox markers.
+
+const std = @import("std");
+const linux = std.os.linux;
+const kvstore = @import("kvstore");
+const options = @import("sandbox_options");
+const runtime = @import("../runtime.zig");
+const supervisor_mod = @import("supervisor.zig");
+
+const testing = std.testing;
+
+const executable: [:0]const u8 = options.executable ++ "";
+
+fn config() supervisor_mod.Config {
+    return .{ .executable = executable, .kill_grace_ns = 500 * std.time.ns_per_ms };
+}
+
+const Fixture = struct {
+    tmp: testing.TmpDir,
+    path: []u8,
+    store: kvstore.Store,
+
+    fn open() !Fixture {
+        var tmp = testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        const directory = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+        defer testing.allocator.free(directory);
+        const path = try std.fs.path.join(testing.allocator, &.{ directory, "tenant.db" });
+        errdefer testing.allocator.free(path);
+        return .{ .tmp = tmp, .path = path, .store = try kvstore.Store.open(testing.allocator, path, &.{}) };
+    }
+
+    fn close(self: *Fixture) void {
+        self.store.close();
+        testing.allocator.free(self.path);
+        self.tmp.cleanup();
+    }
+};
+
+fn request(store: ?*kvstore.Store, source: []const u8) runtime.Request {
+    return .{
+        .source = source,
+        .context = .{ .invocation_id = "inv", .function_name = "fn", .tenant = "acme", .trigger = "test" },
+        .limits = .{ .timeout_ns = 2 * std.time.ns_per_s },
+        .store = store,
+        .grants = .{
+            .kv_read = true,
+            .kv_write = true,
+            .publish = &.{"alerts"},
+            .documents = &.{.{ .collection = "orders", .read = true, .write = true }},
+        },
+    };
+}
+
+fn expectBody(outcome: *runtime.Outcome, expected: []const u8) !void {
+    defer outcome.deinit();
+    if (outcome.failure) |kind| {
+        std.debug.print("unexpected {s}: {s}\n", .{ @tagName(kind), outcome.body });
+        return error.TestUnexpectedResult;
+    }
+    try testing.expectEqualStrings(expected, outcome.body);
+}
+
+fn expectFailure(outcome: *runtime.Outcome, kind: runtime.FailureKind, fragment: []const u8) !void {
+    defer outcome.deinit();
+    try testing.expectEqual(kind, outcome.failure orelse return error.TestUnexpectedResult);
+    if (std.mem.indexOf(u8, outcome.body, fragment) == null) {
+        std.debug.print("message: {s}\n", .{outcome.body});
+        return error.TestUnexpectedResult;
+    }
+}
+
+test "the confinement policy holds inside the process" {
+    try supervisor_mod.selftest(config());
+}
+
+test "a handler in the sandbox reaches tenant data only through the supervisor" {
+    var fixture = try Fixture.open();
+    defer fixture.close();
+    var supervisor = supervisor_mod.Supervisor.init(testing.allocator, config());
+    defer supervisor.deinit();
+
+    var outcome = supervisor.invoke(request(&fixture.store,
+        \\import { kv, db, transaction } from "tagline:data";
+        \\import { publish } from "tagline:events";
+        \\export async function handler(event) {
+        \\  await kv.put("a", { n: 1 });
+        \\  const n = await kv.increment("count", 5);
+        \\  const created = await db.create("orders", "o1", { total: 7 });
+        \\  await db.update("orders", "o1", { status: "paid" }, { version: created.version });
+        \\  const page = await db.query("orders", { where: [["status", "==", "paid"]] });
+        \\  transaction((tx) => { tx.put("in-tx", 1); });
+        \\  const id = await publish("alerts", "order.paid", { id: "o1" });
+        \\  let denied = null;
+        \\  try { await db.get("secrets", "x"); } catch (e) { denied = e.code; }
+        \\  return { a: await kv.get("a"), n, docs: page.docs.map(d => d.data), idLength: id.length, denied };
+        \\}
+    ));
+    try expectBody(&outcome, "{\"a\":{\"n\":1},\"n\":5,\"docs\":[{\"total\":7,\"status\":\"paid\"}],\"idLength\":32,\"denied\":\"permission-denied\"}");
+
+    // The writes went to the store the supervisor holds.
+    var document = (try kvstore.documents.get(&fixture.store, testing.allocator, "orders", "o1", .{})).?;
+    defer document.deinit();
+    try testing.expectEqual(@as(i64, 2), document.version);
+
+    // The process is reused for the same tenant.
+    var again = supervisor.invoke(request(&fixture.store, "export const handler = (e, ctx) => ctx.tenant;"));
+    try expectBody(&again, "\"acme\"");
+    try testing.expectEqual(@as(u64, 1), supervisor.spawned);
+
+    // A new tenant gets a new process.
+    var other = request(null, "export const handler = (e, ctx) => ctx.tenant;");
+    other.context.tenant = "globex";
+    var switched = supervisor.invoke(other);
+    try expectBody(&switched, "\"globex\"");
+    try testing.expectEqual(@as(u64, 2), supervisor.spawned);
+}
+
+test "failures in the sandbox: handler errors, timeouts, rollbacks, a dead process" {
+    var fixture = try Fixture.open();
+    defer fixture.close();
+    var supervisor = supervisor_mod.Supervisor.init(testing.allocator, config());
+    defer supervisor.deinit();
+
+    var thrown = supervisor.invoke(request(null, "export function handler() { throw new Error('boom'); }"));
+    try expectFailure(&thrown, .exception, "boom");
+
+    var spin = request(null, "export function handler() { for (;;) {} }");
+    spin.limits.cpu_time_ns = null;
+    spin.limits.timeout_ns = 100 * std.time.ns_per_ms;
+    var timed_out = supervisor.invoke(spin);
+    try expectFailure(&timed_out, .timeout, "");
+    try testing.expectEqual(@as(u64, 1), supervisor.spawned);
+
+    // A transaction whose callback throws is rolled back.
+    var rolled_back = supervisor.invoke(request(&fixture.store,
+        \\import { transaction } from "tagline:data";
+        \\export function handler() { transaction((tx) => { tx.put("lost", 1); throw new Error("abort"); }); }
+    ));
+    try expectFailure(&rolled_back, .exception, "abort");
+    var check = supervisor.invoke(request(&fixture.store,
+        \\import { kv } from "tagline:data";
+        \\export async function handler() { return await kv.get("lost"); }
+    ));
+    try expectBody(&check, "null");
+
+    // A process that stops answering is killed at the deadline plus grace.
+    _ = linux.kill(supervisor.process.?.pid, .STOP);
+    var frozen = request(null, "export const handler = () => 0;");
+    frozen.limits.timeout_ns = 100 * std.time.ns_per_ms;
+    var killed = supervisor.invoke(frozen);
+    try expectFailure(&killed, .timeout, "killed");
+    try testing.expect(supervisor.process == null);
+    var restarted = supervisor.invoke(request(null, "export const handler = () => 3;"));
+    try expectBody(&restarted, "3");
+
+    // A process that dies is replaced on the next invocation.
+    _ = linux.kill(supervisor.process.?.pid, .KILL);
+    var dead = supervisor.invoke(request(null, "export const handler = () => 1;"));
+    try expectFailure(&dead, .internal, "killed");
+    var replaced = supervisor.invoke(request(null, "export const handler = () => 2;"));
+    try expectBody(&replaced, "2");
+    try testing.expectEqual(@as(u64, 3), supervisor.spawned);
+}
+
+test "logs from the sandbox reach the sink" {
+    var supervisor = supervisor_mod.Supervisor.init(testing.allocator, config());
+    defer supervisor.deinit();
+    const Capture = struct {
+        lines: std.ArrayList(u8) = .empty,
+        fn write(context: ?*anyopaque, level: runtime.LogLevel, _: *const runtime.Context, message: []const u8) void {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            self.lines.print(testing.allocator, "{s}:{s}\n", .{ @tagName(level), message }) catch {};
+        }
+    };
+    var capture = Capture{};
+    defer capture.lines.deinit(testing.allocator);
+    var logged = request(null, "export function handler() { console.log('hello'); console.warn('careful'); return 0; }");
+    logged.log = .{ .context = &capture, .write = Capture.write };
+    var outcome = supervisor.invoke(logged);
+    try expectBody(&outcome, "0");
+    try testing.expectEqualStrings("info:hello\nwarn:careful\n", capture.lines.items);
+}

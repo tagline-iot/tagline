@@ -15,6 +15,12 @@ pub const env_relay_tenant_id = "TAGLINE_RELAY_TENANT_ID";
 pub const env_http_port = "TAGLINE_HTTP_PORT";
 /// Worker threads that run function invocations (ADR-0006).
 pub const env_function_workers = "TAGLINE_FUNCTION_WORKERS";
+/// Where function handlers run: `thread` (in this process) or `process`
+/// (a confined child process per worker, ADR-0007). Use `process` before
+/// running code the operator does not trust.
+pub const env_function_isolation = "TAGLINE_FUNCTION_ISOLATION";
+/// Namespaces for `process` isolation: `disabled`, `optional`, `required`.
+pub const env_function_namespaces = "TAGLINE_FUNCTION_NAMESPACES";
 /// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
 /// Without this setting the HTTP listener is restricted to loopback.
 pub const env_trusted_reverse_proxy = "TAGLINE_TRUSTED_REVERSE_PROXY";
@@ -38,6 +44,9 @@ pub const default_udp_bind_address = "0.0.0.0";
 pub const default_http_bind_address = "127.0.0.1";
 pub const default_cleanup_period_ms: i64 = 5 * 60 * 1000; // 5 minutes
 pub const default_function_workers: u16 = 2;
+
+pub const FunctionIsolation = enum { thread, process };
+pub const FunctionNamespaces = enum { disabled, optional, required };
 
 pub const AdminConfig = struct {
     const Self = @This();
@@ -66,6 +75,8 @@ pub const Config = struct {
     mqtt_broker_port: u16 = default_mqtt_broker_port,
     relay_tenant_id: []const u8 = "",
     function_workers: u16 = default_function_workers,
+    function_isolation: FunctionIsolation = .thread,
+    function_namespaces: FunctionNamespaces = .optional,
     http_port: u16,
     db_path: []u8,
     frontend_path: []u8,
@@ -181,6 +192,8 @@ pub const Config = struct {
         cfg.mqtt_port = try loadPortFromEnvMap(env_map, env_mqtt_port, default_mqtt_port);
         cfg.function_workers = try loadPortFromEnvMap(env_map, env_function_workers, default_function_workers);
         if (cfg.function_workers == 0 or cfg.function_workers > 64) return error.InvalidFunctionWorkers;
+        cfg.function_isolation = try loadEnumFromEnvMap(FunctionIsolation, env_map, env_function_isolation, .thread);
+        cfg.function_namespaces = try loadEnumFromEnvMap(FunctionNamespaces, env_map, env_function_namespaces, .optional);
         cfg.mqtt_broker_host = try loadOwnedStringFromEnvMap(allocator, env_map, env_mqtt_broker_host, default_mqtt_broker_host);
         errdefer allocator.free(cfg.mqtt_broker_host);
         cfg.mqtt_broker_port = try loadPortFromEnvMap(env_map, env_mqtt_broker_port, default_mqtt_broker_port);
@@ -250,6 +263,8 @@ pub const Config = struct {
             .metrics_cleanup_period_ms = self.metrics_cleanup_period_ms,
             .admin_auth = if (self.admin.isConfigured()) "enabled" else "disabled",
             .function_workers = self.function_workers,
+            .function_isolation = @tagName(self.function_isolation),
+            .function_namespaces = @tagName(self.function_namespaces),
         });
     }
 
@@ -314,6 +329,13 @@ fn loadBoolFromEnvMap(env_map: *const std.process.Environ.Map, name: []const u8,
     if (std.ascii.eqlIgnoreCase(value, "true") or std.mem.eql(u8, value, "1") or std.ascii.eqlIgnoreCase(value, "yes")) return true;
     if (std.ascii.eqlIgnoreCase(value, "false") or std.mem.eql(u8, value, "0") or std.ascii.eqlIgnoreCase(value, "no")) return false;
     return error.InvalidBoolean;
+}
+
+fn loadEnumFromEnvMap(comptime E: type, env_map: *const std.process.Environ.Map, name: []const u8, fallback: E) !E {
+    const raw = env_map.get(name) orelse return fallback;
+    const value = std.mem.trim(u8, raw, " \t\r\n");
+    if (value.len == 0) return fallback;
+    return std.meta.stringToEnum(E, value) orelse error.InvalidEnvironmentValue;
 }
 
 fn loadLogLevelFromEnvMap(env_map: *const std.process.Environ.Map, name: []const u8, fallback: logger_mod.Level) !logger_mod.Level {

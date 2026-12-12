@@ -250,3 +250,56 @@ test "schedules enqueue one invocation per slot" {
     defer testing.allocator.free(ticks);
     try testing.expectEqualStrings("2", ticks);
 }
+
+test "document triggers invoke functions for changes after their deploy" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const documents = @import("../../lib/db/kv.zig").documents;
+
+    // Written before any consumer exists: not delivered.
+    const store = try fixture.service.documentStore("acme", true);
+    _ = try documents.write(store, .{ .create = .{ .collection = "orders", .id = "o0", .data = "{\"total\":1}" } }, .{});
+
+    _ = try fixture.service.deploy("acme", "audit", "{\"triggers\":[{\"type\":\"document\",\"collection\":\"orders\",\"ops\":[\"create\",\"update\"]}],\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export async function handler(event, context) {
+        \\  await kv.increment("seen");
+        \\  await kv.put("seen/" + event.id, { op: event.op, total: event.data.total, version: event.version, trigger: context.trigger });
+        \\}
+    );
+    _ = try fixture.service.deploy("acme", "writer", "{\"triggers\":[],\"grants\":{\"documents\":{\"orders\":[\"write\"]}}}",
+        \\import { db } from "tagline:data";
+        \\export async function handler(event) { await db.create("orders", event.id, { total: event.total }); }
+    );
+
+    // A write through the data API is delivered at once.
+    _ = try documents.write(store, .{ .create = .{ .collection = "orders", .id = "o1", .data = "{\"total\":5}" } }, .{});
+    _ = try documents.write(store, .{ .update = .{ .collection = "orders", .id = "o1", .patch = "{\"total\":6}" } }, .{});
+    _ = try documents.write(store, .{ .delete = .{ .collection = "orders", .id = "o1" } }, .{});
+    fixture.service.documentsChanged("acme");
+    var updated = KvCheck{ .fixture = &fixture, .key = "seen/o1", .expected = "{\"op\":\"update\",\"total\":6,\"version\":2,\"trigger\":\"document\"}" };
+    try fixture.runUntil(&updated, KvCheck.done);
+
+    // A write by a function is picked up by the next tick.
+    _ = try fixture.service.enqueue("acme", "writer", "http", "{\"id\":\"o2\",\"total\":9}");
+    const Ticking = struct {
+        check: KvCheck,
+        fn done(self: *@This()) bool {
+            self.check.fixture.service.tick(0);
+            return self.check.done();
+        }
+    };
+    var from_function = Ticking{ .check = .{ .fixture = &fixture, .key = "seen/o2", .expected = "{\"op\":\"create\",\"total\":9,\"version\":1,\"trigger\":\"document\"}" } };
+    try fixture.runUntil(&from_function, Ticking.done);
+
+    // o0 predates the trigger, and the delete is not a subscribed op: three
+    // invocations in all (o1 create, o1 update, o2 create).
+    for (0..50) |_| {
+        try fixture.loop.run(.nowait);
+        sleepMs(2);
+    }
+    const seen = (try fixture.kvGet("acme", "seen")).?;
+    defer testing.allocator.free(seen);
+    try testing.expectEqualStrings("3", seen);
+}

@@ -1,4 +1,5 @@
 const std = @import("std");
+const functions = @import("functions");
 
 const app_mod = @import("app.zig");
 const logger_mod = @import("lib/logger.zig");
@@ -7,7 +8,15 @@ const server_mod = @import("app/server.zig");
 var gpa = std.heap.DebugAllocator(.{}){};
 const udp_health_port: u16 = 1700;
 
-pub fn main() !void {
+pub fn main(init: std.process.Init.Minimal) !u8 {
+    // A function sandbox process (ADR-0007) is this binary re-executed:
+    // it must not load configuration, open databases, or start threads.
+    if (functions.sandbox.main(init.args.vector)) |status| return status;
+    try serve();
+    return 0;
+}
+
+fn serve() !void {
     defer _ = gpa.detectLeaks();
     const allocator = gpa.allocator();
 
