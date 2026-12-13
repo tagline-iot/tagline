@@ -118,6 +118,22 @@ Path: `docs/adr/0007-process-isolation-for-function-execution.md`
 - [Decision](adr/0007-process-isolation-for-function-execution.md#decision)
 - [Consequences](adr/0007-process-isolation-for-function-execution.md#consequences)
 
+### [ADR-0008: Workers: managed sources feeding functions](adr/0008-workers-managed-sources-feeding-functions.md)
+
+Path: `docs/adr/0008-workers-managed-sources-feeding-functions.md`
+
+- [Context](adr/0008-workers-managed-sources-feeding-functions.md#context)
+- [Decision](adr/0008-workers-managed-sources-feeding-functions.md#decision)
+- [Consequences](adr/0008-workers-managed-sources-feeding-functions.md#consequences)
+
+### [ADR-0009: Streams: SSE and WebSocket fan-out from functions](adr/0009-streams-sse-and-websocket-fan-out-from-functions.md)
+
+Path: `docs/adr/0009-streams-sse-and-websocket-fan-out-from-functions.md`
+
+- [Context](adr/0009-streams-sse-and-websocket-fan-out-from-functions.md#context)
+- [Decision](adr/0009-streams-sse-and-websocket-fan-out-from-functions.md#decision)
+- [Consequences](adr/0009-streams-sse-and-websocket-fan-out-from-functions.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`

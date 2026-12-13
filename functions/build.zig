@@ -53,5 +53,9 @@ pub fn build(b: *std.Build) void {
     const sandbox_options = b.addOptions();
     sandbox_options.addOptionPath("executable", cli.getEmittedBin());
     tests.root_module.addOptions("sandbox_options", sandbox_options);
-    b.step("test", "Run the functions runtime tests").dependOn(&b.addRunArtifact(tests).step);
+    const test_step = b.step("test", "Run the functions runtime tests");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
+    // The CLI's own tests (manifest flags, remote requests).
+    const cli_tests = b.addTest(.{ .root_module = cli.root_module });
+    test_step.dependOn(&b.addRunArtifact(cli_tests).step);
 }

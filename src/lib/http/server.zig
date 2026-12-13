@@ -10,6 +10,7 @@ const request_mod = @import("request.zig");
 const response_mod = @import("response.zig");
 const services_mod = @import("services.zig");
 const deferred_mod = @import("deferred.zig");
+const stream_mod = @import("stream.zig");
 
 const App = app_mod.App;
 const Config = app_mod.Config;
@@ -141,6 +142,10 @@ pub fn serviceBufferedClient(
         });
         ctx.res.setText(.internal_server_error, "internal server error\n");
     };
+    if (ctx.stream_handler) |handler| {
+        const request_len = conn.requestBytes().?.len;
+        return openStream(conn, &ctx.res, handler, request_len);
+    }
     if (ctx.deferred) |deferred| {
         // The handler handed the work elsewhere: keep the connection, carry
         // over headers middleware set, and wait for Deferred.finish.
@@ -177,6 +182,88 @@ pub fn serviceBufferedClient(
     conn.responding = true;
     try conn.send(bytes, onResponseWritten);
     return .responded;
+}
+
+/// Turn the connection into a `stream.Stream`: write the headers, then hand
+/// it to the owner. Bytes the client sent after the request go to `on_data`.
+fn openStream(conn: *Connection, response: *const Response, handler: stream_mod.Handler, request_len: usize) !ServiceOutcome {
+    const headers = try response.renderStreamHeaders(conn.allocator);
+    defer conn.allocator.free(headers);
+    const stream = try conn.allocator.create(stream_mod.Stream);
+    errdefer conn.allocator.destroy(stream);
+    stream.* = .{
+        .handler = handler,
+        .connection = conn,
+        .write_fn = streamWrite,
+        .close_fn = streamClose,
+        .queued_fn = streamQueued,
+    };
+    conn.send(headers, onStreamWritten) catch |err| {
+        // on_close runs exactly once, even for a stream that never opened.
+        handler.on_close(handler.context, stream);
+        return err;
+    };
+    // From here the connection owns the stream and frees it in on_destroy.
+    conn.mode = .stream;
+    conn.response_data = stream;
+    conn.on_destroy = onStreamDestroyed;
+    conn.responding = true;
+
+    const leftover = conn.buf.items[request_len..conn.used];
+    var early: ?[]u8 = null;
+    if (leftover.len != 0) early = conn.allocator.dupe(u8, leftover) catch null;
+    defer if (early) |bytes| conn.allocator.free(bytes);
+    conn.buf.clearAndFree(conn.allocator);
+    conn.resetRequestBuffer();
+
+    handler.on_open(handler.context, stream);
+    if (early) |bytes| deliverStreamData(stream, bytes);
+    return .responded;
+}
+
+fn deliverStreamData(stream: *stream_mod.Stream, bytes: []const u8) void {
+    if (stream.closed) return;
+    const handler = stream.handler orelse return;
+    if (handler.on_data) |on_data| on_data(handler.context, stream, bytes);
+}
+
+fn streamWrite(raw: *anyopaque, bytes: []const u8) stream_mod.WriteError!void {
+    const conn: *Connection = @ptrCast(@alignCast(raw));
+    if (conn.closed) return error.Closed;
+    conn.send(bytes, onStreamWritten) catch |err| return switch (err) {
+        error.Backpressure => error.Backpressure,
+        else => error.WriteFailed,
+    };
+}
+
+fn streamClose(raw: *anyopaque) void {
+    const conn: *Connection = @ptrCast(@alignCast(raw));
+    // Already closing, possibly by a listener that has since gone away.
+    if (conn.closed) return;
+    abandonConnection(conn);
+}
+
+fn streamQueued(raw: *anyopaque) usize {
+    const conn: *Connection = @ptrCast(@alignCast(raw));
+    return conn.queued_write_bytes;
+}
+
+fn onStreamWritten(tcp: uv_mod.Tcp, status: c_int) void {
+    if (status >= 0) return;
+    const conn = tcp.getData(Connection) orelse return;
+    if (conn.response_data) |raw| {
+        const stream: *stream_mod.Stream = @ptrCast(@alignCast(raw));
+        stream.closed = true;
+    }
+    abandonConnection(conn);
+}
+
+fn onStreamDestroyed(conn: *Connection) void {
+    const stream: *stream_mod.Stream = @ptrCast(@alignCast(conn.response_data orelse return));
+    conn.response_data = null;
+    stream.closed = true;
+    if (stream.handler) |handler| handler.on_close(handler.context, stream);
+    conn.allocator.destroy(stream);
 }
 
 fn streamFileResponse(conn: *Connection, response: *const Response, head_only: bool) !ServiceOutcome {
@@ -300,11 +387,6 @@ fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
     closeAndRemove(state, conn);
 }
 
-pub fn broadcastTimelineEvents(allocator: std.mem.Allocator, conns: *std.ArrayList(*Connection)) void {
-    _ = allocator;
-    _ = conns;
-}
-
 fn onConnection(server_tcp: *uv_mod.Tcp, status: c_int) void {
     if (status < 0) return;
 
@@ -335,6 +417,10 @@ fn onRead(tcp: *uv_mod.Tcp, nread: i64, buf: []const u8) void {
     if (nread == 0) return;
 
     const bytes = buf[0..@intCast(nread)];
+    if (conn.mode == .stream) {
+        if (conn.response_data) |raw| deliverStreamData(@ptrCast(@alignCast(raw)), bytes);
+        return;
+    }
     _ = conn.appendRead(bytes) catch |err| {
         rejectAndClose(state, conn, err);
         return;
@@ -350,11 +436,6 @@ fn onRead(tcp: *uv_mod.Tcp, nread: i64, buf: []const u8) void {
     }
 }
 
-fn onBroadcastTimer(timer: *uv_mod.Timer) void {
-    const state = timer.getData(Listener).?;
-    broadcastTimelineEvents(state.app.allocator, &state.conns);
-}
-
 fn onIdleTimeout(conn: *Connection) void {
     const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
         conn.close();
@@ -362,7 +443,8 @@ fn onIdleTimeout(conn: *Connection) void {
     }));
     // A deferred response is still being produced; whoever deferred it bounds
     // the wait (functions enforce their own deadline), so keep the connection.
-    if (conn.deferred != null) {
+    // Streams send their own heartbeats and live until either side closes.
+    if (conn.deferred != null or conn.mode == .stream) {
         conn.touchTimer();
         return;
     }

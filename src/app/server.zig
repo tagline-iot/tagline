@@ -101,6 +101,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
             .process => .process,
         },
         .sandbox = sandbox_config,
+        .stream_secret = runtime_config.stream_secret,
     }, publisher.transport()) catch |err| {
         logger_mod.err("functions", "startup_failed", "the functions runtime could not start", .{ .error_name = @errorName(err) });
         return error.ServerStartupFailed;

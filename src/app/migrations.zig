@@ -124,6 +124,22 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 6) {
+        // Workers (ADR-0008): a source feeding a function. `spec` is the
+        // canonical JSON from `functions.worker`; `revision` increases on
+        // every change so a running worker knows it must restart.
+        try tx.exec(
+            "CREATE TABLE workers (" ++
+                "tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id), name TEXT NOT NULL, spec TEXT NOT NULL, " ++
+                "paused INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)), revision INTEGER NOT NULL CHECK (revision > 0), " ++
+                "created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name));",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(6, 'workers');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 

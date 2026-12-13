@@ -1,4 +1,5 @@
-//! tagline-fn: run one function handler locally.
+//! tagline-fn: run one function handler locally, or manage functions on a
+//! running server.
 //!
 //!     tagline-fn run handler.js '{"name":"World"}'
 //!     tagline-fn run handler.js --event-file event.json --data dev.db --kv rw
@@ -6,16 +7,25 @@
 //!     tagline-fn run handler.js --isolate      (in a confined child process)
 //!     tagline-fn sandbox-check                 (verify the sandbox policy)
 //!
+//!     tagline-fn deploy acme hello handler.js --kv rw   (register a function)
+//!     tagline-fn list acme
+//!     tagline-fn invoke acme hello '{"name":"World"}'
+//!     tagline-fn worker deploy acme ingest ingest.js --kv rw \
+//!         --source mqtt://broker:1883 --topic 'sensors/#'   (feed a function)
+//!     tagline-fn worker deploy acme nightly report.js --cron '0 3 * * *'
+//!
 //! Prints the JSON result on stdout and exits 0, or prints the failure on
 //! stderr and exits 1. Logs go to stderr.
 
 const std = @import("std");
 const functions = @import("functions");
 const kvstore = @import("kvstore");
+const remote = @import("remote.zig");
 
 const usage =
     \\usage: tagline-fn run <handler.js> [event-json] [options]
     \\       tagline-fn sandbox-check
+    \\       tagline-fn deploy | list | invoke | worker | stream ...   (see tagline-fn deploy --help)
     \\
     \\options:
     \\  --event-file <path>    read the event JSON from a file
@@ -59,6 +69,12 @@ pub fn main(init: std.process.Init) !u8 {
     }
     var arguments = std.process.Args.Iterator.init(init.minimal.args);
     _ = arguments.next();
+    if (init.minimal.args.vector.len >= 2) {
+        if (std.meta.stringToEnum(remote.Command, std.mem.span(init.minimal.args.vector[1]))) |command| {
+            _ = arguments.next();
+            return remote.main(init, command, &arguments);
+        }
+    }
     var options = parseArgs(allocator, &arguments) catch |err| {
         if (err != error.Help) std.debug.print("error: {s}\n\n", .{@errorName(err)});
         std.debug.print("{s}", .{usage});
@@ -187,4 +203,8 @@ fn parsePositive(value: []const u8) !u32 {
     const parsed = std.fmt.parseInt(u32, value, 10) catch return error.InvalidNumber;
     if (parsed == 0) return error.InvalidNumber;
     return parsed;
+}
+
+test {
+    _ = remote;
 }

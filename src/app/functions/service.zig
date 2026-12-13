@@ -15,6 +15,16 @@
 //! and on every scheduler tick, each function with a `document` trigger
 //! reads the change feed from its cursor and enqueues one invocation per
 //! matching change (see `change_feed.zig`). The same tick prunes the feed.
+//!
+//! Workers (ADR-0008): each worker that is not paused has a runner thread
+//! (`workers/runner.zig`) that stores batches in its tenant's outbox, where
+//! the relay delivers them like any asynchronous invocation. The loop
+//! thread starts and stops runners whenever the registry changes.
+//!
+//! Streams (ADR-0009): outbox events for `stream:<channel>` go to the
+//! stream hub (`streams/hub.zig`), which fans them out to SSE and WebSocket
+//! subscribers. The relay is woken after every invocation so events a
+//! function published leave without waiting for the next scan.
 
 const std = @import("std");
 const functions = @import("functions");
@@ -33,6 +43,12 @@ const relay_mod = @import("../outbox/relay.zig");
 const kv = @import("../../lib/db/kv.zig");
 const change_feed = @import("change_feed.zig");
 const transport_mod = @import("../outbox/transport.zig");
+const workers_repo = @import("../repository/impl/workers_repository.zig");
+const runner_mod = @import("../workers/runner.zig");
+const sources_mod = @import("../workers/sources.zig");
+const source_mod = @import("../workers/source.zig");
+const hub_mod = @import("../streams/hub.zig");
+const token_mod = @import("../streams/token.zig");
 
 const Db = db_mod.Db;
 const Manifest = functions.Manifest;
@@ -63,6 +79,14 @@ pub const Config = struct {
     change_retention: documents.Retention = .{},
     prune_interval_ms: i64 = 60_000,
     optimize_interval_ms: i64 = 60 * 60_000,
+    /// Delivered outbox rows are deleted this long after delivery.
+    delivered_retention_ms: i64 = 24 * 60 * 60_000,
+    /// Creates worker sources; null uses the built-in sources.
+    worker_sources: ?source_mod.Factory = null,
+    worker_options: runner_mod.Options = .{},
+    streams: hub_mod.Config = .{},
+    /// Key material for stream tokens; null picks a random key per process.
+    stream_secret: ?[]const u8 = null,
 };
 
 pub const Error = error{
@@ -73,7 +97,23 @@ pub const Error = error{
     InvalidEvent,
     Busy,
     NotStarted,
+    WorkerNotFound,
 };
+
+/// A registered worker and, when it runs, its runner's status.
+pub const WorkerView = struct {
+    worker: workers_repo.Worker,
+    status: ?runner_mod.Snapshot,
+
+    pub fn deinit(self: *WorkerView, allocator: std.mem.Allocator) void {
+        self.worker.deinit(allocator);
+    }
+};
+
+pub fn freeWorkerViews(allocator: std.mem.Allocator, views: []WorkerView) void {
+    for (views) |*view| view.deinit(allocator);
+    allocator.free(views);
+}
 
 pub const Deployment = struct {
     version: i64,
@@ -103,6 +143,11 @@ pub const Service = struct {
     /// Bumped by deploy; tenant runtimes reload their document consumers
     /// when theirs differs.
     trigger_generation: u64 = 1,
+    /// Running workers by `tenant/name` (loop thread).
+    runners: std.StringHashMapUnmanaged(*runner_mod.Runner) = .empty,
+    /// Fans `stream:` events out to subscribers.
+    hub: *hub_mod.Hub,
+    stream_signer: token_mod.Signer,
 
     pub fn init(allocator: std.mem.Allocator, control: *Db, config: Config, fallback: ?transport_mod.Transport) !*Service {
         const self = try allocator.create(Service);
@@ -114,8 +159,12 @@ pub const Service = struct {
             .pool = undefined,
             .fallback = fallback,
             .io_backend = std.Io.Threaded.init(allocator, .{}),
+            .hub = undefined,
+            .stream_signer = token_mod.Signer.init(config.stream_secret),
         };
         errdefer self.io_backend.deinit();
+        self.hub = try hub_mod.Hub.create(allocator, config.streams);
+        errdefer self.hub.destroy();
         std.Io.Dir.cwd().createDirPath(self.io(), config.tenant_directory) catch return error.TenantDirectoryUnavailable;
         self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers, .isolation = config.isolation, .sandbox = config.sandbox });
         return self;
@@ -142,6 +191,7 @@ pub const Service = struct {
         };
         self.timer.?.setData(self);
         try self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
+        try self.hub.start(loop);
 
         const active = try functions_repo.Repository.init(self.control).listActive(self.allocator, null);
         defer functions_repo.freeVersions(self.allocator, active);
@@ -151,12 +201,20 @@ pub const Service = struct {
                 .error_name = @errorName(err),
             });
         }
+        self.reconcileWorkers() catch |err| logger_mod.err("workers", "start_failed", "could not start workers", .{ .error_name = @errorName(err) });
     }
 
     /// Stops relays (finishing deliveries in progress), then the pool, then
     /// answers or drops HTTP invocations still pending. Call after the HTTP
     /// listener closed its connections.
     pub fn deinit(self: *Service) void {
+        // Runners store their last batch through the relays: stop them first.
+        var runners = self.runners.iterator();
+        while (runners.next()) |entry| {
+            entry.value_ptr.*.destroy();
+            self.allocator.free(entry.key_ptr.*);
+        }
+        self.runners.deinit(self.allocator);
         var tenants = self.tenants.valueIterator();
         while (tenants.next()) |runtime| runtime.*.stop();
         self.pool.deinit();
@@ -164,6 +222,8 @@ pub const Service = struct {
         tenants = self.tenants.valueIterator();
         while (tenants.next()) |runtime| runtime.*.destroy();
         self.tenants.deinit(self.allocator);
+        // Relays have stopped, so nothing publishes to the hub any more.
+        self.hub.destroy();
         for (self.schedules.items) |*schedule| schedule.deinit(self.allocator);
         self.schedules.deinit(self.allocator);
         if (self.timer) |timer| timer.closeWith(onTimerClosed);
@@ -437,6 +497,124 @@ pub const Service = struct {
         return self.config.document_limits;
     }
 
+    // --- workers ---------------------------------------------------------------
+
+    /// Create or replace a worker. Its function must exist. Returns the new
+    /// revision; a running worker restarts with it.
+    pub fn putWorker(self: *Service, tenant_id: []const u8, name: []const u8, spec_json: []const u8) !i64 {
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        var spec = try functions.worker.parse(self.allocator, spec_json);
+        defer spec.deinit();
+        if (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, spec.function) == null) return error.FunctionNotFound;
+        const canonical = try spec.canonicalJson(self.allocator);
+        defer self.allocator.free(canonical);
+        const revision = try workers_repo.Repository.init(self.control).put(tenant_id, name, canonical, time_mod.milliTimestamp());
+        logger_mod.info("workers", "saved", "worker saved", .{ .tenant_id = tenant_id, .worker = name, .revision = revision });
+        try self.reconcileWorkers();
+        return revision;
+    }
+
+    pub fn setWorkerPaused(self: *Service, tenant_id: []const u8, name: []const u8, paused: bool) !void {
+        if (!try workers_repo.Repository.init(self.control).setPaused(tenant_id, name, paused, time_mod.milliTimestamp())) return error.WorkerNotFound;
+        logger_mod.info("workers", if (paused) "paused" else "resumed", if (paused) "worker paused" else "worker resumed", .{ .tenant_id = tenant_id, .worker = name });
+        try self.reconcileWorkers();
+    }
+
+    /// Stop and remove a worker. Batches it already stored are still
+    /// delivered.
+    pub fn deleteWorker(self: *Service, tenant_id: []const u8, name: []const u8) !void {
+        if (!try workers_repo.Repository.init(self.control).delete(tenant_id, name)) return error.WorkerNotFound;
+        logger_mod.info("workers", "deleted", "worker deleted", .{ .tenant_id = tenant_id, .worker = name });
+        try self.reconcileWorkers();
+    }
+
+    pub fn getWorker(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8) !WorkerView {
+        const worker = (try workers_repo.Repository.init(self.control).get(allocator, tenant_id, name)) orelse return error.WorkerNotFound;
+        return .{ .worker = worker, .status = self.workerStatus(worker) };
+    }
+
+    pub fn listWorkers(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]WorkerView {
+        const workers = try workers_repo.Repository.init(self.control).list(allocator, tenant_id);
+        var moved: usize = 0;
+        defer {
+            for (workers[moved..]) |*worker| worker.deinit(allocator);
+            allocator.free(workers);
+        }
+        const views = try allocator.alloc(WorkerView, workers.len);
+        for (workers, views) |worker, *view| {
+            view.* = .{ .worker = worker, .status = self.workerStatus(worker) };
+            moved += 1;
+        }
+        return views;
+    }
+
+    /// The runner's status if it runs this revision.
+    fn workerStatus(self: *Service, worker: workers_repo.Worker) ?runner_mod.Snapshot {
+        var key_buffer: [2 * functions.manifest.max_name_bytes + 1]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buffer, "{s}/{s}", .{ worker.tenant_id, worker.name }) catch return null;
+        const runner = self.runners.get(key) orelse return null;
+        if (runner.revision != worker.revision) return null;
+        return runner.snapshot();
+    }
+
+    /// Make the running workers match the registry: stop the removed,
+    /// paused and changed ones, then start what should run. Call on the
+    /// event-loop thread.
+    fn reconcileWorkers(self: *Service) !void {
+        if (self.loop == null) return;
+        const allocator = self.allocator;
+        const workers = try workers_repo.Repository.init(self.control).list(allocator, null);
+        defer workers_repo.freeWorkers(allocator, workers);
+        var key_buffer: [2 * functions.manifest.max_name_bytes + 1]u8 = undefined;
+
+        var obsolete: std.ArrayList([]const u8) = .empty;
+        defer obsolete.deinit(allocator);
+        var runners = self.runners.iterator();
+        while (runners.next()) |entry| {
+            const runner = entry.value_ptr.*;
+            const keep = for (workers) |worker| {
+                if (std.mem.eql(u8, worker.tenant_id, runner.tenant_id) and std.mem.eql(u8, worker.name, runner.name))
+                    break !worker.paused and worker.revision == runner.revision;
+            } else false;
+            if (!keep) try obsolete.append(allocator, entry.key_ptr.*);
+        }
+        for (obsolete.items) |key| {
+            const removed = self.runners.fetchRemove(key).?;
+            logger_mod.info("workers", "stopping", "stopping worker", .{ .tenant_id = removed.value.tenant_id, .worker = removed.value.name });
+            removed.value.destroy();
+            allocator.free(removed.key);
+        }
+
+        for (workers) |worker| {
+            if (worker.paused) continue;
+            const key = try std.fmt.bufPrint(&key_buffer, "{s}/{s}", .{ worker.tenant_id, worker.name });
+            if (self.runners.contains(key)) continue;
+            self.startRunner(key, worker) catch |err| logger_mod.err("workers", "start_failed", "could not start a worker", .{
+                .tenant_id = worker.tenant_id,
+                .worker = worker.name,
+                .error_name = @errorName(err),
+            });
+        }
+    }
+
+    fn startRunner(self: *Service, key: []const u8, worker: workers_repo.Worker) !void {
+        const allocator = self.allocator;
+        const tenant = try self.tenantRuntime(worker.tenant_id);
+        const runner = try runner_mod.Runner.create(allocator, worker.tenant_id, worker.name, worker.revision, worker.spec, .{
+            .control = self.control,
+            .db = tenant.db,
+            .relay = &tenant.relay,
+            .factory = self.config.worker_sources orelse sources_mod.factory,
+        }, self.config.worker_options);
+        errdefer runner.destroy();
+        const owned_key = try allocator.dupe(u8, key);
+        errdefer allocator.free(owned_key);
+        try self.runners.put(allocator, owned_key, runner);
+        errdefer _ = self.runners.remove(owned_key);
+        try runner.start();
+        logger_mod.info("workers", "started", "worker started", .{ .tenant_id = worker.tenant_id, .worker = worker.name, .revision = worker.revision });
+    }
+
     // --- tenants -------------------------------------------------------------
 
     /// The tenant's database connection and relay, opened on first use. Call
@@ -514,12 +692,12 @@ const Consumer = struct {
     triggers: []functions.manifest.DocumentTrigger,
 
     fn matches(self: Consumer, change: documents.Change) bool {
-        for (self.triggers) |trigger| if (trigger.matches(change.collection, change.op)) return true;
+        for (self.triggers) |trigger| if (trigger.matches(change.collection, change.id, change.op)) return true;
         return false;
     }
 
     fn deinit(self: *Consumer, allocator: std.mem.Allocator) void {
-        for (self.triggers) |trigger| allocator.free(trigger.collection);
+        for (self.triggers) |trigger| trigger.free(allocator);
         allocator.free(self.triggers);
         allocator.free(self.name);
     }
@@ -650,15 +828,14 @@ const TenantRuntime = struct {
             defer manifest.deinit();
             var triggers: std.ArrayList(functions.manifest.DocumentTrigger) = .empty;
             defer {
-                for (triggers.items) |trigger| allocator.free(trigger.collection);
+                for (triggers.items) |trigger| trigger.free(allocator);
                 triggers.deinit(allocator);
             }
             for (manifest.triggers) |trigger| switch (trigger) {
                 .document => |document| {
-                    var owned = document;
-                    owned.collection = try allocator.dupe(u8, document.collection);
+                    const owned = try document.dupe(allocator);
                     triggers.append(allocator, owned) catch |err| {
-                        allocator.free(owned.collection);
+                        owned.free(allocator);
                         return err;
                     };
                 },
@@ -669,7 +846,7 @@ const TenantRuntime = struct {
             errdefer allocator.free(name);
             const owned_triggers = try triggers.toOwnedSlice(allocator);
             next.append(allocator, .{ .name = name, .version = version.version, .triggers = owned_triggers }) catch |err| {
-                for (owned_triggers) |trigger| allocator.free(trigger.collection);
+                for (owned_triggers) |trigger| trigger.free(allocator);
                 allocator.free(owned_triggers);
                 return err;
             };
@@ -775,6 +952,7 @@ const TenantRuntime = struct {
         const config = self.service.config;
         if (now - self.last_prune_ms >= config.prune_interval_ms) {
             self.last_prune_ms = now;
+            self.pruneDelivered(now);
             if (documents.prune(&self.store, config.change_retention, now)) |result| {
                 if (result.lagging_consumers > 0) {
                     logger_mod.warn("functions", "change_feed_lagging", "consumers fell behind the change feed's hard limit and lost changes", .{ .tenant_id = self.tenant_id, .consumers = result.lagging_consumers, .pruned_through = result.pruned_through });
@@ -789,10 +967,30 @@ const TenantRuntime = struct {
         }
     }
 
+    /// Delete delivered outbox rows past retention, a bounded amount per
+    /// pass. Workers produce one row per batch, so without this the outbox
+    /// grows with every message.
+    fn pruneDelivered(self: *TenantRuntime, now: i64) void {
+        const cutoff = now - self.service.config.delivered_retention_ms;
+        if (cutoff < 0) return;
+        const repo = outbox.Repository.init(self.db);
+        var deleted: usize = 0;
+        for (0..10) |_| {
+            const count = repo.retainDelivered(self.tenant_id, cutoff, outbox.max_retention_batch_size) catch |err| {
+                logger_mod.err("functions", "outbox_prune_failed", "could not delete delivered outbox rows", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
+                return;
+            };
+            deleted += count;
+            if (count < outbox.max_retention_batch_size) break;
+        }
+        if (deleted > 0) logger_mod.debug("functions", "outbox_pruned", "deleted delivered outbox rows", .{ .tenant_id = self.tenant_id, .deleted = deleted });
+    }
+
     /// Relay transport, on the relay thread: run function invocations on the
     /// pool; hand anything else to the fallback transport.
     fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
         const self: *TenantRuntime = @ptrCast(@alignCast(context));
+        if (functions.manifest.streamTarget(event.destination)) |channel| return self.toStream(channel, event);
         const name = functions.manifest.functionTarget(event.destination) orelse {
             const fallback = self.service.fallback orelse return .permanent;
             return fallback.publish(event);
@@ -800,13 +998,26 @@ const TenantRuntime = struct {
         return self.deliver(name, event);
     }
 
+    fn toStream(self: *TenantRuntime, channel: []const u8, event: outbox.Event) transport_mod.PublishResult {
+        self.service.hub.publish(self.tenant_id, channel, event.event_type, event.payload) catch |err| {
+            logger_mod.warn("streams", "event_rejected", "a stream event was rejected", .{ .tenant_id = self.tenant_id, .channel = channel, .event_id = event.event_id, .error_name = @errorName(err) });
+            return if (err == error.OutOfMemory) .retryable else .permanent;
+        };
+        return .acknowledged;
+    }
+
     fn deliver(self: *TenantRuntime, name: []const u8, event: outbox.Event) transport_mod.PublishResult {
         const service = self.service;
         const allocator = service.allocator;
         var invocation = functions.envelope.decode(allocator, event.payload) catch return self.reject(event, name, "invalid invocation envelope");
         defer invocation.deinit();
-        var version = (functions_repo.Repository.init(service.control).loadVersion(allocator, self.tenant_id, name, invocation.version) catch return .retryable) orelse
-            return self.reject(event, name, "the pinned function version does not exist");
+        // Worker batches run the active version, so redeploying a fixed
+        // handler also fixes the batches queued behind a failing one
+        // (ADR-0008). Other invocations run the version they were queued for.
+        const registry = functions_repo.Repository.init(service.control);
+        const latest = std.mem.eql(u8, invocation.trigger, runner_mod.trigger_name);
+        const loaded = (if (latest) registry.loadActive(allocator, self.tenant_id, name) else registry.loadVersion(allocator, self.tenant_id, name, invocation.version)) catch return .retryable;
+        var version = loaded orelse return self.reject(event, name, if (latest) "the function no longer exists" else "the pinned function version does not exist");
         defer version.deinit(allocator);
         var manifest = functions.manifest.parse(allocator, version.manifest) catch return self.reject(event, name, "the stored manifest is invalid");
         defer manifest.deinit();
@@ -825,6 +1036,8 @@ const TenantRuntime = struct {
             return .retryable;
         };
         defer outcome.deinit();
+        // Events the function published are ready now; scan again at once.
+        self.relay.wake();
         logOutcome(self.tenant_id, name, event.event_id, invocation.trigger, &outcome, job.queue_ns);
         const kind = outcome.failure orelse return .acknowledged;
         return if (kind.retryable()) .retryable else .permanent;
@@ -889,6 +1102,8 @@ pub const HttpInvocation = struct {
         var outcome = self.job.outcome.?;
         defer outcome.deinit();
         logOutcome(self.version.tenant_id, self.version.name, &self.invocation_id, "http", &outcome, self.job.queue_ns);
+        // Deliver what the function published without waiting for a scan.
+        if (self.service.tenants.get(self.version.tenant_id)) |tenant| tenant.relay.wake();
         if (self.deferred) |deferred| {
             const res = deferred.response();
             writeResponse(res, &outcome, &self.invocation_id) catch res.setText(.internal_server_error, "internal server error\n");

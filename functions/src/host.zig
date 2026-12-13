@@ -113,6 +113,8 @@ pub const Error = error{
     Storage,
     /// The connection to the supervisor failed (sandbox only).
     HostUnavailable,
+    /// A stream event payload that is not UTF-8 text.
+    InvalidPayload,
 };
 
 /// The tag byte of a stored KV value.
@@ -369,6 +371,13 @@ pub const LocalHost = struct {
         if (self.published >= self.limits.max_published_events) return error.TooManyEvents;
 
         const target = manifest_mod.functionTarget(destination);
+        if (manifest_mod.streamTarget(destination) != null) {
+            // Checked here so a bad event fails the call, not the relay.
+            if (!manifest_mod.validStreamEventType(event_type)) return error.InvalidEventType;
+            const text = payload.raw orelse payload.json;
+            if (text.len > manifest_mod.max_stream_event_bytes) return error.PayloadTooLarge;
+            if (!std.unicode.utf8ValidateSlice(text)) return error.InvalidPayload;
+        }
         var owned_payload: ?[]u8 = null;
         defer if (owned_payload) |bytes| self.allocator.free(bytes);
         const bytes = if (target) |name| blk: {

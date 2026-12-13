@@ -7,6 +7,8 @@
 //! - `envelope` is the outbox payload of an asynchronous invocation.
 //! - `host` is what handlers can reach: tenant data and events.
 //! - `sandbox` runs invocations in confined child processes.
+//! - `worker` validates the specs of workers that feed functions (ADR-0008).
+//! - `cron` parses the schedules of cron workers.
 
 pub const runtime = @import("runtime.zig");
 pub const pool = @import("pool.zig");
@@ -14,6 +16,8 @@ pub const manifest = @import("manifest.zig");
 pub const envelope = @import("envelope.zig");
 pub const host = @import("host.zig");
 pub const sandbox = @import("sandbox.zig");
+pub const worker = @import("worker.zig");
+pub const cron = @import("cron.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -29,4 +33,6 @@ test {
     _ = envelope;
     _ = host;
     _ = sandbox;
+    _ = worker;
+    _ = cron;
 }

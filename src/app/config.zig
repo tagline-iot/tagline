@@ -21,6 +21,9 @@ pub const env_function_workers = "TAGLINE_FUNCTION_WORKERS";
 pub const env_function_isolation = "TAGLINE_FUNCTION_ISOLATION";
 /// Namespaces for `process` isolation: `disabled`, `optional`, `required`.
 pub const env_function_namespaces = "TAGLINE_FUNCTION_NAMESPACES";
+/// Key for signing stream tokens; random per process when unset, so tokens
+/// do not survive a restart.
+pub const env_stream_secret = "TAGLINE_STREAM_SECRET";
 /// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
 /// Without this setting the HTTP listener is restricted to loopback.
 pub const env_trusted_reverse_proxy = "TAGLINE_TRUSTED_REVERSE_PROXY";
@@ -90,6 +93,7 @@ pub const Config = struct {
     tls_paths_owned: bool = false,
     mqtt_broker_host_owned: bool = false,
     relay_tenant_id_owned: bool = false,
+    stream_secret: ?[]const u8 = null,
     tls_cert_path: ?[:0]u8 = null,
     tls_key_path: ?[:0]u8 = null,
 
@@ -204,6 +208,8 @@ pub const Config = struct {
             cfg.relay_tenant_id = value;
             cfg.relay_tenant_id_owned = true;
         }
+        cfg.stream_secret = try loadOptionalStringFromEnvMap(allocator, env_map, env_stream_secret);
+        errdefer if (cfg.stream_secret) |value| allocator.free(value);
         cfg.admin_credentials_owned = true;
         errdefer {
             if (cfg.admin.user) |value| allocator.free(value);
@@ -234,6 +240,7 @@ pub const Config = struct {
         }
         if (self.mqtt_broker_host_owned) self.allocator.free(self.mqtt_broker_host);
         if (self.relay_tenant_id_owned) self.allocator.free(self.relay_tenant_id);
+        if (self.stream_secret) |value| self.allocator.free(value);
     }
 
     pub fn validate(self: *Config) !void {

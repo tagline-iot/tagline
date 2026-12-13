@@ -310,7 +310,11 @@ Behavior worth knowing:
   `"grants": {"documents": {"orders": ["read", "write"], "*": ["read"]}}`
   (at most 32 entries). A `document` trigger is
   `{"type": "document", "collection": "orders" | "*", "ops": ["create", "update", "delete"]}`
-  (`ops` defaults to all three). Each such function is a change-feed
+  (`ops` defaults to all three). A trigger on one collection may narrow it
+  to one document with `"id": "global"` or to ids starting with
+  `"id_prefix": "sensor-"` (not both); filtered-out changes enqueue
+  nothing. From the CLI: `--on settings/global:update`,
+  `--on 'devices/sensor-*'`. Each such function is a change-feed
   consumer with cursor `fn:<name>`. It starts at the feed's head when the
   trigger is first seen, so earlier changes are not replayed. It enqueues
   one outbox event per matching change with the ID `change:<name>:<seq>`,

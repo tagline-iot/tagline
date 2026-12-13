@@ -680,7 +680,8 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.ValueTooLarge => throwRange(context, "value is too large"),
         error.PayloadTooLarge => throwRange(context, "payload is too large"),
         error.InvalidDestination => throwType(context, "destination must be a non-empty string"),
-        error.InvalidEventType => throwType(context, "event type must be a non-empty string of at most 128 bytes"),
+        error.InvalidEventType => throwType(context, "event type must be a non-empty string of at most 128 bytes; for stream: destinations, 1-64 of A-Z a-z 0-9 - _ . not starting with _"),
+        error.InvalidPayload => throwType(context, "stream events must be JSON or UTF-8 text"),
         error.TooManyEvents => throwRange(context, "too many events published by this invocation"),
         error.UnknownFunction => throwType(context, "the target function does not exist"),
         error.FunctionDestinationsUnavailable => throwType(context, "function destinations are not available here"),
@@ -1487,6 +1488,28 @@ test "publish enqueues granted events and pins function versions" {
     defer decoded.deinit();
     try testing.expectEqual(@as(i64, 3), decoded.version);
     try testing.expectEqualStrings("{\"who\":\"x\"}", decoded.event_json);
+}
+
+test "stream events are checked when they are published" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var request = dataRequest(&fixture.store,
+        \\import { publish } from "tagline:events";
+        \\export function handler() {
+        \\  publish("stream:metrics", "point", { t: 1, v: 2 });
+        \\  publish("stream:metrics", "message", "plain text");
+        \\  const errors = [];
+        \\  for (const [type, payload] of [["bad type", 1], ["_gap", 1], ["point", new Uint8Array([0xff])], ["point", "x".repeat(70000)]]) {
+        \\    try { publish("stream:metrics", type, payload); } catch (e) { errors.push(e.name); }
+        \\  }
+        \\  try { publish("stream:Bad", "point", 1); } catch (e) { errors.push(e.name); }
+        \\  return errors;
+        \\}
+    );
+    request.grants.publish = &.{ "stream:metrics", "stream:Bad" };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"TypeError\",\"TypeError\",\"TypeError\",\"RangeError\",\"TypeError\"]");
+    try testing.expectEqual(@as(i64, 2), try fixture.outboxCount());
 }
 
 fn documentRequest(store: *kvstore.Store, source: []const u8) Request {

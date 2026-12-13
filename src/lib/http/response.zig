@@ -63,6 +63,7 @@ const request_mod = @import("request.zig");
 
 pub const Status = enum(u16) {
     @"continue" = 100,
+    switching_protocols = 101,
     ok = 200,
     created = 201,
     accepted = 202,
@@ -98,6 +99,7 @@ pub const Status = enum(u16) {
     pub fn reason(self: Status) []const u8 {
         return switch (self) {
             .@"continue" => "Continue",
+            .switching_protocols => "Switching Protocols",
             .ok => "OK",
             .created => "Created",
             .accepted => "Accepted",
@@ -390,6 +392,24 @@ pub const Response = struct {
             try out.print(allocator, "Content-Length: {d}\r\n", .{self.prepared_content_length orelse self.body.len});
         }
         try out.appendSlice(allocator, "Connection: close\r\n");
+        for (self.headers.items) |header| {
+            try out.print(allocator, "{s}: {s}\r\n", .{ header.name, header.value });
+        }
+        try out.appendSlice(allocator, "\r\n");
+        return out.toOwnedSlice(allocator);
+    }
+
+    /// Headers for a response whose body is streamed until the connection
+    /// closes: no Content-Length and no `Connection: close`, so the handler
+    /// sets `Connection` itself (`Upgrade` for WebSocket).
+    pub fn renderStreamHeaders(self: *const Response, allocator: std.mem.Allocator) ![]u8 {
+        var out = std.ArrayList(u8).empty;
+        errdefer out.deinit(allocator);
+
+        try out.print(allocator, "HTTP/1.1 {d} {s}\r\n", .{ self.status.code(), self.status.reason() });
+        if (self.content_type) |content_type| {
+            try out.print(allocator, "Content-Type: {s}\r\n", .{content_type});
+        }
         for (self.headers.items) |header| {
             try out.print(allocator, "{s}: {s}\r\n", .{ header.name, header.value });
         }

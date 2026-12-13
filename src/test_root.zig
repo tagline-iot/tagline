@@ -53,5 +53,16 @@ test {
     _ = @import("app/http/impl/functions_handler.zig");
     _ = @import("app/http/impl/data_handler.zig");
     _ = @import("app/functions/change_feed.zig");
+    _ = @import("app/repository/impl/workers_repository.zig");
+    _ = @import("app/workers/runner.zig");
+    _ = @import("app/workers/sources.zig");
+    _ = @import("app/workers/cron_source.zig");
+    _ = @import("app/workers/workers_test.zig");
+    _ = @import("app/http/impl/workers_handler.zig");
     _ = @import("lib/http/deferred.zig");
+    _ = @import("lib/http/stream.zig");
+    _ = @import("app/streams/token.zig");
+    _ = @import("app/streams/hub.zig");
+    _ = @import("app/streams/hub_test.zig");
+    _ = @import("app/http/impl/streams_handler.zig");
 }

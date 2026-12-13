@@ -23,4 +23,6 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0005](0005-document-collections-and-change-feed-on-sqlite.md) | Proposed | Document collections and change feed on SQLite |
 | [ADR-0006](0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md) | Proposed | Functions runtime: Lambda-style handlers on QuickJS and SQLite |
 | [ADR-0007](0007-process-isolation-for-function-execution.md) | Proposed | Process isolation for function execution |
+| [ADR-0008](0008-workers-managed-sources-feeding-functions.md) | Proposed | Workers: managed sources feeding functions |
+| [ADR-0009](0009-streams-sse-and-websocket-fan-out-from-functions.md) | Proposed | Streams: SSE and WebSocket fan-out from functions |
 <!-- adr-index:end -->

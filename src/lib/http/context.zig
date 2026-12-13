@@ -5,8 +5,10 @@ const response_mod = @import("response.zig");
 const services_mod = @import("services.zig");
 const uri_mod = @import("uri.zig");
 const deferred_mod = @import("deferred.zig");
+const stream_mod = @import("stream.zig");
 
 pub const Deferred = deferred_mod.Deferred;
+pub const StreamHandler = stream_mod.Handler;
 
 pub const RouteParam = struct {
     name: []const u8,
@@ -23,6 +25,8 @@ pub const Context = struct {
     params: std.ArrayListUnmanaged(RouteParam) = .empty,
     /// Set by `deferResponse`; the server sends the response later.
     deferred: ?*Deferred = null,
+    /// Set by `openStream`; the server keeps the connection as a stream.
+    stream_handler: ?StreamHandler = null,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -51,6 +55,13 @@ pub const Context = struct {
         if (self.deferred) |existing| return existing;
         self.deferred = try Deferred.create(self.allocator);
         return self.deferred.?;
+    }
+
+    /// Keep the connection open as a stream (see stream.zig) once the
+    /// handler returns. Set the status and headers first; the body is
+    /// ignored.
+    pub fn openStream(self: *Context, handler: StreamHandler) void {
+        self.stream_handler = handler;
     }
 
     pub fn setParams(self: *Context, params: []const RouteParam) !void {

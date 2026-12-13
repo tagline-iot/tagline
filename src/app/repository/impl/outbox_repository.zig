@@ -346,6 +346,22 @@ pub const Repository = struct {
         try stmt.expectRow();
         return @intCast(stmt.readInt64(0));
     }
+
+    /// `queueDepth` restricted to one producer: events of `event_type` for
+    /// `aggregate_id`. Workers (ADR-0008) use it for backpressure.
+    pub fn queueDepthFor(self: Repository, tenant_id: []const u8, event_type: []const u8, aggregate_id: []const u8) !usize {
+        try validateTenant(tenant_id);
+        self.db.lock();
+        defer self.db.unlock();
+
+        const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND event_type = ? AND aggregate_id = ? AND state IN ('pending', 'processing');");
+        defer stmt.deinit();
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindText(2, event_type);
+        try stmt.bindText(3, aggregate_id);
+        try stmt.expectRow();
+        return @intCast(stmt.readInt64(0));
+    }
 };
 
 fn validateTimestamp(value: i64) !void {

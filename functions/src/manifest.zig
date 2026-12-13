@@ -9,7 +9,9 @@
 //! {"handler": "handler",
 //!  "limits": {"memory_mb": 16, "cpu_ms": 100, "timeout_ms": 5000, "concurrency": 4},
 //!  "triggers": [{"type": "http"}, {"type": "schedule", "every_seconds": 60},
-//!               {"type": "document", "collection": "devices", "ops": ["create", "update"]}],
+//!               {"type": "document", "collection": "devices", "ops": ["create", "update"]},
+//!               {"type": "document", "collection": "settings", "id": "global"},
+//!               {"type": "document", "collection": "devices", "id_prefix": "sensor-"}],
 //!  "grants": {"kv": {"read": true, "write": true},
 //!             "documents": {"devices": ["read", "write"], "alerts": ["write"]},
 //!             "publish": ["alerts-webhook", "function:audit"]}}
@@ -25,6 +27,9 @@ pub const max_publish_grants = 32;
 pub const max_triggers = 16;
 pub const max_collection_grants = 32;
 pub const function_destination_prefix = "function:";
+/// Events for `stream:<channel>` go to the stream hub (ADR-0009).
+pub const stream_destination_prefix = "stream:";
+pub const max_stream_event_bytes = 64 * 1024;
 
 pub const Error = error{
     InvalidManifest,
@@ -46,17 +51,40 @@ pub const Trigger = union(enum) {
 pub const DocumentTrigger = struct {
     /// A collection name, or `*` for every collection.
     collection: []const u8,
+    /// Only the document with this id. Not with `*` or `id_prefix`.
+    id: ?[]const u8 = null,
+    /// Only documents whose id starts with this. Not with `*` or `id`.
+    id_prefix: ?[]const u8 = null,
     create: bool = true,
     update: bool = true,
     delete: bool = true,
 
-    pub fn matches(self: DocumentTrigger, collection: []const u8, op: kvstore.documents.ChangeOp) bool {
+    pub fn matches(self: DocumentTrigger, collection: []const u8, id: []const u8, op: kvstore.documents.ChangeOp) bool {
         if (!std.mem.eql(u8, self.collection, "*") and !std.mem.eql(u8, self.collection, collection)) return false;
+        if (self.id) |wanted| if (!std.mem.eql(u8, wanted, id)) return false;
+        if (self.id_prefix) |prefix| if (!std.mem.startsWith(u8, id, prefix)) return false;
         return switch (op) {
             .create => self.create,
             .update => self.update,
             .delete => self.delete,
         };
+    }
+
+    /// A copy whose strings `allocator` owns; release it with `free`.
+    pub fn dupe(self: DocumentTrigger, allocator: std.mem.Allocator) error{OutOfMemory}!DocumentTrigger {
+        var owned = self;
+        owned.collection = try allocator.dupe(u8, self.collection);
+        errdefer allocator.free(owned.collection);
+        owned.id = if (self.id) |id| try allocator.dupe(u8, id) else null;
+        errdefer if (owned.id) |id| allocator.free(id);
+        owned.id_prefix = if (self.id_prefix) |prefix| try allocator.dupe(u8, prefix) else null;
+        return owned;
+    }
+
+    pub fn free(self: DocumentTrigger, allocator: std.mem.Allocator) void {
+        allocator.free(self.collection);
+        if (self.id) |id| allocator.free(id);
+        if (self.id_prefix) |prefix| allocator.free(prefix);
     }
 };
 
@@ -129,6 +157,14 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
             .document => |document| {
                 try w.writeAll("{\"type\":\"document\",\"collection\":");
                 try std.json.Stringify.value(document.collection, .{}, w);
+                if (document.id) |id| {
+                    try w.writeAll(",\"id\":");
+                    try std.json.Stringify.value(id, .{}, w);
+                }
+                if (document.id_prefix) |prefix| {
+                    try w.writeAll(",\"id_prefix\":");
+                    try std.json.Stringify.value(prefix, .{}, w);
+                }
                 try w.writeAll(",\"ops\":[");
                 var first = true;
                 inline for (.{ "create", "update", "delete" }) |name| {
@@ -157,6 +193,8 @@ const RawTrigger = struct {
     type: []const u8,
     every_seconds: ?u32 = null,
     collection: ?[]const u8 = null,
+    id: ?[]const u8 = null,
+    id_prefix: ?[]const u8 = null,
     ops: ?[]const []const u8 = null,
 };
 
@@ -203,7 +241,8 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
     const triggers = try a.alloc(Trigger, raw_triggers.len);
     var http_seen = false;
     for (raw_triggers, triggers) |raw_trigger, *trigger| {
-        const has_document_fields = raw_trigger.collection != null or raw_trigger.ops != null;
+        const has_document_fields = raw_trigger.collection != null or raw_trigger.ops != null or
+            raw_trigger.id != null or raw_trigger.id_prefix != null;
         if (std.mem.eql(u8, raw_trigger.type, "http")) {
             if (raw_trigger.every_seconds != null or has_document_fields or http_seen) return error.InvalidTrigger;
             http_seen = true;
@@ -249,7 +288,16 @@ fn validCollection(name: []const u8) bool {
 fn parseDocumentTrigger(raw: RawTrigger) Error!DocumentTrigger {
     const collection = raw.collection orelse return error.InvalidTrigger;
     if (!validCollection(collection)) return error.InvalidTrigger;
-    var trigger = DocumentTrigger{ .collection = collection };
+    var trigger = DocumentTrigger{ .collection = collection, .id = raw.id, .id_prefix = raw.id_prefix };
+    if (trigger.id != null or trigger.id_prefix != null) {
+        // An id belongs to one collection, and one filter is enough.
+        if (std.mem.eql(u8, collection, "*") or (trigger.id != null and trigger.id_prefix != null)) return error.InvalidTrigger;
+        // A prefix of a valid id is itself a valid id, except that it may
+        // end inside a UTF-8 sequence; ids are compared as bytes anyway.
+        if (trigger.id) |id| if (!kvstore.documents.validId(id, .{})) return error.InvalidTrigger;
+        if (trigger.id_prefix) |prefix| if (prefix.len == 0 or prefix.len > (kvstore.documents.Limits{}).max_id_bytes or
+            std.mem.findAny(u8, prefix, &.{ 0, '/' }) != null) return error.InvalidTrigger;
+    }
     const ops = raw.ops orelse return trigger;
     if (ops.len == 0) return error.InvalidTrigger;
     trigger.create = false;
@@ -311,6 +359,34 @@ pub fn validDestination(destination: []const u8) bool {
     if (destination.len == 0 or destination.len > max_destination_bytes) return false;
     for (destination) |byte| if (byte <= ' ' or byte >= 0x7f) return false;
     if (functionTarget(destination)) |target| return validName(target);
+    if (streamTarget(destination)) |channel| return validStreamChannel(channel);
+    return true;
+}
+
+/// The channel a `stream:<channel>` destination names, or null.
+pub fn streamTarget(destination: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, destination, stream_destination_prefix)) return null;
+    return destination[stream_destination_prefix.len..];
+}
+
+/// Stream channels: 1-64 of `a-z 0-9 - _ .`, starting with a letter or digit.
+pub fn validStreamChannel(name: []const u8) bool {
+    if (name.len == 0 or name.len > 64) return false;
+    if (!std.ascii.isLower(name[0]) and !std.ascii.isDigit(name[0])) return false;
+    for (name) |byte| {
+        const ok = std.ascii.isLower(byte) or std.ascii.isDigit(byte) or byte == '-' or byte == '_' or byte == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/// Stream event types become SSE event names: 1-64 of `A-Z a-z 0-9 - _ .`,
+/// not starting with `_` (reserved for the hub's own events).
+pub fn validStreamEventType(event_type: []const u8) bool {
+    if (event_type.len == 0 or event_type.len > 64 or event_type[0] == '_') return false;
+    for (event_type) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_' and byte != '.') return false;
+    }
     return true;
 }
 
@@ -372,6 +448,12 @@ test "invalid manifests are rejected with the failing part" {
     try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"ops\":[\"create\",\"create\"]}]}"));
     try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"ops\":[\"upsert\"]}]}"));
     try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"http\",\"collection\":\"c\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"http\",\"id\":\"x\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"*\",\"id\":\"x\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"id\":\"x\",\"id_prefix\":\"y\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"id\":\"a/b\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"id\":\"\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"document\",\"collection\":\"c\",\"id_prefix\":\"\"}]}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"documents\":{\"c\":[\"admin\"]}}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"documents\":{\"c\":[]}}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"documents\":{\"bad name\":[\"read\"]}}}"));
@@ -389,9 +471,9 @@ test "document triggers and collection grants round-trip canonically" {
     var manifest = try parse(std.testing.allocator, source);
     defer manifest.deinit();
     const devices = manifest.triggers[0].document;
-    try std.testing.expect(devices.matches("devices", .create) and devices.matches("devices", .update));
-    try std.testing.expect(!devices.matches("devices", .delete) and !devices.matches("zones", .create));
-    try std.testing.expect(manifest.triggers[1].document.matches("anything", .delete));
+    try std.testing.expect(devices.matches("devices", "d1", .create) and devices.matches("devices", "d1", .update));
+    try std.testing.expect(!devices.matches("devices", "d1", .delete) and !devices.matches("zones", "d1", .create));
+    try std.testing.expect(manifest.triggers[1].document.matches("anything", "d1", .delete));
     const grants = manifest.grants();
     try std.testing.expect(grants.allowsDocuments("devices", true) and grants.allowsDocuments("zones", false));
     try std.testing.expect(!grants.allowsDocuments("zones", true) and grants.allowsDocuments("other", false));
@@ -412,4 +494,34 @@ test "names are restricted to URL- and file-safe characters" {
     try std.testing.expect(!validName("Hello"));
     try std.testing.expect(!validName("../x"));
     try std.testing.expect(!validName("-x"));
+}
+
+test "document triggers can name one document or an id prefix" {
+    const source =
+        \\{"triggers":[{"type":"document","collection":"settings","id":"global","ops":["update"]},
+        \\ {"type":"document","collection":"devices","id_prefix":"sensor-"}]}
+    ;
+    var manifest = try parse(std.testing.allocator, source);
+    defer manifest.deinit();
+    const settings = manifest.triggers[0].document;
+    try std.testing.expect(settings.matches("settings", "global", .update));
+    try std.testing.expect(!settings.matches("settings", "global2", .update) and !settings.matches("settings", "globa", .update));
+    try std.testing.expect(!settings.matches("settings", "global", .delete) and !settings.matches("other", "global", .update));
+    const sensors = manifest.triggers[1].document;
+    try std.testing.expect(sensors.matches("devices", "sensor-1", .delete) and sensors.matches("devices", "sensor-", .create));
+    try std.testing.expect(!sensors.matches("devices", "gateway-1", .create) and !sensors.matches("devices", "sensor", .create));
+
+    const canonical = try manifest.canonicalJson(std.testing.allocator);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "{\"type\":\"document\",\"collection\":\"settings\",\"id\":\"global\",\"ops\":[\"update\"]}") != null);
+    try std.testing.expect(std.mem.find(u8, canonical, "{\"type\":\"document\",\"collection\":\"devices\",\"id_prefix\":\"sensor-\",\"ops\":[\"create\",\"update\",\"delete\"]}") != null);
+    var again = try parse(std.testing.allocator, canonical);
+    defer again.deinit();
+    const second = try again.canonicalJson(std.testing.allocator);
+    defer std.testing.allocator.free(second);
+    try std.testing.expectEqualStrings(canonical, second);
+
+    const owned = try settings.dupe(std.testing.allocator);
+    defer owned.free(std.testing.allocator);
+    try std.testing.expectEqualStrings("global", owned.id.?);
 }

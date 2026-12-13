@@ -8,6 +8,8 @@ const users_mod = @import("impl/users_handler.zig");
 const frontend_mod = @import("impl/frontend_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
+const workers_mod = @import("impl/workers_handler.zig");
+const streams_mod = @import("impl/streams_handler.zig");
 const recover_mod = @import("../../lib/http/middleware/recover.zig");
 const logger_mod = @import("../../lib/http/middleware/logger.zig");
 const request_id_mod = @import("../../lib/http/middleware/request_id.zig");
@@ -46,6 +48,17 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.index_list, data_mod.listIndexes, &authenticated),
     api_mod.route(api_mod.index_ensure, data_mod.ensureIndex, &authenticated),
     api_mod.route(api_mod.index_drop, data_mod.dropIndex, &authenticated),
+    api_mod.route(api_mod.worker_list, workers_mod.list, &authenticated),
+    api_mod.route(api_mod.worker_get, workers_mod.get, &authenticated),
+    api_mod.route(api_mod.worker_put, workers_mod.put, &authenticated),
+    api_mod.route(api_mod.worker_delete, workers_mod.delete, &authenticated),
+    api_mod.route(api_mod.worker_pause, workers_mod.pause, &authenticated),
+    api_mod.route(api_mod.worker_resume, workers_mod.@"resume", &authenticated),
+    // Subscribing authenticates itself: browsers pass a stream token.
+    api_mod.route(api_mod.stream_subscribe, streams_mod.subscribe, &.{}),
+    api_mod.route(api_mod.stream_token, streams_mod.issueToken, &authenticated),
+    api_mod.route(api_mod.stream_list, streams_mod.listChannels, &authenticated),
+    api_mod.route(api_mod.stream_dashboard, streams_mod.dashboard, &.{}),
     // Keep this last: API and operational routes take precedence over the SPA.
     router_mod.Route.init(.GET, "/*", frontend_mod.handle, &.{}),
 };

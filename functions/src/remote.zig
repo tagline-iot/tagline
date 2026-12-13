@@ -1,0 +1,897 @@
+//! `tagline-fn deploy | list | invoke | worker | stream`: manage functions
+//! (ADR-0006), workers (ADR-0008) and streams (ADR-0009) on a running server
+//! through its HTTP API. The
+//! server validates, versions and activates; this side builds the request,
+//! checks the manifest or spec early for a readable error, and prints the
+//! server's answer.
+
+const std = @import("std");
+const functions = @import("functions");
+
+pub const usage =
+    \\usage: tagline-fn deploy <tenant> <name> <handler.js> [manifest options] [server options]
+    \\       tagline-fn list <tenant> [server options]
+    \\       tagline-fn invoke <tenant> <name> [event-json] [--async] [server options]
+    \\       tagline-fn worker deploy <tenant> <name> [handler.js] [worker options] [manifest options] [server options]
+    \\       tagline-fn worker list <tenant> [server options]
+    \\       tagline-fn worker status|pause|resume|delete <tenant> <name> [server options]
+    \\       tagline-fn stream token <tenant> <channel>... [--ttl <seconds>] [server options]
+    \\       tagline-fn stream list <tenant> [server options]
+    \\
+    \\deploy registers <handler.js> as the next version of function <name> for
+    \\<tenant> and makes it active; the first deploy creates the tenant. With no
+    \\trigger options the function gets an HTTP trigger.
+    \\
+    \\manifest options:
+    \\  --manifest <path>        a complete manifest (JSON); excludes the options below
+    \\  --handler <name>         exported handler name (default: handler)
+    \\  --http                   HTTP trigger (POST /fn/<tenant>/<name>)
+    \\  --every <seconds>        schedule trigger; repeatable
+    \\  --on <collection>[/<id>|/<prefix>*][:ops]
+    \\                           document trigger on a collection, one document, or
+    \\                           ids with a prefix; ops = create,update,delete; repeatable
+    \\  --kv <r|rw>              kv grant
+    \\  --documents <coll>=<r|w|rw>  document grant (coll may be *); repeatable
+    \\  --publish <dest>         publish grant (topic, function:<name> or stream:<channel>); repeatable
+    \\  --timeout-ms <n>  --cpu-ms <n>  --memory-mb <n>  --concurrency <n>
+    \\  --dry-run                print the request body instead of sending it
+    \\
+    \\worker deploy creates or replaces worker <name>, which feeds messages from
+    \\a source to a function in batches, or runs it on a cron schedule. With
+    \\<handler.js>, the function is deployed first (with no trigger unless
+    \\trigger options are given).
+    \\
+    \\worker options:
+    \\  --spec <path>            a complete worker spec (JSON); excludes the options below
+    \\  --function <name>        the function to feed (default: the worker's name)
+    \\  --cron <expression>      run on a schedule, in UTC: "*/15 * * * *", "0 3 * * mon-fri", @daily
+    \\  --source <url>           mqtt://host[:port] (instead of --cron)
+    \\  --topic <filter>         topic filter, + and # allowed; repeatable, at least one
+    \\  --qos <0|1>              subscription QoS (default: 1)
+    \\  --client-id <id>         MQTT client ID (default: tagline-<tenant>-<name>)
+    \\  --keepalive <seconds>    MQTT keepalive (default: 30)
+    \\  --clean-session          do not keep the broker session across reconnects
+    \\  --batch <n>              messages per invocation (default: 100)
+    \\  --max-wait-ms <n>        flush a partial batch after this long (default: 500)
+    \\  --max-bytes <n>          bytes per batch, and largest message (default: 262144)
+    \\  --max-pending <n>        stop reading at this many undelivered batches (default: 100)
+    \\
+    \\stream token issues a read-only token for subscribing to channels (* for all)
+    \\at GET /stream/<tenant>/<channel>?token=...; --ttl defaults to 3600 (max 86400).
+    \\Functions publish with publish("stream:<channel>", type, data) and a
+    \\--publish stream:<channel> grant. /streams/dashboard charts a channel.
+    \\
+    \\server options:
+    \\  --url <url>              server base URL (default: $TAGLINE_URL or http://127.0.0.1:8080)
+    \\  --user <name>            admin user (default: $TAGLINE_ADMIN_USER)
+    \\  --password <secret>      admin password (default: $TAGLINE_ADMIN_PASS; prefer the variable)
+    \\
+;
+
+pub const max_source_bytes = 1024 * 1024;
+
+pub const Command = enum { deploy, list, invoke, worker, stream };
+
+pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
+
+pub const StreamAction = enum { token, list };
+
+/// Worker spec options; `null` and empty mean "not given".
+pub const WorkerFlags = struct {
+    function: ?[]const u8 = null,
+    source: ?[]const u8 = null,
+    cron: ?[]const u8 = null,
+    topics: std.ArrayList([]const u8) = .empty,
+    qos: ?u32 = null,
+    client_id: ?[]const u8 = null,
+    keepalive_s: ?u32 = null,
+    clean_session: bool = false,
+    max_messages: ?u32 = null,
+    max_wait_ms: ?u32 = null,
+    max_bytes: ?u32 = null,
+    max_pending_batches: ?u32 = null,
+
+    fn deinit(self: *WorkerFlags, allocator: std.mem.Allocator) void {
+        self.topics.deinit(allocator);
+    }
+
+    fn anySource(self: WorkerFlags) bool {
+        return self.source != null or self.cron != null or self.topics.items.len != 0 or self.qos != null or self.client_id != null or
+            self.keepalive_s != null or self.clean_session or self.max_messages != null or self.max_wait_ms != null or
+            self.max_bytes != null or self.max_pending_batches != null;
+    }
+};
+
+const Server = struct {
+    url: []const u8 = "http://127.0.0.1:8080",
+    user: ?[]const u8 = null,
+    password: ?[]const u8 = null,
+};
+
+/// Manifest options; `null` and empty mean "not given".
+pub const ManifestFlags = struct {
+    handler: ?[]const u8 = null,
+    http: bool = false,
+    every: std.ArrayList(u32) = .empty,
+    on: std.ArrayList([]const u8) = .empty,
+    kv: ?[]const u8 = null,
+    documents: std.ArrayList([]const u8) = .empty,
+    publish: std.ArrayList([]const u8) = .empty,
+    timeout_ms: ?u32 = null,
+    cpu_ms: ?u32 = null,
+    memory_mb: ?u32 = null,
+    concurrency: ?u32 = null,
+    /// Without trigger flags, write `"triggers": []` instead of leaving the
+    /// server's default HTTP trigger.
+    no_default_trigger: bool = false,
+
+    fn deinit(self: *ManifestFlags, allocator: std.mem.Allocator) void {
+        self.every.deinit(allocator);
+        self.on.deinit(allocator);
+        self.documents.deinit(allocator);
+        self.publish.deinit(allocator);
+    }
+
+    fn any(self: ManifestFlags) bool {
+        return self.handler != null or self.http or self.every.items.len != 0 or self.on.items.len != 0 or
+            self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
+            self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null;
+    }
+};
+
+const Options = struct {
+    positional: std.ArrayList([]const u8) = .empty,
+    server: Server = .{},
+    manifest_path: ?[]const u8 = null,
+    flags: ManifestFlags = .{},
+    async_invoke: bool = false,
+    dry_run: bool = false,
+    worker_action: ?WorkerAction = null,
+    stream_action: ?StreamAction = null,
+    ttl_seconds: ?u32 = null,
+    spec_path: ?[]const u8 = null,
+    worker: WorkerFlags = .{},
+
+    fn deinit(self: *Options, allocator: std.mem.Allocator) void {
+        self.positional.deinit(allocator);
+        self.flags.deinit(allocator);
+        self.worker.deinit(allocator);
+    }
+
+    /// Deploys something: manifest options apply.
+    fn deploys(self: *const Options, command: Command) bool {
+        return command == .deploy or (command == .worker and self.worker_action == .deploy);
+    }
+};
+
+pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Args.Iterator) u8 {
+    const allocator = init.gpa;
+    var options = Options{};
+    defer options.deinit(allocator);
+    if (init.environ_map.get("TAGLINE_URL")) |url| options.server.url = url;
+    options.server.user = init.environ_map.get("TAGLINE_ADMIN_USER");
+    options.server.password = init.environ_map.get("TAGLINE_ADMIN_PASS");
+    if (command == .worker) {
+        const action = arguments.next() orelse "";
+        if (std.mem.eql(u8, action, "--help") or std.mem.eql(u8, action, "-h")) {
+            std.debug.print("{s}", .{usage});
+            return 0;
+        }
+        options.worker_action = std.meta.stringToEnum(WorkerAction, action) orelse {
+            std.debug.print("error: worker takes deploy, list, status, pause, resume or delete\n\n{s}", .{usage});
+            return 2;
+        };
+    }
+    if (command == .stream) {
+        const action = arguments.next() orelse "";
+        if (std.mem.eql(u8, action, "--help") or std.mem.eql(u8, action, "-h")) {
+            std.debug.print("{s}", .{usage});
+            return 0;
+        }
+        options.stream_action = std.meta.stringToEnum(StreamAction, action) orelse {
+            std.debug.print("error: stream takes token or list\n\n{s}", .{usage});
+            return 2;
+        };
+    }
+    parseArgs(allocator, command, arguments, &options) catch |err| {
+        if (err == error.Help) {
+            std.debug.print("{s}", .{usage});
+            return 0;
+        }
+        std.debug.print("error: {s}\n\n{s}", .{ argumentMessage(err), usage });
+        return 2;
+    };
+    return switch (command) {
+        .deploy => deploy(init, &options),
+        .list => list(init, &options),
+        .invoke => invoke(init, &options),
+        .worker => worker(init, &options),
+        .stream => stream(init, &options),
+    } catch |err| fail("{s}", .{@errorName(err)});
+}
+
+fn argumentMessage(err: anyerror) []const u8 {
+    return switch (err) {
+        error.MissingOptionValue => "an option is missing its value",
+        error.UnknownOption => "unknown option",
+        error.WrongArgumentCount => "wrong number of arguments",
+        error.ManifestAndFlags => "--manifest cannot be combined with other manifest options",
+        error.SpecAndFlags => "--spec cannot be combined with other worker options",
+        error.ManifestWithoutSource => "manifest options need <handler.js>",
+        error.InvalidQos => "--qos takes 0 or 1",
+        error.InvalidNumber => "expected a positive number",
+        error.InvalidKvGrant => "--kv takes r or rw",
+        error.NotForThisCommand => "that option does not apply to this command",
+        else => @errorName(err),
+    };
+}
+
+fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.process.Args.Iterator, options: *Options) !void {
+    const flags = &options.flags;
+    while (arguments.next()) |argument| {
+        if (std.mem.eql(u8, argument, "--help") or std.mem.eql(u8, argument, "-h")) return error.Help;
+        if (!std.mem.startsWith(u8, argument, "--")) {
+            try options.positional.append(allocator, argument);
+            continue;
+        }
+        // Options without a value.
+        if (std.mem.eql(u8, argument, "--http")) {
+            if (!options.deploys(command)) return error.NotForThisCommand;
+            flags.http = true;
+            continue;
+        } else if (std.mem.eql(u8, argument, "--dry-run")) {
+            if (!options.deploys(command)) return error.NotForThisCommand;
+            options.dry_run = true;
+            continue;
+        } else if (std.mem.eql(u8, argument, "--clean-session")) {
+            if (command != .worker or !options.deploys(command)) return error.NotForThisCommand;
+            options.worker.clean_session = true;
+            continue;
+        } else if (std.mem.eql(u8, argument, "--async")) {
+            if (command != .invoke) return error.NotForThisCommand;
+            options.async_invoke = true;
+            continue;
+        }
+        const value = arguments.next() orelse return error.MissingOptionValue;
+        if (std.mem.eql(u8, argument, "--url")) {
+            options.server.url = value;
+        } else if (std.mem.eql(u8, argument, "--user")) {
+            options.server.user = value;
+        } else if (std.mem.eql(u8, argument, "--password")) {
+            options.server.password = value;
+        } else if (std.mem.eql(u8, argument, "--ttl")) {
+            if (options.stream_action != .token) return error.NotForThisCommand;
+            options.ttl_seconds = try positive(value);
+        } else if (!options.deploys(command)) {
+            return error.UnknownOption;
+        } else if (command == .worker and try parseWorkerOption(allocator, argument, value, options)) {
+            continue;
+        } else if (std.mem.eql(u8, argument, "--manifest")) {
+            options.manifest_path = value;
+        } else if (std.mem.eql(u8, argument, "--handler")) {
+            flags.handler = value;
+        } else if (std.mem.eql(u8, argument, "--every")) {
+            try flags.every.append(allocator, try positive(value));
+        } else if (std.mem.eql(u8, argument, "--on")) {
+            try flags.on.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--kv")) {
+            if (!std.mem.eql(u8, value, "r") and !std.mem.eql(u8, value, "rw")) return error.InvalidKvGrant;
+            flags.kv = value;
+        } else if (std.mem.eql(u8, argument, "--documents")) {
+            try flags.documents.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--publish")) {
+            try flags.publish.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--timeout-ms")) {
+            flags.timeout_ms = try positive(value);
+        } else if (std.mem.eql(u8, argument, "--cpu-ms")) {
+            flags.cpu_ms = try positive(value);
+        } else if (std.mem.eql(u8, argument, "--memory-mb")) {
+            flags.memory_mb = try positive(value);
+        } else if (std.mem.eql(u8, argument, "--concurrency")) {
+            flags.concurrency = try positive(value);
+        } else return error.UnknownOption;
+    }
+    const count = options.positional.items.len;
+    const valid_count = switch (command) {
+        .deploy => count == 3,
+        .list => count == 1,
+        .invoke => count == 2 or count == 3,
+        .worker => switch (options.worker_action.?) {
+            .deploy => count == 2 or count == 3,
+            .list => count == 1,
+            else => count == 2,
+        },
+        .stream => switch (options.stream_action.?) {
+            .token => count >= 2 and count <= 17,
+            .list => count == 1,
+        },
+    };
+    if (!valid_count) return error.WrongArgumentCount;
+    if (options.manifest_path != null and flags.any()) return error.ManifestAndFlags;
+    if (command == .worker) {
+        if (options.spec_path != null and (options.worker.anySource() or options.worker.function != null)) return error.SpecAndFlags;
+        if (count == 2 and (flags.any() or options.manifest_path != null)) return error.ManifestWithoutSource;
+    }
+}
+
+/// Worker spec options; false when `argument` is not one.
+fn parseWorkerOption(allocator: std.mem.Allocator, argument: []const u8, value: []const u8, options: *Options) !bool {
+    const worker_flags = &options.worker;
+    if (std.mem.eql(u8, argument, "--spec")) {
+        options.spec_path = value;
+    } else if (std.mem.eql(u8, argument, "--function")) {
+        worker_flags.function = value;
+    } else if (std.mem.eql(u8, argument, "--source")) {
+        worker_flags.source = value;
+    } else if (std.mem.eql(u8, argument, "--cron")) {
+        worker_flags.cron = value;
+    } else if (std.mem.eql(u8, argument, "--topic")) {
+        try worker_flags.topics.append(allocator, value);
+    } else if (std.mem.eql(u8, argument, "--qos")) {
+        const qos = std.fmt.parseInt(u32, value, 10) catch return error.InvalidQos;
+        if (qos > 1) return error.InvalidQos;
+        worker_flags.qos = qos;
+    } else if (std.mem.eql(u8, argument, "--client-id")) {
+        worker_flags.client_id = value;
+    } else if (std.mem.eql(u8, argument, "--keepalive")) {
+        worker_flags.keepalive_s = try positive(value);
+    } else if (std.mem.eql(u8, argument, "--batch")) {
+        worker_flags.max_messages = try positive(value);
+    } else if (std.mem.eql(u8, argument, "--max-wait-ms")) {
+        worker_flags.max_wait_ms = std.fmt.parseInt(u32, value, 10) catch return error.InvalidNumber;
+    } else if (std.mem.eql(u8, argument, "--max-bytes")) {
+        worker_flags.max_bytes = try positive(value);
+    } else if (std.mem.eql(u8, argument, "--max-pending")) {
+        worker_flags.max_pending_batches = try positive(value);
+    } else return false;
+    return true;
+}
+
+fn positive(text: []const u8) !u32 {
+    const value = std.fmt.parseInt(u32, text, 10) catch return error.InvalidNumber;
+    if (value == 0) return error.InvalidNumber;
+    return value;
+}
+
+// --- manifest ------------------------------------------------------------------------
+
+pub const ManifestError = error{ InvalidDocumentGrant, InvalidDocumentTrigger, OutOfMemory };
+
+const On = struct {
+    collection: []const u8,
+    target: union(enum) { all, id: []const u8, prefix: []const u8 } = .all,
+    ops: ?[]const u8 = null,
+};
+
+/// `<collection>[/<id>|/<prefix>*][:ops]`. Collections hold no `/` or `:`,
+/// but ids may hold `:`, so after an id only a trailing `:` followed by
+/// operation names is read as ops: `settings/a:b` names the id `a:b`.
+fn parseOn(spec: []const u8) ManifestError!On {
+    const end = std.mem.findAny(u8, spec, "/:") orelse spec.len;
+    var on = On{ .collection = spec[0..end] };
+    if (on.collection.len == 0) return error.InvalidDocumentTrigger;
+    var rest = spec[end..];
+    if (rest.len != 0 and rest[0] == '/') {
+        rest = rest[1..];
+        if (std.mem.findScalarLast(u8, rest, ':')) |colon| {
+            if (validOps(rest[colon + 1 ..])) {
+                on.ops = rest[colon + 1 ..];
+                rest = rest[0..colon];
+            }
+        }
+        if (rest.len == 0) return error.InvalidDocumentTrigger;
+        if (rest[rest.len - 1] == '*') {
+            if (rest.len == 1) return error.InvalidDocumentTrigger;
+            on.target = .{ .prefix = rest[0 .. rest.len - 1] };
+        } else on.target = .{ .id = rest };
+    } else if (rest.len != 0) {
+        // rest[0] == ':'
+        on.ops = rest[1..];
+    }
+    if (on.ops) |ops| if (!validOps(ops)) return error.InvalidDocumentTrigger;
+    return on;
+}
+
+fn validOps(names: []const u8) bool {
+    var ops = std.mem.splitScalar(u8, names, ',');
+    while (ops.next()) |op| {
+        if (!std.mem.eql(u8, op, "create") and !std.mem.eql(u8, op, "update") and !std.mem.eql(u8, op, "delete")) return false;
+    }
+    return true;
+}
+
+/// The manifest the flags describe, as JSON. With no trigger flags the
+/// `triggers` field is omitted, which means an HTTP trigger.
+pub fn buildManifest(allocator: std.mem.Allocator, flags: ManifestFlags) ManifestError![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    writeManifest(&json, flags) catch |err| return switch (err) {
+        error.WriteFailed => error.OutOfMemory,
+        else => |other| other,
+    };
+    return out.toOwnedSlice();
+}
+
+fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError || std.Io.Writer.Error)!void {
+    try json.beginObject();
+    if (flags.handler) |handler| {
+        try json.objectField("handler");
+        try json.write(handler);
+    }
+    if (flags.timeout_ms != null or flags.cpu_ms != null or flags.memory_mb != null or flags.concurrency != null) {
+        try json.objectField("limits");
+        try json.beginObject();
+        inline for (.{ "timeout_ms", "cpu_ms", "memory_mb", "concurrency" }) |name| {
+            if (@field(flags, name)) |value| {
+                try json.objectField(name);
+                try json.write(value);
+            }
+        }
+        try json.endObject();
+    }
+    if (flags.http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.no_default_trigger) {
+        try json.objectField("triggers");
+        try json.beginArray();
+        if (flags.http) try json.write(.{ .type = "http" });
+        for (flags.every.items) |seconds| try json.write(.{ .type = "schedule", .every_seconds = seconds });
+        for (flags.on.items) |spec| {
+            const on = try parseOn(spec);
+            try json.beginObject();
+            try json.objectField("type");
+            try json.write("document");
+            try json.objectField("collection");
+            try json.write(on.collection);
+            switch (on.target) {
+                .all => {},
+                .id => |id| {
+                    try json.objectField("id");
+                    try json.write(id);
+                },
+                .prefix => |prefix| {
+                    try json.objectField("id_prefix");
+                    try json.write(prefix);
+                },
+            }
+            if (on.ops) |names| {
+                try json.objectField("ops");
+                try json.beginArray();
+                var ops = std.mem.splitScalar(u8, names, ',');
+                while (ops.next()) |op| try json.write(op);
+                try json.endArray();
+            }
+            try json.endObject();
+        }
+        try json.endArray();
+    }
+    try json.objectField("grants");
+    try json.beginObject();
+    if (flags.kv) |kv| {
+        try json.objectField("kv");
+        try json.write(.{ .read = true, .write = std.mem.eql(u8, kv, "rw") });
+    }
+    if (flags.documents.items.len != 0) {
+        try json.objectField("documents");
+        try json.beginObject();
+        for (flags.documents.items) |spec| {
+            const equals = std.mem.findScalar(u8, spec, '=') orelse return error.InvalidDocumentGrant;
+            const access = spec[equals + 1 ..];
+            if (equals == 0) return error.InvalidDocumentGrant;
+            try json.objectField(spec[0..equals]);
+            if (std.mem.eql(u8, access, "r")) {
+                try json.write(.{"read"});
+            } else if (std.mem.eql(u8, access, "w")) {
+                try json.write(.{"write"});
+            } else if (std.mem.eql(u8, access, "rw")) {
+                try json.write(.{ "read", "write" });
+            } else return error.InvalidDocumentGrant;
+        }
+        try json.endObject();
+    }
+    if (flags.publish.items.len != 0) {
+        try json.objectField("publish");
+        try json.write(flags.publish.items);
+    }
+    try json.endObject();
+    try json.endObject();
+}
+
+// --- commands ------------------------------------------------------------------------
+
+fn deploy(init: std.process.Init, options: *Options) !u8 {
+    const tenant = options.positional.items[0];
+    const name = options.positional.items[1];
+    if (!functions.manifest.validName(tenant) or !functions.manifest.validName(name))
+        return fail("tenant and function names use lowercase letters, digits, '-' and '_' (at most 64)", .{});
+    return deployFunction(init, options, tenant, name, options.positional.items[2]);
+}
+
+fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8, name: []const u8, path: []const u8) !u8 {
+    const allocator = init.gpa;
+    const io = init.io;
+    const cwd = std.Io.Dir.cwd();
+    const source = cwd.readFileAlloc(io, path, allocator, .limited(max_source_bytes + 1)) catch |err| switch (err) {
+        error.StreamTooLong => return fail("{s} is larger than 1 MiB", .{path}),
+        else => return fail("cannot read {s}: {s}", .{ path, @errorName(err) }),
+    };
+    defer allocator.free(source);
+    if (!std.unicode.utf8ValidateSlice(source)) return fail("{s} is not UTF-8", .{path});
+
+    const manifest_json = if (options.manifest_path) |manifest_path|
+        cwd.readFileAlloc(io, manifest_path, allocator, .limited(64 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ manifest_path, @errorName(err) })
+    else
+        buildManifest(allocator, options.flags) catch |err| return switch (err) {
+            error.InvalidDocumentGrant => fail("--documents takes <collection>=<r|w|rw>", .{}),
+            error.InvalidDocumentTrigger => fail("--on takes <collection>[/<id>|/<prefix>*][:<op>[,<op>...]], ops create, update, delete", .{}),
+            error.OutOfMemory => err,
+        };
+    defer allocator.free(manifest_json);
+
+    // The server validates again; checking here names the problem offline.
+    var manifest = functions.manifest.parse(allocator, manifest_json) catch |err| return fail("invalid manifest: {s}", .{manifestMessage(err)});
+    manifest.deinit();
+
+    var body: std.Io.Writer.Allocating = .init(allocator);
+    defer body.deinit();
+    try body.writer.writeAll("{\"manifest\":");
+    try body.writer.writeAll(manifest_json);
+    try body.writer.writeAll(",\"source\":");
+    try std.json.Stringify.value(source, .{}, &body.writer);
+    try body.writer.writeAll("}");
+
+    if (options.dry_run) {
+        try printStdout(io, body.written());
+        return 0;
+    }
+    const target = try std.fmt.allocPrint(allocator, "/api/functions/{s}/{s}", .{ tenant, name });
+    defer allocator.free(target);
+    return send(init, options.server, .PUT, target, body.written());
+}
+
+fn list(init: std.process.Init, options: *Options) !u8 {
+    const tenant = options.positional.items[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    const target = try std.fmt.allocPrint(init.gpa, "/api/functions/{s}", .{tenant});
+    defer init.gpa.free(target);
+    return send(init, options.server, .GET, target, null);
+}
+
+fn invoke(init: std.process.Init, options: *Options) !u8 {
+    const tenant = options.positional.items[0];
+    const name = options.positional.items[1];
+    if (!functions.manifest.validName(tenant) or !functions.manifest.validName(name)) return fail("invalid tenant or function name", .{});
+    const event = if (options.positional.items.len == 3) options.positional.items[2] else "{}";
+    const target = try std.fmt.allocPrint(init.gpa, "/fn/{s}/{s}{s}", .{ tenant, name, if (options.async_invoke) "/async" else "" });
+    defer init.gpa.free(target);
+    return send(init, options.server, .POST, target, event);
+}
+
+fn worker(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const tenant = options.positional.items[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    const action = options.worker_action.?;
+    if (action == .list) {
+        const target = try std.fmt.allocPrint(allocator, "/api/workers/{s}", .{tenant});
+        defer allocator.free(target);
+        return send(init, options.server, .GET, target, null);
+    }
+    const name = options.positional.items[1];
+    if (!functions.manifest.validName(name)) return fail("worker names use lowercase letters, digits, '-' and '_' (at most 64)", .{});
+    const suffix: []const u8 = switch (action) {
+        .pause => "/pause",
+        .@"resume" => "/resume",
+        else => "",
+    };
+    const target = try std.fmt.allocPrint(allocator, "/api/workers/{s}/{s}{s}", .{ tenant, name, suffix });
+    defer allocator.free(target);
+    return switch (action) {
+        .list => unreachable,
+        .status => send(init, options.server, .GET, target, null),
+        .pause, .@"resume" => send(init, options.server, .POST, target, null),
+        .delete => send(init, options.server, .DELETE, target, null),
+        .deploy => deployWorker(init, options, tenant, name, target),
+    };
+}
+
+fn deployWorker(init: std.process.Init, options: *Options, tenant: []const u8, name: []const u8, target: []const u8) !u8 {
+    const allocator = init.gpa;
+    const spec_json = if (options.spec_path) |spec_path|
+        std.Io.Dir.cwd().readFileAlloc(init.io, spec_path, allocator, .limited(64 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ spec_path, @errorName(err) })
+    else blk: {
+        const flags = options.worker;
+        if (flags.cron != null) {
+            if (flags.source != null or flags.topics.items.len != 0 or flags.qos != null or flags.client_id != null or flags.keepalive_s != null or flags.clean_session)
+                return fail("--cron cannot be combined with MQTT options", .{});
+        } else {
+            if (flags.source == null) return fail("--source or --cron is required (or --spec)", .{});
+            if (flags.topics.items.len == 0) return fail("at least one --topic is required", .{});
+        }
+        break :blk try buildSpec(allocator, options.worker.function orelse name, options.worker);
+    };
+    defer allocator.free(spec_json);
+    // Checked before deploying anything, so a bad spec changes nothing.
+    var spec = functions.worker.parse(allocator, spec_json) catch |err| return fail("invalid worker spec: {s}", .{specMessage(err)});
+    defer spec.deinit();
+
+    if (options.positional.items.len == 3) {
+        options.flags.no_default_trigger = true;
+        const deployed = try deployFunction(init, options, tenant, spec.function, options.positional.items[2]);
+        if (deployed != 0) return deployed;
+    }
+    if (options.dry_run) {
+        try printStdout(init.io, spec_json);
+        return 0;
+    }
+    return send(init, options.server, .PUT, target, spec_json);
+}
+
+/// The worker spec the flags describe, as JSON.
+pub fn buildSpec(allocator: std.mem.Allocator, function: []const u8, flags: WorkerFlags) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    try json.beginObject();
+    try json.objectField("function");
+    try json.write(function);
+    try json.objectField("source");
+    try json.beginObject();
+    if (flags.cron) |schedule| {
+        try json.objectField("type");
+        try json.write("cron");
+        try json.objectField("schedule");
+        try json.write(schedule);
+        try json.endObject();
+        try writeBatch(&json, flags);
+        try json.endObject();
+        return out.toOwnedSlice();
+    }
+    try json.objectField("type");
+    try json.write("mqtt");
+    try json.objectField("url");
+    try json.write(flags.source orelse "");
+    try json.objectField("topics");
+    try json.write(flags.topics.items);
+    if (flags.qos) |qos| {
+        try json.objectField("qos");
+        try json.write(qos);
+    }
+    if (flags.client_id) |client_id| {
+        try json.objectField("client_id");
+        try json.write(client_id);
+    }
+    if (flags.keepalive_s) |keepalive| {
+        try json.objectField("keepalive_s");
+        try json.write(keepalive);
+    }
+    if (flags.clean_session) {
+        try json.objectField("clean_session");
+        try json.write(true);
+    }
+    try json.endObject();
+    try writeBatch(&json, flags);
+    try json.endObject();
+    return out.toOwnedSlice();
+}
+
+fn writeBatch(json: *std.json.Stringify, flags: WorkerFlags) !void {
+    if (flags.max_messages != null or flags.max_wait_ms != null or flags.max_bytes != null) {
+        try json.objectField("batch");
+        try json.beginObject();
+        inline for (.{ "max_messages", "max_wait_ms", "max_bytes" }) |field| {
+            if (@field(flags, field)) |value| {
+                try json.objectField(field);
+                try json.write(value);
+            }
+        }
+        try json.endObject();
+    }
+    if (flags.max_pending_batches) |pending| {
+        try json.objectField("max_pending_batches");
+        try json.write(pending);
+    }
+}
+
+fn specMessage(err: functions.worker.Error) []const u8 {
+    return switch (err) {
+        error.InvalidSpec => "unknown fields or wrong types",
+        error.InvalidFunction => "the function name is invalid",
+        error.InvalidSource => "the source is invalid: check the url (mqtt://host[:port]), topic filters, qos, client ID and keepalive (5-3600), or the cron expression (5 fields or a macro, and it must be able to fire)",
+        error.UnsupportedSource => "unsupported source: the types are mqtt (mqtt:// only) and cron",
+        error.InvalidBatch => "a batch limit is out of range (batch 1-1000, max-wait-ms up to 60000, max-bytes 1024-524288, max-pending 1-10000)",
+        else => @errorName(err),
+    };
+}
+
+fn manifestMessage(err: functions.manifest.Error) []const u8 {
+    return switch (err) {
+        error.InvalidManifest => "unknown fields or wrong types",
+        error.InvalidHandler => "the handler must be a JavaScript identifier",
+        error.InvalidLimits => "a limit is out of range",
+        error.InvalidTrigger => "a trigger is invalid (document ops are create, update, delete)",
+        error.UnsupportedTrigger => "mqtt triggers are not supported yet",
+        error.InvalidGrant => "a publish or documents grant is invalid or duplicated",
+        else => @errorName(err),
+    };
+}
+
+fn stream(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const tenant = options.positional.items[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    switch (options.stream_action.?) {
+        .list => {
+            const target = try std.fmt.allocPrint(allocator, "/api/streams/{s}", .{tenant});
+            defer allocator.free(target);
+            return send(init, options.server, .GET, target, null);
+        },
+        .token => {
+            const channels = options.positional.items[1..];
+            for (channels) |channel| {
+                if (!std.mem.eql(u8, channel, "*") and !functions.manifest.validStreamChannel(channel))
+                    return fail("channel names are 1-64 of a-z 0-9 - _ . starting with a letter or digit, or *", .{});
+            }
+            var body: std.Io.Writer.Allocating = .init(allocator);
+            defer body.deinit();
+            try std.json.Stringify.value(.{ .channels = channels, .ttlSeconds = options.ttl_seconds orelse 3600 }, .{}, &body.writer);
+            const target = try std.fmt.allocPrint(allocator, "/api/stream-tokens/{s}", .{tenant});
+            defer allocator.free(target);
+            return send(init, options.server, .POST, target, body.written());
+        },
+    }
+}
+
+/// Send one request; print the response body on stdout for 2xx (exit 0),
+/// on stderr with the status otherwise (exit 1).
+fn send(init: std.process.Init, server: Server, method: std.http.Method, target: []const u8, body: ?[]const u8) !u8 {
+    const allocator = init.gpa;
+    const io = init.io;
+    const user = server.user orelse return fail("no admin user: set TAGLINE_ADMIN_USER or pass --user", .{});
+    const password = server.password orelse return fail("no admin password: set TAGLINE_ADMIN_PASS or pass --password", .{});
+    const authorization = try basicAuthorization(allocator, user, password);
+    defer allocator.free(authorization);
+    const url = try std.fmt.allocPrint(allocator, "{s}{s}", .{ std.mem.trimEnd(u8, server.url, "/"), target });
+    defer allocator.free(url);
+
+    var client: std.http.Client = .{ .allocator = allocator, .io = io };
+    defer client.deinit();
+    var response: std.Io.Writer.Allocating = .init(allocator);
+    defer response.deinit();
+    const result = client.fetch(.{
+        .location = .{ .url = url },
+        .method = method,
+        .payload = body,
+        .keep_alive = false,
+        .headers = .{
+            .authorization = .{ .override = authorization },
+            .content_type = .{ .override = "application/json" },
+        },
+        .response_writer = &response.writer,
+    }) catch |err| return fail("cannot reach {s}: {s}", .{ server.url, @errorName(err) });
+
+    const status = @backingInt(result.status);
+    if (status >= 200 and status < 300) {
+        try printStdout(io, response.written());
+        return 0;
+    }
+    std.debug.print("error: {d} {s}\n{s}\n", .{ status, result.status.phrase() orelse "", response.written() });
+    return 1;
+}
+
+pub fn basicAuthorization(allocator: std.mem.Allocator, user: []const u8, password: []const u8) ![]u8 {
+    const credentials = try std.fmt.allocPrint(allocator, "{s}:{s}", .{ user, password });
+    defer allocator.free(credentials);
+    const encoder = std.base64.standard.Encoder;
+    const out = try allocator.alloc(u8, "Basic ".len + encoder.calcSize(credentials.len));
+    @memcpy(out[0.."Basic ".len], "Basic ");
+    _ = encoder.encode(out["Basic ".len..], credentials);
+    return out;
+}
+
+fn printStdout(io: std.Io, text: []const u8) !void {
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    try stdout.interface.print("{s}\n", .{std.mem.trimEnd(u8, text, "\n")});
+    try stdout.interface.flush();
+}
+
+fn fail(comptime format: []const u8, args: anytype) u8 {
+    std.debug.print("error: " ++ format ++ "\n", args);
+    return 1;
+}
+
+test "flags build a manifest the parser accepts" {
+    const allocator = std.testing.allocator;
+    var flags = ManifestFlags{ .handler = "main", .http = true, .kv = "rw", .timeout_ms = 2000 };
+    defer flags.deinit(allocator);
+    try flags.every.append(allocator, 60);
+    try flags.on.append(allocator, "orders:create,update");
+    try flags.on.append(allocator, "*");
+    try flags.documents.append(allocator, "orders=rw");
+    try flags.documents.append(allocator, "*=r");
+    try flags.publish.append(allocator, "function:audit");
+    const json = try buildManifest(allocator, flags);
+    defer allocator.free(json);
+    try std.testing.expectEqualStrings(
+        "{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000},\"triggers\":[{\"type\":\"http\"},{\"type\":\"schedule\",\"every_seconds\":60}," ++
+            "{\"type\":\"document\",\"collection\":\"orders\",\"ops\":[\"create\",\"update\"]},{\"type\":\"document\",\"collection\":\"*\"}]," ++
+            "\"grants\":{\"kv\":{\"read\":true,\"write\":true},\"documents\":{\"orders\":[\"read\",\"write\"],\"*\":[\"read\"]},\"publish\":[\"function:audit\"]}}",
+        json,
+    );
+    var manifest = try functions.manifest.parse(allocator, json);
+    defer manifest.deinit();
+    try std.testing.expectEqual(@as(usize, 4), manifest.triggers.len);
+    try std.testing.expect(manifest.kv_write);
+
+    // No trigger flags: the server's default, an HTTP trigger.
+    var empty = ManifestFlags{};
+    const minimal = try buildManifest(allocator, empty);
+    defer allocator.free(minimal);
+    try std.testing.expectEqualStrings("{\"grants\":{}}", minimal);
+    empty.deinit(allocator);
+
+    var bad = ManifestFlags{};
+    defer bad.deinit(allocator);
+    try bad.documents.append(allocator, "orders");
+    try std.testing.expectError(error.InvalidDocumentGrant, buildManifest(allocator, bad));
+}
+
+test "--on names a collection, one document, or an id prefix" {
+    const allocator = std.testing.allocator;
+    var flags = ManifestFlags{};
+    defer flags.deinit(allocator);
+    try flags.on.append(allocator, "settings/global:update");
+    try flags.on.append(allocator, "devices/sensor-*");
+    try flags.on.append(allocator, "jobs/run:42");
+    try flags.on.append(allocator, "jobs/run:42:delete");
+    const json = try buildManifest(allocator, flags);
+    defer allocator.free(json);
+    try std.testing.expectEqualStrings(
+        "{\"triggers\":[{\"type\":\"document\",\"collection\":\"settings\",\"id\":\"global\",\"ops\":[\"update\"]}," ++
+            "{\"type\":\"document\",\"collection\":\"devices\",\"id_prefix\":\"sensor-\"}," ++
+            "{\"type\":\"document\",\"collection\":\"jobs\",\"id\":\"run:42\"}," ++
+            "{\"type\":\"document\",\"collection\":\"jobs\",\"id\":\"run:42\",\"ops\":[\"delete\"]}],\"grants\":{}}",
+        json,
+    );
+    var manifest = try functions.manifest.parse(allocator, json);
+    defer manifest.deinit();
+    try std.testing.expect(manifest.triggers[1].document.matches("devices", "sensor-9", .create));
+
+    for ([_][]const u8{ "", "/x", "c/", "c/*", "c:", "c:upsert" }) |spec| {
+        try std.testing.expectError(error.InvalidDocumentTrigger, parseOn(spec));
+    }
+}
+
+test "worker flags build a spec the parser accepts" {
+    const allocator = std.testing.allocator;
+    var flags = WorkerFlags{ .source = "mqtt://broker:1884", .qos = 0, .clean_session = true, .max_messages = 10 };
+    defer flags.deinit(allocator);
+    try flags.topics.append(allocator, "sensors/+/telemetry");
+    const json = try buildSpec(allocator, "ingest", flags);
+    defer allocator.free(json);
+    try std.testing.expectEqualStrings(
+        "{\"function\":\"ingest\",\"source\":{\"type\":\"mqtt\",\"url\":\"mqtt://broker:1884\",\"topics\":[\"sensors/+/telemetry\"],\"qos\":0,\"clean_session\":true},\"batch\":{\"max_messages\":10}}",
+        json,
+    );
+    var spec = try functions.worker.parse(allocator, json);
+    defer spec.deinit();
+    try std.testing.expectEqual(@as(u16, 1884), spec.source.mqtt.port);
+
+    const cron_flags = WorkerFlags{ .cron = "0 3 * * mon-fri" };
+    const cron_json = try buildSpec(allocator, "report", cron_flags);
+    defer allocator.free(cron_json);
+    try std.testing.expectEqualStrings("{\"function\":\"report\",\"source\":{\"type\":\"cron\",\"schedule\":\"0 3 * * mon-fri\"}}", cron_json);
+    var cron_spec = try functions.worker.parse(allocator, cron_json);
+    defer cron_spec.deinit();
+
+    // A worker's own function gets no trigger unless one is asked for.
+    const manifest = try buildManifest(allocator, .{ .no_default_trigger = true });
+    defer allocator.free(manifest);
+    try std.testing.expectEqualStrings("{\"triggers\":[],\"grants\":{}}", manifest);
+}
+
+test "basic authorization header" {
+    const header = try basicAuthorization(std.testing.allocator, "admin", "secret");
+    defer std.testing.allocator.free(header);
+    try std.testing.expectEqualStrings("Basic YWRtaW46c2VjcmV0", header);
+}

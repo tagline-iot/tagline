@@ -7,7 +7,7 @@ const service_mod = @import("service.zig");
 
 const testing = std.testing;
 
-const Fixture = struct {
+pub const Fixture = struct {
     tmp: std.testing.TmpDir,
     directory: [:0]u8,
     tenant_directory: []u8,
@@ -16,6 +16,16 @@ const Fixture = struct {
     service: *service_mod.Service,
 
     fn init(fixture: *Fixture) !void {
+        return fixture.initWith(.{});
+    }
+
+    pub const Overrides = struct {
+        worker_sources: ?@import("../workers/source.zig").Factory = null,
+        worker_options: @import("../workers/runner.zig").Options = .{},
+        relay_max_attempts: i64 = 5,
+    };
+
+    pub fn initWith(fixture: *Fixture, overrides: Overrides) !void {
         fixture.tmp = std.testing.tmpDir(.{});
         errdefer fixture.tmp.cleanup();
         fixture.directory = try fixture.tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
@@ -33,12 +43,15 @@ const Fixture = struct {
             .scheduler_interval_ms = 60_000,
             .relay_scan_interval_ms = 10,
             .relay_retry_base_delay_ms = 10,
+            .worker_sources = overrides.worker_sources,
+            .worker_options = overrides.worker_options,
+            .relay_max_attempts = overrides.relay_max_attempts,
         }, null);
         errdefer fixture.service.deinit();
         try fixture.service.start(fixture.loop);
     }
 
-    fn deinit(fixture: *Fixture) void {
+    pub fn deinit(fixture: *Fixture) void {
         fixture.service.deinit();
         fixture.app.deinit();
         testing.allocator.free(fixture.tenant_directory);
@@ -47,7 +60,7 @@ const Fixture = struct {
     }
 
     /// Run the loop until `done` or about five seconds pass.
-    fn runUntil(fixture: *Fixture, context: anytype, comptime done: fn (@TypeOf(context)) bool) !void {
+    pub fn runUntil(fixture: *Fixture, context: anytype, comptime done: fn (@TypeOf(context)) bool) !void {
         for (0..5000) |_| {
             try fixture.loop.run(.nowait);
             if (done(context)) return;
@@ -70,7 +83,7 @@ const Fixture = struct {
         return captured;
     }
 
-    fn kvGet(fixture: *Fixture, tenant: []const u8, key: []const u8) !?[]u8 {
+    pub fn kvGet(fixture: *Fixture, tenant: []const u8, key: []const u8) !?[]u8 {
         const tenant_path = try std.fmt.allocPrint(testing.allocator, "{s}/{s}.db", .{ fixture.tenant_directory, tenant });
         defer testing.allocator.free(tenant_path);
         var store = try @import("kvstore").Store.open(testing.allocator, tenant_path, &.{});
@@ -112,7 +125,7 @@ const Captured = struct {
     }
 };
 
-fn sleepMs(ms: u64) void {
+pub fn sleepMs(ms: u64) void {
     var remaining: std.c.timespec = .{ .sec = 0, .nsec = @intCast(ms * std.time.ns_per_ms) };
     while (std.c.nanosleep(&remaining, &remaining) != 0) {}
 }
@@ -295,6 +308,46 @@ test "document triggers invoke functions for changes after their deploy" {
 
     // o0 predates the trigger, and the delete is not a subscribed op: three
     // invocations in all (o1 create, o1 update, o2 create).
+    for (0..50) |_| {
+        try fixture.loop.run(.nowait);
+        sleepMs(2);
+    }
+    const seen = (try fixture.kvGet("acme", "seen")).?;
+    defer testing.allocator.free(seen);
+    try testing.expectEqualStrings("3", seen);
+}
+
+test "document triggers can watch one document or an id prefix" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const documents = @import("../../lib/db/kv.zig").documents;
+
+    _ = try fixture.service.deploy("acme", "watch",
+        \\{"triggers":[{"type":"document","collection":"settings","id":"global"},
+        \\ {"type":"document","collection":"devices","id_prefix":"sensor-","ops":["create"]}],
+        \\ "grants":{"kv":{"write":true}}}
+    ,
+        \\import { kv } from "tagline:data";
+        \\export async function handler(event) {
+        \\  const count = await kv.increment("seen");
+        \\  await kv.put("last", { n: count, key: event.collection + "/" + event.id + ":" + event.op });
+        \\}
+    );
+
+    const store = try fixture.service.documentStore("acme", true);
+    // Not matched: another settings document, a device without the prefix,
+    // and an update to a matching device (only creates are subscribed).
+    _ = try documents.write(store, .{ .create = .{ .collection = "settings", .id = "global2", .data = "{}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "devices", .id = "gateway-1", .data = "{}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "devices", .id = "sensor-1", .data = "{}" } }, .{});
+    _ = try documents.write(store, .{ .update = .{ .collection = "devices", .id = "sensor-1", .patch = "{\"a\":1}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "settings", .id = "global", .data = "{}" } }, .{});
+    _ = try documents.write(store, .{ .delete = .{ .collection = "settings", .id = "global" } }, .{});
+    fixture.service.documentsChanged("acme");
+
+    var last = KvCheck{ .fixture = &fixture, .key = "last", .expected = "{\"n\":3,\"key\":\"settings/global:delete\"}" };
+    try fixture.runUntil(&last, KvCheck.done);
     for (0..50) |_| {
         try fixture.loop.run(.nowait);
         sleepMs(2);

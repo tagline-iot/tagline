@@ -39,7 +39,9 @@ pub const ServerSocket = struct {
 pub const Connection = struct {
     pub const Mode = enum {
         http,
-        timeline_ws,
+        /// A long-lived response (SSE, WebSocket): reads go to the stream
+        /// owner and the idle timeout does not apply.
+        stream,
     };
 
     allocator: std.mem.Allocator,
@@ -51,8 +53,6 @@ pub const Connection = struct {
     header_end: ?usize = null,
     content_length: usize = 0,
     sent_continue: bool = false,
-    ws_buf: [65536]u8 = undefined,
-    ws_used: usize = 0,
     closed: bool = false,
     // Set once a response has been queued for async send; the write-completion
     // callback owns closing the connection. Guards against re-processing the
@@ -78,6 +78,9 @@ pub const Connection = struct {
     /// remove the connection from its bookkeeping before closing it. When null,
     /// expiry falls back to a plain `close()`.
     on_timeout: ?*const fn (*Connection) void = null,
+    /// Invoked once every handle has closed, just before the Connection is
+    /// freed; set by the listener for stream connections.
+    on_destroy: ?*const fn (*Connection) void = null,
 
     pub fn create(allocator: std.mem.Allocator, tcp: uv_mod.Tcp) !*Connection {
         const self = try allocator.create(Connection);
@@ -124,6 +127,7 @@ pub const Connection = struct {
     fn onHandleClosed(self: *Connection) void {
         self.closing_handles -= 1;
         if (self.closing_handles == 0) {
+            if (self.on_destroy) |callback| callback(self);
             self.buf.deinit(self.allocator);
             self.allocator.destroy(self);
         }
