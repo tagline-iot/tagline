@@ -134,6 +134,14 @@ Path: `docs/adr/0009-streams-sse-and-websocket-fan-out-from-functions.md`
 - [Decision](adr/0009-streams-sse-and-websocket-fan-out-from-functions.md#decision)
 - [Consequences](adr/0009-streams-sse-and-websocket-fan-out-from-functions.md#consequences)
 
+### [ADR-0010: htmx pages from functions](adr/0010-htmx-pages-from-functions.md)
+
+Path: `docs/adr/0010-htmx-pages-from-functions.md`
+
+- [Context](adr/0010-htmx-pages-from-functions.md#context)
+- [Decision](adr/0010-htmx-pages-from-functions.md#decision)
+- [Consequences](adr/0010-htmx-pages-from-functions.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -187,6 +195,7 @@ Path: `docs/guides/test-functions-workers-and-streams.md`
 Path: `docs/implementation/SLICES.md`
 
 - [Transactional outbox (ADR-003)](implementation/SLICES.md#transactional-outbox-adr-003)
+- [htmx pages (ADR-0010)](implementation/SLICES.md#htmx-pages-adr-0010)
 
 ## docs/implementation/planning/pigeon-lns-zig-rewrite-adoption
 
@@ -394,6 +403,132 @@ Path: `docs/implementation/slices/app-kv-outbox-atomicity/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/app-kv-outbox-atomicity/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/app-kv-outbox-atomicity/slice.md#remaining-limitations)
 - [Slice sizing](implementation/slices/app-kv-outbox-atomicity/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/htmx-assets
+
+### [Implementation slice: htmx-assets](implementation/slices/htmx-assets/slice.md)
+
+Path: `docs/implementation/slices/htmx-assets/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/htmx-assets/slice.md#objective)
+- [Requirement IDs](implementation/slices/htmx-assets/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/htmx-assets/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/htmx-assets/slice.md#scope)
+- [Acceptance gates](implementation/slices/htmx-assets/slice.md#acceptance-gates)
+- [State](implementation/slices/htmx-assets/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/htmx-assets/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/htmx-assets/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/htmx-assets/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/htmx-csrf
+
+### [Implementation slice: htmx-csrf](implementation/slices/htmx-csrf/slice.md)
+
+Path: `docs/implementation/slices/htmx-csrf/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/htmx-csrf/slice.md#objective)
+- [Requirement IDs](implementation/slices/htmx-csrf/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/htmx-csrf/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/htmx-csrf/slice.md#scope)
+- [Acceptance gates](implementation/slices/htmx-csrf/slice.md#acceptance-gates)
+- [State](implementation/slices/htmx-csrf/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/htmx-csrf/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/htmx-csrf/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/htmx-csrf/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/htmx-example-docs
+
+### [Implementation slice: htmx-example-docs](implementation/slices/htmx-example-docs/slice.md)
+
+Path: `docs/implementation/slices/htmx-example-docs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/htmx-example-docs/slice.md#objective)
+- [Requirement IDs](implementation/slices/htmx-example-docs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/htmx-example-docs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/htmx-example-docs/slice.md#scope)
+- [Acceptance gates](implementation/slices/htmx-example-docs/slice.md#acceptance-gates)
+- [State](implementation/slices/htmx-example-docs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/htmx-example-docs/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/htmx-example-docs/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/htmx-example-docs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/htmx-html-safety
+
+### [Implementation slice: htmx-html-safety](implementation/slices/htmx-html-safety/slice.md)
+
+Path: `docs/implementation/slices/htmx-html-safety/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/htmx-html-safety/slice.md#objective)
+- [Requirement IDs](implementation/slices/htmx-html-safety/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/htmx-html-safety/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/htmx-html-safety/slice.md#scope)
+- [Acceptance gates](implementation/slices/htmx-html-safety/slice.md#acceptance-gates)
+- [State](implementation/slices/htmx-html-safety/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/htmx-html-safety/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/htmx-html-safety/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/htmx-html-safety/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/htmx-live-updates
+
+### [Implementation slice: htmx-live-updates](implementation/slices/htmx-live-updates/slice.md)
+
+Path: `docs/implementation/slices/htmx-live-updates/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/htmx-live-updates/slice.md#objective)
+- [Requirement IDs](implementation/slices/htmx-live-updates/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/htmx-live-updates/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/htmx-live-updates/slice.md#scope)
+- [Acceptance gates](implementation/slices/htmx-live-updates/slice.md#acceptance-gates)
+- [State](implementation/slices/htmx-live-updates/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/htmx-live-updates/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/htmx-live-updates/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/htmx-live-updates/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/htmx-module
+
+### [Implementation slice: htmx-module](implementation/slices/htmx-module/slice.md)
+
+Path: `docs/implementation/slices/htmx-module/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/htmx-module/slice.md#objective)
+- [Requirement IDs](implementation/slices/htmx-module/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/htmx-module/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/htmx-module/slice.md#scope)
+- [Acceptance gates](implementation/slices/htmx-module/slice.md#acceptance-gates)
+- [State](implementation/slices/htmx-module/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/htmx-module/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/htmx-module/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/htmx-module/slice.md#slice-sizing)
 
 </details>
 

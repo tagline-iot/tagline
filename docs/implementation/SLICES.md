@@ -28,3 +28,12 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - outbox-quickjs-bridge: Expose authorized bounded transaction/enqueue commands to QuickJS with quotas and buffer ownership tests [ADR-003 Public boundary, slice 7] (after: outbox-transaction-api)
 - outbox-fault-tests: Add crash-point, restart, duplicate-delivery, stale-worker, and idempotency fault tests [ADR-003 Decision/Acceptance criteria, slice 8] (after: outbox-retries-operations)
 - outbox-load-tests: Benchmark queue depth, writer contention, delivery rate, latency, and multi-tenant fairness [ADR-003 Consequences/Acceptance criteria, slice 9] (after: outbox-fault-tests)
+
+## htmx pages (ADR-0010)
+
+- htmx-assets: Vendor pinned htmx 2 with its sse and ws extensions and serve them from the server at `/_tagline/htmx/<version>/<file>` with immutable caching [ADR-0010 Assets, slice 1]
+- htmx-html-safety: Make `tagline:html` treat htmx URL and code attributes safely, add `hx()`, and add the htmx page shell to `page()` [ADR-0010 Page shell, Escaping, slice 2] (after: htmx-assets)
+- htmx-module: Add `tagline:htmx` (`htmx()` middleware, `res.hx` headers, redirect and error handling, `render`) and `req.prefix`/`req.url()` in `tagline:http` [ADR-0010 tagline:htmx, slice 3] (after: htmx-html-safety)
+- htmx-csrf: Add `csrf()` with Origin/Sec-Fetch-Site checks and signed double-submit tokens, wired into `page()` and `csrfField()` [ADR-0010 CSRF, slice 4] (after: htmx-module)
+- htmx-live-updates: Let functions mint stream tokens with `streamToken()` and prove htmx SSE and WebSocket swaps against the stream hub [ADR-0010 Live updates, slice 5] (after: htmx-module)
+- htmx-example-docs: Add an end-to-end htmx example function, deploy script case, `functions-htmx` reference page, and cross-links; move ADR-0010 to Accepted [ADR-0010 Consequences, slice 6] (after: htmx-csrf, htmx-live-updates)

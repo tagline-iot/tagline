@@ -25,4 +25,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0007](0007-process-isolation-for-function-execution.md) | Proposed | Process isolation for function execution |
 | [ADR-0008](0008-workers-managed-sources-feeding-functions.md) | Proposed | Workers: managed sources feeding functions |
 | [ADR-0009](0009-streams-sse-and-websocket-fan-out-from-functions.md) | Proposed | Streams: SSE and WebSocket fan-out from functions |
+| [ADR-0010](0010-htmx-pages-from-functions.md) | Proposed | htmx pages from functions |
 <!-- adr-index:end -->
