@@ -23,6 +23,7 @@ Complete and dry; no tutorials and no opinions.
 <!-- docs-list:start -->
 - [tagline:crypto and tagline:secrets](functions-crypto-and-secrets.md)
 - [tagline:http: the router for HTTP functions](functions-http-router.md)
+- [tagline:underscore](functions-underscore.md)
 - [LoRaWAN codec and cryptography](lorawan-codec-crypto.md)
 - [Outbox load benchmark](outbox-load-benchmark.md)
 <!-- docs-list:end -->

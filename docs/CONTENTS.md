@@ -4419,6 +4419,10 @@ Path: `docs/reference/functions-http-router.md`
 
 </details>
 
+### [tagline:underscore](reference/functions-underscore.md)
+
+Path: `docs/reference/functions-underscore.md`
+
 ### [LoRaWAN codec and cryptography](reference/lorawan-codec-crypto.md)
 
 Path: `docs/reference/lorawan-codec-crypto.md`

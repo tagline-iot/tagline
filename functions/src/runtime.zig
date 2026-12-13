@@ -461,6 +461,8 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     const sources = [_]struct { name: []const u8, source: [:0]const u8 }{
         .{ .name = "tagline:http", .source = @embedFile("js/http.js") },
         .{ .name = "tagline:crypto", .source = @embedFile("js/crypto.js") },
+        // Underscore.js, vendored unchanged; see js/vendor/underscore/README.md.
+        .{ .name = "tagline:underscore", .source = @embedFile("js/vendor/underscore/underscore-esm.js") },
     };
     for (sources) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
@@ -1710,6 +1712,28 @@ test "tagline:http authenticates and authorizes requests" {
         "[200,\"ada\"],[401,\"Basic realm=\\\"ops\\\", charset=\\\"UTF-8\\\"\"]," ++
         "[200,\"c1\"],[401,\"ApiKey header=\\\"x-api-key\\\"\"]," ++
         "[200,\"anonymous\"],[200,\"billing\"]]");
+}
+
+test "tagline:underscore exports Underscore, default and named" {
+    const request = testRequest(
+        \\import _, { groupBy, pick, template } from "tagline:underscore";
+        \\export function handler() {
+        \\  const readings = [{ id: "a", t: 21 }, { id: "b", t: 19 }, { id: "a", t: 23 }];
+        \\  let timers;
+        \\  try { _.delay(() => {}, 1); } catch (e) { timers = e.name; }
+        \\  return {
+        \\    version: _.VERSION,
+        \\    grouped: _.mapObject(groupBy(readings, "id"), (rows) => _.pluck(rows, "t")),
+        \\    max: _.chain(readings).pluck("t").max().value(),
+        \\    picked: pick({ a: 1, b: 2, c: 3 }, "a", "c"),
+        \\    text: template("<%- name %> has <%= n %> readings")({ name: "<a>", n: 3 }),
+        \\    timers,
+        \\  };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"version\":\"1.13.8\",\"grouped\":{\"a\":[21,23],\"b\":[19]},\"max\":23," ++
+        "\"picked\":{\"a\":1,\"c\":3},\"text\":\"&lt;a&gt; has 3 readings\",\"timers\":\"ReferenceError\"}");
 }
 
 test "load failures: syntax, missing export, and foreign imports" {
