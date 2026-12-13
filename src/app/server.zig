@@ -50,7 +50,13 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         "0.0.0.0",
         udp_port,
         lorawan_mod.pingPong,
-    ) catch return error.ServerStartupFailed;
+    ) catch |err| {
+        logger_mod.err("lorawan", "listener_failed", "could not start the lorawan udp listener; is the port in use?", .{
+            .port = udp_port,
+            .error_name = @errorName(err),
+        });
+        return error.ServerStartupFailed;
+    };
     defer udp_listener.deinit();
     logger_mod.info("lorawan", "listener_started", "lorawan udp listener started", .{
         .bind_address = "0.0.0.0",
@@ -67,7 +73,13 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         handleMqttData,
     ) catch |err| switch (err) {
         error.TlsUnavailable => return error.TlsUnavailable,
-        else => return error.ServerStartupFailed,
+        else => {
+            logger_mod.err("mqtt", "listener_failed", "could not start the mqtt tcp listener; is the port in use?", .{
+                .port = runtime_config.mqtt_port,
+                .error_name = @errorName(err),
+            });
+            return error.ServerStartupFailed;
+        },
     };
     defer mqtt_listener.deinit();
     logger_mod.info("mqtt", "listener_started", "mqtt tcp listener started", .{

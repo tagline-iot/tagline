@@ -12,11 +12,12 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     // A function sandbox process (ADR-0007) is this binary re-executed:
     // it must not load configuration, open databases, or start threads.
     if (functions.sandbox.main(init.args.vector)) |status| return status;
-    try serve();
-    return 0;
+    return serve();
 }
 
-fn serve() !void {
+/// Returns the exit status: 1 when the server could not start, with the
+/// reason already logged.
+fn serve() !u8 {
     defer _ = gpa.detectLeaks();
     const allocator = gpa.allocator();
 
@@ -31,10 +32,10 @@ fn serve() !void {
     var app = try app_mod.App.init(allocator, runtime_config.db_path);
     defer app.deinit();
     server_mod.run(&app, &runtime_config, udp_health_port) catch |err| switch (err) {
-        error.ServerStartupFailed => return,
+        error.ServerStartupFailed => return 1,
         error.TlsUnavailable => {
             logger_mod.err("server", "tls_unavailable", "TLS was requested but OpenSSL is unavailable in this build", .{});
-            return;
+            return 1;
         },
         else => {
             logger_mod.err("server", "server_failed", "server terminated with an unrecoverable error", .{
@@ -43,4 +44,5 @@ fn serve() !void {
             return err;
         },
     };
+    return 0;
 }
