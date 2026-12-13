@@ -31,6 +31,7 @@ cases=(
     "http|hello orders|HTTP lambdas"
     "api|api|Public HTTP lambda that receives the whole request (headers, cookies, query)"
     "redux|workflow|Order workflow on tagline:redux: a state machine kept per order"
+    "htmx|board|htmx page: live board with forms, CSRF and SSE; open /fn/<tenant>/board/"
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
     "schedule|heartbeat|Schedule trigger every 5 s"
@@ -89,6 +90,14 @@ deploy_one() {
         step "Redux state machine per order: workflow"
         "$fn" deploy "$tenant" workflow "$here/workflow.js" --request --public \
             --documents workflow_orders=rw --publish stream:orders ;;
+    board)
+        step "htmx page with live updates: board"
+        # Generated once; re-running the case keeps it (and open pages' tokens).
+        if ! "$fn" secret list "$tenant" | grep -q '"board-csrf"'; then
+            openssl rand -base64 32 | "$fn" secret set "$tenant" board-csrf -
+        fi
+        "$fn" deploy "$tenant" board "$here/board.js" --request --public \
+            --documents cards=rw --publish stream:board --secret board-csrf ;;
     order-audit)
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \

@@ -177,7 +177,8 @@ can then build correct absolute URLs wherever the function is mounted.
 - **Minting tokens.** `streamToken(channels, { ttlSeconds, send })` in
   `tagline:events` asks the host for a stream token.
   - Each channel must be covered by one of the function's
-    `stream:<channel>` publish grants.
+    `stream:<channel>` publish grants. `*` is refused, since no function
+    can hold a `stream:*` grant.
   - The host signs the token with the hub key, which never enters
     JavaScript. The lifetime limits of ADR-0009 apply.
 - **SSE.**
@@ -189,8 +190,12 @@ can then build correct absolute URLs wherever the function is mounted.
   - Elements with `hx-trigger="sse:_gap"` reload when the hub reports lost
     events.
 - **WebSocket.**
-  - A page connects with `hx-ext="ws" ws-connect=...`, using a `send`
-    token.
+  - The hub sends `{"id","type","data"}` frames, which the `ws` extension
+    would not swap. A small extension of ours, `tagline-ws`, served with
+    htmx, unwraps them: it hands over `data` when it is text and turns
+    `_gap` and `_error` into `tagline:gap` and `tagline:error` events.
+  - A page connects with `hx-ext="ws, tagline-ws" ws-connect=...`, using a
+    `send` token.
   - `ws-send` forms arrive at the function's `stream` trigger as JSON
     messages: the form values plus a `HEADERS` object.
   - The function answers that client with

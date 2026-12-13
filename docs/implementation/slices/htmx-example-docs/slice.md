@@ -42,7 +42,11 @@ ADR-0010 Consequences, slice 6
 - The example, the deploy case and the smoke script.
 - `docs/reference/functions-htmx.md`: setup, request and response helpers,
   rendering, errors, CSRF, live updates, escaping rules, and limits.
-- Status change of ADR-0010 to Accepted once slices 1–5 are merged.
+- Status change of ADR-0010 to Accepted once slices 1–5 are merged and
+  the owner accepts it: left to the owner (still Proposed).
+- The example is `functions/examples/board.js` with the `board` case in
+  `deploy.sh` (`htmx` names the case) and `functions/examples/htmx-smoke.sh`.
+  The reference page was written along with slices 3-5.
 
 ### Excluded
 
@@ -53,14 +57,14 @@ ADR-0010 Consequences, slice 6
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | Smoke script against a local server; then `make tagline-host-ci` | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | Smoke script against a local server; then `make tagline-host-ci` | Passed: `deploy.sh board` then `htmx-smoke.sh` against a local server, 10/10 checks (page, fragment and Vary, 403 without token and cross-site, add with trigger, card on the stream as escaped HTML, 422 form, count, HX-Location, 404 fragment). Host CI exit 0. Browser run not yet done. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass` (browser check and ADR acceptance pending)
 
 ## Failure, restart, and resource cases
 

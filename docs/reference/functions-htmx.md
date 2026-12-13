@@ -65,6 +65,11 @@ export const handler = app.handler();
 Deploy it with `--request --public --documents items=rw` and open
 `/fn/<tenant>/<name>/`.
 
+A fuller example is [board.js](../../functions/examples/board.js): a live
+board with CSRF, a 422 form, triggers, a redirect and SSE updates. Deploy it
+with `functions/examples/deploy.sh board` and check it with
+`functions/examples/htmx-smoke.sh`, which calls it the way htmx does.
+
 ## htmx()
 
 `app.use(htmx(options))` adds `req.htmx` and `res.hx` to every request. For
