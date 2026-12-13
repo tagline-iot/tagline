@@ -22,6 +22,8 @@ test {
     _ = @import("app/http/impl/openapi_handler.zig");
     _ = @import("app/http/impl/users_handler.zig");
     _ = @import("app/http/impl/frontend_handler.zig");
+    _ = @import("app/http/impl/htmx_assets_handler.zig");
+    _ = @import("app/http/routes.zig");
     _ = @import("app/http/frontend_assets.zig");
     _ = @import("lib/http/response.zig");
     _ = @import("lib/http/server.zig");

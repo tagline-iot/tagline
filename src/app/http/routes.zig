@@ -1,3 +1,4 @@
+const std = @import("std");
 const pipeline_mod = @import("../../lib/http/pipeline.zig");
 const router_mod = @import("../../lib/http/router.zig");
 const runtime_mod = @import("../../lib/http/runtime.zig");
@@ -6,6 +7,7 @@ const health_mod = @import("impl/health_handler.zig");
 const openapi_mod = @import("impl/openapi_handler.zig");
 const users_mod = @import("impl/users_handler.zig");
 const frontend_mod = @import("impl/frontend_handler.zig");
+const htmx_assets_mod = @import("impl/htmx_assets_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
@@ -72,9 +74,21 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.stream_token, streams_mod.issueToken, &authenticated),
     api_mod.route(api_mod.stream_list, streams_mod.listChannels, &authenticated),
     api_mod.route(api_mod.stream_dashboard, streams_mod.dashboard, &.{}),
+    // Public: function pages load htmx from here (ADR-0010).
+    api_mod.route(api_mod.htmx_asset, htmx_assets_mod.handle, &.{}),
     // Keep this last: API and operational routes take precedence over the SPA.
     router_mod.Route.init(.GET, "/*", frontend_mod.handle, &.{}),
 };
 
 pub const dispatcher = pipeline_mod.Dispatcher.init(&global_middlewares, router_mod.Router.init(&routes));
 pub const url_generator = router_mod.UrlGenerator.init(&routes);
+
+test "htmx assets route is public and does not shadow the frontend's /assets" {
+    const request_mod = @import("../../lib/http/request.zig");
+    const htmx = try dispatcher.router.match(request_mod.Request.init(.GET, "/_tagline/htmx/2.0.11/htmx.min.js", "/_tagline/htmx/2.0.11/htmx.min.js", "", &.{}));
+    try std.testing.expectEqualStrings("htmx_asset", htmx.matched.route.name.?);
+    try std.testing.expectEqual(@as(usize, 0), htmx.matched.route.middlewares.len);
+
+    const spa = try dispatcher.router.match(request_mod.Request.init(.GET, "/assets/index.js", "/assets/index.js", "", &.{}));
+    try std.testing.expect(spa.matched.route.handler == frontend_mod.handle);
+}
