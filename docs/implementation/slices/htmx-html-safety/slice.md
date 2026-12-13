@@ -51,7 +51,14 @@ ADR-0010 Page shell, Escaping, slice 2
   (URLs), `target`, `swap`, `select`, `selectOob`, `pushUrl`, `replaceUrl`,
   `confirm`, `indicator`, `include`, `boost`, `ext`, `vals` and `headers`
   (JSON), and `trigger` restricted to event names and documented modifiers.
-- `page({ htmx, htmxConfig })` as described in the ADR.
+- `page({ htmx, htmxConfig })` as described in the ADR, plus
+  `htmx: { errors: false }` to leave out the `#errors` element for pages
+  that place their own. `HTMX_PATH` and `HTMX_CONFIG` are exported; a
+  runtime test checks `HTMX_PATH` against `htmx_assets.path_prefix`.
+- Code attributes are detected anywhere inside the value, not only right
+  after `=`: `html` tracks the open attribute of the current tag from the
+  template's literal text (values are escaped, so they cannot open tags or
+  quotes). Finite numbers are allowed, for `hx-trigger="every ${n}s"`.
 - Update the html reference page with the new rules and why they exist.
 
 ### Excluded
@@ -65,14 +72,14 @@ ADR-0010 Page shell, Escaping, slice 2
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Passed: functions 72 + 8 (two new runtime tests, bytecode test unchanged), host CI exit 0. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
