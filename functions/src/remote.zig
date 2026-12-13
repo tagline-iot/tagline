@@ -15,7 +15,7 @@ pub const usage =
     \\       tagline-fn worker deploy <tenant> <name> [handler.js] [worker options] [manifest options] [server options]
     \\       tagline-fn worker list <tenant> [server options]
     \\       tagline-fn worker status|pause|resume|delete <tenant> <name> [server options]
-    \\       tagline-fn stream token <tenant> <channel>... [--ttl <seconds>] [server options]
+    \\       tagline-fn stream token <tenant> <channel>... [--ttl <seconds>] [--send] [server options]
     \\       tagline-fn stream list <tenant> [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
@@ -30,6 +30,9 @@ pub const usage =
     \\  --on <collection>[/<id>|/<prefix>*][:ops]
     \\                           document trigger on a collection, one document, or
     \\                           ids with a prefix; ops = create,update,delete; repeatable
+    \\  --on-stream <channel>[:events]
+    \\                           stream trigger: WebSocket client messages on the channel
+    \\                           (* for all); events = message,connect,disconnect; repeatable
     \\  --kv <r|rw>              kv grant
     \\  --documents <coll>=<r|w|rw>  document grant (coll may be *); repeatable
     \\  --publish <dest>         publish grant (topic, function:<name> or stream:<channel>); repeatable
@@ -56,10 +59,12 @@ pub const usage =
     \\  --max-bytes <n>          bytes per batch, and largest message (default: 262144)
     \\  --max-pending <n>        stop reading at this many undelivered batches (default: 100)
     \\
-    \\stream token issues a read-only token for subscribing to channels (* for all)
-    \\at GET /stream/<tenant>/<channel>?token=...; --ttl defaults to 3600 (max 86400).
-    \\Functions publish with publish("stream:<channel>", type, data) and a
-    \\--publish stream:<channel> grant. /streams/dashboard charts a channel.
+    \\stream token issues a token for subscribing to channels (* for all) at
+    \\GET /stream/<tenant>/<channel>?token=...; --ttl defaults to 3600 (max 86400).
+    \\With --send, WebSocket clients may also send messages, which invoke functions
+    \\deployed with --on-stream. Functions publish with publish("stream:<channel>",
+    \\type, data), or answer one client with "stream:<channel>@<connectionId>", given
+    \\a --publish stream:<channel> grant. /streams/dashboard charts a channel.
     \\
     \\server options:
     \\  --url <url>              server base URL (default: $TAGLINE_URL or http://127.0.0.1:8080)
@@ -114,6 +119,7 @@ pub const ManifestFlags = struct {
     http: bool = false,
     every: std.ArrayList(u32) = .empty,
     on: std.ArrayList([]const u8) = .empty,
+    on_stream: std.ArrayList([]const u8) = .empty,
     kv: ?[]const u8 = null,
     documents: std.ArrayList([]const u8) = .empty,
     publish: std.ArrayList([]const u8) = .empty,
@@ -128,12 +134,13 @@ pub const ManifestFlags = struct {
     fn deinit(self: *ManifestFlags, allocator: std.mem.Allocator) void {
         self.every.deinit(allocator);
         self.on.deinit(allocator);
+        self.on_stream.deinit(allocator);
         self.documents.deinit(allocator);
         self.publish.deinit(allocator);
     }
 
     fn any(self: ManifestFlags) bool {
-        return self.handler != null or self.http or self.every.items.len != 0 or self.on.items.len != 0 or
+        return self.handler != null or self.http or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null;
     }
@@ -149,6 +156,7 @@ const Options = struct {
     worker_action: ?WorkerAction = null,
     stream_action: ?StreamAction = null,
     ttl_seconds: ?u32 = null,
+    stream_send: bool = false,
     spec_path: ?[]const u8 = null,
     worker: WorkerFlags = .{},
 
@@ -247,6 +255,10 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             if (command != .worker or !options.deploys(command)) return error.NotForThisCommand;
             options.worker.clean_session = true;
             continue;
+        } else if (std.mem.eql(u8, argument, "--send")) {
+            if (options.stream_action != .token) return error.NotForThisCommand;
+            options.stream_send = true;
+            continue;
         } else if (std.mem.eql(u8, argument, "--async")) {
             if (command != .invoke) return error.NotForThisCommand;
             options.async_invoke = true;
@@ -274,6 +286,8 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             try flags.every.append(allocator, try positive(value));
         } else if (std.mem.eql(u8, argument, "--on")) {
             try flags.on.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--on-stream")) {
+            try flags.on_stream.append(allocator, value);
         } else if (std.mem.eql(u8, argument, "--kv")) {
             if (!std.mem.eql(u8, value, "r") and !std.mem.eql(u8, value, "rw")) return error.InvalidKvGrant;
             flags.kv = value;
@@ -355,7 +369,7 @@ fn positive(text: []const u8) !u32 {
 
 // --- manifest ------------------------------------------------------------------------
 
-pub const ManifestError = error{ InvalidDocumentGrant, InvalidDocumentTrigger, OutOfMemory };
+pub const ManifestError = error{ InvalidDocumentGrant, InvalidDocumentTrigger, InvalidStreamTrigger, OutOfMemory };
 
 const On = struct {
     collection: []const u8,
@@ -430,7 +444,7 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
         }
         try json.endObject();
     }
-    if (flags.http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.no_default_trigger) {
+    if (flags.http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0 or flags.no_default_trigger) {
         try json.objectField("triggers");
         try json.beginArray();
         if (flags.http) try json.write(.{ .type = "http" });
@@ -458,6 +472,27 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
                 try json.beginArray();
                 var ops = std.mem.splitScalar(u8, names, ',');
                 while (ops.next()) |op| try json.write(op);
+                try json.endArray();
+            }
+            try json.endObject();
+        }
+        for (flags.on_stream.items) |spec| {
+            const colon = std.mem.findScalar(u8, spec, ':');
+            const channel = spec[0 .. colon orelse spec.len];
+            if (channel.len == 0) return error.InvalidStreamTrigger;
+            try json.beginObject();
+            try json.objectField("type");
+            try json.write("stream");
+            try json.objectField("channel");
+            try json.write(channel);
+            if (colon) |index| {
+                try json.objectField("events");
+                try json.beginArray();
+                var events = std.mem.splitScalar(u8, spec[index + 1 ..], ',');
+                while (events.next()) |event| {
+                    if (std.meta.stringToEnum(functions.manifest.StreamEventKind, event) == null) return error.InvalidStreamTrigger;
+                    try json.write(event);
+                }
                 try json.endArray();
             }
             try json.endObject();
@@ -522,6 +557,7 @@ fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8,
     else
         buildManifest(allocator, options.flags) catch |err| return switch (err) {
             error.InvalidDocumentGrant => fail("--documents takes <collection>=<r|w|rw>", .{}),
+            error.InvalidStreamTrigger => fail("--on-stream takes <channel>[:<event>[,<event>...]], events message, connect, disconnect", .{}),
             error.InvalidDocumentTrigger => fail("--on takes <collection>[/<id>|/<prefix>*][:<op>[,<op>...]], ops create, update, delete", .{}),
             error.OutOfMemory => err,
         };
@@ -733,7 +769,7 @@ fn stream(init: std.process.Init, options: *Options) !u8 {
             }
             var body: std.Io.Writer.Allocating = .init(allocator);
             defer body.deinit();
-            try std.json.Stringify.value(.{ .channels = channels, .ttlSeconds = options.ttl_seconds orelse 3600 }, .{}, &body.writer);
+            try std.json.Stringify.value(.{ .channels = channels, .ttlSeconds = options.ttl_seconds orelse 3600, .send = options.stream_send }, .{}, &body.writer);
             const target = try std.fmt.allocPrint(allocator, "/api/stream-tokens/{s}", .{tenant});
             defer allocator.free(target);
             return send(init, options.server, .POST, target, body.written());
@@ -834,6 +870,29 @@ test "flags build a manifest the parser accepts" {
     defer bad.deinit(allocator);
     try bad.documents.append(allocator, "orders");
     try std.testing.expectError(error.InvalidDocumentGrant, buildManifest(allocator, bad));
+}
+
+test "--on-stream builds stream triggers" {
+    const allocator = std.testing.allocator;
+    var flags = ManifestFlags{};
+    defer flags.deinit(allocator);
+    try flags.on_stream.append(allocator, "chat");
+    try flags.on_stream.append(allocator, "*:connect,disconnect");
+    try flags.publish.append(allocator, "stream:chat");
+    const json = try buildManifest(allocator, flags);
+    defer allocator.free(json);
+    try std.testing.expectEqualStrings(
+        "{\"triggers\":[{\"type\":\"stream\",\"channel\":\"chat\"},{\"type\":\"stream\",\"channel\":\"*\",\"events\":[\"connect\",\"disconnect\"]}],\"grants\":{\"publish\":[\"stream:chat\"]}}",
+        json,
+    );
+    var manifest = try functions.manifest.parse(allocator, json);
+    defer manifest.deinit();
+    try std.testing.expect(manifest.triggers[1].stream.matches("x", .connect));
+
+    var bad = ManifestFlags{};
+    defer bad.deinit(allocator);
+    try bad.on_stream.append(allocator, "chat:close");
+    try std.testing.expectError(error.InvalidStreamTrigger, buildManifest(allocator, bad));
 }
 
 test "--on names a collection, one document, or an id prefix" {

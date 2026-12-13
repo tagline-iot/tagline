@@ -11,7 +11,8 @@
 //!  "triggers": [{"type": "http"}, {"type": "schedule", "every_seconds": 60},
 //!               {"type": "document", "collection": "devices", "ops": ["create", "update"]},
 //!               {"type": "document", "collection": "settings", "id": "global"},
-//!               {"type": "document", "collection": "devices", "id_prefix": "sensor-"}],
+//!               {"type": "document", "collection": "devices", "id_prefix": "sensor-"},
+//!               {"type": "stream", "channel": "metrics", "events": ["message", "connect"]}],
 //!  "grants": {"kv": {"read": true, "write": true},
 //!             "documents": {"devices": ["read", "write"], "alerts": ["write"]},
 //!             "publish": ["alerts-webhook", "function:audit"]}}
@@ -46,6 +47,28 @@ pub const Trigger = union(enum) {
     schedule: struct { every_seconds: u32 },
     /// Invoke the function for each committed change to the collection.
     document: DocumentTrigger,
+    /// Invoke the function for messages WebSocket clients send on a stream
+    /// channel, and optionally when clients connect or disconnect (ADR-0009).
+    stream: StreamTrigger,
+};
+
+pub const StreamEventKind = enum { message, connect, disconnect };
+
+pub const StreamTrigger = struct {
+    /// A channel name, or `*` for every channel.
+    channel: []const u8,
+    message: bool = true,
+    connect: bool = false,
+    disconnect: bool = false,
+
+    pub fn matches(self: StreamTrigger, channel: []const u8, kind: StreamEventKind) bool {
+        if (!std.mem.eql(u8, self.channel, "*") and !std.mem.eql(u8, self.channel, channel)) return false;
+        return switch (kind) {
+            .message => self.message,
+            .connect => self.connect,
+            .disconnect => self.disconnect,
+        };
+    }
 };
 
 pub const DocumentTrigger = struct {
@@ -176,6 +199,20 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
                 }
                 try w.writeAll("]}");
             },
+            .stream => |stream| {
+                try w.writeAll("{\"type\":\"stream\",\"channel\":");
+                try std.json.Stringify.value(stream.channel, .{}, w);
+                try w.writeAll(",\"events\":[");
+                var first = true;
+                inline for (.{ "message", "connect", "disconnect" }) |name| {
+                    if (@field(stream, name)) {
+                        if (!first) try w.writeByte(',');
+                        first = false;
+                        try w.writeAll("\"" ++ name ++ "\"");
+                    }
+                }
+                try w.writeAll("]}");
+            },
         }
     }
     try w.print("],\"grants\":{{\"kv\":{{\"read\":{},\"write\":{}}},\"documents\":{{", .{ self.kv_read, self.kv_write });
@@ -196,6 +233,8 @@ const RawTrigger = struct {
     id: ?[]const u8 = null,
     id_prefix: ?[]const u8 = null,
     ops: ?[]const []const u8 = null,
+    channel: ?[]const u8 = null,
+    events: ?[]const []const u8 = null,
 };
 
 const RawKvGrant = struct {
@@ -243,6 +282,13 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
     for (raw_triggers, triggers) |raw_trigger, *trigger| {
         const has_document_fields = raw_trigger.collection != null or raw_trigger.ops != null or
             raw_trigger.id != null or raw_trigger.id_prefix != null;
+        const has_stream_fields = raw_trigger.channel != null or raw_trigger.events != null;
+        if (std.mem.eql(u8, raw_trigger.type, "stream")) {
+            if (raw_trigger.every_seconds != null or has_document_fields) return error.InvalidTrigger;
+            trigger.* = .{ .stream = try parseStreamTrigger(raw_trigger) };
+            continue;
+        }
+        if (has_stream_fields) return error.InvalidTrigger;
         if (std.mem.eql(u8, raw_trigger.type, "http")) {
             if (raw_trigger.every_seconds != null or has_document_fields or http_seen) return error.InvalidTrigger;
             http_seen = true;
@@ -315,6 +361,25 @@ fn parseDocumentTrigger(raw: RawTrigger) Error!DocumentTrigger {
     return trigger;
 }
 
+fn parseStreamTrigger(raw: RawTrigger) Error!StreamTrigger {
+    const channel = raw.channel orelse return error.InvalidTrigger;
+    if (!std.mem.eql(u8, channel, "*") and !validStreamChannel(channel)) return error.InvalidTrigger;
+    var trigger = StreamTrigger{ .channel = channel };
+    const events = raw.events orelse return trigger;
+    if (events.len == 0) return error.InvalidTrigger;
+    trigger.message = false;
+    for (events) |event| {
+        const kind = std.meta.stringToEnum(StreamEventKind, event) orelse return error.InvalidTrigger;
+        switch (kind) {
+            inline else => |tag| {
+                if (@field(trigger, @tagName(tag))) return error.InvalidTrigger;
+                @field(trigger, @tagName(tag)) = true;
+            },
+        }
+    }
+    return trigger;
+}
+
 /// Collection grants, sorted by collection so the canonical form is stable.
 fn parseDocumentGrants(a: std.mem.Allocator, raw: std.json.ArrayHashMap([]const []const u8)) Error![]const runtime.CollectionGrant {
     const entries = raw.map;
@@ -359,14 +424,40 @@ pub fn validDestination(destination: []const u8) bool {
     if (destination.len == 0 or destination.len > max_destination_bytes) return false;
     for (destination) |byte| if (byte <= ' ' or byte >= 0x7f) return false;
     if (functionTarget(destination)) |target| return validName(target);
-    if (streamTarget(destination)) |channel| return validStreamChannel(channel);
+    if (streamTarget(destination)) |target| {
+        if (target.connection) |connection| if (!validConnectionId(connection)) return false;
+        return validStreamChannel(target.channel);
+    }
     return true;
 }
 
-/// The channel a `stream:<channel>` destination names, or null.
-pub fn streamTarget(destination: []const u8) ?[]const u8 {
+pub const StreamTarget = struct {
+    channel: []const u8,
+    /// `stream:<channel>@<connection>` sends to one subscriber of the
+    /// channel, such as the client whose message is being answered.
+    connection: ?[]const u8 = null,
+
+    /// The destination without the connection: the grant that covers it.
+    pub fn channelDestination(destination: []const u8) []const u8 {
+        const at = std.mem.findScalar(u8, destination, '@') orelse return destination;
+        return destination[0..at];
+    }
+};
+
+/// What a `stream:<channel>[@<connection>]` destination names, or null.
+pub fn streamTarget(destination: []const u8) ?StreamTarget {
     if (!std.mem.startsWith(u8, destination, stream_destination_prefix)) return null;
-    return destination[stream_destination_prefix.len..];
+    const rest = destination[stream_destination_prefix.len..];
+    const at = std.mem.findScalar(u8, rest, '@') orelse return .{ .channel = rest };
+    return .{ .channel = rest[0..at], .connection = rest[at + 1 ..] };
+}
+
+/// Connection ids, as the stream hub hands them to functions: 1-64
+/// letters and digits.
+pub fn validConnectionId(id: []const u8) bool {
+    if (id.len == 0 or id.len > 64) return false;
+    for (id) |byte| if (!std.ascii.isAlphanumeric(byte)) return false;
+    return true;
 }
 
 /// Stream channels: 1-64 of `a-z 0-9 - _ .`, starting with a letter or digit.
@@ -524,4 +615,37 @@ test "document triggers can name one document or an id prefix" {
     const owned = try settings.dupe(std.testing.allocator);
     defer owned.free(std.testing.allocator);
     try std.testing.expectEqualStrings("global", owned.id.?);
+}
+
+test "stream triggers and per-connection destinations" {
+    const source =
+        \\{"triggers":[{"type":"stream","channel":"chat"},{"type":"stream","channel":"*","events":["disconnect","connect"]}],
+        \\ "grants":{"publish":["stream:chat"]}}
+    ;
+    var manifest = try parse(std.testing.allocator, source);
+    defer manifest.deinit();
+    const chat = manifest.triggers[0].stream;
+    try std.testing.expect(chat.matches("chat", .message) and !chat.matches("chat", .connect) and !chat.matches("other", .message));
+    const presence = manifest.triggers[1].stream;
+    try std.testing.expect(presence.matches("any", .connect) and presence.matches("any", .disconnect) and !presence.matches("any", .message));
+    const canonical = try manifest.canonicalJson(std.testing.allocator);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "{\"type\":\"stream\",\"channel\":\"chat\",\"events\":[\"message\"]},{\"type\":\"stream\",\"channel\":\"*\",\"events\":[\"connect\",\"disconnect\"]}") != null);
+    var again = try parse(std.testing.allocator, canonical);
+    defer again.deinit();
+
+    const a = std.testing.allocator;
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"stream\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"stream\",\"channel\":\"Bad\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"stream\",\"channel\":\"c\",\"events\":[]}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"stream\",\"channel\":\"c\",\"events\":[\"close\"]}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"stream\",\"channel\":\"c\",\"collection\":\"x\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"http\",\"channel\":\"c\"}]}"));
+
+    const direct = streamTarget("stream:chat@a1b2").?;
+    try std.testing.expectEqualStrings("chat", direct.channel);
+    try std.testing.expectEqualStrings("a1b2", direct.connection.?);
+    try std.testing.expect(streamTarget("stream:chat").?.connection == null);
+    try std.testing.expectEqualStrings("stream:chat", StreamTarget.channelDestination("stream:chat@a1b2"));
+    try std.testing.expect(validDestination("stream:chat@a1b2") and !validDestination("stream:chat@") and !validDestination("stream:chat@a-b"));
 }

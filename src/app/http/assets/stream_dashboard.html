@@ -20,6 +20,7 @@
   h1 { font-size: 18px; margin: 0; }
   main { padding: 16px 24px; display: grid; gap: 16px; max-width: 1200px; }
   form { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  form[hidden] { display: none; }
   label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
   input, select, button { font: inherit; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); }
   input[name=token] { width: 22em; }
@@ -57,6 +58,11 @@
   </form>
   <section class="panel tiles" id="tiles"></section>
   <section class="panel"><canvas id="chart"></canvas></section>
+  <form id="send" class="panel" hidden>
+    <label style="flex:1">Message to functions on this channel (WebSocket, token issued with send)
+      <input name="message" placeholder='{"range":"1h"} or text' style="width:100%"></label>
+    <button type="submit">Send</button>
+  </form>
   <section class="panel"><pre id="log"></pre></section>
 </main>
 <script>
@@ -68,6 +74,7 @@ const statusEl = document.getElementById("status");
 const tilesEl = document.getElementById("tiles");
 const logEl = document.getElementById("log");
 const canvas = document.getElementById("chart");
+const sendForm = document.getElementById("send");
 const colors = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6"];
 const timeFields = ["t", "ts", "time", "timestamp"];
 let source = null, series = new Map(), received = 0, maxPoints = 300, lastId = null;
@@ -91,7 +98,7 @@ function ingest(type, data, id) {
   let value = data;
   if (typeof value === "string") { try { value = JSON.parse(value); } catch { /* text */ } }
   log(`${type} ${id ?? ""} ${typeof value === "string" ? value : JSON.stringify(value)}`.slice(0, 300));
-  if (type === "_gap") return;
+  if (type === "_gap" || type === "_error") return;
   let x = Date.now();
   const fields = [];
   if (typeof value === "number") fields.push(["value", value]);
@@ -177,7 +184,17 @@ function drawChart() {
 function disconnect() {
   if (source) source.close();
   source = null;
+  sendForm.hidden = true;
 }
+
+sendForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const text = sendForm.elements.message.value;
+  if (!(source instanceof WebSocket) || source.readyState !== WebSocket.OPEN || !text) return;
+  source.send(text);
+  log(`sent ${text}`.slice(0, 300));
+  sendForm.elements.message.value = "";
+});
 
 form.addEventListener("submit", event => {
   event.preventDefault();
@@ -193,9 +210,9 @@ form.addEventListener("submit", event => {
     const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + path;
     const ws = new WebSocket(url);
     source = ws;
-    ws.onopen = () => setStatus("Connected");
+    ws.onopen = () => { setStatus("Connected"); sendForm.hidden = false; };
     ws.onmessage = e => { const m = JSON.parse(e.data); ingest(m.type, m.data, m.id); };
-    ws.onclose = e => { if (source === ws) { source = null; setStatus(`Closed (${e.code})`); } };
+    ws.onclose = e => { if (source === ws) { source = null; sendForm.hidden = true; setStatus(`Closed (${e.code})`); } };
   } else {
     const es = new EventSource(path);
     source = es;

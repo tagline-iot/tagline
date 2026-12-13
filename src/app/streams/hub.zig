@@ -17,6 +17,14 @@
 //! A subscriber that falls `max_queued_bytes` behind is disconnected rather
 //! than buffered without bound; it reconnects with its last id and catches
 //! up from the ring.
+//!
+//! Client messages: text messages a WebSocket client sends (allowed by its
+//! token), and every subscriber's connect and disconnect, go to the `sink`,
+//! which invokes the functions listening on the channel. Each subscriber has
+//! a connection id; functions answer one subscriber by publishing to
+//! `stream:<channel>@<connection id>`, which is delivered without an id and
+//! not buffered. Problems are reported to the client as `_error` events
+//! `{"code","message"}`.
 
 const std = @import("std");
 const functions = @import("functions");
@@ -37,8 +45,13 @@ pub const Config = struct {
     max_subscribers_per_tenant: usize = 256,
     heartbeat_ms: u64 = 15_000,
     max_queued_bytes: usize = 1024 * 1024,
-    /// Largest frame a WebSocket client may send (pings, close frames).
-    max_client_frame_bytes: usize = 4096,
+    /// Largest message (and frame) a WebSocket client may send.
+    max_client_message_bytes: usize = 16 * 1024,
+    /// Client messages per connection: a steady rate and a burst.
+    messages_per_second: u32 = 10,
+    message_burst: u32 = 20,
+    /// Replies to single connections waiting for the loop, per channel.
+    max_pending_direct: usize = 1024,
     /// Channels with no subscribers and no events for this long are dropped.
     idle_channel_ms: i64 = 60 * 60_000,
     clock: *const fn () i64 = time_mod.milliTimestamp,
@@ -48,6 +61,32 @@ pub const Protocol = enum { sse, websocket };
 
 pub const PublishError = error{ InvalidChannel, InvalidEventType, EventTooLarge, TooManyChannels, NotUtf8, OutOfMemory };
 pub const SubscribeError = error{ InvalidChannel, TooManySubscribers, TooManyChannels, OutOfMemory };
+
+pub const ClientEventKind = functions.manifest.StreamEventKind;
+
+/// Something a subscriber did, for the functions listening on its channel.
+/// Borrowed for the duration of `Sink.deliver`.
+pub const ClientEvent = struct {
+    tenant: []const u8,
+    channel: []const u8,
+    connection_id: []const u8,
+    kind: ClientEventKind,
+    /// The message text, for `message`.
+    message: ?[]const u8 = null,
+    /// Whether `message` is JSON.
+    json: bool = false,
+    at_ms: i64,
+};
+
+pub const SinkResult = enum { accepted, no_listener, failed };
+
+/// Receives client events on the loop thread.
+pub const Sink = struct {
+    context: *anyopaque,
+    deliver: *const fn (context: *anyopaque, event: ClientEvent) SinkResult,
+};
+
+pub const connection_id_len = 16;
 
 /// Where a subscriber starts.
 pub const Start = union(enum) {
@@ -82,6 +121,12 @@ const Event = struct {
     }
 };
 
+/// An event for one connection, waiting for the loop.
+const Direct = struct {
+    connection_id: [connection_id_len]u8,
+    event: Event,
+};
+
 const Channel = struct {
     /// `tenant/channel`.
     key: []u8,
@@ -89,6 +134,7 @@ const Channel = struct {
     ring: []?Event,
     next_seq: u64 = 1,
     subscribers: std.ArrayList(*Subscriber) = .empty,
+    direct: std.ArrayList(Direct) = .empty,
     last_active_ms: i64,
     dirty: bool = false,
 
@@ -112,6 +158,8 @@ const Channel = struct {
         for (self.ring) |*slot| if (slot.*) |*item| item.deinit(allocator);
         allocator.free(self.ring);
         self.subscribers.deinit(allocator);
+        for (self.direct.items) |*item| item.event.deinit(allocator);
+        self.direct.deinit(allocator);
         allocator.free(self.key);
     }
 };
@@ -125,6 +173,32 @@ const Subscriber = struct {
     missed: u64 = 0,
     stream: ?*Stream = null,
     reader: stream_mod.FrameReader,
+    connection_id: [connection_id_len]u8,
+    /// The client may send messages.
+    can_send: bool,
+    /// Rate limit: messages available now, refilled over time.
+    allowance: f64,
+    refilled_at_ms: i64,
+    /// A fragmented message being reassembled.
+    fragments: std.ArrayList(u8) = .empty,
+    fragment_opcode: ?stream_mod.Opcode = null,
+
+    fn deinit(self: *Subscriber, allocator: std.mem.Allocator) void {
+        self.reader.deinit(allocator);
+        self.fragments.deinit(allocator);
+        allocator.destroy(self);
+    }
+
+    /// Take one message from the rate allowance, if there is one.
+    fn takeAllowance(self: *Subscriber, config: Config, now_ms: i64) bool {
+        const elapsed: f64 = @floatFromInt(@max(0, now_ms - self.refilled_at_ms));
+        const burst: f64 = @floatFromInt(config.message_burst);
+        self.allowance = @min(burst, self.allowance + elapsed * @as(f64, @floatFromInt(config.messages_per_second)) / 1000.0);
+        self.refilled_at_ms = now_ms;
+        if (self.allowance < 1) return false;
+        self.allowance -= 1;
+        return true;
+    }
 };
 
 pub const Hub = struct {
@@ -139,6 +213,8 @@ pub const Hub = struct {
     any_dirty: bool = false,
     async_handle: ?uv_mod.Async = null,
     timer: ?uv_mod.Timer = null,
+    /// Where client messages and connects go; null drops them.
+    sink: ?Sink = null,
 
     pub fn create(allocator: std.mem.Allocator, config: Config) !*Hub {
         if (config.ring_capacity == 0) return error.InvalidConfig;
@@ -179,8 +255,7 @@ pub const Hub = struct {
                     stream.detach();
                     stream.close();
                 }
-                subscriber.reader.deinit(self.allocator);
-                self.allocator.destroy(subscriber);
+                subscriber.deinit(self.allocator);
             }
             channel.deinit(self.allocator);
             self.allocator.destroy(channel);
@@ -238,6 +313,38 @@ pub const Hub = struct {
         }
     }
 
+    /// Queue an event for one connection of a channel; dropped if that
+    /// connection is gone by the time the loop delivers it.
+    pub fn publishTo(self: *Hub, tenant: []const u8, channel_name: []const u8, connection_id: []const u8, event_type: []const u8, data: []const u8) PublishError!void {
+        if (!token_mod.validChannel(channel_name)) return error.InvalidChannel;
+        if (!validEventType(event_type)) return error.InvalidEventType;
+        if (data.len > self.config.max_event_bytes) return error.EventTooLarge;
+        if (!std.unicode.utf8ValidateSlice(data)) return error.NotUtf8;
+        // Not an id this hub hands out: nobody to deliver to.
+        if (connection_id.len != connection_id_len) return;
+        const json = std.json.validate(self.allocator, data) catch false;
+
+        self.lock();
+        defer self.unlock();
+        var key_buffer: [160]u8 = undefined;
+        const key = std.fmt.bufPrint(&key_buffer, "{s}/{s}", .{ tenant, channel_name }) catch return error.InvalidChannel;
+        const channel = self.channels.get(key) orelse return;
+        if (channel.direct.items.len >= self.config.max_pending_direct) return;
+        const owned_type = try self.allocator.dupe(u8, event_type);
+        errdefer self.allocator.free(owned_type);
+        const owned_data = try self.allocator.dupe(u8, data);
+        errdefer self.allocator.free(owned_data);
+        try channel.direct.append(self.allocator, .{
+            .connection_id = connection_id[0..connection_id_len].*,
+            .event = .{ .seq = 0, .event_type = owned_type, .data = owned_data, .json = json, .at_ms = self.config.clock() },
+        });
+        channel.dirty = true;
+        if (!self.any_dirty) {
+            self.any_dirty = true;
+            if (self.async_handle) |handle| handle.send() catch {};
+        }
+    }
+
     /// The channel, created if needed. Caller holds the lock.
     fn channelFor(self: *Hub, tenant: []const u8, channel_name: []const u8) !*Channel {
         var key_buffer: [160]u8 = undefined;
@@ -279,19 +386,26 @@ pub const Hub = struct {
     /// Turn the request into a subscription. The handler must have set the
     /// response status and headers for `protocol`; the stream opens when it
     /// returns.
-    pub fn subscribe(self: *Hub, ctx: *context_mod.Context, tenant: []const u8, channel_name: []const u8, protocol: Protocol, from: Start) SubscribeError!void {
+    /// `can_send` lets a WebSocket client send messages to functions.
+    pub fn subscribe(self: *Hub, ctx: *context_mod.Context, tenant: []const u8, channel_name: []const u8, protocol: Protocol, from: Start, can_send: bool) SubscribeError!void {
         if (!token_mod.validChannel(channel_name)) return error.InvalidChannel;
         self.lock();
         defer self.unlock();
         if (self.tenantSubscribers(tenant) >= self.config.max_subscribers_per_tenant) return error.TooManySubscribers;
         const channel = try self.channelFor(tenant, channel_name);
         const subscriber = try self.allocator.create(Subscriber);
+        var random: [connection_id_len / 2]u8 = undefined;
+        std.c.arc4random_buf(&random, random.len);
         subscriber.* = .{
             .hub = self,
             .channel = channel,
             .protocol = protocol,
             .next_seq = channel.next_seq,
-            .reader = stream_mod.FrameReader.init(self.config.max_client_frame_bytes),
+            .reader = stream_mod.FrameReader.init(self.config.max_client_message_bytes),
+            .connection_id = std.fmt.bytesToHex(random, .lower),
+            .can_send = can_send and protocol == .websocket,
+            .allowance = @floatFromInt(self.config.message_burst),
+            .refilled_at_ms = self.config.clock(),
         };
         const oldest = channel.oldestSeq();
         switch (from) {
@@ -323,23 +437,44 @@ pub const Hub = struct {
     fn onOpen(raw: *anyopaque, stream: *Stream) void {
         const subscriber: *Subscriber = @ptrCast(@alignCast(raw));
         const self = subscriber.hub;
-        self.lock();
-        defer self.unlock();
-        stream.max_queued_bytes = self.config.max_queued_bytes;
-        subscriber.stream = stream;
-        subscriber.channel.subscribers.append(self.allocator, subscriber) catch {
-            subscriber.stream = null;
-            stream.close();
-            return;
-        };
-        if (subscriber.protocol == .sse) self.write(subscriber, "retry: 3000\n\n");
-        self.deliver(subscriber);
+        {
+            self.lock();
+            defer self.unlock();
+            stream.max_queued_bytes = self.config.max_queued_bytes;
+            subscriber.stream = stream;
+            subscriber.channel.subscribers.append(self.allocator, subscriber) catch {
+                subscriber.stream = null;
+                stream.close();
+                return;
+            };
+            if (subscriber.protocol == .sse) self.write(subscriber, "retry: 3000\n\n");
+            self.deliver(subscriber);
+        }
+        _ = self.dispatch(subscriber, .connect, null, false);
+    }
+
+    /// Hand a client event to the sink, without the lock: the sink writes
+    /// to the tenant database. Loop thread.
+    fn dispatch(self: *Hub, subscriber: *Subscriber, kind: ClientEventKind, message: ?[]const u8, json: bool) SinkResult {
+        const sink = self.sink orelse return .no_listener;
+        const channel = subscriber.channel;
+        return sink.deliver(sink.context, .{
+            .tenant = channel.tenant(),
+            .channel = channel.name(),
+            .connection_id = &subscriber.connection_id,
+            .kind = kind,
+            .message = message,
+            .json = json,
+            .at_ms = self.config.clock(),
+        });
     }
 
     fn onClose(raw: *anyopaque, stream: *Stream) void {
         _ = stream;
         const subscriber: *Subscriber = @ptrCast(@alignCast(raw));
         const self = subscriber.hub;
+        // A stream that never opened never connected.
+        if (subscriber.stream != null) _ = self.dispatch(subscriber, .disconnect, null, false);
         self.lock();
         const subscribers = &subscriber.channel.subscribers;
         for (subscribers.items, 0..) |item, index| {
@@ -350,33 +485,102 @@ pub const Hub = struct {
         }
         subscriber.channel.last_active_ms = self.config.clock();
         self.unlock();
-        subscriber.reader.deinit(self.allocator);
-        self.allocator.destroy(subscriber);
+        subscriber.deinit(self.allocator);
     }
 
-    /// WebSocket control frames. Client messages are not delivered anywhere
-    /// yet (ADR-0009, phase 2); SSE clients send nothing.
+    /// WebSocket frames from the client: control frames are answered here;
+    /// complete text messages go to the sink. SSE clients send nothing.
     fn onData(raw: *anyopaque, stream: *Stream, bytes: []const u8) void {
         const subscriber: *Subscriber = @ptrCast(@alignCast(raw));
         if (subscriber.protocol != .websocket) return;
         const self = subscriber.hub;
-        self.lock();
-        defer self.unlock();
+        var messages: std.ArrayList([]u8) = .empty;
+        defer {
+            for (messages.items) |message| self.allocator.free(message);
+            messages.deinit(self.allocator);
+        }
+        {
+            self.lock();
+            defer self.unlock();
+            self.readFrames(subscriber, stream, bytes, &messages);
+        }
+        for (messages.items) |message| {
+            const json = std.json.validate(self.allocator, message) catch false;
+            const result = self.dispatch(subscriber, .message, message, json);
+            if (result == .accepted) continue;
+            self.lock();
+            defer self.unlock();
+            switch (result) {
+                .accepted => unreachable,
+                .no_listener => self.sendError(subscriber, "no-listener", "no function handles messages on this channel"),
+                .failed => self.sendError(subscriber, "unavailable", "the message could not be queued; retry later"),
+            }
+        }
+    }
+
+    /// Decode frames, answer control frames, and collect complete messages
+    /// the client may send. Lock held.
+    fn readFrames(self: *Hub, subscriber: *Subscriber, stream: *Stream, bytes: []const u8, messages: *std.ArrayList([]u8)) void {
         subscriber.reader.feed(self.allocator, bytes) catch return self.closeWebSocket(subscriber, 1009);
-        while (true) {
+        while (!stream.closed) {
             const frame = (subscriber.reader.next() catch |err| return self.closeWebSocket(subscriber, if (err == error.MessageTooLarge) 1009 else 1002)) orelse return;
             switch (frame.opcode) {
                 .ping => self.writeFrame(subscriber, .pong, frame.payload),
+                .pong => {},
                 .close => {
                     // Echo the status code, then close.
                     self.writeFrame(subscriber, .close, frame.payload[0..@min(frame.payload.len, 2)]);
                     stream.close();
                     return;
                 },
-                .pong, .text, .binary, .continuation => {},
+                .text, .binary, .continuation => {
+                    // Reassemble fragments; a new data frame may not start
+                    // inside a fragmented message, nor a continuation outside one.
+                    const opcode = if (frame.opcode == .continuation) subscriber.fragment_opcode orelse return self.closeWebSocket(subscriber, 1002) else blk: {
+                        if (subscriber.fragment_opcode != null) return self.closeWebSocket(subscriber, 1002);
+                        break :blk frame.opcode;
+                    };
+                    if (subscriber.fragments.items.len + frame.payload.len > self.config.max_client_message_bytes) return self.closeWebSocket(subscriber, 1009);
+                    subscriber.fragments.appendSlice(self.allocator, frame.payload) catch return self.closeWebSocket(subscriber, 1011);
+                    if (!frame.fin) {
+                        subscriber.fragment_opcode = opcode;
+                        continue;
+                    }
+                    subscriber.fragment_opcode = null;
+                    defer subscriber.fragments.clearRetainingCapacity();
+                    if (opcode == .binary) {
+                        self.sendError(subscriber, "unsupported", "send text messages (JSON or UTF-8)");
+                        continue;
+                    }
+                    if (!std.unicode.utf8ValidateSlice(subscriber.fragments.items)) return self.closeWebSocket(subscriber, 1007);
+                    if (!subscriber.can_send) {
+                        self.sendError(subscriber, "send-denied", "this connection may not send messages; use a token issued with send");
+                        continue;
+                    }
+                    if (!subscriber.takeAllowance(self.config, self.config.clock())) {
+                        self.sendError(subscriber, "rate-limited", "too many messages; slow down");
+                        continue;
+                    }
+                    const message = self.allocator.dupe(u8, subscriber.fragments.items) catch return self.closeWebSocket(subscriber, 1011);
+                    messages.append(self.allocator, message) catch {
+                        self.allocator.free(message);
+                        return self.closeWebSocket(subscriber, 1011);
+                    };
+                },
                 _ => return self.closeWebSocket(subscriber, 1002),
             }
         }
+    }
+
+    /// An `_error` event for this subscriber only. Lock held.
+    fn sendError(self: *Hub, subscriber: *Subscriber, code: []const u8, message: []const u8) void {
+        var body: std.Io.Writer.Allocating = .init(self.allocator);
+        defer body.deinit();
+        std.json.Stringify.value(.{ .code = code, .message = message }, .{}, &body.writer) catch return;
+        var out: std.ArrayList(u8) = .empty;
+        defer out.deinit(self.allocator);
+        self.appendMessage(subscriber, &out, null, "_error", body.written(), true) catch return;
+        self.write(subscriber, out.items);
     }
 
     fn closeWebSocket(self: *Hub, subscriber: *Subscriber, code: u16) void {
@@ -421,6 +625,25 @@ pub const Hub = struct {
         subscriber.missed = 0;
         subscriber.next_seq = channel.next_seq;
         self.write(subscriber, out.items);
+    }
+
+    /// Events for single connections; those whose connection has gone are
+    /// dropped. Lock held.
+    fn deliverDirect(self: *Hub, channel: *Channel) void {
+        defer {
+            for (channel.direct.items) |*item| item.event.deinit(self.allocator);
+            channel.direct.clearRetainingCapacity();
+        }
+        for (channel.direct.items) |*item| {
+            for (channel.subscribers.items) |subscriber| {
+                if (!std.mem.eql(u8, &subscriber.connection_id, &item.connection_id)) continue;
+                var out: std.ArrayList(u8) = .empty;
+                defer out.deinit(self.allocator);
+                self.appendMessage(subscriber, &out, null, item.event.event_type, item.event.data, item.event.json) catch break;
+                self.write(subscriber, out.items);
+                break;
+            }
+        }
     }
 
     fn render(self: *Hub, subscriber: *Subscriber, out: *std.ArrayList(u8)) !void {
@@ -469,6 +692,7 @@ pub const Hub = struct {
             if (!channel.dirty) continue;
             channel.dirty = false;
             for (channel.subscribers.items) |subscriber| self.deliver(subscriber);
+            self.deliverDirect(channel);
         }
     }
 
@@ -595,10 +819,14 @@ const TestStream = struct {
 
     /// Subscribe through a request context, then open like the server does.
     fn open(self: *TestStream, hub: *Hub, protocol: Protocol, from: Start) !void {
+        return self.openWith(hub, protocol, from, true);
+    }
+
+    fn openWith(self: *TestStream, hub: *Hub, protocol: Protocol, from: Start, can_send: bool) !void {
         const request_mod = @import("../../lib/http/request.zig");
         var ctx = context_mod.Context.init(std.testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
         defer ctx.deinit();
-        try hub.subscribe(&ctx, "acme", "metrics", protocol, from);
+        try hub.subscribe(&ctx, "acme", "metrics", protocol, from, can_send);
         const handler = ctx.stream_handler.?;
         self.stream.handler = handler;
         handler.on_open(handler.context, &self.stream);
@@ -698,4 +926,119 @@ test "publishing checks channels, types, sizes and per-tenant limits" {
     try hub.publish("acme", "a", "point", "1");
     try std.testing.expectError(error.TooManyChannels, hub.publish("acme", "b", "point", "1"));
     try hub.publish("other", "b", "point", "1");
+}
+
+/// Records client events and answers with a fixed result.
+const TestSink = struct {
+    result: SinkResult = .accepted,
+    events: std.ArrayList([]u8) = .empty,
+
+    fn sink(self: *TestSink) Sink {
+        return .{ .context = self, .deliver = deliver };
+    }
+
+    fn deliver(raw: *anyopaque, event: ClientEvent) SinkResult {
+        const self: *TestSink = @ptrCast(@alignCast(raw));
+        const line = std.fmt.allocPrint(std.testing.allocator, "{s}/{s} {s} {s} json={}", .{ event.tenant, event.channel, @tagName(event.kind), event.message orelse "-", event.json }) catch unreachable;
+        self.events.append(std.testing.allocator, line) catch unreachable;
+        return self.result;
+    }
+
+    fn deinit(self: *TestSink) void {
+        for (self.events.items) |line| std.testing.allocator.free(line);
+        self.events.deinit(std.testing.allocator);
+    }
+};
+
+/// A masked client frame.
+fn clientFrame(buffer: []u8, first_byte: u8, payload: []const u8) []const u8 {
+    buffer[0] = first_byte;
+    buffer[1] = 0x80 | @as(u8, @intCast(payload.len));
+    @memcpy(buffer[2..6], &[_]u8{ 1, 2, 3, 4 });
+    for (payload, 0..) |byte, index| buffer[6 + index] = byte ^ @as(u8, @intCast(index % 4 + 1));
+    return buffer[0 .. 6 + payload.len];
+}
+
+/// The text of each server frame in `bytes`.
+fn serverTexts(allocator: std.mem.Allocator, bytes: []const u8) ![][]const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var rest = bytes;
+    while (rest.len >= 2) {
+        const len = rest[1];
+        try out.append(allocator, rest[2 .. 2 + len]);
+        rest = rest[2 + len ..];
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "client messages reach the sink within limits, and replies reach one connection" {
+    const hub = try Hub.create(std.testing.allocator, .{ .message_burst = 3, .messages_per_second = 0, .clock = fixedClock });
+    defer hub.destroy();
+    var sink: TestSink = .{};
+    defer sink.deinit();
+    hub.sink = sink.sink();
+
+    var client: TestStream = undefined;
+    client.init();
+    defer client.deinit();
+    try client.open(hub, .websocket, .buffered);
+    var other: TestStream = undefined;
+    other.init();
+    defer other.deinit();
+    try other.openWith(hub, .websocket, .buffered, false);
+    try std.testing.expectEqual(@as(usize, 2), sink.events.items.len);
+    try std.testing.expectEqualStrings("acme/metrics connect - json=false", sink.events.items[0]);
+
+    hub.lock();
+    const subscriber = hub.channels.get("acme/metrics").?.subscribers.items[0];
+    const denied = hub.channels.get("acme/metrics").?.subscribers.items[1];
+    hub.unlock();
+    var buffer: [64]u8 = undefined;
+
+    // A JSON message, then one in two fragments with a ping between them.
+    Hub.onData(subscriber, &client.stream, clientFrame(&buffer, 0x81, "{\"range\":\"1h\"}"));
+    var fragmented: std.ArrayList(u8) = .empty;
+    defer fragmented.deinit(std.testing.allocator);
+    try fragmented.appendSlice(std.testing.allocator, clientFrame(&buffer, 0x01, "hel"));
+    try fragmented.appendSlice(std.testing.allocator, clientFrame(&buffer, 0x89, ""));
+    try fragmented.appendSlice(std.testing.allocator, clientFrame(&buffer, 0x80, "lo"));
+    Hub.onData(subscriber, &client.stream, fragmented.items);
+    try std.testing.expectEqualStrings("acme/metrics message {\"range\":\"1h\"} json=true", sink.events.items[2]);
+    try std.testing.expectEqualStrings("acme/metrics message hello json=false", sink.events.items[3]);
+    try std.testing.expectEqualSlices(u8, &.{ 0x8a, 0 }, client.out.items); // the pong
+
+    // Binary is refused, the third message spends the burst, the fourth is limited.
+    client.out.clearRetainingCapacity();
+    Hub.onData(subscriber, &client.stream, clientFrame(&buffer, 0x82, "x"));
+    sink.result = .no_listener;
+    Hub.onData(subscriber, &client.stream, clientFrame(&buffer, 0x81, "3"));
+    Hub.onData(subscriber, &client.stream, clientFrame(&buffer, 0x81, "4"));
+    const texts = try serverTexts(std.testing.allocator, client.out.items);
+    defer std.testing.allocator.free(texts);
+    try std.testing.expectEqual(@as(usize, 3), texts.len);
+    try std.testing.expect(std.mem.find(u8, texts[0], "\"code\":\"unsupported\"") != null);
+    try std.testing.expect(std.mem.find(u8, texts[1], "\"code\":\"no-listener\"") != null);
+    try std.testing.expect(std.mem.find(u8, texts[2], "\"code\":\"rate-limited\"") != null);
+    try std.testing.expectEqual(@as(usize, 5), sink.events.items.len);
+
+    // A connection without send permission.
+    Hub.onData(denied, &other.stream, clientFrame(&buffer, 0x81, "hi"));
+    try std.testing.expect(std.mem.find(u8, other.out.items, "\"code\":\"send-denied\"") != null);
+    try std.testing.expectEqual(@as(usize, 5), sink.events.items.len);
+
+    // A reply to the first connection only; an unknown id is dropped.
+    client.out.clearRetainingCapacity();
+    other.out.clearRetainingCapacity();
+    try hub.publishTo("acme", "metrics", &subscriber.connection_id, "range", "{\"ok\":true}");
+    try hub.publishTo("acme", "metrics", "0000000000000000", "range", "{}");
+    try hub.publishTo("acme", "absent", &subscriber.connection_id, "range", "{}");
+    hub.lock();
+    hub.deliverDirect(hub.channels.get("acme/metrics").?);
+    hub.unlock();
+    try std.testing.expectEqualStrings("{\"id\":null,\"type\":\"range\",\"data\":{\"ok\":true}}", client.out.items[2..]);
+    try std.testing.expectEqual(@as(usize, 0), other.out.items.len);
+
+    // Disconnects are reported too.
+    client.finish();
+    try std.testing.expectEqualStrings("acme/metrics disconnect - json=false", sink.events.items[5]);
 }

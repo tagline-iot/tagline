@@ -24,7 +24,10 @@
 //! Streams (ADR-0009): outbox events for `stream:<channel>` go to the
 //! stream hub (`streams/hub.zig`), which fans them out to SSE and WebSocket
 //! subscribers. The relay is woken after every invocation so events a
-//! function published leave without waiting for the next scan.
+//! function published leave without waiting for the next scan. Messages
+//! WebSocket clients send, and connects and disconnects, come back from the
+//! hub on the loop thread and are enqueued for functions with a matching
+//! `stream` trigger, like any asynchronous invocation.
 
 const std = @import("std");
 const functions = @import("functions");
@@ -148,6 +151,8 @@ pub const Service = struct {
     /// Fans `stream:` events out to subscribers.
     hub: *hub_mod.Hub,
     stream_signer: token_mod.Signer,
+    /// Orders client events queued in the same millisecond (loop thread).
+    client_event_counter: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, control: *Db, config: Config, fallback: ?transport_mod.Transport) !*Service {
         const self = try allocator.create(Service);
@@ -165,6 +170,7 @@ pub const Service = struct {
         errdefer self.io_backend.deinit();
         self.hub = try hub_mod.Hub.create(allocator, config.streams);
         errdefer self.hub.destroy();
+        self.hub.sink = .{ .context = self, .deliver = onClientEvent };
         std.Io.Dir.cwd().createDirPath(self.io(), config.tenant_directory) catch return error.TenantDirectoryUnavailable;
         self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers, .isolation = config.isolation, .sandbox = config.sandbox });
         return self;
@@ -635,6 +641,16 @@ pub const Service = struct {
         return runtime;
     }
 
+    /// Loop thread: a stream client's message, connect or disconnect.
+    fn onClientEvent(context: *anyopaque, event: hub_mod.ClientEvent) hub_mod.SinkResult {
+        const self: *Service = @ptrCast(@alignCast(context));
+        const tenant = self.tenantRuntime(event.tenant) catch return .no_listener;
+        return tenant.enqueueClientEvent(event) catch |err| {
+            logger_mod.warn("streams", "client_event_failed", "could not queue a stream client event", .{ .tenant_id = event.tenant, .channel = event.channel, .kind = @tagName(event.kind), .error_name = @errorName(err) });
+            return .failed;
+        };
+    }
+
     fn writeLog(context: ?*anyopaque, level: functions.runtime.LogLevel, invocation: *const functions.runtime.Context, message: []const u8) void {
         _ = context;
         const fields = .{ .tenant_id = invocation.tenant, .function = invocation.function_name, .version = invocation.version, .invocation_id = invocation.invocation_id };
@@ -703,6 +719,44 @@ const Consumer = struct {
     }
 };
 
+/// A function with a `stream` trigger.
+const Listener = struct {
+    name: []u8,
+    version: i64,
+    triggers: []functions.manifest.StreamTrigger,
+
+    fn matches(self: Listener, channel: []const u8, kind: functions.manifest.StreamEventKind) bool {
+        for (self.triggers) |trigger| if (trigger.matches(channel, kind)) return true;
+        return false;
+    }
+
+    fn deinit(self: *Listener, allocator: std.mem.Allocator) void {
+        for (self.triggers) |trigger| allocator.free(trigger.channel);
+        allocator.free(self.triggers);
+        allocator.free(self.name);
+    }
+};
+
+/// The event a `stream` trigger delivers:
+/// `{"channel","connectionId","kind","message"?,"receivedAtMs"}`, with
+/// `message` embedded as JSON when it is JSON and as a string otherwise.
+fn encodeClientEvent(allocator: std.mem.Allocator, event: hub_mod.ClientEvent) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    const w = &out.writer;
+    try w.writeAll("{\"channel\":");
+    try std.json.Stringify.value(event.channel, .{}, w);
+    try w.writeAll(",\"connectionId\":");
+    try std.json.Stringify.value(event.connection_id, .{}, w);
+    try w.print(",\"kind\":\"{s}\"", .{@tagName(event.kind)});
+    if (event.message) |message| {
+        try w.writeAll(",\"message\":");
+        if (event.json) try w.writeAll(message) else try std.json.Stringify.value(message, .{}, w);
+    }
+    try w.print(",\"receivedAtMs\":{d}}}", .{event.at_ms});
+    return out.toOwnedSlice();
+}
+
 /// A tenant's connection, with its relay and document store. Heap-allocated:
 /// the relay's uv handles and its transport point at it.
 const TenantRuntime = struct {
@@ -716,6 +770,9 @@ const TenantRuntime = struct {
     stopped: bool = false,
     consumers: std.ArrayList(Consumer) = .empty,
     consumers_generation: u64 = 0,
+    /// Functions with a `stream` trigger (loop thread).
+    listeners: std.ArrayList(Listener) = .empty,
+    listeners_generation: u64 = 0,
     last_prune_ms: i64 = 0,
     last_optimize_ms: i64 = 0,
 
@@ -760,6 +817,8 @@ const TenantRuntime = struct {
         self.relay.deinit();
         for (self.consumers.items) |*consumer| consumer.deinit(allocator);
         self.consumers.deinit(allocator);
+        for (self.listeners.items) |*listener| listener.deinit(allocator);
+        self.listeners.deinit(allocator);
         self.store.close();
         self.db.destroy();
         allocator.free(self.database_path);
@@ -811,6 +870,76 @@ const TenantRuntime = struct {
             };
         }
         if (enqueued > 0) self.relay.wake();
+    }
+
+    // --- stream triggers (loop thread) ---------------------------------------------
+
+    /// Enqueue one invocation per function listening for this event.
+    fn enqueueClientEvent(self: *TenantRuntime, event: hub_mod.ClientEvent) !hub_mod.SinkResult {
+        if (self.listeners_generation != self.service.trigger_generation) try self.reloadListeners();
+        var event_json: ?[]u8 = null;
+        defer if (event_json) |bytes| self.service.allocator.free(bytes);
+        var enqueued: usize = 0;
+        for (self.listeners.items) |listener| {
+            if (!listener.matches(event.channel, event.kind)) continue;
+            if (event_json == null) event_json = try encodeClientEvent(self.service.allocator, event);
+            // The relay orders events queued in the same millisecond by id, so
+            // ids sort by arrival: a client's messages run in the order sent.
+            const service = self.service;
+            service.client_event_counter +%= 1;
+            var random: [6]u8 = undefined;
+            std.c.arc4random_buf(&random, random.len);
+            var id: [32]u8 = undefined;
+            _ = std.fmt.bufPrint(&id, "{x:0>12}{x:0>8}{s}", .{ @as(u48, @truncate(@as(u64, @bitCast(event.at_ms)))), service.client_event_counter, std.fmt.bytesToHex(random, .lower) }) catch unreachable;
+            try self.enqueue(&id, listener.name, listener.version, "stream", event_json.?);
+            enqueued += 1;
+        }
+        return if (enqueued == 0) .no_listener else .accepted;
+    }
+
+    fn reloadListeners(self: *TenantRuntime) !void {
+        const allocator = self.service.allocator;
+        const generation = self.service.trigger_generation;
+        const active = try functions_repo.Repository.init(self.service.control).listActive(allocator, self.tenant_id);
+        defer functions_repo.freeVersions(allocator, active);
+        var next: std.ArrayList(Listener) = .empty;
+        errdefer {
+            for (next.items) |*listener| listener.deinit(allocator);
+            next.deinit(allocator);
+        }
+        for (active) |version| {
+            var manifest = functions.manifest.parse(allocator, version.manifest) catch continue;
+            defer manifest.deinit();
+            var triggers: std.ArrayList(functions.manifest.StreamTrigger) = .empty;
+            defer {
+                for (triggers.items) |trigger| allocator.free(trigger.channel);
+                triggers.deinit(allocator);
+            }
+            for (manifest.triggers) |trigger| switch (trigger) {
+                .stream => |stream| {
+                    var owned = stream;
+                    owned.channel = try allocator.dupe(u8, stream.channel);
+                    triggers.append(allocator, owned) catch |err| {
+                        allocator.free(owned.channel);
+                        return err;
+                    };
+                },
+                else => {},
+            };
+            if (triggers.items.len == 0) continue;
+            const name = try allocator.dupe(u8, version.name);
+            errdefer allocator.free(name);
+            const owned_triggers = try triggers.toOwnedSlice(allocator);
+            next.append(allocator, .{ .name = name, .version = version.version, .triggers = owned_triggers }) catch |err| {
+                for (owned_triggers) |trigger| allocator.free(trigger.channel);
+                allocator.free(owned_triggers);
+                return err;
+            };
+        }
+        for (self.listeners.items) |*listener| listener.deinit(allocator);
+        self.listeners.deinit(allocator);
+        self.listeners = next;
+        self.listeners_generation = generation;
     }
 
     fn reloadConsumers(self: *TenantRuntime) !void {
@@ -990,7 +1119,7 @@ const TenantRuntime = struct {
     /// pool; hand anything else to the fallback transport.
     fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
         const self: *TenantRuntime = @ptrCast(@alignCast(context));
-        if (functions.manifest.streamTarget(event.destination)) |channel| return self.toStream(channel, event);
+        if (functions.manifest.streamTarget(event.destination)) |target| return self.toStream(target, event);
         const name = functions.manifest.functionTarget(event.destination) orelse {
             const fallback = self.service.fallback orelse return .permanent;
             return fallback.publish(event);
@@ -998,9 +1127,14 @@ const TenantRuntime = struct {
         return self.deliver(name, event);
     }
 
-    fn toStream(self: *TenantRuntime, channel: []const u8, event: outbox.Event) transport_mod.PublishResult {
-        self.service.hub.publish(self.tenant_id, channel, event.event_type, event.payload) catch |err| {
-            logger_mod.warn("streams", "event_rejected", "a stream event was rejected", .{ .tenant_id = self.tenant_id, .channel = channel, .event_id = event.event_id, .error_name = @errorName(err) });
+    fn toStream(self: *TenantRuntime, target: functions.manifest.StreamTarget, event: outbox.Event) transport_mod.PublishResult {
+        const hub = self.service.hub;
+        const published = if (target.connection) |connection|
+            hub.publishTo(self.tenant_id, target.channel, connection, event.event_type, event.payload)
+        else
+            hub.publish(self.tenant_id, target.channel, event.event_type, event.payload);
+        published catch |err| {
+            logger_mod.warn("streams", "event_rejected", "a stream event was rejected", .{ .tenant_id = self.tenant_id, .channel = target.channel, .event_id = event.event_id, .error_name = @errorName(err) });
             return if (err == error.OutOfMemory) .retryable else .permanent;
         };
         return .acknowledged;

@@ -1,7 +1,7 @@
 //! Stream endpoints (ADR-0009).
 //!
 //!     GET  /stream/:tenant/:channel          subscribe: SSE, or WebSocket with an Upgrade
-//!     POST /api/stream-tokens/:tenant        {"channels": [...], "ttlSeconds"?} -> a read-only token
+//!     POST /api/stream-tokens/:tenant        {"channels": [...], "ttlSeconds"?, "send"?} -> a token
 //!     GET  /api/streams/:tenant              channels with subscriber counts
 //!     GET  /streams/dashboard                a demo page that charts a channel
 //!
@@ -10,6 +10,9 @@
 //! `EventSource` and `WebSocket` cannot send an Authorization header).
 //! `Last-Event-ID` (or `?lastEventId=`) resumes after an event; otherwise
 //! `?replay=N` sends the last N buffered events, all of them by default.
+//! WebSocket clients whose token was issued with `send` (or who use admin
+//! credentials) may send text messages, which invoke functions with a
+//! `stream` trigger on the channel.
 
 const std = @import("std");
 const functions = @import("functions");
@@ -40,10 +43,10 @@ pub fn subscribe(ctx: *Context) !void {
     const channel = ctx.param("channel") orelse return error.BadRequest;
     if (!functions.manifest.validName(tenant)) return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");
     if (!token_mod.validChannel(channel)) return fail(ctx, .bad_request, "invalid_channel", "channel names are 1-64 of a-z 0-9 - _ . starting with a letter or digit");
-    if (!try authorized(ctx, service, tenant, channel)) {
+    const access = try authorized(ctx, service, tenant, channel) orelse {
         try ctx.res.setHeader("WWW-Authenticate", "Basic realm=\"tagline\"");
         return fail(ctx, .unauthorized, "unauthorized", "pass a stream token for this channel in ?token=, or admin credentials");
-    }
+    };
 
     const protocol: hub_mod.Protocol = if (stream_mod.headerHasToken(ctx.req.header("Upgrade"), "websocket")) .websocket else .sse;
     var accept: [28]u8 = undefined;
@@ -63,7 +66,7 @@ pub fn subscribe(ctx: *Context) !void {
         .{ .last = std.fmt.parseInt(u32, raw, 10) catch return fail(ctx, .bad_request, "invalid_replay", "replay is a count of buffered events") }
     else
         .buffered;
-    service.hub.subscribe(ctx, tenant, channel, protocol, start) catch |err| return switch (err) {
+    service.hub.subscribe(ctx, tenant, channel, protocol, start, access.send) catch |err| return switch (err) {
         error.TooManySubscribers => fail(ctx, .too_many_requests, "too_many_subscribers", "the tenant has too many open streams"),
         error.TooManyChannels => fail(ctx, .too_many_requests, "too_many_channels", "the tenant has too many channels"),
         error.InvalidChannel => fail(ctx, .bad_request, "invalid_channel", "invalid channel name"),
@@ -90,20 +93,24 @@ pub fn subscribe(ctx: *Context) !void {
     }
 }
 
-fn authorized(ctx: *Context, service: *service_mod.Service, tenant: []const u8, channel: []const u8) !bool {
+/// What the request may do on the channel, or null if it may not subscribe.
+/// Admin credentials, and an open server, may also send.
+fn authorized(ctx: *Context, service: *service_mod.Service, tenant: []const u8, channel: []const u8) !?token_mod.Access {
     const authenticator = ctx.services.authenticator;
-    if (!authenticator.admin.isConfigured()) return true;
+    if (!authenticator.admin.isConfigured()) return .{ .send = true };
     if (try ctx.req.queryParamAlloc(ctx.allocator, "token")) |token| {
         defer ctx.allocator.free(token);
-        return service.stream_signer.allows(token, tenant, channel, time_mod.milliTimestamp());
+        return service.stream_signer.access(token, tenant, channel, time_mod.milliTimestamp());
     }
-    const user = authenticator.authenticateBasic(ctx.allocator, ctx.req.header("Authorization")) catch return false;
-    return user != null;
+    const user = authenticator.authenticateBasic(ctx.allocator, ctx.req.header("Authorization")) catch return null;
+    return if (user != null) .{ .send = true } else null;
 }
 
 const TokenRequest = struct {
     channels: []const []const u8,
     ttlSeconds: ?i64 = null,
+    /// WebSocket clients may send messages to functions.
+    send: bool = false,
 };
 
 pub fn issueToken(ctx: *Context) !void {
@@ -111,18 +118,18 @@ pub fn issueToken(ctx: *Context) !void {
     const tenant = ctx.param("tenant") orelse return error.BadRequest;
     if (!functions.manifest.validName(tenant)) return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");
     const parsed = std.json.parseFromSlice(TokenRequest, ctx.allocator, ctx.req.body, .{}) catch
-        return fail(ctx, .bad_request, "invalid_request", "expected {\"channels\": [\"name\" or \"*\", ...], \"ttlSeconds\"?: 1-86400}");
+        return fail(ctx, .bad_request, "invalid_request", "expected {\"channels\": [\"name\" or \"*\", ...], \"ttlSeconds\"?: 1-86400, \"send\"?: bool}");
     defer parsed.deinit();
     const ttl_ms = if (parsed.value.ttlSeconds) |seconds| std.math.mul(i64, seconds, 1000) catch -1 else token_mod.default_ttl_ms;
     if (ttl_ms <= 0 or ttl_ms > token_mod.max_ttl_ms) return fail(ctx, .bad_request, "invalid_ttl", "ttlSeconds is 1-86400");
     const expires_at_ms = time_mod.milliTimestamp() + ttl_ms;
-    const token = service.stream_signer.issue(ctx.allocator, tenant, parsed.value.channels, expires_at_ms) catch |err| return switch (err) {
+    const token = service.stream_signer.issue(ctx.allocator, tenant, parsed.value.channels, expires_at_ms, .{ .send = parsed.value.send }) catch |err| return switch (err) {
         error.InvalidChannel => fail(ctx, .bad_request, "invalid_channel", "channel names are 1-64 of a-z 0-9 - _ . starting with a letter or digit, or *"),
         error.TooManyChannels => fail(ctx, .bad_request, "invalid_request", "a token names 1-16 channels"),
         error.InvalidTtl, error.OutOfMemory => err,
     };
     defer ctx.allocator.free(token);
-    try ctx.res.setJsonStatus(.created, .{ .tenant = tenant, .channels = parsed.value.channels, .token = token, .expiresAtMs = expires_at_ms });
+    try ctx.res.setJsonStatus(.created, .{ .tenant = tenant, .channels = parsed.value.channels, .send = parsed.value.send, .token = token, .expiresAtMs = expires_at_ms });
 }
 
 pub fn listChannels(ctx: *Context) !void {

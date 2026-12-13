@@ -54,13 +54,17 @@ test "events a function publishes to stream: reach subscribers" {
     defer capture.out.deinit(testing.allocator);
     var ctx = context_mod.Context.init(testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
     defer ctx.deinit();
-    try fixture.service.hub.subscribe(&ctx, "acme", "metrics", .sse, .buffered);
+    try fixture.service.hub.subscribe(&ctx, "acme", "metrics", .sse, .buffered, false);
     const handler = ctx.stream_handler.?;
     capture.stream.handler = handler;
     handler.on_open(handler.context, &capture.stream);
 
     _ = try fixture.service.enqueue("acme", "emit", "api", "{\"n\":3}");
     try fixture.runUntil(&capture, Capture.hasThree);
+    // Published in one millisecond, delivered in the order published.
+    const first = std.mem.find(u8, capture.out.items, "\"temp\":20}").?;
+    const second = std.mem.find(u8, capture.out.items, "\"temp\":21}").?;
+    try testing.expect(first < second and second < std.mem.find(u8, capture.out.items, "\"temp\":22}").?);
     try testing.expect(std.mem.find(u8, capture.out.items, "event: point\ndata: {\"t\":1700000000002,\"temp\":22}\n\n") != null);
 
     // The connection closes; the hub forgets the subscriber.
@@ -69,4 +73,70 @@ test "events a function publishes to stream: reach subscribers" {
     defer @import("hub.zig").freeChannelInfos(testing.allocator, infos);
     try testing.expectEqual(@as(usize, 0), infos[0].subscribers);
     try testing.expectEqual(@as(usize, 3), infos[0].buffered);
+}
+
+test "WebSocket messages invoke stream-triggered functions, which can answer the sender" {
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+
+    _ = try fixture.service.deploy("acme", "chat", "{\"triggers\":[{\"type\":\"stream\",\"channel\":\"chat\",\"events\":[\"message\",\"connect\"]}],\"grants\":{\"publish\":[\"stream:chat\"]}}",
+        \\import { publish } from "tagline:events";
+        \\export function handler(event, context) {
+        \\  if (event.kind === "connect") return publish(`stream:chat@${event.connectionId}`, "welcome", { trigger: context.trigger });
+        \\  publish(`stream:chat@${event.connectionId}`, "reply", { echo: event.message });
+        \\  publish("stream:chat", "said", event.message);
+        \\}
+    );
+
+    var sender: Capture = undefined;
+    sender.init();
+    defer sender.out.deinit(testing.allocator);
+    var watcher: Capture = undefined;
+    watcher.init();
+    defer watcher.out.deinit(testing.allocator);
+    var contexts: [2]context_mod.Context = undefined;
+    for (&contexts, [_]*Capture{ &sender, &watcher }, [_]bool{ true, false }) |*ctx, capture, can_send| {
+        ctx.* = context_mod.Context.init(testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
+        try fixture.service.hub.subscribe(ctx, "acme", "chat", if (can_send) .websocket else .sse, .{ .last = 0 }, can_send);
+        const handler = ctx.stream_handler.?;
+        capture.stream.handler = handler;
+        handler.on_open(handler.context, &capture.stream);
+    }
+    defer for (&contexts) |*ctx| ctx.deinit();
+
+    // Each connection is welcomed on its own.
+    const Welcomed = struct {
+        fn done(captures: *const [2]*Capture) bool {
+            return std.mem.find(u8, captures[0].out.items, "\"type\":\"welcome\",\"data\":{\"trigger\":\"stream\"}") != null and
+                std.mem.find(u8, captures[1].out.items, "event: welcome\ndata: {\"trigger\":\"stream\"}") != null;
+        }
+    };
+    const both = [2]*Capture{ &sender, &watcher };
+    try fixture.runUntil(&both, Welcomed.done);
+
+    // A masked text frame {"q":1} from the WebSocket client.
+    const payload = "{\"q\":1}";
+    var frame: [6 + payload.len]u8 = undefined;
+    frame[0] = 0x81;
+    frame[1] = 0x80 | payload.len;
+    frame[2..6].* = .{ 9, 8, 7, 6 };
+    for (payload, 0..) |byte, index| frame[6 + index] = byte ^ frame[2 + index % 4];
+    const handler = sender.stream.handler.?;
+    handler.on_data.?(handler.context, &sender.stream, &frame);
+
+    const Answered = struct {
+        fn done(captures: *const [2]*Capture) bool {
+            return std.mem.find(u8, captures[0].out.items, "\"type\":\"reply\",\"data\":{\"echo\":{\"q\":1}}") != null and
+                std.mem.find(u8, captures[1].out.items, "event: said\ndata: {\"q\":1}") != null;
+        }
+    };
+    try fixture.runUntil(&both, Answered.done);
+    // The reply went to the sender only.
+    try testing.expect(std.mem.find(u8, watcher.out.items, "reply") == null);
+
+    for (both) |capture| {
+        const h = capture.stream.handler.?;
+        h.on_close(h.context, &capture.stream);
+    }
 }

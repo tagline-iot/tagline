@@ -51,8 +51,13 @@ pub const Grants = struct {
     publish: []const []const u8 = &.{},
     documents: []const CollectionGrant = &.{},
 
+    /// A `stream:<channel>` grant also covers replies to one of the
+    /// channel's connections, `stream:<channel>@<connection>`.
     pub fn allowsPublish(self: Grants, destination: []const u8) bool {
-        for (self.publish) |granted| if (std.mem.eql(u8, granted, destination)) return true;
+        const covering = if (manifest_mod.streamTarget(destination) != null) manifest_mod.StreamTarget.channelDestination(destination) else destination;
+        for (self.publish) |granted| {
+            if (std.mem.eql(u8, granted, destination) or std.mem.eql(u8, granted, covering)) return true;
+        }
         return false;
     }
 
@@ -391,9 +396,8 @@ pub const LocalHost = struct {
         } else payload.raw orelse payload.json;
         if (bytes.len > self.limits.max_payload_bytes) return error.PayloadTooLarge;
 
-        var id_bytes: [16]u8 = undefined;
-        std.c.arc4random_buf(&id_bytes, id_bytes.len);
-        const event_id = std.fmt.bytesToHex(id_bytes, .lower);
+        const now = unixMs();
+        const event_id = orderedEventId(now);
         const event: kvstore.OutboxEvent = .{
             .tenant_id = self.tenant,
             .event_id = &event_id,
@@ -401,6 +405,8 @@ pub const LocalHost = struct {
             .event_type = event_type,
             .aggregate_id = target orelse self.function_name,
             .payload = bytes,
+            .available_at_ms = now,
+            .created_at_ms = now,
         };
         if (try self.activeTx()) |tx| {
             tx.enqueue(event) catch |err| return storageError(err);
@@ -535,6 +541,29 @@ fn documentError(err: documents.Error) Error {
         error.IndexRequired => error.IndexRequired,
         else => storageError(err),
     };
+}
+
+var event_counter = std.atomic.Value(u32).init(0);
+
+/// 32 hex characters that sort by publish order: the relay delivers events
+/// created in the same millisecond in event-id order, so several points
+/// published to one stream channel at once arrive in the order published.
+/// Milliseconds (12), a process-wide counter (8), then randomness (12).
+fn orderedEventId(now_ms: i64) [32]u8 {
+    var random: [6]u8 = undefined;
+    std.c.arc4random_buf(&random, random.len);
+    var id: [32]u8 = undefined;
+    const counter = event_counter.fetchAdd(1, .monotonic);
+    _ = std.fmt.bufPrint(&id, "{x:0>12}{x:0>8}{s}", .{ @as(u48, @truncate(@as(u64, @bitCast(now_ms)))), counter, std.fmt.bytesToHex(random, .lower) }) catch unreachable;
+    return id;
+}
+
+test "event ids sort by publish order" {
+    const first = orderedEventId(1000);
+    const second = orderedEventId(1000);
+    const later = orderedEventId(1001);
+    try std.testing.expect(std.mem.lessThan(u8, &first, &second) and std.mem.lessThan(u8, &second, &later));
+    for (first) |byte| try std.testing.expect(std.ascii.isHex(byte));
 }
 
 fn unixMs() i64 {
