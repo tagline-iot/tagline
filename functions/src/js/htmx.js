@@ -15,7 +15,9 @@
 // turns redirects into HX-Location or HX-Redirect for htmx requests, and
 // renders errors of htmx requests as HTML fragments placed in `#errors`.
 
+import { HttpError } from "tagline:http";
 import { html } from "tagline:html";
+import { hmac, randomToken, timingSafeEqual } from "tagline:crypto";
 
 /** What htmx sent with a request, read from its HX-* headers. */
 export function htmxRequest(req) {
@@ -157,4 +159,69 @@ export async function render(req, res, { page, fragment }) {
     varyOnHtmx(res);
     const chosen = isHtmx(req) ? fragment : page;
     return res.send(typeof chosen === "function" ? await chosen() : chosen);
+}
+
+// --- CSRF --------------------------------------------------------------------
+
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const ORIGIN_HOST = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i;
+
+function secureRequest(req) {
+    return (req.get("x-forwarded-proto") ?? "").split(",")[0].trim().toLowerCase() === "https";
+}
+
+// Whether a browser says the request came from another site. Requests
+// without Sec-Fetch-Site and Origin (curl, old browsers) are left to the token.
+function crossSite(req) {
+    const site = req.get("sec-fetch-site");
+    if (site !== undefined) return site !== "same-origin";
+    const origin = req.get("origin");
+    if (origin === undefined) return false;
+    const host = ORIGIN_HOST.exec(origin)?.[1];
+    return !host || host.toLowerCase() !== String(req.get("host") ?? "").toLowerCase();
+}
+
+/**
+ * CSRF protection for forms and htmx: `app.use(csrf({ secret: () => secrets.require("csrf-key") }))`.
+ * Unsafe methods (not GET, HEAD, OPTIONS) need a same-origin request and a
+ * token in the X-CSRF-Token header or a `_csrf` form field. The token is an
+ * HMAC of a random cookie, so it needs no storage. `req.csrfToken` holds it
+ * for `page({ csrf })` and `csrfField(req)`.
+ */
+export function csrf({ secret, cookie = "tagline-csrf", header = "x-csrf-token", field = "_csrf" } = {}) {
+    if (secret === undefined || secret === null || secret === "") throw new TypeError("csrf: a secret is required, e.g. secret: () => secrets.require(\"csrf-key\")");
+    let key;
+    const resolveKey = async () => {
+        key ??= typeof secret === "function" ? await secret() : await secret;
+        if (typeof key !== "string" || key.length === 0) throw new Error("csrf: the secret is empty");
+        return key;
+    };
+    const sign = async (nonce) => hmac("sha256", await resolveKey(), nonce, "base64url");
+    return async (req, res, next) => {
+        const secure = secureRequest(req);
+        // On HTTPS the __Host- prefix keeps subdomains from setting the cookie.
+        const name = secure ? `__Host-${cookie}` : cookie;
+        let nonce = req.cookies[`__Host-${cookie}`] ?? req.cookies[cookie];
+        if (!SAFE_METHODS.has(req.method)) {
+            if (crossSite(req)) throw new HttpError(403, "cross-site request refused");
+            const sent = req.get(header) ?? (req.is("form") && typeof req.body?.[field] === "string" ? req.body[field] : undefined);
+            if (req.is("form") && req.body && typeof req.body === "object") delete req.body[field];
+            const expected = typeof nonce === "string" && nonce.length > 0 ? await sign(nonce) : undefined;
+            if (!expected || typeof sent !== "string" || sent.length !== expected.length || !timingSafeEqual(sent, expected)) {
+                throw new HttpError(403, "missing or invalid CSRF token");
+            }
+        }
+        if (typeof nonce !== "string" || nonce.length === 0) {
+            nonce = randomToken(32);
+            res.cookie(name, nonce, { path: "/", httpOnly: true, sameSite: "lax", secure });
+        }
+        req.csrfToken = await sign(nonce);
+        return next();
+    };
+}
+
+/** The hidden form field with the CSRF token, for forms not sent by htmx. */
+export function csrfField(req, field = "_csrf") {
+    if (!req.csrfToken) throw new TypeError("csrfField: use csrf() before this route");
+    return html`<input type="hidden" name="${field}" value="${req.csrfToken}">`;
 }

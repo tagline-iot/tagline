@@ -46,6 +46,20 @@ ADR-0010 CSRF, slice 4
 - A reference section explaining setup: create the secret with
   `tagline-fn secret`, grant `secrets`, add `csrf()` before routes.
 
+### Decisions made in coding
+
+- `secret` is a string, a promise, or a function returning either, because
+  `tagline:secrets` is asynchronous: `secret: () => secrets.require("csrf-key")`.
+  `csrf()` without `secret` throws when the app is built; a missing secret
+  value fails the request with 500 and never skips the check.
+- The cookie is `tagline-csrf`, and `__Host-tagline-csrf` with `Secure` when
+  `X-Forwarded-Proto` is `https`, both with `Path=/`. One cookie serves all
+  functions on the origin; each derives its own token with its own secret.
+- Requests with neither `Sec-Fetch-Site` nor `Origin` (non-browser clients)
+  pass the origin check and still need the token. `Sec-Fetch-Site:
+  same-site` is refused.
+- A refused htmx request gets the `htmx()` error fragment in `#errors`.
+
 ### Excluded
 
 - Sessions, login, or binding the token to a user identity.
@@ -56,14 +70,14 @@ ADR-0010 CSRF, slice 4
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Passed: functions 74 + 8 with the new CSRF runtime test; host CI exit 0. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 

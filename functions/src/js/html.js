@@ -252,10 +252,13 @@ ${files.map((file) => html`<script src="${HTMX_PATH}/${file}" defer></script>\n`
  * `htmx: true` or `htmx: { extensions: ["sse", "ws"], errors }` loads htmx
  * from the server with `HTMX_CONFIG` (override keys with `htmxConfig`) and
  * starts the body with `<div id="errors" role="alert">` for error fragments,
- * unless `errors` is false.
+ * unless `errors` is false. `csrf: req.csrfToken` (tagline:htmx) sends the
+ * token with every htmx request of the page.
  */
 export function page(options, body) {
-    const { title = "", lang = "en", head, styles = [], scripts = [], bodyAttributes, htmx: htmxOptions, htmxConfig } = options ?? {};
+    const { title = "", lang = "en", head, styles = [], scripts = [], bodyAttributes, htmx: htmxOptions, htmxConfig, csrf } = options ?? {};
+    // Every htmx request from the page carries the CSRF token.
+    const csrfHeader = csrf ? hx({ headers: { "X-CSRF-Token": String(csrf) } }) : "";
     const errors = htmxOptions && htmxOptions.errors !== false ? html`<div id="errors" role="alert"></div>\n` : "";
     return html`<!DOCTYPE html>
 <html lang="${lang}">
@@ -265,7 +268,7 @@ export function page(options, body) {
 <title>${title}</title>
 ${htmxOptions ? htmxHead(htmxOptions, htmxConfig) : ""}${styles.map((href) => html`<link rel="stylesheet" href="${href}">\n`)}${head}
 </head>
-<body${attrs(bodyAttributes)}>
+<body${attrs(bodyAttributes)}${csrfHeader}>
 ${errors}${body}
 ${scripts.map((src) => html`<script src="${src}" defer></script>\n`)}</body>
 </html>

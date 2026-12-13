@@ -121,7 +121,7 @@ Override keys with `htmxConfig`. The body starts with
 | Export | Does |
 |---|---|
 | `` html`...` `` | The template tag. Returns a `SafeHtml` |
-| `page(options, body)` | A whole document: doctype, `<meta charset>`, viewport, and the body. `options`: `title`, `lang` (`"en"`), `head` (more `html` for `<head>`), `styles` and `scripts` (URLs), `bodyAttributes` (as for `attrs`), `htmx` and `htmxConfig` (see [htmx attributes](#htmx-attributes)) |
+| `page(options, body)` | A whole document: doctype, `<meta charset>`, viewport, and the body. `options`: `title`, `lang` (`"en"`), `head` (more `html` for `<head>`), `styles` and `scripts` (URLs), `bodyAttributes` (as for `attrs`), `htmx` and `htmxConfig` (see [htmx attributes](#htmx-attributes)), `csrf` (a token from [tagline:htmx](functions-htmx.md#csrf), sent with every htmx request) |
 | `hx(options)` | htmx attributes from an object, safe for any values |
 | `HTMX_PATH`, `HTMX_CONFIG` | Where the server serves htmx, and the config `page({ htmx })` writes |
 | `attrs(object)` | Attributes from an object: `<input ${attrs({ name: "q", value, disabled: !editable })}>`. `null`, `undefined` and `false` leave an attribute out, and `true` writes it bare. Arrays are joined with spaces, for `class`, and `style` may be an object (`{ fontSize: "2em" }`) |

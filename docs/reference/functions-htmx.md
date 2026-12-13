@@ -2,6 +2,16 @@
 
 <!-- docs-nav:start -->
 [Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
+
+<details>
+<summary>On this page</summary>
+
+- [htmx()](#htmx)
+- [render(req, res, { page, fragment })](#renderreq-res--page-fragment-)
+- [CSRF](#csrf)
+- [Other exports](#other-exports)
+
+</details>
 <!-- docs-nav:end -->
 
 `tagline:htmx` makes a `tagline:http` router answer htmx the way htmx expects
@@ -131,6 +141,55 @@ restores, and `page` otherwise. Either may be a value or a function (sync or
 async) that returns one, so only the chosen one is built. It adds
 `HX-Request` to `Vary`, so caches keep the two answers apart.
 
+## CSRF
+
+Pages that change data with cookies in play need protection from other
+sites posting to them. `csrf()` gives it to forms and htmx requests alike:
+
+```js
+import { secrets } from "tagline:secrets";
+import { htmx, csrf, csrfField } from "tagline:htmx";
+
+app.use(htmx(), csrf({ secret: () => secrets.require("csrf-key") }));
+
+app.get("/", (req) => page({ title: "Items", htmx: true, csrf: req.csrfToken }, html`
+    <form method="post" action="${req.url("/items")}">${csrfField(req)} ...</form>`));
+```
+
+Create the secret once, e.g. `tagline-fn secret set <tenant> csrf-key
+"$(openssl rand -base64 32)"`, and deploy the function with
+`--secret csrf-key`.
+
+- **Requests that change data.** Any method but GET, HEAD and OPTIONS is
+  refused with 403 when:
+  - the browser says it came from another site: `Sec-Fetch-Site` is not
+    `same-origin`, or, without that header, `Origin` names another host
+    than `Host`;
+  - or it carries no valid token in the `X-CSRF-Token` header or the
+    `_csrf` form field.
+
+  Clients that send neither `Sec-Fetch-Site` nor `Origin`, such as curl,
+  still need the token. The `_csrf` field is removed from `req.body`.
+- **The token.** The first request gets a random cookie, `tagline-csrf`
+  (`HttpOnly`, `SameSite=Lax`, `Path=/`). On HTTPS (`X-Forwarded-Proto:
+  https`) it is `__Host-tagline-csrf` and `Secure`, so subdomains cannot
+  set it. The token is an HMAC-SHA256 of the cookie with the secret, in
+  `req.csrfToken`; it needs no storage, and other functions on the server
+  derive different tokens from the same cookie with their own secrets.
+- **Sending it.** `page({ csrf: req.csrfToken })` writes
+  `hx-headers='{"X-CSRF-Token": ...}'` on `<body>`, so every htmx request of
+  the page sends it. `csrfField(req)` is the hidden input for plain forms.
+- **Failures.** A refused htmx request gets the error fragment in
+  `#errors`, as for any error with `htmx()`. A missing or empty secret fails
+  the request with 500; it never skips the check. `csrf()` without
+  `secret` throws when the app is built.
+- **Rotating the secret** invalidates the tokens of open pages: their next
+  request gets 403 until they reload.
+
+Same-origin is judged against the `Host` header the function receives. A
+proxy that rewrites `Host` must also pass `Sec-Fetch-Site` through, which
+modern browsers send and which is checked first.
+
 ## Other exports
 
 | Export | Does |
@@ -139,3 +198,4 @@ async) that returns one, so only the chosen one is built. It adds
 | `isHtmx(req)` | True when `render` would send the fragment |
 | `htmxResponse(res)` | The `res.hx` object, without the middleware |
 | `varyOnHtmx(res)` | Adds `HX-Request` to `Vary` |
+| `csrf(options)`, `csrfField(req)` | See [CSRF](#csrf). Options: `secret` (a string, a promise, or a function returning either), `cookie` (`"tagline-csrf"`), `header` (`"x-csrf-token"`), `field` (`"_csrf"`) |

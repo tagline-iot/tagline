@@ -1867,6 +1867,66 @@ test "tagline:htmx reads htmx requests and shapes responses" {
         "\"jsonForBrowsers\":[404,\"application/json\",\"{\\\"error\\\":\\\"cannot GET /nope\\\"}\"],\"crlf\":500}");
 }
 
+test "tagline:htmx csrf() checks origin and signed tokens" {
+    const request = testRequest(
+        \\import { Router } from "tagline:http";
+        \\import { html, page } from "tagline:html";
+        \\import { htmx, csrf, csrfField } from "tagline:htmx";
+        \\const build = (secret) => {
+        \\  const app = new Router();
+        \\  app.use(htmx(), csrf({ secret: async () => secret }));
+        \\  app.get("/", (req) => page({ htmx: true, csrf: req.csrfToken }, csrfField(req)));
+        \\  app.get("/token", (req) => req.csrfToken);
+        \\  app.post("/save", (req) => ({ ok: true, body: req.body }));
+        \\  return app.handler();
+        \\};
+        \\const handle = build("k1");
+        \\const other = build("k2");
+        \\const event = (method, path, headers = {}, cookies = {}, body = null) => ({ method, path, rawPath: "/fn/acme/app" + path, rawQueryString: "", query: {}, headers: { host: "tag.example", ...headers }, cookies, body, isBase64Encoded: false, requestContext: {} });
+        \\const form = { "content-type": "application/x-www-form-urlencoded" };
+        \\export async function handler() {
+        \\  const first = await handle(event("GET", "/token"), {});
+        \\  const setCookie = first.cookies[0];
+        \\  const nonce = /^tagline-csrf=([^;]+)/.exec(setCookie)[1];
+        \\  const cookies = { "tagline-csrf": nonce };
+        \\  const token = (await handle(event("GET", "/token", {}, cookies), {})).body;
+        \\  const status = async (h, headers, c = cookies, body = null) => (await h(event("POST", "/save", headers, c, body), {})).statusCode;
+        \\  const viaForm = await handle(event("POST", "/save", form, cookies, `a=1&_csrf=${encodeURIComponent(token)}`), {});
+        \\  const secure = (await handle(event("GET", "/token", { "x-forwarded-proto": "https" }), {})).cookies[0];
+        \\  const pageBody = (await handle(event("GET", "/", {}, cookies), {})).body;
+        \\  const refused = await handle(event("POST", "/save", { "hx-request": "true" }, cookies), {});
+        \\  let missing;
+        \\  try { csrf({}); } catch (e) { missing = e.name; }
+        \\  return {
+        \\    cookie: setCookie.replace(nonce, "N"),
+        \\    stable: token === first.body,
+        \\    none: await status(handle, {}),
+        \\    header: await status(handle, { "x-csrf-token": token }),
+        \\    form: [viaForm.statusCode, JSON.parse(viaForm.body).body],
+        \\    wrong: await status(handle, { "x-csrf-token": token.slice(0, -2) + "AA" }),
+        \\    otherCookie: await status(handle, { "x-csrf-token": token }, { "tagline-csrf": "x" + nonce.slice(1) }),
+        \\    noCookie: await status(handle, { "x-csrf-token": token }, {}),
+        \\    otherSecret: await status(other, { "x-csrf-token": token }),
+        \\    crossSite: await status(handle, { "x-csrf-token": token, "sec-fetch-site": "cross-site" }),
+        \\    sameSite: await status(handle, { "x-csrf-token": token, "sec-fetch-site": "same-site" }),
+        \\    sameOrigin: await status(handle, { "x-csrf-token": token, "sec-fetch-site": "same-origin" }),
+        \\    foreignOrigin: await status(handle, { "x-csrf-token": token, origin: "https://evil.example" }),
+        \\    ownOrigin: await status(handle, { "x-csrf-token": token, origin: "https://tag.example" }),
+        \\    secure: secure.replace(/=[^;]+/, "=N"),
+        \\    page: [pageBody.includes(`<body hx-headers="{&quot;X-CSRF-Token&quot;:&quot;${token}&quot;}">`), pageBody.includes(`<input type="hidden" name="_csrf" value="${token}">`)],
+        \\    refused: [refused.statusCode, refused.headers["hx-retarget"], refused.body],
+        \\    missing,
+        \\  };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"cookie\":\"tagline-csrf=N; Path=/; HttpOnly; SameSite=Lax\",\"stable\":true,\"none\":403,\"header\":200," ++
+        "\"form\":[200,{\"a\":\"1\"}],\"wrong\":403,\"otherCookie\":403,\"noCookie\":403,\"otherSecret\":403," ++
+        "\"crossSite\":403,\"sameSite\":403,\"sameOrigin\":200,\"foreignOrigin\":403,\"ownOrigin\":200," ++
+        "\"secure\":\"__Host-tagline-csrf=N; Path=/; HttpOnly; Secure; SameSite=Lax\",\"page\":[true,true]," ++
+        "\"refused\":[403,\"#errors\",\"<p class=\\\"error\\\">missing or invalid CSRF token</p>\"],\"missing\":\"TypeError\"}");
+}
+
 test "built-in modules load from bytecode" {
     const before = builtin_source_fallbacks.load(.monotonic);
     const request = testRequest(
