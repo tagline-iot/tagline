@@ -37,10 +37,11 @@ ADR-0012 Structured logs, slice 2
 
 ### Included
 
-- `LogSink.write` receives fields as a JSON object (borrowed) next to the message.
+- `LogSink.write` receives fields as JSON object text (borrowed; empty for none) next to the message; the sandbox's log frame carries them too.
+- Fields over 4 KiB become `{"fields":"[too large]"}`; unserializable fields (cycles, BigInt) become `{"fields":"[unserializable]"}`.
 - `log.child(fields)` in `tagline:log`; `console.*` unchanged.
-- Manifest `logLevel`: `debug`, `info`, `warn`, `error`.
-- A token bucket per tenant in the service, in bytes per minute, configurable.
+- Manifest `log_level` (`debug`, `info`, `warn`, `error`), carried to the runtime as `Limits.min_log_level`; `tagline-fn deploy --log-level`. It is written to the canonical manifest only when it is not `info`, so existing versions keep their form.
+- A per-tenant byte budget per minute in the service (`Config.log_bytes_per_minute`, 1 MiB by default; `src/app/functions/log_budget.zig`). Dropped lines are counted and reported by one `log_dropped` line when logging resumes.
 
 ### Excluded
 
@@ -51,14 +52,14 @@ ADR-0012 Structured logs, slice 2
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Passed: functions 81 + 8, host CI exit 0. Live, with process isolation: `log.child({orderId}).info("paid", {amount})` reaches the server log with `attrs: {orderId, amount}`; `console.log` lines have no `attrs`; a debug line appears with `--log-level debug` and is dropped after redeploying with `info`. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -66,7 +67,8 @@ ADR-0012 Structured logs, slice 2
 
 ## Remaining limitations
 
-- None recorded yet.
+- The budget is not yet exposed as an environment variable.
+- `tagline-fn run` without a manifest keeps every level (`min_log_level` 0), so local runs show debug lines.
 
 ## Slice sizing
 

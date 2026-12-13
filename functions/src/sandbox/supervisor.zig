@@ -213,14 +213,19 @@ const Session = struct {
     fn forwardLog(self: *Session, r: *protocol.Reader) Error!void {
         const level_code = try r.byte();
         const message = try r.bytes();
+        const fields = try r.bytes();
         try r.end();
         const level = protocol.decodeEnum(runtime.LogLevel, level_code) orelse return error.Malformed;
+        if (@backingInt(level) < self.request.limits.min_log_level) return;
         // The process bounds its logs too; this bound holds if it does not.
+        // Fields are kept whole or dropped: cut JSON would not parse.
         if (self.log_bytes >= self.request.limits.max_log_bytes) return;
         const allowed = @min(message.len, self.request.limits.max_log_bytes - self.log_bytes);
         self.log_bytes += allowed;
+        const kept_fields = if (fields.len <= self.request.limits.max_log_bytes - self.log_bytes) fields else "";
+        self.log_bytes += kept_fields.len;
         const sink = self.request.log orelse return;
-        sink.write(sink.context, level, &self.request.context, message[0..allowed]);
+        sink.write(sink.context, level, &self.request.context, message[0..allowed], kept_fields);
     }
 
     fn serveCall(self: *Session, r: *protocol.Reader) Error!void {

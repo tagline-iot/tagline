@@ -69,10 +69,12 @@ pub const Context = struct {
 
 pub const LogLevel = enum { debug, info, warn, @"error" };
 
-/// Receives log lines on the invoking thread. The message is borrowed.
+/// Receives log lines on the invoking thread. The message and fields are
+/// borrowed. `fields` is a JSON object from `log.<level>(..., fields)` or
+/// `log.child(fields)`, or empty (ADR-0012 Structured logs).
 pub const LogSink = struct {
     context: ?*anyopaque = null,
-    write: *const fn (context: ?*anyopaque, level: LogLevel, invocation: *const Context, message: []const u8) void,
+    write: *const fn (context: ?*anyopaque, level: LogLevel, invocation: *const Context, message: []const u8, fields: []const u8) void,
 };
 
 pub const Request = struct {
@@ -435,16 +437,20 @@ const Invocation = struct {
         return object;
     }
 
-    fn writeLog(self: *Invocation, level: LogLevel, message: []const u8) void {
+    fn logEnabled(self: *const Invocation, level: LogLevel) bool {
+        return @backingInt(level) >= self.request.limits.min_log_level;
+    }
+
+    fn writeLog(self: *Invocation, level: LogLevel, message: []const u8, fields: []const u8) void {
         const sink = self.request.log orelse return;
-        if (self.log_truncated) return;
-        if (self.log_bytes + message.len > self.request.limits.max_log_bytes) {
+        if (self.log_truncated or !self.logEnabled(level)) return;
+        if (self.log_bytes + message.len + fields.len > self.request.limits.max_log_bytes) {
             self.log_truncated = true;
-            sink.write(sink.context, .warn, &self.request.context, "log limit reached; further output from this invocation is dropped");
+            sink.write(sink.context, .warn, &self.request.context, "log limit reached; further output from this invocation is dropped", "");
             return;
         }
-        self.log_bytes += message.len;
-        sink.write(sink.context, level, &self.request.context, message);
+        self.log_bytes += message.len + fields.len;
+        sink.write(sink.context, level, &self.request.context, message, fields);
     }
 };
 
@@ -568,6 +574,7 @@ const Op = enum(c_int) {
     log_info,
     log_warn,
     log_error,
+    log_write,
     db_get,
     db_create,
     db_set,
@@ -713,12 +720,55 @@ const log_entries = [_]Entry{
     .{ "error", .log_error, 1 },
 };
 
+/// `tagline:log`: `log.<level>(...args, fields?)` and `log.child(fields)`.
+/// A trailing plain object, after at least one other argument, becomes the
+/// line's fields; children merge theirs underneath. Levels below the
+/// function's `log_level` return before anything is formatted.
+const log_wrapper_source =
+    \\(n) => {
+    \\  const min = n.minLevel;
+    \\  const plain = (v) => v !== null && typeof v === "object" && !Array.isArray(v) &&
+    \\    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+    \\  const encode = (fields) => {
+    \\    try { return JSON.stringify(fields); } catch { return '{"fields":"[unserializable]"}'; }
+    \\  };
+    \\  const make = (base) => {
+    \\    const logger = {};
+    \\    ["debug", "info", "warn", "error"].forEach((name, level) => {
+    \\      logger[name] = function (...args) {
+    \\        if (level < min) return;
+    \\        let fields = base;
+    \\        if (args.length > 1 && plain(args[args.length - 1])) {
+    \\          const own = args.pop();
+    \\          fields = base ? { ...base, ...own } : own;
+    \\        }
+    \\        n(level, fields ? encode(fields) : undefined, ...args);
+    \\      };
+    \\    });
+    \\    logger.child = (fields) => {
+    \\      if (!plain(fields)) throw new TypeError("log.child(fields) needs a plain object");
+    \\      return make({ ...(base ?? {}), ...fields });
+    \\    };
+    \\    return Object.freeze(logger);
+    \\  };
+    \\  return make(null);
+    \\}
+;
+
 fn initLogModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
     const context = maybe_context.?;
-    const log = nativeObject(context, &log_entries, null) orelse return -1;
-    if (qjs.JS_SetModuleExport(context, module, "log", log) < 0) return -1;
+    const write = nativeFunction(context, .log_write, "write", 2, null);
+    if (qjs.JS_IsException(write)) return -1;
+    const min_level = invocationOf(context).request.limits.min_log_level;
+    if (qjs.JS_SetPropertyStr(context, write, "minLevel", qjs.JS_NewInt32(context, min_level)) < 0) {
+        qjs.JS_FreeValue(context, write);
+        return -1;
+    }
+    const log = callWrapper(context, log_wrapper_source, write) orelse return -1;
+    defer qjs.JS_FreeValue(context, log);
+    if (qjs.JS_SetModuleExport(context, module, "log", qjs.JS_DupValue(context, log)) < 0) return -1;
     for (log_entries) |entry| {
-        const function = nativeFunction(context, entry[1], entry[0], entry[2], null);
+        const function = qjs.JS_GetPropertyStr(context, log, entry[0]);
         if (qjs.JS_IsException(function) or qjs.JS_SetModuleExport(context, module, entry[0], function) < 0) return -1;
     }
     return 0;
@@ -755,6 +805,7 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .log_info => logCall(self, .info, args),
         .log_warn => logCall(self, .warn, args),
         .log_error => logCall(self, .@"error", args),
+        .log_write => logWrite(self, args),
         .kv_get => kvGet(self, args),
         .kv_put => kvPut(self, args, false),
         .kv_delete => kvDelete(self, args, false),
@@ -802,7 +853,35 @@ fn throwRange(context: *qjs.JSContext, message: [*:0]const u8) qjs.JSValue {
     return qjs.JS_ThrowRangeError(context, "%s", message);
 }
 
+/// The most bytes of fields a line keeps; larger fields are replaced.
+const max_fields_bytes = 4096;
+
+/// `tagline:log`'s native: `(level, fieldsJson | undefined, ...args)`.
+fn logWrite(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const context = self.ctx();
+    if (args.len < 2) return throwType(context, "log: expected a level and fields");
+    var level_number: i32 = 0;
+    if (qjs.JS_ToInt32(context, &level_number, args[0]) < 0) return quickjs.exceptionValue();
+    const level = std.enums.fromInt(LogLevel, level_number) orelse return throwRange(context, "log: unknown level");
+    if (!self.logEnabled(level)) return quickjs.undefinedValue();
+    var fields: []const u8 = "";
+    var fields_text: ?[*:0]const u8 = null;
+    defer if (fields_text) |text| qjs.JS_FreeCString(context, text);
+    if (qjs.JS_IsString(args[1])) {
+        var len: usize = 0;
+        fields_text = qjs.JS_ToCStringLen2(context, &len, args[1], false) orelse return quickjs.exceptionValue();
+        fields = fields_text.?[0..len];
+        if (fields.len > max_fields_bytes) fields = "{\"fields\":\"[too large]\"}";
+    }
+    return logLine(self, level, args[2..], fields);
+}
+
 fn logCall(self: *Invocation, level: LogLevel, args: []const qjs.JSValue) qjs.JSValue {
+    if (!self.logEnabled(level)) return quickjs.undefinedValue();
+    return logLine(self, level, args, "");
+}
+
+fn logLine(self: *Invocation, level: LogLevel, args: []const qjs.JSValue, fields: []const u8) qjs.JSValue {
     const context = self.ctx();
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(self.allocator);
@@ -811,7 +890,7 @@ fn logCall(self: *Invocation, level: LogLevel, args: []const qjs.JSValue) qjs.JS
         appendDisplay(self.allocator, &out, context, arg) catch return qjs.JS_ThrowOutOfMemory(context);
         if (out.items.len > max_message_bytes) break;
     }
-    self.writeLog(level, out.items);
+    self.writeLog(level, out.items, fields);
     return quickjs.undefinedValue();
 }
 
@@ -1553,9 +1632,11 @@ const CapturedLog = struct {
         return .{ .context = self, .write = write };
     }
 
-    fn write(context: ?*anyopaque, level: LogLevel, _: *const Context, message: []const u8) void {
+    fn write(context: ?*anyopaque, level: LogLevel, _: *const Context, message: []const u8, fields: []const u8) void {
         const self: *CapturedLog = @ptrCast(@alignCast(context.?));
-        self.lines.print(testing.allocator, "{s}:{s}\n", .{ @tagName(level), message }) catch {};
+        self.lines.print(testing.allocator, "{s}:{s}", .{ @tagName(level), message }) catch {};
+        if (fields.len != 0) self.lines.print(testing.allocator, " {s}", .{fields}) catch {};
+        self.lines.append(testing.allocator, '\n') catch {};
     }
 
     fn deinit(self: *CapturedLog) void {
@@ -2239,6 +2320,46 @@ test "log and console write to the sink, bounded" {
     var bounded = invoke(testing.allocator, request);
     try expectSuccess(&bounded, "null");
     try testing.expectEqualStrings("info:0123456789\ninfo:0123456789\nwarn:log limit reached; further output from this invocation is dropped\n", captured.lines.items);
+}
+
+test "tagline:log keeps fields, merges child fields and drops lines below the level" {
+    var captured = CapturedLog{};
+    defer captured.deinit();
+    var request = testRequest(
+        \\import { log, info, debug } from "tagline:log";
+        \\export function handler() {
+        \\  log.info("paid", { orderId: "o-1", amount: 5 });
+        \\  const order = log.child({ orderId: "o-2" });
+        \\  order.child({ step: "ship" }).warn("late", 2, { orderId: "o-3" });
+        \\  info({ only: "an object" });
+        \\  log.info("not fields", [1, 2]);
+        \\  log.error("dated", new Date(0));
+        \\  const big = {}; big.self = big;
+        \\  log.info("cycle", big);
+        \\  log.info("huge", { text: "x".repeat(5000) });
+        \\  debug("hidden", { a: 1 });
+        \\  console.debug("hidden too");
+        \\  console.log("console", { kept: "in the message" });
+        \\  let threw = false;
+        \\  try { log.child([1]); } catch (e) { threw = e instanceof TypeError; }
+        \\  return threw;
+        \\}
+    );
+    request.log = captured.sink();
+    request.limits.min_log_level = 1;
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "true");
+    try testing.expectEqualStrings(
+        \\info:paid {"orderId":"o-1","amount":5}
+        \\warn:late 2 {"orderId":"o-3","step":"ship"}
+        \\info:{"only":"an object"}
+        \\info:not fields [1,2]
+        \\error:dated "1970-01-01T00:00:00.000Z"
+        \\info:cycle {"fields":"[unserializable]"}
+        \\info:huge {"fields":"[too large]"}
+        \\info:console {"kept":"in the message"}
+        \\
+    , captured.lines.items);
 }
 
 const TestStore = struct {

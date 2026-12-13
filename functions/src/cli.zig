@@ -187,8 +187,12 @@ fn localSecret(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []con
     return null;
 }
 
-fn writeLog(_: ?*anyopaque, level: functions.runtime.LogLevel, _: *const functions.runtime.Context, message: []const u8) void {
-    std.debug.print("[{s}] {s}\n", .{ @tagName(level), message });
+fn writeLog(_: ?*anyopaque, level: functions.runtime.LogLevel, _: *const functions.runtime.Context, message: []const u8, fields: []const u8) void {
+    if (fields.len == 0) {
+        std.debug.print("[{s}] {s}\n", .{ @tagName(level), message });
+    } else {
+        std.debug.print("[{s}] {s} {s}\n", .{ @tagName(level), message, fields });
+    }
 }
 
 fn parseArgs(allocator: std.mem.Allocator, arguments: *std.process.Args.Iterator) !Options {

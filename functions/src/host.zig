@@ -29,6 +29,9 @@ pub const Limits = struct {
     max_event_bytes: usize = 1024 * 1024,
     max_result_bytes: usize = 1024 * 1024,
     max_log_bytes: usize = 64 * 1024,
+    /// Lines below this `LogLevel` (its number: 0 debug .. 3 error) are
+    /// dropped before they are formatted (ADR-0012).
+    min_log_level: u8 = 0,
     max_published_events: usize = 64,
     max_key_bytes: usize = 1024,
     max_value_bytes: usize = 256 * 1024,

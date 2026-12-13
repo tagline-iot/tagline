@@ -49,6 +49,7 @@ pub const usage =
     \\  --jwks <url>             grant fetching a JSON Web Key Set for jwt.verify (https, or
     \\                           http on localhost); repeatable
     \\  --timeout-ms <n>  --cpu-ms <n>  --memory-mb <n>  --concurrency <n>
+    \\  --log-level <level>      debug, info (default), warn or error: lower lines are dropped
     \\  --dry-run                print the request body instead of sending it
     \\
     \\worker deploy creates or replaces worker <name>, which feeds messages from
@@ -161,6 +162,7 @@ pub const ManifestFlags = struct {
     cpu_ms: ?u32 = null,
     memory_mb: ?u32 = null,
     concurrency: ?u32 = null,
+    log_level: ?functions.runtime.LogLevel = null,
     /// Without trigger flags, write `"triggers": []` instead of leaving the
     /// server's default HTTP trigger.
     no_default_trigger: bool = false,
@@ -179,7 +181,8 @@ pub const ManifestFlags = struct {
         return self.handler != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
             self.secrets.items.len != 0 or self.jwks.items.len != 0 or
-            self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null;
+            self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null or
+            self.log_level != null;
     }
 };
 
@@ -295,6 +298,7 @@ fn argumentMessage(err: anyerror) []const u8 {
         error.InvalidNumber => "expected a positive number",
         error.InvalidKvGrant => "--kv takes r or rw",
         error.NotForThisCommand => "that option does not apply to this command",
+        error.InvalidLogLevel => "--log-level takes debug, info, warn or error",
         else => @errorName(err),
     };
 }
@@ -382,6 +386,8 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             flags.memory_mb = try positive(value);
         } else if (std.mem.eql(u8, argument, "--concurrency")) {
             flags.concurrency = try positive(value);
+        } else if (std.mem.eql(u8, argument, "--log-level")) {
+            flags.log_level = std.meta.stringToEnum(functions.runtime.LogLevel, value) orelse return error.InvalidLogLevel;
         } else return error.UnknownOption;
     }
     const count = options.positional.items.len;
@@ -531,6 +537,10 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
             }
         }
         try json.endObject();
+    }
+    if (flags.log_level) |level| {
+        try json.objectField("log_level");
+        try json.write(@tagName(level));
     }
     const http = flags.http or flags.http_request or flags.public;
     if (http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0 or flags.no_default_trigger) {
@@ -1146,7 +1156,7 @@ fn fail(comptime format: []const u8, args: anytype) u8 {
 
 test "flags build a manifest the parser accepts" {
     const allocator = std.testing.allocator;
-    var flags = ManifestFlags{ .handler = "main", .http = true, .kv = "rw", .timeout_ms = 2000 };
+    var flags = ManifestFlags{ .handler = "main", .http = true, .kv = "rw", .timeout_ms = 2000, .log_level = .debug };
     defer flags.deinit(allocator);
     try flags.every.append(allocator, 60);
     try flags.on.append(allocator, "orders:create,update");
@@ -1157,7 +1167,7 @@ test "flags build a manifest the parser accepts" {
     const json = try buildManifest(allocator, flags);
     defer allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000},\"triggers\":[{\"type\":\"http\"},{\"type\":\"schedule\",\"every_seconds\":60}," ++
+        "{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000},\"log_level\":\"debug\",\"triggers\":[{\"type\":\"http\"},{\"type\":\"schedule\",\"every_seconds\":60}," ++
             "{\"type\":\"document\",\"collection\":\"orders\",\"ops\":[\"create\",\"update\"]},{\"type\":\"document\",\"collection\":\"*\"}]," ++
             "\"grants\":{\"kv\":{\"read\":true,\"write\":true},\"documents\":{\"orders\":[\"read\",\"write\"],\"*\":[\"read\"]},\"publish\":[\"function:audit\"]}}",
         json,

@@ -336,13 +336,14 @@ pub const RemoteHost = struct {
         return try allocator.dupe(u8, try self.decoded(r.bytes()));
     }
 
-    fn writeLog(context: ?*anyopaque, level: runtime.LogLevel, _: *const runtime.Context, message: []const u8) void {
+    fn writeLog(context: ?*anyopaque, level: runtime.LogLevel, _: *const runtime.Context, message: []const u8, fields: []const u8) void {
         const self: *RemoteHost = @ptrCast(@alignCast(context.?));
         if (self.broken) return;
         var w = protocol.Writer.init(self.allocator, .log) catch return;
         defer w.deinit();
         w.byte(@backingInt(level)) catch return;
         w.bytes(message) catch return;
+        w.bytes(fields) catch return;
         protocol.writeAll(socket_fd, w.frame()) catch {
             self.broken = true;
         };

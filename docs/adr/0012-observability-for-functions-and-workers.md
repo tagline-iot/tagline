@@ -82,11 +82,14 @@ exposing details to public callers and without an external service.
 
 ### Structured logs
 
-- `log.<level>(message, fields)` keeps a trailing plain object as JSON
-  fields. Other arguments are formatted into the message as today.
+- `log.<level>(message, ..., fields)` keeps a trailing plain object, after
+  at least one other argument, as JSON fields. The server log writes them
+  under `attrs`. Other arguments are formatted into the message as today,
+  and `console.*` is unchanged.
 - `log.child(fields)` returns a logger that adds `fields` to every line.
-- A manifest's `logLevel` (default `info`) drops lower levels in the
-  runtime, before they cost anything.
+- A manifest's `log_level` (default `info`; `tagline-fn deploy
+  --log-level`) drops lower levels in the runtime, before they are
+  formatted. The server's own `TAGLINE_LOG_LEVEL` still applies after it.
 - A per-tenant budget of log bytes per minute protects the server log. Past
   it, lines are counted and dropped, and one `log_dropped` line says how
   many.

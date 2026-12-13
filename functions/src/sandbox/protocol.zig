@@ -20,7 +20,7 @@ pub const Kind = enum(u8) {
     ready = 3,
     /// Sandbox to supervisor: a host call.
     call = 10,
-    /// Sandbox to supervisor: a log line.
+    /// Sandbox to supervisor: a log line (level, message, fields JSON or empty).
     log = 11,
     /// Sandbox to supervisor: the invocation finished.
     done = 12,

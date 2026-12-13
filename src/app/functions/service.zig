@@ -48,6 +48,7 @@ const outbox = @import("../repository/impl/outbox_repository.zig");
 const relay_mod = @import("../outbox/relay.zig");
 const kv = @import("../../lib/db/kv.zig");
 const change_feed = @import("change_feed.zig");
+const log_budget_mod = @import("log_budget.zig");
 const transport_mod = @import("../outbox/transport.zig");
 const workers_repo = @import("../repository/impl/workers_repository.zig");
 const secrets_repo = @import("../repository/impl/secrets_repository.zig");
@@ -95,6 +96,9 @@ pub const Config = struct {
     worker_sources: ?source_mod.Factory = null,
     worker_options: runner_mod.Options = .{},
     streams: hub_mod.Config = .{},
+    /// Function log bytes each tenant may write per minute; past it, lines
+    /// are dropped and counted (ADR-0012).
+    log_bytes_per_minute: usize = 1024 * 1024,
     /// Key material for stream tokens; null picks a random key per process.
     stream_secret: ?[]const u8 = null,
 };
@@ -163,6 +167,8 @@ pub const Service = struct {
     /// JSON Web Key Sets fetched for `jwt.verify`, shared by all tenants:
     /// a key set is public, and the URL must be granted to each function.
     key_sets: functions.key_sets.Cache,
+    /// Function log bytes per tenant per minute (ADR-0012).
+    log_budget: log_budget_mod.LogBudget,
 
     pub fn init(allocator: std.mem.Allocator, control: *Db, config: Config, fallback: ?transport_mod.Transport) !*Service {
         const self = try allocator.create(Service);
@@ -177,7 +183,9 @@ pub const Service = struct {
             .hub = undefined,
             .stream_signer = token_mod.Signer.init(config.stream_secret),
             .key_sets = undefined,
+            .log_budget = log_budget_mod.LogBudget.init(allocator, config.log_bytes_per_minute),
         };
+        errdefer self.log_budget.deinit();
         errdefer self.io_backend.deinit();
         self.key_sets = functions.key_sets.Cache.init(allocator, self.io_backend.io(), .{}, functions.key_sets.http_fetcher);
         errdefer self.key_sets.deinit();
@@ -250,6 +258,7 @@ pub const Service = struct {
         if (self.loop) |loop| loop.run(.nowait) catch {};
         // The pool has stopped, so no invocation reads the cache any more.
         self.key_sets.deinit();
+        self.log_budget.deinit();
         self.io_backend.deinit();
         self.allocator.destroy(self);
     }
@@ -776,9 +785,25 @@ pub const Service = struct {
         };
     }
 
-    fn writeLog(context: ?*anyopaque, level: functions.runtime.LogLevel, invocation: *const functions.runtime.Context, message: []const u8) void {
-        _ = context;
-        const fields = .{ .tenant_id = invocation.tenant, .function = invocation.function_name, .version = invocation.version, .invocation_id = invocation.invocation_id };
+    /// A function's log line: charged to its tenant's budget, then written
+    /// with the function's own fields as `attrs`.
+    fn writeLog(context: ?*anyopaque, level: functions.runtime.LogLevel, invocation: *const functions.runtime.Context, message: []const u8, attrs: []const u8) void {
+        const self: *Service = @ptrCast(@alignCast(context.?));
+        const decision = self.log_budget.take(invocation.tenant, message.len + attrs.len, time_mod.milliTimestamp());
+        if (decision.dropped_before > 0) logger_mod.warn("function", "log_dropped", "function log lines were dropped: the tenant's log budget was used up", .{
+            .tenant_id = invocation.tenant,
+            .dropped = decision.dropped_before,
+        });
+        if (!decision.allowed) return;
+        const base = .{ .tenant_id = invocation.tenant, .function = invocation.function_name, .version = invocation.version, .invocation_id = invocation.invocation_id };
+        if (attrs.len == 0) return emitLog(level, message, base);
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), attrs, .{}) catch std.json.Value{ .string = attrs };
+        emitLog(level, message, .{ .tenant_id = base.tenant_id, .function = base.function, .version = base.version, .invocation_id = base.invocation_id, .attrs = value });
+    }
+
+    fn emitLog(level: functions.runtime.LogLevel, message: []const u8, fields: anytype) void {
         switch (level) {
             .debug => logger_mod.debug("function", "log", message, fields),
             .info => logger_mod.info("function", "log", message, fields),

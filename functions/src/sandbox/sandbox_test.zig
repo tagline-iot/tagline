@@ -191,16 +191,18 @@ test "logs from the sandbox reach the sink" {
     defer supervisor.deinit();
     const Capture = struct {
         lines: std.ArrayList(u8) = .empty,
-        fn write(context: ?*anyopaque, level: runtime.LogLevel, _: *const runtime.Context, message: []const u8) void {
+        fn write(context: ?*anyopaque, level: runtime.LogLevel, _: *const runtime.Context, message: []const u8, fields: []const u8) void {
             const self: *@This() = @ptrCast(@alignCast(context.?));
-            self.lines.print(testing.allocator, "{s}:{s}\n", .{ @tagName(level), message }) catch {};
+            self.lines.print(testing.allocator, "{s}:{s}", .{ @tagName(level), message }) catch {};
+            if (fields.len != 0) self.lines.print(testing.allocator, " {s}", .{fields}) catch {};
+            self.lines.append(testing.allocator, '\n') catch {};
         }
     };
     var capture = Capture{};
     defer capture.lines.deinit(testing.allocator);
-    var logged = request(null, "export function handler() { console.log('hello'); console.warn('careful'); return 0; }");
+    var logged = request(null, "import { log } from 'tagline:log'; export function handler() { console.log('hello'); console.warn('careful'); log.child({ a: 1 }).info('paid', { b: 2 }); return 0; }");
     logged.log = .{ .context = &capture, .write = Capture.write };
     var outcome = supervisor.invoke(logged);
     try expectBody(&outcome, "0");
-    try testing.expectEqualStrings("info:hello\nwarn:careful\n", capture.lines.items);
+    try testing.expectEqualStrings("info:hello\nwarn:careful\ninfo:paid {\"a\":1,\"b\":2}\n", capture.lines.items);
 }

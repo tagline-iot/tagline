@@ -25,6 +25,7 @@ test {
     _ = @import("app/http/impl/htmx_assets_handler.zig");
     _ = @import("app/http/impl/assets_handler.zig");
     _ = @import("app/static_assets.zig");
+    _ = @import("app/functions/log_budget.zig");
     _ = @import("app/repository/impl/assets_repository.zig");
     _ = @import("app/http/routes.zig");
     _ = @import("app/http/frontend_assets.zig");

@@ -162,6 +162,8 @@ pub const Manifest = struct {
     secrets: []const []const u8 = &.{},
     /// JWKS URLs `jwt.verify` may fetch keys from.
     key_sets: []const []const u8 = &.{},
+    /// Lines below this level are dropped in the runtime (ADR-0012).
+    log_level: runtime.LogLevel = .info,
 
     pub fn deinit(self: *Manifest) void {
         self.arena.deinit();
@@ -184,6 +186,7 @@ pub const Manifest = struct {
             .memory_bytes = @as(usize, self.limits.memory_mb) * 1024 * 1024,
             .cpu_time_ns = @as(u64, self.limits.cpu_ms) * std.time.ns_per_ms,
             .timeout_ns = @as(u64, self.limits.timeout_ms) * std.time.ns_per_ms,
+            .min_log_level = @backingInt(self.log_level),
         };
     }
 
@@ -214,6 +217,8 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
     try w.print(",\"limits\":{{\"memory_mb\":{d},\"cpu_ms\":{d},\"timeout_ms\":{d},\"concurrency\":{d}}}", .{
         self.limits.memory_mb, self.limits.cpu_ms, self.limits.timeout_ms, self.limits.concurrency,
     });
+    // Only when set, so manifests deployed before it keep their form.
+    if (self.log_level != .info) try w.print(",\"log_level\":\"{s}\"", .{@tagName(self.log_level)});
     try w.writeAll(",\"triggers\":[");
     for (self.triggers, 0..) |trigger, index| {
         if (index != 0) try w.writeByte(',');
@@ -312,6 +317,7 @@ const RawGrants = struct {
 const Raw = struct {
     handler: []const u8 = "handler",
     limits: Limits = .{},
+    log_level: runtime.LogLevel = .info,
     /// Omitted means an HTTP trigger only.
     triggers: ?[]const RawTrigger = null,
     grants: RawGrants = .{},
@@ -406,6 +412,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         .documents = document_grants,
         .secrets = secrets,
         .key_sets = key_sets,
+        .log_level = raw.log_level,
     };
 }
 
@@ -800,4 +807,25 @@ test "secrets and jwks grants round-trip" {
     var again = try parse(a, canonical);
     defer again.deinit();
     try std.testing.expectEqual(@as(usize, 3), again.key_sets.len);
+}
+
+test "log_level sets the runtime's minimum level and appears in the canonical form only when set" {
+    const a = std.testing.allocator;
+    var quiet = try parse(a, "{\"log_level\":\"warn\"}");
+    defer quiet.deinit();
+    try std.testing.expectEqual(@as(u8, 2), quiet.runtimeLimits().min_log_level);
+    const canonical = try quiet.canonicalJson(a);
+    defer a.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "\"log_level\":\"warn\"") != null);
+    var reparsed = try parse(a, canonical);
+    defer reparsed.deinit();
+    try std.testing.expectEqual(runtime.LogLevel.warn, reparsed.log_level);
+
+    var default = try parse(a, "{}");
+    defer default.deinit();
+    try std.testing.expectEqual(@as(u8, 1), default.runtimeLimits().min_log_level);
+    const plain = try default.canonicalJson(a);
+    defer a.free(plain);
+    try std.testing.expect(std.mem.find(u8, plain, "log_level") == null);
+    try std.testing.expectError(error.InvalidManifest, parse(a, "{\"log_level\":\"loud\"}"));
 }
