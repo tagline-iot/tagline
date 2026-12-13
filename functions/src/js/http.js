@@ -242,7 +242,7 @@ export class Response {
         return this.end();
     }
 
-    /** Send a string (text/html by default), bytes, or an object as JSON. */
+    /** Send a string or tagline:html markup (text/html by default), bytes, or an object as JSON. */
     send(body) {
         if (body === undefined || body === null) return this.end();
         if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
@@ -252,7 +252,9 @@ export class Response {
             this.isBase64Encoded = true;
             return this.end();
         }
-        if (typeof body === "object" || typeof body === "number" || typeof body === "boolean") return this.json(body);
+        // tagline:html values are markup, not JSON.
+        if (body?.[Symbol.for("tagline.html")] === true) body = body.value;
+        else if (typeof body === "object" || typeof body === "number" || typeof body === "boolean") return this.json(body);
         if (!this.get("content-type")) this.type("html");
         this.body = String(body);
         return this.end();

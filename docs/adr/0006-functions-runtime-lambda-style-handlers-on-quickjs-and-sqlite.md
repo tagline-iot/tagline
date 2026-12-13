@@ -150,6 +150,7 @@ deployed bundle. Bytecode is never loaded.
 | `tagline:secrets` | Tenant secrets stored on the server (`/api/secrets`, `tagline-fn secret`) and granted by name in the manifest; see [the reference](../reference/functions-crypto-and-secrets.md) |
 | `tagline:crypto` | Random values, hashes, HMAC, Argon2id passwords and JSON Web Tokens. Key sets for `jwt.verify` are fetched and cached by the server, from URLs granted in the manifest (`jwks`), because the sandbox has no network |
 | `tagline:underscore` | [Underscore.js](https://underscorejs.org), vendored unchanged (MIT) and compiled into the runtime; see [the reference](../reference/functions-underscore.md) |
+| `tagline:html` | HTML from template literals, escaped by default, with components, `attrs` and `page`; see [the reference](../reference/functions-html.md) |
 
 **Transactions are synchronous by design.** `transaction(fn)` runs `fn`
 synchronously with a transaction object that offers KV, document, and

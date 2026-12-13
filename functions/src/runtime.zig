@@ -461,6 +461,7 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     const sources = [_]struct { name: []const u8, source: [:0]const u8 }{
         .{ .name = "tagline:http", .source = @embedFile("js/http.js") },
         .{ .name = "tagline:crypto", .source = @embedFile("js/crypto.js") },
+        .{ .name = "tagline:html", .source = @embedFile("js/html.js") },
         // Underscore.js, vendored unchanged; see js/vendor/underscore/README.md.
         .{ .name = "tagline:underscore", .source = @embedFile("js/vendor/underscore/underscore-esm.js") },
     };
@@ -1712,6 +1713,26 @@ test "tagline:http authenticates and authorizes requests" {
         "[200,\"ada\"],[401,\"Basic realm=\\\"ops\\\", charset=\\\"UTF-8\\\"\"]," ++
         "[200,\"c1\"],[401,\"ApiKey header=\\\"x-api-key\\\"\"]," ++
         "[200,\"anonymous\"],[200,\"billing\"]]");
+}
+
+test "tagline:html escapes values and the router sends it as HTML" {
+    const request = testRequest(
+        \\import { Router } from "tagline:http";
+        \\import { html, page } from "tagline:html";
+        \\const app = new Router();
+        \\const Item = (text) => html`<li>${text}</li>`;
+        \\app.get("/", (req) => html`<ul>${req.query.items.split(",").map(Item)}</ul><a href="${req.query.next}">next</a>`);
+        \\app.get("/page", (req, res) => res.send(page({ title: "T" }, html`<p>${req.query.items}</p>`)));
+        \\const handle = app.handler();
+        \\export async function handler(event, context) {
+        \\  const call = (path) => handle({ method: "GET", path, rawPath: path, rawQueryString: "", query: { items: "a,<b>", next: "javascript:alert(1)" }, headers: {}, cookies: {}, body: null, isBase64Encoded: false, requestContext: {} }, context);
+        \\  const list = await call("/");
+        \\  const full = await call("/page");
+        \\  return [list.headers["content-type"], list.body, full.body.startsWith("<!DOCTYPE html>"), full.body.includes("<title>T</title>")];
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"text/html; charset=utf-8\",\"<ul><li>a</li><li>&lt;b&gt;</li></ul><a href=\\\"#\\\">next</a>\",true,true]");
 }
 
 test "tagline:underscore exports Underscore, default and named" {

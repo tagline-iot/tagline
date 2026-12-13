@@ -60,6 +60,8 @@ routes match with or without it.
 
 A complete example, with sessions, a mounted sub-router, CORS and a binary
 response, is [functions/examples/api.js](../../functions/examples/api.js).
+For HTML pages, return markup built with [tagline:html](functions-html.md),
+which escapes values; the router sends it as `text/html`.
 
 ## Router
 

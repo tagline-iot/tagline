@@ -4400,6 +4400,20 @@ Path: `docs/reference/functions-crypto-and-secrets.md`
 
 </details>
 
+### [tagline:html](reference/functions-html.md)
+
+Path: `docs/reference/functions-html.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Values](reference/functions-html.md#values)
+- [Exports](reference/functions-html.md#exports)
+- [Layouts and partials](reference/functions-html.md#layouts-and-partials)
+- [Limits](reference/functions-html.md#limits)
+
+</details>
+
 ### [tagline:http: the router for HTTP functions](reference/functions-http-router.md)
 
 Path: `docs/reference/functions-http-router.md`
