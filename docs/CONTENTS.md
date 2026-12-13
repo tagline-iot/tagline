@@ -160,6 +160,26 @@ Path: `docs/guides/README.md`
 - [What does not](guides/README.md#what-does-not)
 - [Documents](guides/README.md#documents)
 
+### [Test functions, workers and streams by hand](guides/test-functions-workers-and-streams.md)
+
+Path: `docs/guides/test-functions-workers-and-streams.md`
+
+<details>
+<summary>Sections</summary>
+
+- [1. Prepare](guides/test-functions-workers-and-streams.md#1-prepare)
+- [2. Deploy everything](guides/test-functions-workers-and-streams.md#2-deploy-everything)
+- [3. Watch the streams (SSE)](guides/test-functions-workers-and-streams.md#3-watch-the-streams-sse)
+- [4. HTTP lambdas](guides/test-functions-workers-and-streams.md#4-http-lambdas)
+- [5. Document triggers](guides/test-functions-workers-and-streams.md#5-document-triggers)
+- [6. MQTT worker](guides/test-functions-workers-and-streams.md#6-mqtt-worker)
+- [7. Cron worker](guides/test-functions-workers-and-streams.md#7-cron-worker)
+- [8. WebSocket: browser messages to a function](guides/test-functions-workers-and-streams.md#8-websocket-browser-messages-to-a-function)
+- [9. Reset](guides/test-functions-workers-and-streams.md#9-reset)
+- [Troubleshooting](guides/test-functions-workers-and-streams.md#troubleshooting)
+
+</details>
+
 ## docs/implementation
 
 ### [zig-kvstore implementation slices](implementation/SLICES.md)

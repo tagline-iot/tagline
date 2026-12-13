@@ -21,4 +21,5 @@ failing migration").
 ## Documents
 
 <!-- docs-list:start -->
+- [Test functions, workers and streams by hand](test-functions-workers-and-streams.md)
 <!-- docs-list:end -->
