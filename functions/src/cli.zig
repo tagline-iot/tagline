@@ -25,7 +25,7 @@ const remote = @import("remote.zig");
 const usage =
     \\usage: tagline-fn run <handler.js> [event-json] [options]
     \\       tagline-fn sandbox-check
-    \\       tagline-fn deploy | list | invoke | worker | stream ...   (see tagline-fn deploy --help)
+    \\       tagline-fn deploy | list | invoke | worker | stream | secret | asset | logs ...   (see tagline-fn deploy --help)
     \\
     \\options:
     \\  --event-file <path>    read the event JSON from a file

@@ -26,6 +26,7 @@ test {
     _ = @import("app/http/impl/assets_handler.zig");
     _ = @import("app/static_assets.zig");
     _ = @import("app/functions/log_budget.zig");
+    _ = @import("app/functions/invocation_log.zig");
     _ = @import("app/repository/impl/assets_repository.zig");
     _ = @import("app/http/routes.zig");
     _ = @import("app/http/frontend_assets.zig");
@@ -58,10 +59,12 @@ test {
     _ = @import("app/functions/service_test.zig");
     _ = @import("app/functions/http_event.zig");
     _ = @import("app/http/impl/functions_handler.zig");
+    _ = @import("app/http/impl/invocations_handler.zig");
     _ = @import("app/http/impl/data_handler.zig");
     _ = @import("app/functions/change_feed.zig");
     _ = @import("app/repository/impl/workers_repository.zig");
     _ = @import("app/repository/impl/secrets_repository.zig");
+    _ = @import("app/repository/impl/invocations_repository.zig");
     _ = @import("app/workers/runner.zig");
     _ = @import("app/workers/sources.zig");
     _ = @import("app/workers/cron_source.zig");

@@ -284,6 +284,14 @@ test "redeploying a fixed function delivers batches queued behind a failing one"
         service_test.sleepMs(2);
     }
     try testing.expectEqual(@as(?[]u8, null), try fixture.kvGet("acme", "count"));
+    // Each failed batch is an invocation record (ADR-0012).
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const failures = try service.listInvocations(arena.allocator(), "acme", .{ .trigger = "worker", .status = .failed });
+    try testing.expect(failures.len >= 1);
+    try testing.expectEqualStrings("ingest", failures[0].function);
+    try testing.expectEqualStrings("Error", failures[0].error_name.?);
+    try testing.expectEqualStrings("broken", failures[0].error_message.?);
 
     _ = try service.deploy("acme", "ingest", "{\"triggers\":[],\"grants\":{\"kv\":{\"write\":true}}}", ingest_source);
     try expectKv(&fixture, "count", "2");

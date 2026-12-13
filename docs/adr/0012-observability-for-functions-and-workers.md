@@ -103,18 +103,26 @@ exposing details to public callers and without an external service.
   - start, queue and run time, and the outcome;
   - the structured error and host-call timings;
   - up to 16 KiB of log lines, oldest kept and the rest counted.
+- Finished invocations are queued in memory and written in one transaction
+  per scheduler tick (and before a read), so an HTTP response never waits
+  for a database write. At most 1000 records wait per tenant; more are
+  dropped and counted in an `invocation_records_dropped` line.
 - Rows are kept for the most recent 1000 invocations per tenant and at most
   7 days, whichever is less. Both limits are configurable. Pruning runs
-  with the outbox maintenance.
+  with every write and with the outbox maintenance.
 - Workers record each batch as an invocation with trigger `worker`, so
   `lastError` becomes a query.
 - Admin API:
   - `GET /api/invocations/:tenant` filters by function, status, trigger and
-    trace, newest first, paged.
-  - `GET /api/invocations/:tenant/:id` returns one record with its logs.
+    trace, newest first, paged with `before`; `after` returns newer records
+    oldest first.
+  - `GET /api/invocations/:tenant/:id` returns the latest attempt with its
+    logs.
 - CLI: `tagline-fn logs <tenant> [function] [--failed] [--trace <id>]
-  [--follow]`. `--follow` streams new records over the stream hub
-  (ADR-0009) on an internal channel only admin tokens may subscribe to.
+  [--follow]`, and `--id <invocation>` for one record. `--follow` asks for
+  records `after` the last one it printed, once a second. Polling needs no
+  reserved stream channel or SSE client in the CLI; a stream of records can
+  be added later if a second's delay matters.
 
 ### Traces
 

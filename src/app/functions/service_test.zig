@@ -74,7 +74,7 @@ pub const Fixture = struct {
 
     /// Invoke over the HTTP path with a deferred response that captures
     /// what the server would send.
-    fn invokeHttp(fixture: *Fixture, tenant: []const u8, name: []const u8, event: []const u8) !Captured {
+    pub fn invokeHttp(fixture: *Fixture, tenant: []const u8, name: []const u8, event: []const u8) !Captured {
         var captured = Captured{};
         const invocation = try fixture.service.startHttp(tenant, name, event, "admin");
         const deferred = try deferred_mod.Deferred.create(testing.allocator);
@@ -228,6 +228,71 @@ test "failure responses hide details unless the caller may see them" {
         else
             "{\"error\":\"timeout\",\"message\":\"the function timed out\",\"invocationId\":\"inv-7\"}", res.body);
     }
+}
+
+const RecordCount = struct {
+    fixture: *Fixture,
+    filter: service_mod.InvocationFilter,
+    expected: usize,
+
+    fn done(self: *RecordCount) bool {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const records = self.fixture.service.listInvocations(arena.allocator(), "acme", self.filter) catch return false;
+        return records.len >= self.expected;
+    }
+};
+
+test "every invocation leaves a record with its error and log lines" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const service = fixture.service;
+
+    _ = try service.deploy("acme", "pay", "{}",
+        \\import { log } from "tagline:log";
+        \\export function handler(event) {
+        \\  log.child({ order: "o-1" }).info("paying", { amount: 5 });
+        \\  console.log("plain");
+        \\  if (event.fail) return event.missing.field;
+        \\  return { paid: true };
+        \\}
+    );
+    _ = try fixture.invokeHttp("acme", "pay", "{}");
+    _ = try fixture.invokeHttp("acme", "pay", "{\"fail\":true}");
+    // An asynchronous attempt that fails, then succeeds on its retry.
+    _ = try service.deploy("acme", "flaky", "{\"triggers\":[]}",
+        \\export function handler(event, context) { if (context.attempt < 2) throw new RangeError("not yet"); }
+    );
+    _ = try service.enqueue("acme", "flaky", "event", "{}");
+    var retried = RecordCount{ .fixture = &fixture, .filter = .{ .function = "flaky" }, .expected = 2 };
+    try fixture.runUntil(&retried, RecordCount.done);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const pay = try service.listInvocations(a, "acme", .{ .function = "pay" });
+    try testing.expectEqual(@as(usize, 2), pay.len);
+    try testing.expectEqualStrings("exception", pay[0].status);
+    try testing.expectEqualStrings("ok", pay[1].status);
+    try testing.expectEqualStrings("http", pay[0].trigger);
+    try testing.expectEqualStrings("TypeError", pay[0].error_name.?);
+
+    const failed = (try service.getInvocation(a, "acme", pay[0].id)).?;
+    try testing.expect(std.mem.find(u8, failed.error_stack.?, "at handler (pay.js:5:") != null);
+    try testing.expect(std.mem.find(u8, failed.logs, "\"message\":\"paying\",\"attrs\":{\"order\":\"o-1\",\"amount\":5}}") != null);
+    try testing.expect(std.mem.find(u8, failed.logs, "\"message\":\"plain\"}") != null);
+    try testing.expectEqual(@as(i64, 0), failed.logs_dropped);
+
+    // The retry kept the invocation ID; `get` returns the latest attempt.
+    const flaky = try service.listInvocations(a, "acme", .{ .function = "flaky", .after = 0 });
+    try testing.expectEqualStrings(flaky[0].id, flaky[1].id);
+    try testing.expectEqualStrings("RangeError", flaky[0].error_name.?);
+    try testing.expectEqual(@as(i64, 2), flaky[1].attempt);
+    try testing.expectEqualStrings("ok", (try service.getInvocation(a, "acme", flaky[0].id)).?.status);
+
+    try testing.expectEqual(@as(usize, 2), (try service.listInvocations(a, "acme", .{ .status = .failed })).len);
+    try testing.expectError(error.TenantNotFound, service.listInvocations(a, "nobody", .{}));
 }
 
 const KvCheck = struct {

@@ -37,28 +37,31 @@ ADR-0012 Invocation records, slice 3
 
 ### Included
 
-- `invocations` table in the tenant database, written when an invocation finishes.
-- Pruning with the outbox maintenance: newest 1000 and 7 days by default.
-- `GET /api/invocations/:tenant` and `/:id`, in `api_metadata`.
-- `tagline-fn logs` with `--failed`, `--function`, `--follow` (an admin-only internal stream channel).
+- `invocations` table in each tenant database (`src/app/repository/impl/invocations_repository.zig`), created when the tenant database opens. `seq` is `AUTOINCREMENT`, so it is a stable cursor after pruning.
+- Each invocation's log lines are captured by its log sink (`src/app/functions/invocation_log.zig`): up to 16 KiB of JSON lines, oldest kept, the rest counted in `logs_dropped`. Lines are kept even when the tenant's server-log budget drops them.
+- Finished records are queued per tenant from any thread and written in one transaction per tick, and before every read. Retention (`Config.invocation_retention`: 1000 rows, 7 days) is applied with each write and in the prune pass.
+- Worker batches are recorded like any outbox delivery, with trigger `worker`.
+- `GET /api/invocations/:tenant` (`function`, `status` = `ok`, `failed` or a failure kind, `trigger`, `before`, `after`, `limit`) and `GET /api/invocations/:tenant/:id`, admin only, in `api_metadata`.
+- `tagline-fn logs <tenant> [function] [--failed | --status s] [--trigger t] [--limit n] [--follow] [--json]` and `tagline-fn logs <tenant> --id <id>`.
 
 ### Excluded
 
 - Trace IDs (slice 4) and host timings (slice 5) are columns added later.
+- `--follow` polls once a second instead of streaming over the hub (see the ADR).
 
 ## Acceptance gates
 
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `make tagline-host-ci`; `cd functions && zig build test`; a live check with a failing function. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `make tagline-host-ci`; `cd functions && zig build test`; a live check with a failing function. | Passed: functions 91 tests, host CI exit 0. Tests cover the repository (filters, paging, follow, retries, pruning by count and age), the log capture bound, the queue bound, HTTP and retried asynchronous records, a failed worker batch, and both endpoints. Live, with process isolation: a public function's failure answers "the function failed", and `tagline-fn logs` lists it; `--failed`, `--id` (stack `pay.js:4:47` and the log line with its fields) and `--follow` work. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -66,7 +69,10 @@ ADR-0012 Invocation records, slice 3
 
 ## Remaining limitations
 
-- None recorded yet.
+- Records still queued when the process is killed (not stopped) are lost: at most one tick's worth.
+- `--follow` shows a record up to a second late.
+- `/:id` returns the latest attempt only; earlier attempts are in the list.
+- Asynchronous invocations started with `POST /fn/:tenant/:name/async` are recorded with trigger `http`, the trigger they were queued with.
 
 ## Slice sizing
 

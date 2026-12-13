@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const functions = @import("functions");
+const invocation_format = @import("invocation_format.zig");
 
 pub const usage =
     \\usage: tagline-fn deploy <tenant> <name> <handler.js> [manifest options] [server options]
@@ -23,6 +24,8 @@ pub const usage =
     \\       tagline-fn asset put <tenant> <file-or-directory> [--prefix <path>] [server options]
     \\       tagline-fn asset list <tenant> [server options]
     \\       tagline-fn asset delete <tenant> <path> [server options]
+    \\       tagline-fn logs <tenant> [function] [--failed | --status <status>] [--trigger <trigger>] [--limit <n>] [--follow] [--json] [server options]
+    \\       tagline-fn logs <tenant> --id <invocation-id> [--json] [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
@@ -100,7 +103,7 @@ pub const usage =
 
 pub const max_source_bytes = 1024 * 1024;
 
-pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset };
+pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset, logs };
 
 pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
 
@@ -186,6 +189,17 @@ pub const ManifestFlags = struct {
     }
 };
 
+/// `tagline-fn logs` options.
+const LogsFlags = struct {
+    failed: bool = false,
+    status: ?[]const u8 = null,
+    trigger: ?[]const u8 = null,
+    limit: ?u32 = null,
+    follow: bool = false,
+    json: bool = false,
+    id: ?[]const u8 = null,
+};
+
 const Options = struct {
     positional: std.ArrayList([]const u8) = .empty,
     server: Server = .{},
@@ -203,6 +217,7 @@ const Options = struct {
     from_file: ?[]const u8 = null,
     spec_path: ?[]const u8 = null,
     worker: WorkerFlags = .{},
+    logs: LogsFlags = .{},
 
     fn deinit(self: *Options, allocator: std.mem.Allocator) void {
         self.positional.deinit(allocator);
@@ -283,6 +298,7 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
         .stream => stream(init, &options),
         .secret => secret(init, &options),
         .asset => asset(init, &options),
+        .logs => logs(init, &options),
     } catch |err| fail("{s}", .{@errorName(err)});
 }
 
@@ -299,6 +315,10 @@ fn argumentMessage(err: anyerror) []const u8 {
         error.InvalidKvGrant => "--kv takes r or rw",
         error.NotForThisCommand => "that option does not apply to this command",
         error.InvalidLogLevel => "--log-level takes debug, info, warn or error",
+        error.InvalidLimit => "--limit takes a number from 1 to 200",
+        error.InvalidQueryWord => "--status and --trigger take a word of a-z, 0-9 and _",
+        error.IdAndFilters => "--id shows one invocation; it cannot be combined with filters or --follow",
+        error.FailedAndStatus => "pass --failed or --status, not both",
         else => @errorName(err),
     };
 }
@@ -336,6 +356,14 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             if (command != .invoke) return error.NotForThisCommand;
             options.async_invoke = true;
             continue;
+        } else if (std.mem.eql(u8, argument, "--failed") or std.mem.eql(u8, argument, "--follow") or std.mem.eql(u8, argument, "--json")) {
+            if (command != .logs) return error.NotForThisCommand;
+            if (std.mem.eql(u8, argument, "--failed")) {
+                options.logs.failed = true;
+            } else if (std.mem.eql(u8, argument, "--follow")) {
+                options.logs.follow = true;
+            } else options.logs.json = true;
+            continue;
         }
         const value = arguments.next() orelse return error.MissingOptionValue;
         if (std.mem.eql(u8, argument, "--url")) {
@@ -353,6 +381,18 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         } else if (std.mem.eql(u8, argument, "--from-file")) {
             if (options.secret_action != .set) return error.NotForThisCommand;
             options.from_file = value;
+        } else if (command == .logs) {
+            if (std.mem.eql(u8, argument, "--status")) {
+                options.logs.status = try queryWord(value);
+            } else if (std.mem.eql(u8, argument, "--trigger")) {
+                options.logs.trigger = try queryWord(value);
+            } else if (std.mem.eql(u8, argument, "--limit")) {
+                const limit = try positive(value);
+                if (limit > 200) return error.InvalidLimit;
+                options.logs.limit = limit;
+            } else if (std.mem.eql(u8, argument, "--id")) {
+                options.logs.id = value;
+            } else return error.UnknownOption;
         } else if (!options.deploys(command)) {
             return error.UnknownOption;
         } else if (command == .worker and try parseWorkerOption(allocator, argument, value, options)) {
@@ -413,8 +453,15 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             .put, .delete => count == 2,
             .list => count == 1,
         },
+        .logs => if (options.logs.id != null) count == 1 else count == 1 or count == 2,
     };
     if (!valid_count) return error.WrongArgumentCount;
+    if (command == .logs) {
+        const by_id = options.logs.id != null;
+        const list_flags = options.logs.failed or options.logs.status != null or options.logs.trigger != null or options.logs.limit != null or options.logs.follow;
+        if (by_id and list_flags) return error.IdAndFilters;
+        if (options.logs.failed and options.logs.status != null) return error.FailedAndStatus;
+    }
     if (options.manifest_path != null and flags.any()) return error.ManifestAndFlags;
     if (command == .worker) {
         if (options.spec_path != null and (options.worker.anySource() or options.worker.function != null)) return error.SpecAndFlags;
@@ -1065,6 +1112,85 @@ fn stream(init: std.process.Init, options: *Options) !u8 {
     }
 }
 
+/// A status or trigger name, safe to put in a query string unencoded.
+fn queryWord(value: []const u8) ![]const u8 {
+    if (value.len == 0 or value.len > 64) return error.InvalidQueryWord;
+    for (value) |byte| if (!std.ascii.isLower(byte) and !std.ascii.isDigit(byte) and byte != '_') return error.InvalidQueryWord;
+    return value;
+}
+
+/// `tagline-fn logs`: invocation records (ADR-0012). Lists print oldest
+/// first, like a log; `--follow` then asks for newer records every second.
+fn logs(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const flags = options.logs;
+    const tenant = options.positional.items[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    const function: ?[]const u8 = if (options.positional.items.len > 1) options.positional.items[1] else null;
+    if (function) |name| if (!functions.manifest.validName(name)) return fail("invalid function name", .{});
+
+    if (flags.id) |id| {
+        const target = try std.fmt.allocPrint(allocator, "/api/invocations/{s}/{f}", .{ tenant, std.fmt.alt(std.Uri.Component{ .raw = id }, .formatEscaped) });
+        defer allocator.free(target);
+        if (flags.json) return send(init, options.server, .GET, target, null);
+        var reply = call(init, options.server, .GET, target, null, "application/json") catch |err| return failCall(options.server, err);
+        defer reply.deinit(allocator);
+        if (!reply.ok()) {
+            reply.printError();
+            return 1;
+        }
+        const parsed = std.json.parseFromSlice(invocation_format.Record, allocator, reply.body, invocation_format.parse_options) catch return fail("unexpected reply: {s}", .{reply.body});
+        defer parsed.deinit();
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        defer out.deinit();
+        try invocation_format.writeDetail(&out.writer, parsed.value);
+        try printStdout(init.io, out.written());
+        return 0;
+    }
+
+    var query: std.Io.Writer.Allocating = .init(allocator);
+    defer query.deinit();
+    const q = &query.writer;
+    if (function) |name| try q.print("&function={s}", .{name});
+    if (flags.failed) try q.writeAll("&status=failed");
+    if (flags.status) |status| try q.print("&status={s}", .{status});
+    if (flags.trigger) |trigger| try q.print("&trigger={s}", .{trigger});
+
+    var last_seq: i64 = 0;
+    var target = try std.fmt.allocPrint(allocator, "/api/invocations/{s}?limit={d}{s}", .{ tenant, flags.limit orelse 20, query.written() });
+    defer allocator.free(target);
+    while (true) {
+        var reply = call(init, options.server, .GET, target, null, "application/json") catch |err| return failCall(options.server, err);
+        defer reply.deinit(allocator);
+        if (!reply.ok()) {
+            reply.printError();
+            return 1;
+        }
+        const parsed = std.json.parseFromSlice(invocation_format.Page, allocator, reply.body, invocation_format.parse_options) catch return fail("unexpected reply: {s}", .{reply.body});
+        defer parsed.deinit();
+        const records = parsed.value.invocations;
+        // The first page comes newest first; later ones (after=) oldest first.
+        const newest_first = last_seq == 0;
+        var out: std.Io.Writer.Allocating = .init(allocator);
+        defer out.deinit();
+        for (0..records.len) |i| {
+            const record = records[if (newest_first) records.len - 1 - i else i];
+            if (flags.json) {
+                try std.json.Stringify.value(record, .{ .emit_null_optional_fields = false }, &out.writer);
+                try out.writer.writeAll("\n");
+            } else try invocation_format.writeSummary(&out.writer, record);
+            last_seq = @max(last_seq, record.seq);
+        }
+        if (out.written().len > 0) try printStdout(init.io, out.written());
+        if (!flags.follow) return 0;
+        if (last_seq == 0) last_seq = -1; // nothing yet: follow from the start
+        try init.io.sleep(.fromMilliseconds(1000), .awake);
+        const next = try std.fmt.allocPrint(allocator, "/api/invocations/{s}?limit=200&after={d}{s}", .{ tenant, @max(last_seq, 0), query.written() });
+        allocator.free(target);
+        target = next;
+    }
+}
+
 /// Send one request; print the response body on stdout for 2xx (exit 0),
 /// on stderr with the status otherwise (exit 1).
 fn send(init: std.process.Init, server: Server, method: std.http.Method, target: []const u8, body: ?[]const u8) !u8 {
@@ -1144,9 +1270,13 @@ pub fn basicAuthorization(allocator: std.mem.Allocator, user: []const u8, passwo
 
 fn printStdout(io: std.Io, text: []const u8) !void {
     var buffer: [4096]u8 = undefined;
-    var stdout = std.Io.File.stdout().writer(io, &buffer);
+    var stdout = std.Io.File.stdout().writerStreaming(io, &buffer);
     try stdout.interface.print("{s}\n", .{std.mem.trimEnd(u8, text, "\n")});
     try stdout.interface.flush();
+}
+
+test {
+    _ = invocation_format;
 }
 
 fn fail(comptime format: []const u8, args: anytype) u8 {

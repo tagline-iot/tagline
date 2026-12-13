@@ -49,6 +49,10 @@ const relay_mod = @import("../outbox/relay.zig");
 const kv = @import("../../lib/db/kv.zig");
 const change_feed = @import("change_feed.zig");
 const log_budget_mod = @import("log_budget.zig");
+const invocation_log = @import("invocation_log.zig");
+const invocations_repo = @import("../repository/impl/invocations_repository.zig");
+pub const InvocationRecord = invocations_repo.Record;
+pub const InvocationFilter = invocations_repo.Filter;
 const transport_mod = @import("../outbox/transport.zig");
 const workers_repo = @import("../repository/impl/workers_repository.zig");
 const secrets_repo = @import("../repository/impl/secrets_repository.zig");
@@ -99,6 +103,8 @@ pub const Config = struct {
     /// Function log bytes each tenant may write per minute; past it, lines
     /// are dropped and counted (ADR-0012).
     log_bytes_per_minute: usize = 1024 * 1024,
+    /// How many invocation records each tenant keeps, and for how long.
+    invocation_retention: invocations_repo.Retention = .{},
     /// Key material for stream tokens; null picks a random key per process.
     stream_secret: ?[]const u8 = null,
 };
@@ -335,7 +341,7 @@ pub const Service = struct {
             return err;
         };
         // From here the invocation owns the version and manifest.
-        invocation.* = .{ .service = self, .version = version, .manifest = manifest, .job = undefined };
+        invocation.* = .{ .service = self, .version = version, .manifest = manifest, .job = undefined, .capture = invocation_log.Capture.init(self.allocator, self.logSink(), time_mod.milliTimestamp) };
         invocation.trigger = invocation.manifest.httpTrigger() orelse {
             invocation.release();
             return error.NoHttpTrigger;
@@ -362,7 +368,7 @@ pub const Service = struct {
             .tenant = invocation.version.tenant_id,
             .trigger = "http",
             .identity = invocation.identity,
-        }, invocation.event_json, invocation.filename);
+        }, invocation.event_json, invocation.filename, invocation.capture.sink());
         invocation.job.on_complete = HttpInvocation.complete;
         invocation.job.user_data = invocation;
         self.pool.submit(&invocation.job) catch |err| return switch (err) {
@@ -372,7 +378,7 @@ pub const Service = struct {
         self.in_flight += 1;
     }
 
-    fn job(self: *Service, version: *const functions_repo.Version, manifest: *const Manifest, tenant: *TenantRuntime, context: functions.runtime.Context, event_json: []const u8, filename: []const u8) functions.Job {
+    fn job(self: *Service, version: *const functions_repo.Version, manifest: *const Manifest, tenant: *TenantRuntime, context: functions.runtime.Context, event_json: []const u8, filename: []const u8, log: functions.runtime.LogSink) functions.Job {
         return .{
             .request = .{
                 .source = version.source,
@@ -382,7 +388,7 @@ pub const Service = struct {
                 .context = context,
                 .limits = manifest.runtimeLimits(),
                 .grants = manifest.grants(),
-                .log = .{ .context = self, .write = writeLog },
+                .log = log,
                 .resolver = .{ .context = self, .resolve = resolveVersion },
                 .secrets = .{ .context = self, .get = readSecret },
                 .key_sets = self.key_sets.source(),
@@ -785,6 +791,35 @@ pub const Service = struct {
         };
     }
 
+    fn logSink(self: *Service) functions.runtime.LogSink {
+        return .{ .context = self, .write = writeLog };
+    }
+
+    // --- invocation records (ADR-0012) ------------------------------------------
+
+    /// A tenant's invocation records, newest first (oldest first with
+    /// `after`). Slices are allocated with `allocator`; pass an arena. Call
+    /// on the event-loop thread.
+    pub fn listInvocations(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, filter: InvocationFilter) ![]InvocationRecord {
+        const tenant = try self.recordsOf(tenant_id);
+        return invocations_repo.Repository.init(tenant.db).list(allocator, filter);
+    }
+
+    /// The latest attempt of one invocation, with its logs.
+    pub fn getInvocation(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, id: []const u8) !?InvocationRecord {
+        const tenant = try self.recordsOf(tenant_id);
+        return invocations_repo.Repository.init(tenant.db).get(allocator, id);
+    }
+
+    /// The tenant runtime, with records still queued written first so a
+    /// reader sees every finished invocation.
+    fn recordsOf(self: *Service, tenant_id: []const u8) !*TenantRuntime {
+        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        const tenant = try self.tenantRuntime(tenant_id);
+        tenant.flushRecords(time_mod.milliTimestamp());
+        return tenant;
+    }
+
     /// A function's log line: charged to its tenant's budget, then written
     /// with the function's own fields as `attrs`.
     fn writeLog(context: ?*anyopaque, level: functions.runtime.LogLevel, invocation: *const functions.runtime.Context, message: []const u8, attrs: []const u8) void {
@@ -925,6 +960,8 @@ const TenantRuntime = struct {
     listeners_generation: u64 = 0,
     last_prune_ms: i64 = 0,
     last_optimize_ms: i64 = 0,
+    /// Finished invocations not yet written (ADR-0012).
+    pending: invocation_log.Pending,
 
     fn open(service: *Service, loop: uv_mod.Loop, tenant_id: []const u8, database_path: []const u8) !*TenantRuntime {
         const allocator = service.allocator;
@@ -940,10 +977,12 @@ const TenantRuntime = struct {
         try db.exec("PRAGMA synchronous = FULL;");
         try db.exec("PRAGMA busy_timeout = 5000;");
         try db.exec(tenant_outbox_schema);
+        try db.exec(invocations_repo.schema);
         var store = try kv.Store.openShared(allocator, db, &.{}, false);
         errdefer store.close();
         const now = time_mod.milliTimestamp();
-        self.* = .{ .service = service, .tenant_id = owned_id, .database_path = owned_path, .db = db, .store = store, .relay = undefined, .last_prune_ms = now, .last_optimize_ms = now };
+        self.* = .{ .service = service, .tenant_id = owned_id, .database_path = owned_path, .db = db, .store = store, .relay = undefined, .last_prune_ms = now, .last_optimize_ms = now, .pending = invocation_log.Pending.init(allocator) };
+        errdefer self.pending.deinit();
         const config = service.config;
         self.relay = try relay_mod.Relay.init(allocator, loop, db, .{ .context = self, .publish_fn = publish }, .{
             .tenant_id = owned_id,
@@ -965,6 +1004,9 @@ const TenantRuntime = struct {
     fn destroy(self: *TenantRuntime) void {
         const allocator = self.service.allocator;
         self.relay.deinit();
+        // Nothing runs any more: write the last records.
+        self.flushRecords(time_mod.milliTimestamp());
+        self.pending.deinit();
         for (self.consumers.items) |*consumer| consumer.deinit(allocator);
         self.consumers.deinit(allocator);
         for (self.listeners.items) |*listener| listener.deinit(allocator);
@@ -1229,9 +1271,12 @@ const TenantRuntime = struct {
     /// own interval.
     fn maintain(self: *TenantRuntime, now: i64) void {
         const config = self.service.config;
+        self.flushRecords(now);
         if (now - self.last_prune_ms >= config.prune_interval_ms) {
             self.last_prune_ms = now;
             self.pruneDelivered(now);
+            _ = invocations_repo.Repository.init(self.db).prune(config.invocation_retention, now) catch |err|
+                logger_mod.err("functions", "invocation_prune_failed", "could not prune invocation records", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
             if (documents.prune(&self.store, config.change_retention, now)) |result| {
                 if (result.lagging_consumers > 0) {
                     logger_mod.warn("functions", "change_feed_lagging", "consumers fell behind the change feed's hard limit and lost changes", .{ .tenant_id = self.tenant_id, .consumers = result.lagging_consumers, .pruned_through = result.pruned_through });
@@ -1244,6 +1289,16 @@ const TenantRuntime = struct {
             self.last_optimize_ms = now;
             documents.optimize(&self.store) catch |err| logger_mod.warn("functions", "optimize_failed", "could not refresh planner statistics", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
         }
+    }
+
+    /// Write queued invocation records. Loop thread, or after the relay and
+    /// pool stopped.
+    fn flushRecords(self: *TenantRuntime, now: i64) void {
+        const flushed = self.pending.flush(self.db, self.service.config.invocation_retention, now) catch |err| {
+            logger_mod.err("functions", "invocation_records_failed", "could not write invocation records", .{ .tenant_id = self.tenant_id, .error_name = @errorName(err) });
+            return;
+        };
+        if (flushed.dropped > 0) logger_mod.warn("functions", "invocation_records_dropped", "invocation records were dropped: too many finished between writes", .{ .tenant_id = self.tenant_id, .dropped = flushed.dropped });
     }
 
     /// Delete delivered outbox rows past retention, a bounded amount per
@@ -1307,6 +1362,8 @@ const TenantRuntime = struct {
         defer manifest.deinit();
         const filename = std.fmt.allocPrint(allocator, "{s}.js", .{name}) catch return .retryable;
         defer allocator.free(filename);
+        var capture = invocation_log.Capture.init(allocator, service.logSink(), time_mod.milliTimestamp);
+        defer capture.deinit();
         var job = service.job(&version, &manifest, self, .{
             .invocation_id = event.event_id,
             .function_name = version.name,
@@ -1314,7 +1371,7 @@ const TenantRuntime = struct {
             .tenant = self.tenant_id,
             .trigger = invocation.trigger,
             .attempt = event.attempts + 1,
-        }, invocation.event_json, filename);
+        }, invocation.event_json, filename, capture.sink());
         var outcome = service.pool.invokeBlocking(&job) catch |err| {
             logger_mod.warn("functions", "invocation_deferred", "the worker pool is busy; the invocation will be retried", .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id, .error_name = @errorName(err) });
             return .retryable;
@@ -1323,6 +1380,7 @@ const TenantRuntime = struct {
         // Events the function published are ready now; scan again at once.
         self.relay.wake();
         logOutcome(self.tenant_id, name, event.event_id, invocation.trigger, &outcome, job.queue_ns);
+        self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp()));
         const kind = outcome.failure orelse return .acknowledged;
         return if (kind.retryable()) .retryable else .permanent;
     }
@@ -1378,6 +1436,8 @@ pub const HttpInvocation = struct {
     event_json: []u8 = &.{},
     filename: []u8 = &.{},
     identity: ?[]u8 = null,
+    /// The invocation's log lines, for its record.
+    capture: invocation_log.Capture,
     /// Where the response goes; null if the handler could not defer.
     deferred: ?*deferred_mod.Deferred = null,
     next: ?*HttpInvocation = null,
@@ -1398,8 +1458,11 @@ pub const HttpInvocation = struct {
         var outcome = self.job.outcome.?;
         defer outcome.deinit();
         logOutcome(self.version.tenant_id, self.version.name, &self.invocation_id, "http", &outcome, self.job.queue_ns);
-        // Deliver what the function published without waiting for a scan.
-        if (self.service.tenants.get(self.version.tenant_id)) |tenant| tenant.relay.wake();
+        if (self.service.tenants.get(self.version.tenant_id)) |tenant| {
+            tenant.pending.push(invocation_log.recordOf(&self.job.request.context, &outcome, self.job.queue_ns, &self.capture, time_mod.milliTimestamp()));
+            // Deliver what the function published without waiting for a scan.
+            tenant.relay.wake();
+        }
         if (self.deferred) |deferred| {
             const res = deferred.response();
             // Public callers get no error details (ADR-0012 Errors).
@@ -1417,6 +1480,7 @@ pub const HttpInvocation = struct {
         allocator.free(self.event_json);
         allocator.free(self.filename);
         if (self.identity) |value| allocator.free(value);
+        self.capture.deinit();
         allocator.destroy(self);
     }
 };
