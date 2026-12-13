@@ -110,6 +110,9 @@ export class Request {
         this.path = request ? event.path || "/" : "/";
         this.originalPath = this.path;
         this.baseUrl = "";
+        // The mount path of the function: "/fn/acme/todos" for
+        // rawPath "/fn/acme/todos/items" and path "/items".
+        this.prefix = request ? mountPrefix(event.rawPath, this.path) : "";
         this.params = {};
         this.query = request ? event.query ?? {} : {};
         this.headers = request ? event.headers ?? {} : {};
@@ -126,6 +129,16 @@ export class Request {
         // rawBody: the body as text, or bytes when it is not UTF-8.
         this.rawBody = event.body == null ? null : event.isBase64Encoded ? base64Decode(event.body) : event.body;
         this.body = this.#parseBody();
+    }
+
+    /**
+     * An absolute path within this function, wherever it is mounted:
+     * `req.url("/items")` is "/fn/acme/todos/items" (with `baseUrl` inside
+     * a mounted router).
+     */
+    url(path = "/") {
+        const rest = String(path);
+        return this.prefix + this.baseUrl + (rest.startsWith("/") ? rest : `/${rest}`);
     }
 
     /** A request header, case-insensitively: `req.get("content-type")`. */
@@ -331,6 +344,12 @@ function compile(pattern, prefix) {
     };
 }
 
+function mountPrefix(rawPath, path) {
+    // "/fn/acme/todos" (no trailing slash) arrives as path "/".
+    if (path === "/" && !rawPath.endsWith("/")) return rawPath;
+    return rawPath.endsWith(path) ? rawPath.slice(0, rawPath.length - path.length) : "";
+}
+
 function isRouter(value) {
     return value instanceof Router;
 }
@@ -475,9 +494,9 @@ export class Router {
                 if (req._allowed?.size) {
                     const allowed = [...req._allowed];
                     if (allowed.includes("GET")) allowed.push("HEAD");
-                    return res.status(405).set("allow", allowed.join(", ")).json({ error: "method not allowed" }).toResult();
+                    return errorResponse(res, new HttpError(405, "method not allowed", undefined, { allow: allowed.join(", ") }), this.options);
                 }
-                return res.status(404).json({ error: `cannot ${req.method} ${req.originalPath}` }).toResult();
+                return errorResponse(res, new HttpError(404, `cannot ${req.method} ${req.originalPath}`), this.options);
             }
             return res.toResult();
         };
@@ -496,7 +515,18 @@ function errorResponse(res, err, options) {
     res.headers = { ...res.headers };
     delete res.headers["content-type"];
     if (httpError?.headers) res.set(httpError.headers);
-    return res.status(status).json(body).toResult();
+    res.status(status);
+    // Middleware may render errors itself (tagline:htmx does, as fragments).
+    if (typeof res.renderError === "function") {
+        try {
+            res.renderError({ status, message, details: httpError?.expose ? httpError.details : undefined, error: err }, res.req, res);
+            if (res.sent) return res.toResult();
+        } catch (renderFailure) {
+            console.error("renderError failed:", renderFailure?.stack ?? String(renderFailure));
+            res.sent = false;
+        }
+    }
+    return res.json(body).toResult();
 }
 
 /** `new Router()` with Express's name: `const app = createApp();` */

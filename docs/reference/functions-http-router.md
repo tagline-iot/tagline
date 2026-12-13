@@ -140,6 +140,14 @@ An error that no handler answers becomes the response:
 - Any other error gives 500 `{"error": "Internal Server Error"}`, and the
   error and its stack go to the function's log.
 - A JSON body that does not parse gives 400 `{"error": "invalid JSON body"}`.
+- No matching route gives 404 `{"error": "cannot GET /path"}`, and a path
+  with routes for other methods gives 405 with an `allow` header.
+
+Middleware can render these errors itself by setting `res.renderError =
+({ status, message, details, error }, req, res) => res.send(...)`. The
+status and the error's headers are already set; `message` is already
+generic for 5xx. If it sends nothing or throws, the JSON above is used.
+`tagline:htmx` uses this hook to answer htmx requests with HTML fragments.
 
 ## req
 
@@ -147,7 +155,9 @@ An error that no handler answers becomes the response:
 |---|---|
 | `method` | `GET`, `POST`, … |
 | `path` | The path within the function (or within the mounted router), e.g. `/users/42` |
-| `originalPath`, `baseUrl` | The full path within the function, and the mount prefix |
+| `originalPath`, `baseUrl` | The full path within the function, and the mount prefix of the router |
+| `prefix` | Where the function is mounted on the server, e.g. `/fn/acme/todos` |
+| `url(path)` | An absolute path within the function: `prefix + baseUrl + path`. Use it for links and form actions, which then work wherever the function is mounted |
 | `params` | Route parameters |
 | `query` | Decoded query; repeated keys are joined with `,` |
 | `headers`, `get(name)`, `header(name)` | Headers with lowercase names; `get` ignores case |

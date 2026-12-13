@@ -47,8 +47,16 @@ ADR-0010 tagline:htmx, slice 3
   non-request events) and `req.url(path)` in `tagline:http`.
 - The redirect rewrite implemented inside the middleware (wrapping
   `res.redirect` for that request only), not as a change to plain requests.
-- Error handling as router error middleware so existing `HttpError` mapping
-  and headers (for example `WWW-Authenticate`) are kept.
+- Error handling through a new, generic `res.renderError` hook in
+  `tagline:http`'s error response (a middleware placed before the routes
+  cannot see their errors in this router). The hook runs after the status
+  and the error's headers (for example `WWW-Authenticate`) are set; if it
+  sends nothing or throws, the JSON error is used. Unmatched routes (404)
+  and wrong methods (405) now go through the same error path, with the same
+  JSON as before.
+- `docs/reference/functions-htmx.md` with the module reference and a
+  working example; the example and live-update sections grow in later
+  slices.
 - A short section in the http router reference for `req.prefix`/`req.url()`.
 
 ### Excluded
@@ -61,25 +69,27 @@ ADR-0010 tagline:htmx, slice 3
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Passed: functions 73 + 8 (new `tagline:htmx` runtime test; bytecode test now imports `tagline:htmx`; existing router 404/405 tests unchanged). The reference example ran locally with `tagline-fn run --data --manifest`: add, list as fragment and page, delete. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
-- Header values set through `res.hx` that contain CR or LF are rejected
-  with `TypeError`, so a user value cannot split headers.
+- Header values set through `res.hx` must be printable ASCII, else
+  `TypeError` (so CR/LF cannot split headers); JSON values escape non-ASCII
+  as `\uXXXX`.
 - `HX-Current-URL` and `HX-Prompt` are untrusted input; they are exposed as
   strings and never used to build redirects by the middleware.
 - Same-origin detection for redirects treats relative URLs as same origin
   and compares scheme, host and port of absolute ones with `Host`.
 - Import cost of `tagline:htmx` is measured in a release build and stays
-  under 1 ms per invocation; record the number in the coding handoff.
+  under 1 ms per invocation: about 0.1 ms (200 `tagline-fn run` processes,
+  2.27 ms vs 2.17 ms each).
 
 ## Remaining limitations
 

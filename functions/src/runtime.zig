@@ -31,6 +31,7 @@
 const std = @import("std");
 const quickjs = @import("quickjs");
 const builtin_modules = @import("builtin_modules");
+const htmx_assets = @import("htmx_assets.zig");
 const kvstore = @import("kvstore");
 const envelope = @import("envelope.zig");
 const host_mod = @import("host.zig");
@@ -1750,23 +1751,140 @@ test "tagline:html escapes values and the router sends it as HTML" {
     try expectSuccess(&outcome, "[\"text/html; charset=utf-8\",\"<ul><li>a</li><li>&lt;b&gt;</li></ul><a href=\\\"#\\\">next</a>\",true,true]");
 }
 
+test "tagline:html guards htmx attributes and builds them with hx()" {
+    const request = testRequest(
+        \\import { html, raw, attrs, hx } from "tagline:html";
+        \\const bad = "javascript:alert(1)";
+        \\const throws = (f) => { try { f(); return "no"; } catch (e) { return e instanceof TypeError ? "TypeError" : e.name; } };
+        \\export function handler() {
+        \\  return {
+        \\    urls: String(html`<a hx-get="${bad}" data-hx-post=${bad} sse-connect="${"/s?a=1&b=2"}" hx-push-url="${true}" hx-target="${"#x"}">`),
+        \\    numbers: String(html`<div hx-trigger="every ${5}s" hx-vals='${raw('{"a":1}')}'>${"text after the tag"}</div>`),
+        \\    code: [
+        \\      throws(() => html`<a hx-vals='{"id": "${"1"}"}'>`),
+        \\      throws(() => html`<a hx-on:click="${"x"}">`),
+        \\      throws(() => html`<a HX-On::after-request = ${"x"}>`),
+        \\      throws(() => html`<a
+        \\        data-hx-trigger="${"load"}">`),
+        \\      throws(() => html`<a hx-headers="${{}}">`),
+        \\      throws(() => attrs({ "hx-vals": "js:x" })),
+        \\      throws(() => hx({ trigger: "click[ctrlKey]" })),
+        \\      throws(() => hx({ on: "x" })),
+        \\      throws(() => hx({ vals: [1] })),
+        \\    ],
+        \\    text: String(html`<p>hx-vals="${"just text"}</p>`),
+        \\    built: String(html`<button ${hx({ post: "/items", get: bad, target: "#list", vals: { id: "</x>" }, pushUrl: true, ext: ["sse", "ws"], trigger: "click once" })}>add</button>`),
+        \\  };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"urls\":\"<a hx-get=\\\"#\\\" data-hx-post=\\\"#\\\" sse-connect=\\\"/s?a=1&amp;b=2\\\" hx-push-url=\\\"true\\\" hx-target=\\\"#x\\\">\"," ++
+        "\"numbers\":\"<div hx-trigger=\\\"every 5s\\\" hx-vals='{\\\"a\\\":1}'>text after the tag</div>\"," ++
+        "\"code\":[\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\",\"TypeError\"]," ++
+        "\"text\":\"<p>hx-vals=\\\"just text</p>\"," ++
+        "\"built\":\"<button  hx-post=\\\"/items\\\" hx-get=\\\"#\\\" hx-target=\\\"#list\\\" hx-vals=\\\"{&quot;id&quot;:&quot;&lt;/x&gt;&quot;}\\\" hx-push-url=\\\"true\\\" hx-ext=\\\"sse, ws\\\" hx-trigger=\\\"click once\\\">add</button>\"}");
+}
+
+test "tagline:html page() loads htmx from the server's path" {
+    const request = testRequest(
+        \\import { html, page, HTMX_PATH } from "tagline:html";
+        \\export function handler() {
+        \\  const plain = String(page({ title: "T" }, html`<p>x</p>`));
+        \\  const live = String(page({ htmx: { extensions: ["sse", "ws"] }, htmxConfig: { historyCacheSize: 3 } }, html`<p>x</p>`));
+        \\  const config = JSON.parse(/name="htmx-config" content="([^"]*)"/.exec(live)[1].replaceAll("&quot;", '"'));
+        \\  let unknown;
+        \\  try { page({ htmx: { extensions: ["morph"] } }, ""); } catch (e) { unknown = e.name; }
+        \\  return {
+        \\    path: HTMX_PATH,
+        \\    plain: !plain.includes("htmx") && !plain.includes("errors"),
+        \\    scripts: [...live.matchAll(/<script src="([^"]*)"/g)].map((m) => m[1].slice(HTMX_PATH.length)),
+        \\    config: [config.selfRequestsOnly, config.historyCacheSize, config.responseHandling.length],
+        \\    errors: live.includes('<body>\n<div id="errors" role="alert"></div>\n<p>x</p>'),
+        \\    noErrors: !String(page({ htmx: { errors: false } }, "")).includes('id="errors"'),
+        \\    unknown,
+        \\  };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"path\":\"" ++ htmx_assets.path_prefix ++ "\",\"plain\":true," ++
+        "\"scripts\":[\"/htmx.min.js\",\"/sse.min.js\",\"/ws.min.js\"],\"config\":[true,3,4]," ++
+        "\"errors\":true,\"noErrors\":true,\"unknown\":\"TypeError\"}");
+}
+
+test "tagline:htmx reads htmx requests and shapes responses" {
+    const request = testRequest(
+        \\import { Router, HttpError } from "tagline:http";
+        \\import { html, page } from "tagline:html";
+        \\import { htmx, render } from "tagline:htmx";
+        \\const app = new Router();
+        \\app.use(htmx());
+        \\const admin = new Router();
+        \\admin.get("/where", (req) => ({ url: req.url("/x"), prefix: req.prefix, htmx: req.htmx }));
+        \\app.use("/admin", admin);
+        \\app.get("/list", (req, res) => render(req, res, { page: () => page({ title: "L", htmx: true }, html`<ul></ul>`), fragment: html`<li>a</li>` }));
+        \\app.post("/save", (req, res) => { res.hx.trigger("saved").trigger({ toast: { text: "Gespeichert ✓" } }).trigger("done", { after: "settle" }).pushUrl("/fn/acme/app/list"); return html`<li>b</li>`; });
+        \\app.post("/go", (req, res) => res.redirect(req.query.to));
+        \\app.post("/fail", (req) => { throw new HttpError(Number(req.query.status), "bad <input>"); });
+        \\app.post("/crash", () => { throw new Error("secret detail"); });
+        \\app.get("/crlf", (req, res) => { res.hx.retarget("#a\r\nx-evil: 1"); return "no"; });
+        \\const handle = app.handler();
+        \\const call = (method, path, headers = {}, query = {}) => handle({ method, path, rawPath: "/fn/acme/app" + path, rawQueryString: "", query, headers: { host: "tag.example", ...headers }, cookies: {}, body: null, isBase64Encoded: false, requestContext: {} }, {});
+        \\const hxh = { "hx-request": "true", "hx-target": "list", "hx-current-url": "https://tag.example/fn/acme/app/list" };
+        \\const pick = (r, ...names) => [r.statusCode, ...names.map((n) => r.headers[n] ?? null), r.body?.slice(0, 40) ?? null];
+        \\export async function handler() {
+        \\  const where = JSON.parse((await call("GET", "/admin/where", hxh)).body);
+        \\  return {
+        \\    where: [where.url, where.prefix, where.htmx.request, where.htmx.target, where.htmx.boosted, where.htmx.currentUrl],
+        \\    plain: pick(await call("GET", "/list"), "vary"),
+        \\    fragment: pick(await call("GET", "/list", hxh), "vary"),
+        \\    boosted: (await call("GET", "/list", { ...hxh, "hx-boosted": "true" })).body.startsWith("<!DOCTYPE"),
+        \\    restore: (await call("GET", "/list", { ...hxh, "hx-history-restore-request": "true" })).body.startsWith("<!DOCTYPE"),
+        \\    save: pick(await call("POST", "/save", hxh), "hx-trigger", "hx-trigger-after-settle", "hx-push-url"),
+        \\    local: pick(await call("POST", "/go", hxh, { to: "/fn/acme/app/list" }), "hx-location", "hx-redirect", "location"),
+        \\    sameHost: pick(await call("POST", "/go", hxh, { to: "https://TAG.example/x" }), "hx-location", "hx-redirect"),
+        \\    foreign: pick(await call("POST", "/go", hxh, { to: "//elsewhere.example/x" }), "hx-location", "hx-redirect"),
+        \\    browser: pick(await call("POST", "/go", {}, { to: "/x" }), "location", "hx-location"),
+        \\    notFound: pick(await call("POST", "/fail", hxh, { status: "404" }), "hx-retarget", "hx-reswap", "content-type"),
+        \\    invalid: pick(await call("POST", "/fail", hxh, { status: "422" }), "hx-retarget"),
+        \\    crash: pick(await call("POST", "/crash", hxh), "hx-retarget"),
+        \\    noRoute: pick(await call("GET", "/nope", hxh), "hx-retarget"),
+        \\    jsonForBrowsers: pick(await call("GET", "/nope"), "content-type"),
+        \\    crlf: (await call("GET", "/crlf", hxh)).statusCode,
+        \\  };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"where\":[\"/fn/acme/app/admin/x\",\"/fn/acme/app\",true,\"list\",false,\"https://tag.example/fn/acme/app/list\"]," ++
+        "\"plain\":[200,\"HX-Request\",\"<!DOCTYPE html>\\n<html lang=\\\"en\\\">\\n<head>\\n\"]," ++
+        "\"fragment\":[200,\"HX-Request\",\"<li>a</li>\"],\"boosted\":true,\"restore\":true," ++
+        "\"save\":[200,\"{\\\"saved\\\":null,\\\"toast\\\":{\\\"text\\\":\\\"Gespeichert \\\\u2713\\\"}}\",\"done\",\"/fn/acme/app/list\",\"<li>b</li>\"]," ++
+        "\"local\":[200,\"/fn/acme/app/list\",null,null,null],\"sameHost\":[200,\"https://TAG.example/x\",null,null]," ++
+        "\"foreign\":[200,null,\"//elsewhere.example/x\",null],\"browser\":[302,\"/x\",null,null]," ++
+        "\"notFound\":[404,\"#errors\",\"innerHTML\",\"text/html; charset=utf-8\",\"<p class=\\\"error\\\">bad &lt;input&gt;</p>\"]," ++
+        "\"invalid\":[422,null,\"<p class=\\\"error\\\">bad &lt;input&gt;</p>\"]," ++
+        "\"crash\":[500,\"#errors\",\"<p class=\\\"error\\\">Internal Server Error</\"]," ++
+        "\"noRoute\":[404,\"#errors\",\"<p class=\\\"error\\\">cannot GET /nope</p>\"]," ++
+        "\"jsonForBrowsers\":[404,\"application/json\",\"{\\\"error\\\":\\\"cannot GET /nope\\\"}\"],\"crlf\":500}");
+}
+
 test "built-in modules load from bytecode" {
     const before = builtin_source_fallbacks.load(.monotonic);
     const request = testRequest(
         \\import * as http from "tagline:http";
         \\import * as crypto from "tagline:crypto";
         \\import * as html from "tagline:html";
+        \\import * as htmx from "tagline:htmx";
         \\import _ from "tagline:underscore";
         \\import Mustache from "tagline:mustache";
         \\import { marked } from "tagline:marked";
         \\export function handler() {
         \\  if (typeof Mustache.render !== "function" || typeof marked.parse !== "function") throw new Error("missing exports");
         \\  try { http.Router.prototype.use.call(null, () => {}); } catch (e) { var trace = String(e.stack); }
-        \\  return [typeof http.Router, typeof crypto.jwt.verify, typeof html.html, _.VERSION, trace.includes("tagline:http")];
+        \\  return [typeof http.Router, typeof crypto.jwt.verify, typeof html.html + typeof htmx.htmx, _.VERSION, trace.includes("tagline:http")];
         \\}
     );
     var outcome = invoke(testing.allocator, request);
-    try expectSuccess(&outcome, "[\"function\",\"function\",\"function\",\"1.13.8\",true]");
+    try expectSuccess(&outcome, "[\"function\",\"function\",\"functionfunction\",\"1.13.8\",true]");
     try testing.expectEqual(before, builtin_source_fallbacks.load(.monotonic));
 }
 

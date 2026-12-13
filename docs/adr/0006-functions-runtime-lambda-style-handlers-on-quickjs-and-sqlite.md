@@ -154,6 +154,7 @@ that bytecode at import time. Their source is kept as a fallback.
 | `tagline:crypto` | Random values, hashes, HMAC, Argon2id passwords and JSON Web Tokens. Key sets for `jwt.verify` are fetched and cached by the server, from URLs granted in the manifest (`jwks`), because the sandbox has no network |
 | `tagline:underscore` | [Underscore.js](https://underscorejs.org), vendored unchanged (MIT) and compiled into the runtime; see [the reference](../reference/functions-underscore.md) |
 | `tagline:html` | HTML from template literals, escaped by default, with components, `attrs` and `page`; see [the reference](../reference/functions-html.md) |
+| `tagline:htmx` | htmx-aware requests and responses: `req.htmx`, `res.hx` headers, redirects and errors for htmx requests, and `render` for a page or a fragment (ADR-0010); see [the reference](../reference/functions-htmx.md) |
 | `tagline:redux` | The Redux pattern: Redux and Redux Toolkit APIs, state machines, and entity stores that keep a state per id in documents or KV and dispatch in one transaction; see [the reference](../reference/functions-redux.md) |
 | `tagline:mustache`, `tagline:marked` | [mustache.js](https://github.com/janl/mustache.js) and [marked](https://marked.js.org), vendored unchanged (MIT); see [the reference](../reference/functions-mustache-and-marked.md) |
 

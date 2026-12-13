@@ -4543,11 +4543,20 @@ Path: `docs/reference/functions-html.md`
 <summary>Sections</summary>
 
 - [Values](reference/functions-html.md#values)
+- [htmx attributes](reference/functions-html.md#htmx-attributes)
 - [Exports](reference/functions-html.md#exports)
 - [Layouts and partials](reference/functions-html.md#layouts-and-partials)
 - [Limits](reference/functions-html.md#limits)
 
 </details>
+
+### [tagline:htmx](reference/functions-htmx.md)
+
+Path: `docs/reference/functions-htmx.md`
+
+- [htmx()](reference/functions-htmx.md#htmx)
+- [render(req, res, { page, fragment })](reference/functions-htmx.md#renderreq-res--page-fragment-)
+- [Other exports](reference/functions-htmx.md#other-exports)
 
 ### [tagline:http: the router for HTTP functions](reference/functions-http-router.md)
 

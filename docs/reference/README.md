@@ -23,6 +23,7 @@ Complete and dry; no tutorials and no opinions.
 <!-- docs-list:start -->
 - [tagline:crypto and tagline:secrets](functions-crypto-and-secrets.md)
 - [tagline:html](functions-html.md)
+- [tagline:htmx](functions-htmx.md)
 - [tagline:http: the router for HTTP functions](functions-http-router.md)
 - [tagline:mustache and tagline:marked](functions-mustache-and-marked.md)
 - [tagline:redux](functions-redux.md)
