@@ -4440,6 +4440,20 @@ Path: `docs/reference/functions-mustache-and-marked.md`
 - [tagline:mustache](reference/functions-mustache-and-marked.md#taglinemustache)
 - [tagline:marked](reference/functions-mustache-and-marked.md#taglinemarked)
 
+### [tagline:redux](reference/functions-redux.md)
+
+Path: `docs/reference/functions-redux.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Redux and Redux Toolkit](reference/functions-redux.md#redux-and-redux-toolkit)
+- [State machines](reference/functions-redux.md#state-machines)
+- [Entity stores](reference/functions-redux.md#entity-stores)
+- [Errors](reference/functions-redux.md#errors)
+
+</details>
+
 ### [tagline:underscore](reference/functions-underscore.md)
 
 Path: `docs/reference/functions-underscore.md`

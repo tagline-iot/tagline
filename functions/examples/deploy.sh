@@ -30,6 +30,7 @@ idp=http://127.0.0.1:8000/
 cases=(
     "http|hello orders|HTTP lambdas"
     "api|api|Public HTTP lambda that receives the whole request (headers, cookies, query)"
+    "redux|workflow|Order workflow on tagline:redux: a state machine kept per order"
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
     "schedule|heartbeat|Schedule trigger every 5 s"
@@ -84,6 +85,10 @@ deploy_one() {
         "$fn" deploy "$tenant" notes "$here/auth.js" --request --public --documents notes=rw \
             --jwks "$jwks" --secret jwks-url --secret jwt-issuer --secret jwt-audience \
             --secret service-key --secret ops-api-key ;;
+    workflow)
+        step "Redux state machine per order: workflow"
+        "$fn" deploy "$tenant" workflow "$here/workflow.js" --request --public \
+            --documents workflow_orders=rw --publish stream:orders ;;
     order-audit)
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \

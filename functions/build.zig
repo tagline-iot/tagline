@@ -6,6 +6,7 @@ pub const builtin_modules = [_]struct { []const u8, []const u8 }{
     .{ "tagline:http", "src/js/http.js" },
     .{ "tagline:crypto", "src/js/crypto.js" },
     .{ "tagline:html", "src/js/html.js" },
+    .{ "tagline:redux", "src/js/redux.js" },
     // Underscore.js, vendored unchanged; see src/js/vendor/underscore/README.md.
     .{ "tagline:underscore", "src/js/vendor/underscore/underscore-esm.js" },
     // mustache.js and marked, vendored unchanged; see their README.md files.

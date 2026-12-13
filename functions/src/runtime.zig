@@ -2169,3 +2169,89 @@ test "db: collection grants, transactions with tx.db, and the change feed" {
     try testing.expectEqual(@as(usize, 1), page.changes.len);
     try testing.expectEqual(documents.ChangeOp.create, page.changes[0].op);
 }
+
+test "tagline:redux: store, combined reducers, middleware, slices and machines" {
+    const request = testRequest(
+        \\import { createStore, combineReducers, applyMiddleware, thunk, createSlice, createAction, createReducer, createMachine, isAnyOf } from "tagline:redux";
+        \\const counter = createSlice({ name: "counter", initialState: { n: 0 }, reducers: {
+        \\  add(state, action) { state.n += action.payload; },
+        \\  reset: () => ({ n: 0 }),
+        \\  named: { reducer(state, action) { state.by = action.payload; }, prepare: (who) => ({ payload: who.toUpperCase() }) },
+        \\} });
+        \\const ping = createAction("ping");
+        \\const pings = createReducer(0, (b) => b.addCase(ping, (n) => n + 1).addMatcher(isAnyOf(counter.actions.reset), () => -1));
+        \\const machine = createMachine({ initial: "draft", context: { items: 0 }, states: {
+        \\  draft: { on: { add: { update: (ctx) => { ctx.items += 1; } }, submit: [{ target: "submitted", guard: (ctx) => ctx.items > 0 }] } },
+        \\  submitted: { on: { pay: "paid" } },
+        \\  paid: { final: true },
+        \\} });
+        \\export function handler() {
+        \\  const seen = [];
+        \\  const logger = (api) => (next) => (action) => { seen.push(action.type ?? "thunk"); return next(action); };
+        \\  const store = createStore(combineReducers({ counter: counter.reducer, pings }), applyMiddleware(thunk, logger));
+        \\  let calls = 0;
+        \\  store.subscribe(() => calls++);
+        \\  store.dispatch(counter.actions.add(5));
+        \\  store.dispatch((dispatch, getState) => { if (getState().counter.n === 5) dispatch(ping()); });
+        \\  store.dispatch(counter.actions.named("ada"));
+        \\  const before = store.getState();
+        \\  store.dispatch({ type: "unrelated" });
+        \\  const same = store.getState() === before;
+        \\  store.dispatch(counter.actions.reset());
+        \\  let s = machine(undefined, { type: "@@init" });
+        \\  const codes = [];
+        \\  try { machine(s, { type: "submit" }); } catch (e) { codes.push(e.code, e.status); }
+        \\  s = machine(s, { type: "add" });
+        \\  s = machine(s, { type: "submit" });
+        \\  try { machine(s, { type: "add" }); } catch (e) { codes.push(e.code); }
+        \\  s = machine(s, { type: "pay" });
+        \\  return { state: store.getState(), before, same, calls, seen, machine: s, done: machine.done(s), can: machine.can({ value: "draft" }, "submit"), codes, type: counter.actions.add.type };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"state\":{\"counter\":{\"n\":0},\"pings\":-1},\"before\":{\"counter\":{\"n\":5,\"by\":\"ADA\"},\"pings\":1},\"same\":true,\"calls\":5," ++
+        "\"seen\":[\"counter/add\",\"ping\",\"counter/named\",\"unrelated\",\"counter/reset\"]," ++
+        "\"machine\":{\"value\":\"paid\",\"context\":{\"items\":1}},\"done\":true,\"can\":true," ++
+        "\"codes\":[\"guard-rejected\",409,\"invalid-transition\"],\"type\":\"counter/add\"}");
+}
+
+test "tagline:redux: entity stores keep state across invocations and refuse atomically" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    const source =
+        \\import { createMachine, createEntityStore } from "tagline:redux";
+        \\const order = createMachine({ initial: "draft", context: { items: [] }, states: {
+        \\  draft: { on: { "order/add": { update: (ctx, a) => { ctx.items.push(a.payload); } }, "order/submit": "submitted" } },
+        \\  submitted: { on: { "order/pay": "paid" } },
+        \\  paid: { final: true },
+        \\} });
+        \\const orders = createEntityStore({ reducer: order, collection: "orders", publish: "alerts" });
+        \\const carts = createEntityStore({ reducer: (n = 0, a) => a.type === "inc" ? n + 1 : n, kvPrefix: "cart/" });
+        \\async function code(p) { try { await p; return "ok"; } catch (e) { return e.code; } }
+        \\export async function handler(event) {
+        \\  if (event.step === 1) {
+        \\    const a = await orders.dispatch("o1", [{ type: "order/add", payload: "x" }, { type: "order/add", payload: "y" }]);
+        \\    const b = await orders.dispatch("o1", { type: "unknown" });
+        \\    const c = await carts.dispatch("c1", [{ type: "inc" }, { type: "inc" }]);
+        \\    return [a.version, a.created, a.state.context.items, b.changed, c.state, c.version];
+        \\  }
+        \\  const refused = await code(orders.dispatch("o1", [{ type: "order/submit" }, { type: "order/submit" }]));
+        \\  const after = await orders.load("o1");
+        \\  const conflict = await code(orders.dispatch("o1", { type: "order/submit" }, { expectedVersion: 99 }));
+        \\  const done = await orders.dispatch("o1", [{ type: "order/submit" }, { type: "order/pay" }], { expectedVersion: after.version });
+        \\  return [refused, after.state.value, conflict, done.state.value, done.version, await carts.get("c1"), await orders.get("new"), await carts.remove("c1"), await carts.get("c1")];
+        \\}
+    ;
+    var request = dataRequest(&fixture.store, source);
+    request.grants.documents = &.{.{ .collection = "orders", .read = true, .write = true }};
+    request.event_json = "{\"step\":1}";
+    var first = invoke(testing.allocator, request);
+    try expectSuccess(&first, "[1,true,[\"x\",\"y\"],false,2,1]");
+    // One event per action that changed the state.
+    try testing.expectEqual(@as(i64, 2), try fixture.outboxCount());
+
+    request.event_json = "{\"step\":2}";
+    var second = invoke(testing.allocator, request);
+    try expectSuccess(&second, "[\"invalid-transition\",\"draft\",\"conflict\",\"paid\",2,2,{\"value\":\"draft\",\"context\":{\"items\":[]}},true,0]");
+    try testing.expectEqual(@as(i64, 4), try fixture.outboxCount());
+}
