@@ -70,6 +70,21 @@ board with CSRF, a 422 form, triggers, a redirect and SSE updates. Deploy it
 with `functions/examples/deploy.sh board` and check it with
 `functions/examples/htmx-smoke.sh`, which calls it the way htmx does.
 
+[todo.js](../../functions/examples/todo.js) is a shared todo list with
+sign-in. Its state is a [tagline:redux](functions-redux.md) slice kept in an
+entity store; [tagline:underscore](functions-underscore.md) filters and
+counts the todos. It has two users:
+
+- `alice` has the `read` and `write` roles.
+- `bob` has only `read`; his changes get 403 in `#errors`.
+
+Passwords are Argon2id hashes in a secret, and sessions are signed cookies.
+The stylesheet is a [tenant static asset](tenant-static-assets.md).
+
+Deploy it with `functions/examples/deploy.sh todo`, which prints the
+passwords; set `TODO_ALICE_PASSWORD` and `TODO_BOB_PASSWORD` to choose them.
+With those set, `functions/examples/todo-smoke.sh` checks it.
+
 ## htmx()
 
 `app.use(htmx(options))` adds `req.htmx` and `res.hx` to every request. For

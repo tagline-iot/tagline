@@ -32,6 +32,7 @@ cases=(
     "api|api|Public HTTP lambda that receives the whole request (headers, cookies, query)"
     "redux|workflow|Order workflow on tagline:redux: a state machine kept per order"
     "htmx|board|htmx page: live board with forms, CSRF and SSE; open /fn/<tenant>/board/"
+    "todo|todos|htmx todo list on redux and underscore, sign-in, read/write roles; open /fn/<tenant>/todos/"
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
     "schedule|heartbeat|Schedule trigger every 5 s"
@@ -98,6 +99,36 @@ deploy_one() {
         fi
         "$fn" deploy "$tenant" board "$here/board.js" --request --public \
             --documents cards=rw --publish stream:board --secret board-csrf ;;
+    todos)
+        step "htmx todo list with sign-in and roles: todos"
+        # Generated once; re-running the case keeps them.
+        local key
+        for key in todo-csrf todo-session-key; do
+            if ! "$fn" secret list "$tenant" | grep -q "\"$key\""; then
+                openssl rand -base64 32 | "$fn" secret set "$tenant" "$key" -
+            fi
+        done
+        # The users, with Argon2id hashes made here by `tagline-fn run`. Set
+        # TODO_ALICE_PASSWORD and TODO_BOB_PASSWORD to choose the passwords
+        # (and to replace the users); otherwise they are generated once.
+        if [[ -n ${TODO_ALICE_PASSWORD:-} || -n ${TODO_BOB_PASSWORD:-} ]] ||
+            ! "$fn" secret list "$tenant" | grep -q '"todo-users"'; then
+            local alice=${TODO_ALICE_PASSWORD:-$(openssl rand -hex 8)}
+            local bob=${TODO_BOB_PASSWORD:-$(openssl rand -hex 8)}
+            local work hasher
+            work=$(mktemp -d)
+            hasher="$work/hash.js"
+            printf '%s\n' 'import { hashPassword } from "tagline:crypto";' \
+                'export const handler = (event) => hashPassword(event.password);' >"$hasher"
+            hash() { "$fn" run "$hasher" "$(python3 -c 'import json, sys; print(json.dumps({"password": sys.argv[1]}))' "$1")"; }
+            printf '{"alice": {"hash": %s, "roles": ["read", "write"]}, "bob": {"hash": %s, "roles": ["read"]}}' \
+                "$(hash "$alice")" "$(hash "$bob")" | "$fn" secret set "$tenant" todo-users -
+            rm -rf "$work"
+            echo "todo users: alice / $alice (read, write), bob / $bob (read)"
+        fi
+        "$fn" asset put "$tenant" "$here/todo-assets" --prefix todo
+        "$fn" deploy "$tenant" todos "$here/todo.js" --request --public \
+            --documents todo_lists=rw --secret todo-users --secret todo-session-key --secret todo-csrf ;;
     order-audit)
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \

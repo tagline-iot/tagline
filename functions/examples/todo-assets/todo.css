@@ -1,0 +1,24 @@
+/* Stylesheet of the todo example (todo.js), served as a tenant static asset. */
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 36em; margin: 2em auto; padding: 0 1em; color: #222; }
+header { display: flex; align-items: baseline; gap: 1em; }
+header h1 { margin-right: auto; }
+header form { display: inline; }
+.login { max-width: 20em; margin: 4em auto; }
+.login label { display: block; margin-bottom: .75em; }
+.login input { display: block; width: 100%; box-sizing: border-box; padding: .4em; }
+.add { display: flex; flex-wrap: wrap; gap: .5em; margin-bottom: 1em; }
+.add input { flex: 1; padding: .4em; }
+.add .error { flex-basis: 100%; margin: 0; }
+.todos { list-style: none; padding: 0; margin: 0; }
+.todos li { display: flex; align-items: center; gap: .6em; padding: .4em 0; border-bottom: 1px solid #eee; }
+.todos .text { flex: 1; }
+.todos small, header small { color: #888; }
+.todos li.done .text { text-decoration: line-through; color: #888; }
+.remove { border: none; background: none; font-size: 1.2em; cursor: pointer; color: #b00; }
+footer { display: flex; align-items: center; gap: 1em; margin-top: 1em; color: #555; }
+footer nav { margin-right: auto; }
+footer nav a { margin-right: .5em; }
+footer nav a.current { font-weight: bold; text-decoration: none; color: inherit; }
+.error { color: #b00; }
+.notice { background: #fff6d6; padding: .5em .75em; border-radius: 4px; }
+.empty { color: #888; }
