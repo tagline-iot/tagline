@@ -1,5 +1,39 @@
 const std = @import("std");
 
+/// The built-in modules written in JavaScript, by import name, with their
+/// sources relative to this package. Add a module here only.
+pub const builtin_modules = [_]struct { []const u8, []const u8 }{
+    .{ "tagline:http", "src/js/http.js" },
+    .{ "tagline:crypto", "src/js/crypto.js" },
+    .{ "tagline:html", "src/js/html.js" },
+    // Underscore.js, vendored unchanged; see src/js/vendor/underscore/README.md.
+    .{ "tagline:underscore", "src/js/vendor/underscore/underscore-esm.js" },
+};
+
+/// Compile the built-in modules to QuickJS bytecode with a tool built for
+/// this machine, and give `functions` the result as the `builtin_modules`
+/// import. `package` is this package's directory; `quickjs_host` is the
+/// quickjs package built for `b.graph.host`. The root build calls this too.
+pub fn addBuiltinModules(b: *std.Build, functions: *std.Build.Module, package: std.Build.LazyPath, quickjs_host: *std.Build.Dependency) void {
+    const tool = b.addExecutable(.{
+        .name = "compile-modules",
+        .root_module = b.createModule(.{
+            .root_source_file = package.path(b, "tools/compile_modules.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .link_libc = true,
+        }),
+    });
+    tool.root_module.addImport("quickjs", quickjs_host.module("quickjs"));
+    tool.root_module.linkLibrary(quickjs_host.artifact("quickjs"));
+    const run = b.addRunArtifact(tool);
+    const out_dir = run.addOutputDirectoryArg("builtin_modules");
+    for (builtin_modules) |module| {
+        run.addPrefixedFileArg(b.fmt("{s}=", .{module[0]}), package.path(b, module[1]));
+    }
+    functions.addImport("builtin_modules", b.createModule(.{ .root_source_file = out_dir.path(b, "modules.zig") }));
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -19,6 +53,8 @@ pub fn build(b: *std.Build) void {
     });
     functions.addImport("quickjs", quickjs);
     functions.addImport("kvstore", kvstore);
+    const quickjs_host = b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe });
+    addBuiltinModules(b, functions, b.path("."), quickjs_host);
 
     const cli = b.addExecutable(.{
         .name = "tagline-fn",
@@ -47,6 +83,7 @@ pub fn build(b: *std.Build) void {
     }) });
     tests.root_module.addImport("quickjs", quickjs);
     tests.root_module.addImport("kvstore", kvstore);
+    addBuiltinModules(b, tests.root_module, b.path("."), quickjs_host);
     tests.root_module.linkLibrary(quickjs_lib);
     tests.root_module.linkLibrary(sqlite_lib);
     // The sandbox tests execute tagline-fn, which hosts sandbox processes.

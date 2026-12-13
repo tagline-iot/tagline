@@ -139,7 +139,11 @@ must tolerate duplicates; `context.invocationId` is stable across retries.
 ### Host modules
 
 Imports resolve only to `tagline:` host modules and to files inside the
-deployed bundle. Bytecode is never loaded.
+deployed bundle. Bytecode from a bundle is never loaded. The runtime's own
+built-in JavaScript modules (`tagline:http`, `tagline:crypto`,
+`tagline:html`, `tagline:underscore`) are compiled to bytecode when the
+runtime is built (`functions/tools/compile_modules.zig`), and are read from
+that bytecode at import time. Their source is kept as a fallback.
 
 | Module | Backed by |
 |---|---|

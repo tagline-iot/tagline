@@ -30,6 +30,7 @@
 
 const std = @import("std");
 const quickjs = @import("quickjs");
+const builtin_modules = @import("builtin_modules");
 const kvstore = @import("kvstore");
 const envelope = @import("envelope.zig");
 const host_mod = @import("host.zig");
@@ -457,22 +458,11 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
         .{ .name = "tagline:crypto/core", .init = &initCryptoCoreModule, .exports = &.{"core"} },
     };
-    // Modules written in JavaScript, compiled when first imported.
-    const sources = [_]struct { name: []const u8, source: [:0]const u8 }{
-        .{ .name = "tagline:http", .source = @embedFile("js/http.js") },
-        .{ .name = "tagline:crypto", .source = @embedFile("js/crypto.js") },
-        .{ .name = "tagline:html", .source = @embedFile("js/html.js") },
-        // Underscore.js, vendored unchanged; see js/vendor/underscore/README.md.
-        .{ .name = "tagline:underscore", .source = @embedFile("js/vendor/underscore/underscore-esm.js") },
-    };
-    for (sources) |module| {
+    // Modules written in JavaScript, precompiled to bytecode by the build
+    // (functions/build.zig); the source is the fallback.
+    for (builtin_modules.modules) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
-        const compiled = qjs.JS_Eval(context, module.source.ptr, module.source.len, name_ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
-        if (qjs.JS_IsException(compiled)) return null;
-        const definition = quickjs.moduleDef(compiled);
-        // The runtime keeps the module; this reference is not needed.
-        qjs.JS_FreeValue(context, compiled);
-        return definition;
+        return builtinModule(context, module, name_ptr);
     }
     for (modules) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
@@ -484,6 +474,31 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     }
     _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': only tagline: host modules are available", name_ptr);
     return null;
+}
+
+/// Counts built-in module loads that fell back to compiling source; the
+/// tests expect none.
+pub var builtin_source_fallbacks = std.atomic.Value(u32).init(0);
+
+fn builtinModule(context: *qjs.JSContext, module: builtin_modules.Module, name_ptr: [*c]const u8) ?*qjs.JSModuleDef {
+    const read = qjs.JS_ReadObject(context, module.bytecode.ptr, module.bytecode.len, qjs.JS_READ_OBJ_BYTECODE);
+    if (!qjs.JS_IsException(read)) {
+        if (quickjs.moduleDef(read)) |definition| {
+            qjs.JS_FreeValue(context, read);
+            return definition;
+        }
+        qjs.JS_FreeValue(context, read);
+    } else {
+        // Bytecode from another QuickJS build: compile the source instead.
+        qjs.JS_FreeValue(context, qjs.JS_GetException(context));
+    }
+    _ = builtin_source_fallbacks.fetchAdd(1, .monotonic);
+    const compiled = qjs.JS_Eval(context, module.source.ptr, module.source.len, name_ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+    if (qjs.JS_IsException(compiled)) return null;
+    const definition = quickjs.moduleDef(compiled);
+    // The runtime keeps the module; this reference is not needed.
+    qjs.JS_FreeValue(context, compiled);
+    return definition;
 }
 
 /// A native function: name, operation, and declared arity.
@@ -1733,6 +1748,23 @@ test "tagline:html escapes values and the router sends it as HTML" {
     );
     var outcome = invoke(testing.allocator, request);
     try expectSuccess(&outcome, "[\"text/html; charset=utf-8\",\"<ul><li>a</li><li>&lt;b&gt;</li></ul><a href=\\\"#\\\">next</a>\",true,true]");
+}
+
+test "built-in modules load from bytecode" {
+    const before = builtin_source_fallbacks.load(.monotonic);
+    const request = testRequest(
+        \\import * as http from "tagline:http";
+        \\import * as crypto from "tagline:crypto";
+        \\import * as html from "tagline:html";
+        \\import _ from "tagline:underscore";
+        \\export function handler() {
+        \\  try { http.Router.prototype.use.call(null, () => {}); } catch (e) { var trace = String(e.stack); }
+        \\  return [typeof http.Router, typeof crypto.jwt.verify, typeof html.html, _.VERSION, trace.includes("tagline:http")];
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"function\",\"function\",\"function\",\"1.13.8\",true]");
+    try testing.expectEqual(before, builtin_source_fallbacks.load(.monotonic));
 }
 
 test "tagline:underscore exports Underscore, default and named" {

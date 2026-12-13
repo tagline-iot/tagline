@@ -1,4 +1,5 @@
 const std = @import("std");
+const functions_build = @import("functions/build.zig");
 
 pub fn build(b: *std.Build) void {
     const src_dir = b.option([]const u8, "src-dir", "Path to the source directory") orelse "src";
@@ -45,6 +46,8 @@ pub fn build(b: *std.Build) void {
     });
     functions.addImport("quickjs", quickjs_pkg.module("quickjs"));
     functions.addImport("kvstore", kvstore);
+    // Built-in JavaScript modules, precompiled to bytecode on this machine.
+    functions_build.addBuiltinModules(b, functions, b.path("functions"), b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe }));
     const native = NativeDeps{ .sqlite_lib = sqlite_lib, .quickjs_lib = quickjs_lib, .functions = functions };
 
     const uv_c = b.addTranslateC(.{

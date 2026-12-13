@@ -31,5 +31,6 @@ differences inside a function:
 | `random`, `shuffle`, `sample` | Use `Math.random`, which is not cryptographically secure; use `randomBytes` from [tagline:crypto](functions-crypto-and-secrets.md) for tokens |
 | `mixin`, `templateSettings` | Change `_` for the current invocation only |
 
-Importing the module compiles it, which takes about 6 ms of the invocation's
-CPU time in a release build. Functions that do not import it pay nothing.
+The module is compiled to bytecode when the runtime is built, so importing
+it takes about 1 ms of the invocation's CPU time in a release build.
+Functions that do not import it pay nothing.
