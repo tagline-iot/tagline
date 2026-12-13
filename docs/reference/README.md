@@ -24,6 +24,7 @@ Complete and dry; no tutorials and no opinions.
 - [tagline:crypto and tagline:secrets](functions-crypto-and-secrets.md)
 - [tagline:html](functions-html.md)
 - [tagline:http: the router for HTTP functions](functions-http-router.md)
+- [tagline:mustache and tagline:marked](functions-mustache-and-marked.md)
 - [tagline:underscore](functions-underscore.md)
 - [LoRaWAN codec and cryptography](lorawan-codec-crypto.md)
 - [Outbox load benchmark](outbox-load-benchmark.md)

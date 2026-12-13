@@ -140,9 +140,8 @@ must tolerate duplicates; `context.invocationId` is stable across retries.
 
 Imports resolve only to `tagline:` host modules and to files inside the
 deployed bundle. Bytecode from a bundle is never loaded. The runtime's own
-built-in JavaScript modules (`tagline:http`, `tagline:crypto`,
-`tagline:html`, `tagline:underscore`) are compiled to bytecode when the
-runtime is built (`functions/tools/compile_modules.zig`), and are read from
+built-in JavaScript modules (listed in `functions/build.zig`) are compiled
+to bytecode when the runtime is built (`functions/tools/compile_modules.zig`), and are read from
 that bytecode at import time. Their source is kept as a fallback.
 
 | Module | Backed by |
@@ -155,6 +154,7 @@ that bytecode at import time. Their source is kept as a fallback.
 | `tagline:crypto` | Random values, hashes, HMAC, Argon2id passwords and JSON Web Tokens. Key sets for `jwt.verify` are fetched and cached by the server, from URLs granted in the manifest (`jwks`), because the sandbox has no network |
 | `tagline:underscore` | [Underscore.js](https://underscorejs.org), vendored unchanged (MIT) and compiled into the runtime; see [the reference](../reference/functions-underscore.md) |
 | `tagline:html` | HTML from template literals, escaped by default, with components, `attrs` and `page`; see [the reference](../reference/functions-html.md) |
+| `tagline:mustache`, `tagline:marked` | [mustache.js](https://github.com/janl/mustache.js) and [marked](https://marked.js.org), vendored unchanged (MIT); see [the reference](../reference/functions-mustache-and-marked.md) |
 
 **Transactions are synchronous by design.** `transaction(fn)` runs `fn`
 synchronously with a transaction object that offers KV, document, and

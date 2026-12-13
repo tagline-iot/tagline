@@ -4433,6 +4433,13 @@ Path: `docs/reference/functions-http-router.md`
 
 </details>
 
+### [tagline:mustache and tagline:marked](reference/functions-mustache-and-marked.md)
+
+Path: `docs/reference/functions-mustache-and-marked.md`
+
+- [tagline:mustache](reference/functions-mustache-and-marked.md#taglinemustache)
+- [tagline:marked](reference/functions-mustache-and-marked.md#taglinemarked)
+
 ### [tagline:underscore](reference/functions-underscore.md)
 
 Path: `docs/reference/functions-underscore.md`

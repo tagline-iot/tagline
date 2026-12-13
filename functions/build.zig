@@ -8,6 +8,9 @@ pub const builtin_modules = [_]struct { []const u8, []const u8 }{
     .{ "tagline:html", "src/js/html.js" },
     // Underscore.js, vendored unchanged; see src/js/vendor/underscore/README.md.
     .{ "tagline:underscore", "src/js/vendor/underscore/underscore-esm.js" },
+    // mustache.js and marked, vendored unchanged; see their README.md files.
+    .{ "tagline:mustache", "src/js/vendor/mustache/mustache.mjs" },
+    .{ "tagline:marked", "src/js/vendor/marked/marked.esm.js" },
 };
 
 /// Compile the built-in modules to QuickJS bytecode with a tool built for

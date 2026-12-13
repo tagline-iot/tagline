@@ -17,7 +17,9 @@
 `tagline:html` builds HTML pages in functions from JavaScript template
 literals. Every interpolated value is escaped, so request data cannot inject
 markup or scripts. Components are plain functions, and lists are arrays.
-There is no build step and no template language to learn.
+There is no build step and no template language to learn. For templates
+kept apart from code, or Markdown, see
+[tagline:mustache and tagline:marked](functions-mustache-and-marked.md).
 
 ```js
 import { Router } from "tagline:http";

@@ -1757,7 +1757,10 @@ test "built-in modules load from bytecode" {
         \\import * as crypto from "tagline:crypto";
         \\import * as html from "tagline:html";
         \\import _ from "tagline:underscore";
+        \\import Mustache from "tagline:mustache";
+        \\import { marked } from "tagline:marked";
         \\export function handler() {
+        \\  if (typeof Mustache.render !== "function" || typeof marked.parse !== "function") throw new Error("missing exports");
         \\  try { http.Router.prototype.use.call(null, () => {}); } catch (e) { var trace = String(e.stack); }
         \\  return [typeof http.Router, typeof crypto.jwt.verify, typeof html.html, _.VERSION, trace.includes("tagline:http")];
         \\}
@@ -1765,6 +1768,39 @@ test "built-in modules load from bytecode" {
     var outcome = invoke(testing.allocator, request);
     try expectSuccess(&outcome, "[\"function\",\"function\",\"function\",\"1.13.8\",true]");
     try testing.expectEqual(before, builtin_source_fallbacks.load(.monotonic));
+}
+
+test "tagline:mustache and tagline:marked render templates and Markdown" {
+    const request = testRequest(
+        \\import Mustache from "tagline:mustache";
+        \\import { marked } from "tagline:marked";
+        \\import { html, raw } from "tagline:html";
+        \\export function handler() {
+        \\  const view = { name: "<Ada>", notes: [{ text: "one" }, { text: "two" }] };
+        \\  const page = Mustache.render("<h1>{{name}}</h1><ul>{{#notes}}<li>{{text}}</li>{{/notes}}</ul>{{> footer}}", view, { footer: "<p>{{name}}</p>" });
+        \\  const markdown = marked.parse("# Title\n\nSome *emphasis* and a [link](https://e.x).");
+        \\  return { page, markdown, wrapped: String(html`<article>${raw(markdown)}</article>`).length > markdown.length };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"page\":\"<h1>&lt;Ada&gt;</h1><ul><li>one</li><li>two</li></ul><p>&lt;Ada&gt;</p>\"," ++
+        "\"markdown\":\"<h1>Title</h1>\\n<p>Some <em>emphasis</em> and a <a href=\\\"https://e.x\\\">link</a>.</p>\\n\",\"wrapped\":true}");
+}
+
+test "the documented safe Markdown recipe escapes HTML and unsafe links" {
+    const request = testRequest(
+        \\import { Marked } from "tagline:marked";
+        \\import { escape, safeUrl } from "tagline:html";
+        \\const safeMarkdown = new Marked({
+        \\  walkTokens(token) { if (token.type === "link" || token.type === "image") token.href = safeUrl(token.href); },
+        \\  renderer: { html(token) { return escape(token.text); } },
+        \\});
+        \\export function handler() {
+        \\  return safeMarkdown.parse("hi <script>x</script> [a](javascript:alert(1)) ![b](data:text/html,x) [c](/ok)");
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "\"<p>hi &lt;script&gt;x&lt;/script&gt; <a href=\\\"#\\\">a</a> <img src=\\\"#\\\" alt=\\\"b\\\"> <a href=\\\"/ok\\\">c</a></p>\\n\"");
 }
 
 test "tagline:underscore exports Underscore, default and named" {
