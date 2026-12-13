@@ -12,7 +12,8 @@
 //! ```
 //!
 //! `path` is the part after `/fn/<tenant>/<name>`, always starting with `/`,
-//! as sent (not percent-decoded). Header names are lowercase; repeated
+//! as sent (not percent-decoded), with its trailing slash: `/fn/acme/api/`
+//! gives `/` and `/fn/acme/api/users/` gives `/users/`. Header names are lowercase; repeated
 //! headers are joined with `, ` and repeated query keys with `,`. Query keys
 //! and values are decoded. Cookies come from the `Cookie` header, which is
 //! not repeated in `headers`; the first of a repeated name wins. A body that
@@ -46,7 +47,8 @@ pub fn writeAlloc(allocator: std.mem.Allocator, req: request_mod.Request, option
     try json.objectField("method");
     try json.write(@tagName(req.method));
     try json.objectField("path");
-    try json.write(try std.fmt.allocPrint(arena, "/{s}", .{options.sub_path}));
+    const trailing_slash = options.sub_path.len != 0 and std.mem.endsWith(u8, req.path, "/") and !std.mem.endsWith(u8, options.sub_path, "/");
+    try json.write(try std.fmt.allocPrint(arena, "/{s}{s}", .{ options.sub_path, if (trailing_slash) "/" else "" }));
     try json.objectField("rawPath");
     try json.write(req.path);
     const raw_query = rawQueryString(req.target);
@@ -207,4 +209,20 @@ test "a public function sees Authorization; binary bodies are base64; empty is n
     const empty_json = try writeAlloc(std.testing.allocator, empty, .{ .time_ms = 0 });
     defer std.testing.allocator.free(empty_json);
     try std.testing.expect(std.mem.indexOf(u8, empty_json, "\"query\":{},\"headers\":{},\"cookies\":{},\"body\":null,\"isBase64Encoded\":false") != null);
+}
+
+test "the event path keeps a trailing slash" {
+    const headers = [_]request_mod.Header{};
+    const cases = [_]struct { raw: []const u8, sub_path: []const u8, path: []const u8 }{
+        .{ .raw = "/fn/acme/api", .sub_path = "", .path = "\"path\":\"/\"" },
+        .{ .raw = "/fn/acme/api/", .sub_path = "", .path = "\"path\":\"/\"" },
+        .{ .raw = "/fn/acme/api/users/", .sub_path = "users", .path = "\"path\":\"/users/\"" },
+        .{ .raw = "/fn/acme/api/users", .sub_path = "users", .path = "\"path\":\"/users\"" },
+    };
+    for (cases) |case| {
+        const req = request_mod.Request.init(.GET, case.raw, case.raw, "", &headers);
+        const json = try writeAlloc(std.testing.allocator, req, .{ .sub_path = case.sub_path, .time_ms = 0 });
+        defer std.testing.allocator.free(json);
+        try std.testing.expect(std.mem.find(u8, json, case.path) != null);
+    }
 }

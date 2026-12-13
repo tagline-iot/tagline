@@ -54,7 +54,9 @@ export const handler = app.handler();
 ```
 
 `GET /fn/acme/api/users/42` runs the first route with `req.params.id === "42"`.
-Paths are relative to the function's URL, `/fn/<tenant>/<name>`.
+Paths are relative to the function's URL, `/fn/<tenant>/<name>`. A trailing
+slash is kept in `req.path` (`/fn/acme/api/users/` gives `/users/`), and
+routes match with or without it.
 
 A complete example, with sessions, a mounted sub-router, CORS and a binary
 response, is [functions/examples/api.js](../../functions/examples/api.js).

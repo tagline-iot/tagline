@@ -306,7 +306,10 @@ fn matchPath(prefix: []const u8, pattern: []const u8, path: []const u8, trailing
     var path_segments: [32]Segment = undefined;
     const pattern_count = splitSegments(full_pattern, &pattern_segments);
     const path_count = splitSegments(path, &path_segments);
-    if (trailing_slash == .strict and path.len > 1 and full_pattern.len > 1) {
+    // A trailing wildcard owns the rest of the path, trailing slash included.
+    const ends_in_wildcard = pattern_count != 0 and
+        (parseParameter(pattern_segments[pattern_count - 1].value) orelse Parameter{ .name = "", .requirement = null, .optional = false, .wildcard = false }).wildcard;
+    if (trailing_slash == .strict and !ends_in_wildcard and path.len > 1 and full_pattern.len > 1) {
         const path_has_slash = path[path.len - 1] == '/';
         const pattern_has_slash = full_pattern[full_pattern.len - 1] == '/';
         if (path_has_slash != pattern_has_slash) return null;
@@ -438,6 +441,25 @@ test "url generator expands named routes and encodes query values" {
     const url = try generator.generateWithQueryAlloc(std.testing.allocator, "device_get", &.{.{ .name = "id", .value = "a/b" }}, &.{.{ .name = "q", .value = "hello world" }});
     defer std.testing.allocator.free(url);
     try std.testing.expectEqualStrings("/api/devices/a%2Fb?q=hello+world", url);
+}
+
+test "strict slashes still let a trailing wildcard take a trailing slash" {
+    const routes = [_]Route{
+        Route.initNamed("function", .GET, "/fn/:tenant/:name/:path?*", undefined, &.{}),
+        Route.initNamed("exact", .GET, "/users/:id", undefined, &.{}),
+    };
+    const router = Router.init(&routes);
+    for ([_][]const u8{ "/fn/acme/notes", "/fn/acme/notes/", "/fn/acme/notes/me", "/fn/acme/notes/me/" }) |path| {
+        const result = try router.match(request_mod.Request.init(.GET, path, path, "", &.{}));
+        try std.testing.expect(result == .matched);
+    }
+    const bare = try router.match(request_mod.Request.init(.GET, "/fn/acme/notes/", "/fn/acme/notes/", "", &.{}));
+    try std.testing.expectEqualStrings("", bare.matched.params.constSlice()[2].value);
+    const nested = try router.match(request_mod.Request.init(.GET, "/fn/acme/notes/a/b/", "/fn/acme/notes/a/b/", "", &.{}));
+    try std.testing.expectEqualStrings("a/b", nested.matched.params.constSlice()[2].value);
+    // Other routes keep the strict policy.
+    const strict = try router.match(request_mod.Request.init(.GET, "/users/7/", "/users/7/", "", &.{}));
+    try std.testing.expect(strict == .not_found);
 }
 
 test "router supports constraints, optional segments, wildcard captures, and slash policy" {
