@@ -27,4 +27,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0009](0009-streams-sse-and-websocket-fan-out-from-functions.md) | Proposed | Streams: SSE and WebSocket fan-out from functions |
 | [ADR-0010](0010-htmx-pages-from-functions.md) | Proposed | htmx pages from functions |
 | [ADR-0011](0011-static-assets-per-tenant.md) | Proposed | Static assets per tenant |
+| [ADR-0012](0012-observability-for-functions-and-workers.md) | Proposed | Observability for functions and workers |
 <!-- adr-index:end -->

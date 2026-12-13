@@ -37,3 +37,14 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - htmx-csrf: Add `csrf()` with Origin/Sec-Fetch-Site checks and signed double-submit tokens, wired into `page()` and `csrfField()` [ADR-0010 CSRF, slice 4] (after: htmx-module)
 - htmx-live-updates: Let functions mint stream tokens with `streamToken()` and prove htmx SSE and WebSocket swaps against the stream hub [ADR-0010 Live updates, slice 5] (after: htmx-module)
 - htmx-example-docs: Add an end-to-end htmx example function, deploy script case, `functions-htmx` reference page, and cross-links; move ADR-0010 to Accepted [ADR-0010 Consequences, slice 6] (after: htmx-csrf, htmx-live-updates)
+
+## Observability (ADR-0012)
+
+- obs-safe-errors: Stop sending exception details to callers of public HTTP functions, give failures a structured error, and make engine errors report the failing line. [ADR-0012 Errors, slice 1]
+- obs-structured-logs: Keep log fields as JSON, add `log.child()`, a per-function `logLevel`, and a per-tenant log budget. [ADR-0012 Structured logs, slice 2] (after: obs-safe-errors)
+- obs-invocation-records: Record every function and worker invocation in its tenant database, and read the records through the admin API and `tagline-fn logs`. [ADR-0012 Invocation records, slice 3] (after: obs-structured-logs)
+- obs-trace-context: Link invocations into traces: W3C `traceparent` on HTTP, trace and parent IDs through outbox events, triggers and workers. [ADR-0012 Traces, slice 4] (after: obs-invocation-records)
+- obs-host-timings: Count and time host calls by kind and store them with each invocation. [ADR-0012 Host-call timings, slice 5] (after: obs-invocation-records)
+- obs-replay: Opt-in event capture with redaction, `tagline-fn replay`, and `tagline-fn run --trace`. [ADR-0012 Replay, slice 6] (after: obs-invocation-records)
+- obs-otlp-export: Optional OTLP/HTTP export of records as spans and log lines as logs. [ADR-0012 Export, slice 7] (after: obs-trace-context)
+- obs-docs: Reference page and guide for logs, records, traces and replay; propose ADR-0012 for acceptance. [ADR-0012 Consequences, slice 8] (after: obs-replay)

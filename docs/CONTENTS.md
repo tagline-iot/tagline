@@ -150,6 +150,14 @@ Path: `docs/adr/0011-static-assets-per-tenant.md`
 - [Decision](adr/0011-static-assets-per-tenant.md#decision)
 - [Consequences](adr/0011-static-assets-per-tenant.md#consequences)
 
+### [ADR-0012: Observability for functions and workers](adr/0012-observability-for-functions-and-workers.md)
+
+Path: `docs/adr/0012-observability-for-functions-and-workers.md`
+
+- [Context](adr/0012-observability-for-functions-and-workers.md#context)
+- [Decision](adr/0012-observability-for-functions-and-workers.md#decision)
+- [Consequences](adr/0012-observability-for-functions-and-workers.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -204,6 +212,7 @@ Path: `docs/implementation/SLICES.md`
 
 - [Transactional outbox (ADR-003)](implementation/SLICES.md#transactional-outbox-adr-003)
 - [htmx pages (ADR-0010)](implementation/SLICES.md#htmx-pages-adr-0010)
+- [Observability (ADR-0012)](implementation/SLICES.md#observability-adr-0012)
 
 ## docs/implementation/planning/pigeon-lns-zig-rewrite-adoption
 
@@ -2102,6 +2111,174 @@ Path: `docs/implementation/slices/mqtt-native-tls/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/mqtt-native-tls/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/mqtt-native-tls/slice.md#remaining-limitations)
 - [Slice sizing](implementation/slices/mqtt-native-tls/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-docs
+
+### [Implementation slice: obs-docs](implementation/slices/obs-docs/slice.md)
+
+Path: `docs/implementation/slices/obs-docs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-docs/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-docs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-docs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-docs/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-docs/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-docs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-docs/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-docs/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-docs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-host-timings
+
+### [Implementation slice: obs-host-timings](implementation/slices/obs-host-timings/slice.md)
+
+Path: `docs/implementation/slices/obs-host-timings/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-host-timings/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-host-timings/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-host-timings/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-host-timings/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-host-timings/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-host-timings/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-host-timings/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-host-timings/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-host-timings/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-invocation-records
+
+### [Implementation slice: obs-invocation-records](implementation/slices/obs-invocation-records/slice.md)
+
+Path: `docs/implementation/slices/obs-invocation-records/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-invocation-records/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-invocation-records/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-invocation-records/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-invocation-records/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-invocation-records/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-invocation-records/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-invocation-records/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-invocation-records/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-invocation-records/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-otlp-export
+
+### [Implementation slice: obs-otlp-export](implementation/slices/obs-otlp-export/slice.md)
+
+Path: `docs/implementation/slices/obs-otlp-export/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-otlp-export/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-otlp-export/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-otlp-export/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-otlp-export/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-otlp-export/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-otlp-export/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-otlp-export/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-otlp-export/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-otlp-export/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-replay
+
+### [Implementation slice: obs-replay](implementation/slices/obs-replay/slice.md)
+
+Path: `docs/implementation/slices/obs-replay/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-replay/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-replay/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-replay/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-replay/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-replay/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-replay/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-replay/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-replay/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-replay/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-safe-errors
+
+### [Implementation slice: obs-safe-errors](implementation/slices/obs-safe-errors/slice.md)
+
+Path: `docs/implementation/slices/obs-safe-errors/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-safe-errors/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-safe-errors/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-safe-errors/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-safe-errors/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-safe-errors/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-safe-errors/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-safe-errors/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-safe-errors/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-safe-errors/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-structured-logs
+
+### [Implementation slice: obs-structured-logs](implementation/slices/obs-structured-logs/slice.md)
+
+Path: `docs/implementation/slices/obs-structured-logs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-structured-logs/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-structured-logs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-structured-logs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-structured-logs/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-structured-logs/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-structured-logs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-structured-logs/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-structured-logs/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-structured-logs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/obs-trace-context
+
+### [Implementation slice: obs-trace-context](implementation/slices/obs-trace-context/slice.md)
+
+Path: `docs/implementation/slices/obs-trace-context/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/obs-trace-context/slice.md#objective)
+- [Requirement IDs](implementation/slices/obs-trace-context/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/obs-trace-context/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/obs-trace-context/slice.md#scope)
+- [Acceptance gates](implementation/slices/obs-trace-context/slice.md#acceptance-gates)
+- [State](implementation/slices/obs-trace-context/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/obs-trace-context/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/obs-trace-context/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/obs-trace-context/slice.md#slice-sizing)
 
 </details>
 
