@@ -154,6 +154,54 @@ pub const Outcome = struct {
 
 const max_message_bytes = 4096;
 
+/// A failure's text split into its parts (ADR-0012 Errors). All three
+/// borrow from the text.
+pub const ErrorParts = struct {
+    /// The error's name, such as `TypeError`, or empty when the thrown value
+    /// was not an Error (`throw "text"`).
+    name: []const u8,
+    message: []const u8,
+    /// The `    at ...` lines, or empty.
+    stack: []const u8,
+};
+
+/// Split an outcome body of the form "Name: message\n    at f (file.js:1:2)..."
+/// as `describe` writes it for Error values. Any other text is all message.
+pub fn splitError(text: []const u8) ErrorParts {
+    var head = text;
+    var stack: []const u8 = "";
+    var search: usize = 0;
+    while (std.mem.findPos(u8, text, search, "\n")) |newline| : (search = newline + 1) {
+        const rest = text[newline + 1 ..];
+        if (std.mem.startsWith(u8, std.mem.trimStart(u8, rest, " "), "at ")) {
+            head = text[0..newline];
+            stack = rest;
+            break;
+        }
+    }
+    const colon = std.mem.find(u8, head, ": ") orelse return .{ .name = "", .message = head, .stack = stack };
+    const name = head[0..colon];
+    const identifier = name.len > 0 and for (name) |c| {
+        if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '$') break false;
+    } else true;
+    if (!identifier) return .{ .name = "", .message = head, .stack = stack };
+    return .{ .name = name, .message = head[colon + 2 ..], .stack = stack };
+}
+
+test "splitError separates name, message and stack" {
+    const parts = splitError("TypeError: cannot read property 'x' of undefined\n    at inner (h.js:2:20)\n    at handler (h.js:5:16)");
+    try std.testing.expectEqualStrings("TypeError", parts.name);
+    try std.testing.expectEqualStrings("cannot read property 'x' of undefined", parts.message);
+    try std.testing.expectEqualStrings("    at inner (h.js:2:20)\n    at handler (h.js:5:16)", parts.stack);
+    const multi = splitError("Error: line one\nline two\n    at handler (h.js:1:1)");
+    try std.testing.expectEqualStrings("line one\nline two", multi.message);
+    const plain = splitError("just text: with a colon");
+    try std.testing.expectEqualStrings("", plain.name);
+    try std.testing.expectEqualStrings("just text: with a colon", plain.message);
+    try std.testing.expectEqualStrings("", plain.stack);
+    try std.testing.expectEqualStrings("invocation timed out", splitError("invocation timed out").message);
+}
+
 /// Run one invocation to completion on the calling thread.
 pub fn invoke(allocator: std.mem.Allocator, request: Request) Outcome {
     const started = quickjs.monotonicNs();
@@ -1561,6 +1609,27 @@ test "an exported handler with another name" {
     request.handler = "run";
     var outcome = invoke(testing.allocator, request);
     try expectSuccess(&outcome, "5");
+}
+
+test "engine errors report the line and column that failed" {
+    // ADR-0012: the patched quickjs-ng records positions of property reads,
+    // element reads and return expressions.
+    const cases = [_]struct { source: []const u8, at: []const u8 }{
+        .{ .source = "function inner(x) {\n  return x.missing.deep;\n}\nexport function handler(event) {\n  return inner(event);\n}\n", .at = "at inner (handler.js:2:20)" },
+        .{ .source = "export async function handler(event) {\n  await null;\n  const v = event.a.b;\n  return v;\n}\n", .at = "at handler (handler.js:3:21)" },
+        // Element reads: the line is exact; the optimizer may move the
+        // column to a neighbouring position on that line.
+        .{ .source = "export function handler(event) {\n  const k = 'a';\n  return event[k][k];\n}\n", .at = "at handler (handler.js:3:" },
+        .{ .source = "export function handler() {\n  const a = 1;\n  return missingName + a;\n}\n", .at = "at handler (handler.js:3:10)" },
+    };
+    for (cases) |case| {
+        var outcome = invoke(testing.allocator, testRequest(case.source));
+        defer outcome.deinit();
+        if (std.mem.find(u8, outcome.body, case.at) == null) {
+            std.debug.print("expected \"{s}\" in:\n{s}\n", .{ case.at, outcome.body });
+            return error.TestUnexpectedResult;
+        }
+    }
 }
 
 test "thrown errors and rejections report the message and stack" {

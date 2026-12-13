@@ -164,6 +164,16 @@ test "deploy and invoke over HTTP with a deferred response" {
     var broken = try fixture.invokeHttp("acme", "hello", "{}");
     try testing.expectEqual(@as(u16, 500), broken.status);
     try testing.expect(std.mem.find(u8, broken.text(), "Error: broken") != null);
+    try testing.expect(std.mem.find(u8, broken.text(), "\"invocationId\":\"") != null);
+
+    // A public trigger's caller gets no error details (ADR-0012 Errors).
+    _ = try fixture.service.deploy("acme", "open", "{\"triggers\":[{\"type\":\"http\",\"auth\":\"none\"}]}", "function inner(e) { return e.secret.field; }\nexport function handler(e) { return inner(e); }");
+    var hidden = try fixture.invokeHttp("acme", "open", "{}");
+    try testing.expectEqual(@as(u16, 500), hidden.status);
+    try testing.expect(std.mem.startsWith(u8, hidden.text(), "{\"error\":\"exception\",\"message\":\"the function failed\",\"invocationId\":\""));
+    for ([_][]const u8{ "TypeError", "secret", "inner", "open.js" }) |leak| {
+        try testing.expect(std.mem.find(u8, hidden.text(), leak) == null);
+    }
 
     try testing.expectError(error.FunctionNotFound, fixture.service.startHttp("acme", "missing", "{}", null));
     _ = try fixture.service.deploy("acme", "quiet", "{\"triggers\":[]}", "export const handler = () => 1;");
@@ -194,7 +204,7 @@ test "responses can set several cookies and a base64 body" {
         \\ "body":"R0lGODlh","isBase64Encoded":true}
     ) };
     defer outcome.deinit();
-    try service_mod.writeResponse(&res, &outcome, "id");
+    try service_mod.writeResponse(&res, &outcome, "id", false);
     var cookies: usize = 0;
     for (res.headers.items) |header| if (std.mem.eql(u8, header.name, "Set-Cookie")) {
         cookies += 1;
@@ -203,6 +213,21 @@ test "responses can set several cookies and a base64 body" {
     try testing.expectEqual(@as(usize, 2), cookies);
     try testing.expectEqualStrings("GIF89a", res.body);
     try testing.expectEqualStrings("image/gif", res.content_type.?);
+}
+
+test "failure responses hide details unless the caller may see them" {
+    var outcome = functions.Outcome{ .allocator = testing.allocator, .failure = .timeout, .body = try testing.allocator.dupe(u8, "invocation timed out after 5000 ms") };
+    defer outcome.deinit();
+    for ([_]bool{ false, true }) |detail| {
+        var res = response_mod.Response.init(testing.allocator);
+        defer res.deinit();
+        try service_mod.writeResponse(&res, &outcome, "inv-7", detail);
+        try testing.expectEqual(@as(u16, 504), res.status.code());
+        try testing.expectEqualStrings(if (detail)
+            "{\"error\":\"timeout\",\"message\":\"invocation timed out after 5000 ms\",\"invocationId\":\"inv-7\"}"
+        else
+            "{\"error\":\"timeout\",\"message\":\"the function timed out\",\"invocationId\":\"inv-7\"}", res.body);
+    }
 }
 
 const KvCheck = struct {

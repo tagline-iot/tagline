@@ -1319,7 +1319,17 @@ fn logOutcome(tenant_id: []const u8, name: []const u8, invocation_id: []const u8
         .result = if (outcome.failure) |kind| @tagName(kind) else "ok",
     };
     if (outcome.failure) |_| {
-        logger_mod.warn("functions", "invocation_failed", outcome.body, fields);
+        const parts = functions.runtime.splitError(outcome.body);
+        logger_mod.warn("functions", "invocation_failed", outcome.body, .{
+            .tenant_id = fields.tenant_id,
+            .function = fields.function,
+            .invocation_id = fields.invocation_id,
+            .trigger = fields.trigger,
+            .duration_ms = fields.duration_ms,
+            .queue_ms = fields.queue_ms,
+            .result = fields.result,
+            .error_name = parts.name,
+        });
     } else {
         logger_mod.info("functions", "invocation_completed", "function invocation completed", fields);
     }
@@ -1367,7 +1377,9 @@ pub const HttpInvocation = struct {
         if (self.service.tenants.get(self.version.tenant_id)) |tenant| tenant.relay.wake();
         if (self.deferred) |deferred| {
             const res = deferred.response();
-            writeResponse(res, &outcome, &self.invocation_id) catch res.setText(.internal_server_error, "internal server error\n");
+            // Public callers get no error details (ADR-0012 Errors).
+            const detail = self.trigger.auth == .admin;
+            writeResponse(res, &outcome, &self.invocation_id, detail) catch res.setText(.internal_server_error, "internal server error\n");
             deferred.finish();
         }
         self.release();
@@ -1384,11 +1396,32 @@ pub const HttpInvocation = struct {
     }
 };
 
+/// The message a caller without error details gets for a failure: fixed
+/// text per kind, never the function's own error.
+pub fn publicFailureMessage(kind: functions.FailureKind) []const u8 {
+    return switch (kind) {
+        .invalid_input => "the request is not a valid event",
+        .load_failed => "the function could not be loaded",
+        .exception => "the function failed",
+        .timeout => "the function timed out",
+        .cpu_time => "the function used too much CPU time",
+        .out_of_memory => "the function ran out of memory",
+        .never_settled => "the function did not finish",
+        .invalid_result => "the function returned an invalid result",
+        .cancelled => "the function was cancelled; try again",
+        .internal => "internal error",
+    };
+}
+
 /// Map an outcome to an HTTP response. A result object with a numeric
 /// `statusCode` sets the status, `headers`, `cookies` (each a `Set-Cookie`
 /// value) and `body` (strings as text, other values as JSON, base64 decoded
 /// when `isBase64Encoded`); any other result is sent as JSON with 200.
-pub fn writeResponse(res: *response_mod.Response, outcome: *const functions.Outcome, invocation_id: []const u8) !void {
+///
+/// A failure answers `{error, message, invocationId}`. `detail` decides the
+/// message: the function's own error text for callers who may see it (an
+/// admin-authenticated trigger), otherwise `publicFailureMessage`.
+pub fn writeResponse(res: *response_mod.Response, outcome: *const functions.Outcome, invocation_id: []const u8, detail: bool) !void {
     try res.setOwnedHeader("X-Invocation-Id", invocation_id);
     if (outcome.failure) |kind| {
         const status: response_mod.Status = switch (kind) {
@@ -1397,7 +1430,8 @@ pub fn writeResponse(res: *response_mod.Response, outcome: *const functions.Outc
             .cancelled => .service_unavailable,
             else => .internal_server_error,
         };
-        return res.setJsonStatus(status, .{ .@"error" = @tagName(kind), .message = outcome.body });
+        const message = if (detail) outcome.body else publicFailureMessage(kind);
+        return res.setJsonStatus(status, .{ .@"error" = @tagName(kind), .message = message, .invocationId = invocation_id });
     }
     var arena = std.heap.ArenaAllocator.init(res.allocator);
     defer arena.deinit();

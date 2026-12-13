@@ -37,9 +37,22 @@ pub fn build(b: *std.Build) void {
         }),
     });
     quickjs_lib.root_module.addIncludePath(quickjs_dep.path("."));
-    inline for (.{ "cutils.c", "dtoa.c", "libregexp.c", "libunicode.c", "quickjs.c" }) |source| {
+    inline for (.{ "cutils.c", "dtoa.c", "libregexp.c", "libunicode.c" }) |source| {
         quickjs_lib.root_module.addCSourceFile(.{ .file = quickjs_dep.path(source), .flags = &.{"-D_GNU_SOURCE"} });
     }
+    // quickjs.c with this package's patches (tools/patch_quickjs.zig); its
+    // includes still resolve from the upstream directory.
+    const patcher = b.addExecutable(.{
+        .name = "patch-quickjs",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/patch_quickjs.zig"),
+            .target = b.graph.host,
+        }),
+    });
+    const patch = b.addRunArtifact(patcher);
+    patch.addFileArg(quickjs_dep.path("quickjs.c"));
+    const patched_quickjs = patch.addOutputFileArg("quickjs.c");
+    quickjs_lib.root_module.addCSourceFile(.{ .file = patched_quickjs, .flags = &.{"-D_GNU_SOURCE"} });
     quickjs_lib.root_module.addCSourceFile(.{ .file = b.path("src/cshim/quickjs_shim.c") });
     // Exported so dependents (the functions package, the app) link the same
     // engine build.
