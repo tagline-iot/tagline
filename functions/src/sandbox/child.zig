@@ -149,6 +149,7 @@ pub const RemoteHost = struct {
         .doc_query = docQuery,
         .secret_get = secretGet,
         .key_set = keySet,
+        .stream_token = streamToken,
     };
 
     fn of(ptr: *anyopaque) *RemoteHost {
@@ -305,6 +306,16 @@ pub const RemoteHost = struct {
         var r = try self.finish(&w);
         const value = (try self.decoded(r.optionalBytes())) orelse return null;
         return try allocator.dupe(u8, value);
+    }
+
+    fn streamToken(ptr: *anyopaque, allocator: std.mem.Allocator, channels: []const u8, ttl_ms: i64, send: bool) host_mod.Error![]u8 {
+        const self = of(ptr);
+        var w = try self.start(.stream_token);
+        try w.bytes(channels);
+        try w.int(ttl_ms);
+        try w.byte(@intFromBool(send));
+        var r = try self.finish(&w);
+        return try allocator.dupe(u8, try self.decoded(r.bytes()));
     }
 
     fn keySet(ptr: *anyopaque, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) host_mod.Error![]u8 {

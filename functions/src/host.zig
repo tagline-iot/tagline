@@ -109,6 +109,22 @@ pub const SecretSource = struct {
     get: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, name: []const u8) error{ OutOfMemory, Storage }!?[]u8,
 };
 
+/// Signs stream tokens (ADR-0009) for pages a function serves (ADR-0010).
+/// The signing key stays with the source, outside the sandbox.
+pub const StreamTokenSource = struct {
+    context: ?*anyopaque = null,
+    /// A token for `channels` of `tenant`, valid for `ttl_ms`, owned by the
+    /// caller. Channels and the TTL are already checked.
+    issue: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, channels: []const []const u8, ttl_ms: i64, send: bool) error{ OutOfMemory, InvalidStreamToken }![]u8,
+};
+
+/// The most channels one stream token may name.
+pub const max_stream_token_channels = 16;
+/// Stream token lifetimes: 1 s to a day, an hour by default (ADR-0009).
+pub const min_stream_token_ttl_ms: i64 = 1000;
+pub const max_stream_token_ttl_ms: i64 = 24 * 60 * 60_000;
+pub const default_stream_token_ttl_ms: i64 = 60 * 60_000;
+
 /// Fetches JSON Web Key Sets (RFC 7517) for verifying tokens, with caching.
 pub const KeySetSource = struct {
     context: ?*anyopaque = null,
@@ -167,6 +183,10 @@ pub const Error = error{
     KeySetDenied,
     /// The key set could not be fetched, or is not a JSON Web Key Set.
     KeySetUnavailable,
+    /// A stream token request with a bad channel list or lifetime.
+    InvalidStreamToken,
+    /// No stream token source is configured (tokens need the server).
+    StreamTokensUnavailable,
 };
 
 /// The tag byte of a stored KV value.
@@ -217,6 +237,7 @@ pub const Host = struct {
         doc_query: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
         secret_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
         key_set: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool) Error![]u8,
+        stream_token: *const fn (*anyopaque, std.mem.Allocator, []const u8, i64, bool) Error![]u8,
     };
 
     /// The tagged value under `key`, owned by the caller.
@@ -270,6 +291,12 @@ pub const Host = struct {
     pub fn keySet(self: Host, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) Error![]u8 {
         return self.vtable.key_set(self.ptr, allocator, uri, refresh);
     }
+    /// A stream token for the comma-separated `channels` of the invoking
+    /// tenant, owned by the caller. Each channel needs a `stream:<channel>`
+    /// publish grant.
+    pub fn streamToken(self: Host, allocator: std.mem.Allocator, channels: []const u8, ttl_ms: i64, send: bool) Error![]u8 {
+        return self.vtable.stream_token(self.ptr, allocator, channels, ttl_ms, send);
+    }
 };
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -286,6 +313,7 @@ pub const LocalHost = struct {
     resolver: ?FunctionResolver = null,
     secrets: ?SecretSource = null,
     key_sets: ?KeySetSource = null,
+    stream_tokens: ?StreamTokenSource = null,
     tx: ?kvstore.Transaction = null,
     published: usize = 0,
 
@@ -314,6 +342,7 @@ pub const LocalHost = struct {
         .doc_query = docQuery,
         .secret_get = secretGet,
         .key_set = keySet,
+        .stream_token = streamToken,
     };
 
     fn of(ptr: *anyopaque) *LocalHost {
@@ -539,6 +568,26 @@ pub const LocalHost = struct {
         if (!self.grants.allowsKeySet(uri)) return error.KeySetDenied;
         const source = self.key_sets orelse return error.KeySetUnavailable;
         return source.fetch(source.context, allocator, uri, refresh);
+    }
+
+    fn streamToken(ptr: *anyopaque, allocator: std.mem.Allocator, channels: []const u8, ttl_ms: i64, send: bool) Error![]u8 {
+        const self = of(ptr);
+        if (ttl_ms < min_stream_token_ttl_ms or ttl_ms > max_stream_token_ttl_ms) return error.InvalidStreamToken;
+        var names: [max_stream_token_channels][]const u8 = undefined;
+        var count: usize = 0;
+        var parts = std.mem.splitScalar(u8, channels, ',');
+        while (parts.next()) |channel| {
+            if (count == names.len) return error.InvalidStreamToken;
+            // Not `*`: functions hold grants for named channels only.
+            if (!manifest_mod.validStreamChannel(channel)) return error.InvalidStreamToken;
+            var grant_buffer: [8 + 64]u8 = undefined;
+            const destination = std.fmt.bufPrint(&grant_buffer, "stream:{s}", .{channel}) catch return error.InvalidStreamToken;
+            if (!self.grants.allowsPublish(destination)) return error.PublishDenied;
+            names[count] = channel;
+            count += 1;
+        }
+        const source = self.stream_tokens orelse return error.StreamTokensUnavailable;
+        return source.issue(source.context, allocator, self.tenant, names[0..count], ttl_ms, send);
     }
 
     fn docQuery(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {

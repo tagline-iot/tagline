@@ -48,6 +48,7 @@ pub const SecretSource = host_mod.SecretSource;
 pub const validSecretName = host_mod.validSecretName;
 pub const max_secret_value_bytes = host_mod.max_secret_value_bytes;
 pub const KeySetSource = host_mod.KeySetSource;
+pub const StreamTokenSource = host_mod.StreamTokenSource;
 pub const Host = host_mod.Host;
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -98,6 +99,8 @@ pub const Request = struct {
     secrets: ?SecretSource = null,
     /// Where `tagline:crypto` fetches granted JWKS URLs; null throws.
     key_sets: ?KeySetSource = null,
+    /// Where `streamToken` in `tagline:events` gets tokens; null throws.
+    stream_tokens: ?StreamTokenSource = null,
 };
 
 pub const FailureKind = enum {
@@ -190,6 +193,7 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request) Outcome {
         .resolver = request.resolver,
         .secrets = request.secrets,
         .key_sets = request.key_sets,
+        .stream_tokens = request.stream_tokens,
     };
     defer local.finish();
     var invocation = Invocation{
@@ -454,7 +458,7 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     const Module = struct { name: []const u8, init: *const fn (?*qjs.JSContext, ?*qjs.JSModuleDef) callconv(.c) c_int, exports: []const [*:0]const u8 };
     const modules = [_]Module{
         .{ .name = "tagline:data", .init = &initDataModule, .exports = &.{ "kv", "db", "transaction" } },
-        .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{"publish"} },
+        .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{ "publish", "streamToken" } },
         .{ .name = "tagline:log", .init = &initLogModule, .exports = &.{ "log", "debug", "info", "warn", "error" } },
         .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
         .{ .name = "tagline:crypto/core", .init = &initCryptoCoreModule, .exports = &.{"core"} },
@@ -536,6 +540,7 @@ const Op = enum(c_int) {
     tx_db_query,
     secret_get,
     key_set,
+    stream_token,
     crypto_random,
     crypto_digest,
     crypto_hmac,
@@ -631,11 +636,26 @@ fn initCryptoCoreModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDe
     return qjs.JS_SetModuleExport(context, module, "core", core);
 }
 
+const stream_token_wrapper_source =
+    \\(n) => function streamToken(channels, { ttlSeconds = 3600, send = false } = {}) {
+    \\  const list = typeof channels === "string" ? [channels] : channels;
+    \\  if (!Array.isArray(list) || list.length === 0 || list.some((c) => typeof c !== "string" || c === "" || c.includes(","))) {
+    \\    throw new TypeError("streamToken(channels) needs a channel name or an array of them");
+    \\  }
+    \\  if (typeof ttlSeconds !== "number" || !Number.isFinite(ttlSeconds)) throw new TypeError("ttlSeconds must be a number");
+    \\  return n(list.join(","), Math.round(ttlSeconds * 1000), send === true);
+    \\}
+;
+
 fn initEventsModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
     const context = maybe_context.?;
     const publish_function = nativeFunction(context, .publish, "publish", 3, null);
     if (qjs.JS_IsException(publish_function)) return -1;
-    return qjs.JS_SetModuleExport(context, module, "publish", publish_function);
+    if (qjs.JS_SetModuleExport(context, module, "publish", publish_function) < 0) return -1;
+    const native_token = nativeFunction(context, .stream_token, "streamToken", 3, null);
+    if (qjs.JS_IsException(native_token)) return -1;
+    const stream_token = callWrapper(context, stream_token_wrapper_source, native_token) orelse return -1;
+    return qjs.JS_SetModuleExport(context, module, "streamToken", stream_token);
 }
 
 const log_entries = [_]Entry{
@@ -701,6 +721,7 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .db_query => dbQuery(self, args),
         .secret_get => secretGet(self, args),
         .key_set => keySet(self, args),
+        .stream_token => streamToken(self, args),
         .crypto_random => cryptoRandom(self, args),
         .crypto_digest => cryptoDigest(self, args, false),
         .crypto_hmac => cryptoDigest(self, args, true),
@@ -817,6 +838,8 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.SecretsUnavailable => throwCoded(context, "unavailable", "secrets are not available here"),
         error.KeySetDenied => throwCoded(context, "permission-denied", "the function has no grant for this JWKS URL"),
         error.KeySetUnavailable => throwCoded(context, "unavailable", "the JWKS could not be fetched or is not a JSON Web Key Set"),
+        error.InvalidStreamToken => throwRange(context, "streamToken needs 1-16 channel names and a lifetime of 1 s to 24 h"),
+        error.StreamTokensUnavailable => throwCoded(context, "unavailable", "stream tokens are not available here"),
     };
 }
 
@@ -853,6 +876,25 @@ fn keySet(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     self.owner.excludeCpu(quickjs.threadCpuNs() -| started);
     defer self.allocator.free(json);
     return qjs.JS_NewStringLen(self.ctx(), json.ptr, json.len);
+}
+
+fn streamToken(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const context = self.ctx();
+    if (args.len < 3) return throwType(context, "streamToken needs channels, a lifetime and send");
+    const channels = stringArgument(self, args[0]) catch |err| return switch (err) {
+        error.NotString => throwType(context, "streamToken(channels) needs channel names"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+    };
+    defer self.allocator.free(channels);
+    var ttl_ms: i64 = 0;
+    if (qjs.JS_ToInt64(context, &ttl_ms, args[1]) < 0) return quickjs.exceptionValue();
+    const send = qjs.JS_ToBool(context, args[2]) == 1;
+    const token = self.host.streamToken(self.allocator, channels, ttl_ms, send) catch |err| return switch (err) {
+        error.PublishDenied => throwCoded(context, "permission-denied", "streamToken needs a stream:<channel> publish grant for each channel"),
+        else => throwHost(context, err),
+    };
+    defer self.allocator.free(token);
+    return qjs.JS_NewStringLen(context, token.ptr, token.len);
 }
 
 const max_crypto_input = 4 * 1024 * 1024;
@@ -1671,6 +1713,47 @@ test "tagline:secrets reads granted secrets only" {
     try expectSuccess(&no_source, "\"unavailable\"");
 }
 
+fn testStreamToken(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, channels: []const []const u8, ttl_ms: i64, send: bool) error{ OutOfMemory, InvalidStreamToken }![]u8 {
+    _ = context;
+    const joined = try std.mem.join(allocator, "+", channels);
+    defer allocator.free(joined);
+    return std.fmt.allocPrint(allocator, "{s}|{s}|{d}|{}", .{ tenant, joined, ttl_ms, send });
+}
+
+test "tagline:events streamToken issues tokens for granted channels" {
+    var request = testRequest(
+        \\import { streamToken } from "tagline:events";
+        \\const code = (f) => { try { return f(); } catch (e) { return e.code ?? e.name; } };
+        \\export function handler() {
+        \\  return [
+        \\    streamToken("board"),
+        \\    streamToken(["board", "chat"], { ttlSeconds: 60, send: true }),
+        \\    code(() => streamToken("secret")),
+        \\    code(() => streamToken("*")),
+        \\    code(() => streamToken("Bad Name")),
+        \\    code(() => streamToken([])),
+        \\    code(() => streamToken("a,b")),
+        \\    code(() => streamToken("board", { ttlSeconds: 0 })),
+        \\    code(() => streamToken("board", { ttlSeconds: 86401 })),
+        \\    code(() => streamToken(Array(17).fill("board"))),
+        \\  ];
+        \\}
+    );
+    request.grants = .{ .publish = &.{ "stream:board", "stream:chat" } };
+    request.stream_tokens = .{ .issue = testStreamToken };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"" ++ "acme|board|3600000|false\",\"acme|board+chat|60000|true\"," ++
+        "\"permission-denied\",\"RangeError\",\"RangeError\",\"TypeError\",\"TypeError\",\"RangeError\",\"RangeError\",\"RangeError\"]");
+
+    var unconfigured = testRequest(
+        \\import { streamToken } from "tagline:events";
+        \\export function handler() { try { streamToken("board"); } catch (e) { return e.code; } }
+    );
+    unconfigured.grants = .{ .publish = &.{"stream:board"} };
+    var no_source = invoke(testing.allocator, unconfigured);
+    try expectSuccess(&no_source, "\"unavailable\"");
+}
+
 test "tagline:http authenticates and authorizes requests" {
     var key_sets = TestKeySets{};
     var request = testRequest(
@@ -1807,7 +1890,7 @@ test "tagline:html page() loads htmx from the server's path" {
     );
     var outcome = invoke(testing.allocator, request);
     try expectSuccess(&outcome, "{\"path\":\"" ++ htmx_assets.path_prefix ++ "\",\"plain\":true," ++
-        "\"scripts\":[\"/htmx.min.js\",\"/sse.min.js\",\"/ws.min.js\"],\"config\":[true,3,4]," ++
+        "\"scripts\":[\"/htmx.min.js\",\"/sse.min.js\",\"/ws.min.js\",\"/" ++ htmx_assets.tagline_ws ++ "\"],\"config\":[true,3,4]," ++
         "\"errors\":true,\"noErrors\":true,\"unknown\":\"TypeError\"}");
 }
 

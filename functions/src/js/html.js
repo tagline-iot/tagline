@@ -220,6 +220,8 @@ export function hx(options) {
 /** The path the server serves htmx at; a test checks it against the server's. */
 export const HTMX_PATH = "/_tagline/htmx/2.0.11";
 const HTMX_EXTENSIONS = new Set(["sse", "ws"]);
+// Served with htmx; a test checks the name against the server's.
+const TAGLINE_WS = "tagline-ws-1.js";
 
 /** The htmx config `page({ htmx })` writes; `htmxConfig` overrides keys. */
 export const HTMX_CONFIG = Object.freeze({
@@ -240,7 +242,8 @@ function htmxHead(options, config) {
     for (const extension of extensions) {
         if (!HTMX_EXTENSIONS.has(extension)) throw new TypeError(`page: unknown htmx extension ${extension} (use ${[...HTMX_EXTENSIONS].join(", ")})`);
     }
-    const files = ["htmx.min.js", ...extensions.map((extension) => `${extension}.min.js`)];
+    // ws also loads tagline-ws, which unwraps the stream hub's events.
+    const files = ["htmx.min.js", ...extensions.flatMap((extension) => (extension === "ws" ? ["ws.min.js", TAGLINE_WS] : [`${extension}.min.js`]))];
     return html`<meta name="htmx-config" content="${JSON.stringify({ ...HTMX_CONFIG, ...config })}">
 ${files.map((file) => html`<script src="${HTMX_PATH}/${file}" defer></script>\n`)}`;
 }

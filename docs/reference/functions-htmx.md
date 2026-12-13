@@ -9,6 +9,7 @@
 - [htmx()](#htmx)
 - [render(req, res, { page, fragment })](#renderreq-res--page-fragment-)
 - [CSRF](#csrf)
+- [Live updates](#live-updates)
 - [Other exports](#other-exports)
 
 </details>
@@ -189,6 +190,74 @@ Create the secret once, e.g. `tagline-fn secret set <tenant> csrf-key
 Same-origin is judged against the `Host` header the function receives. A
 proxy that rewrites `Host` must also pass `Sec-Fetch-Site` through, which
 modern browsers send and which is checked first.
+
+## Live updates
+
+A page can follow a [stream](../adr/0009-streams-sse-and-websocket-fan-out-from-functions.md)
+channel: any function, worker or schedule that publishes HTML to the channel
+updates every open page.
+
+```js
+import { publish, streamToken } from "tagline:events";
+
+app.get("/", (req) => page({ title: "Board", htmx: { extensions: ["sse"] } }, html`
+    <ul ${hx({
+        ext: "sse",
+        sseConnect: `/stream/${req.context.tenant}/board?token=${streamToken("board")}`,
+        sseSwap: "card",          // the event type to swap in
+        swap: "beforeend",
+    })}></ul>
+    <form ${hx({ post: req.url("/cards"), swap: "none" })}>
+        <input name="text"> <button>Add</button>
+    </form>`));
+
+app.post("/cards", (req) => {
+    publish("stream:board", "card", String(html`<li>${req.body.text}</li>`));
+    return "";
+});
+```
+
+Deploy it with `--publish stream:board`.
+
+- **`streamToken(channels, { ttlSeconds = 3600, send = false })`** in
+  `tagline:events` returns a stream token for the invoking tenant.
+  - `channels` is a channel name or an array of 1-16 names. The function
+    needs a `stream:<channel>` publish grant for each; otherwise the call
+    throws with `code: "permission-denied"`. `*` is not allowed.
+  - `ttlSeconds` is 1-86400. `send: true` lets a WebSocket client send
+    messages.
+  - The server signs the token with the stream key; the key never reaches
+    the function. Outside the server (`tagline-fn run`) the call throws with
+    `code: "unavailable"`.
+- **Publishing HTML.** Publish the fragment as a string:
+  `String(html`...`)`. SSE sends each line as a `data:` line, and the sse
+  extension joins them back. Events are at most 64 KiB.
+- **Events.** `sse-swap="<type>"` swaps the events of that type.
+  `hx-trigger="sse:<type>"` on a child makes a request when one arrives.
+  The hub sends `_gap` when a reconnecting page missed events: reload what
+  it shows with `hx-trigger="sse:_gap"` on an element with `hx-get`.
+- **WebSocket.** `htmx: { extensions: ["ws"] }` also loads `tagline-ws`, an
+  extension that unwraps the hub's `{"id","type","data"}` frames for htmx.
+  Use both: `hx-ext="ws, tagline-ws" ws-connect="/stream/<tenant>/<channel>?token=..."`
+  with a token issued with `send: true`.
+  - A form with `ws-send` sends its values, plus a `HEADERS` object, as a
+    JSON message. A function with a `stream` trigger on the channel gets it
+    as `event.message`.
+  - The function answers with `publish("stream:<channel>@<connectionId>",
+    type, String(fragment))`, or everyone with `stream:<channel>`. The ws
+    extension swaps each element of the fragment out of band, by its `id`.
+  - Data that is not text (JSON) is not swapped. The hub's `_gap` and
+    `_error` events are triggered on the socket element as `tagline:gap` and
+    `tagline:error`.
+- **Tokens expire and restarts.** A token in a page lasts `ttlSeconds`.
+  Without `TAGLINE_STREAM_SECRET`, the server signs with a random key, so a
+  restart invalidates every token, and open pages fail to reconnect (401).
+  Set the secret on servers that serve pages, and reload long-lived pages
+  when the connection fails:
+  `page({ ..., bodyAttributes: { "hx-on:htmx:sse-error": raw("setTimeout(() => location.reload(), 5000)") } }, body)`
+  (`hx-on` runs JavaScript, so it takes `raw` markup you wrote).
+  Tokens sit in the page and in its URL requests; keep them short-lived and
+  read-only unless the page sends.
 
 ## Other exports
 

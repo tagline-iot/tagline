@@ -4560,6 +4560,7 @@ Path: `docs/reference/functions-htmx.md`
 - [htmx()](reference/functions-htmx.md#htmx)
 - [render(req, res, { page, fragment })](reference/functions-htmx.md#renderreq-res--page-fragment-)
 - [CSRF](reference/functions-htmx.md#csrf)
+- [Live updates](reference/functions-htmx.md#live-updates)
 - [Other exports](reference/functions-htmx.md#other-exports)
 
 </details>

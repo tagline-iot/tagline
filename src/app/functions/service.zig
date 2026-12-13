@@ -374,6 +374,7 @@ pub const Service = struct {
                 .resolver = .{ .context = self, .resolve = resolveVersion },
                 .secrets = .{ .context = self, .get = readSecret },
                 .key_sets = self.key_sets.source(),
+                .stream_tokens = .{ .context = self, .issue = issueStreamToken },
             },
             .database_path = tenant.database_path,
             .concurrency_limit = manifest.limits.concurrency,
@@ -581,6 +582,17 @@ pub const Service = struct {
         return secrets_repo.Repository.init(self.control).get(allocator, tenant_id, name) catch |err| switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => error.Storage,
+        };
+    }
+
+    /// Tokens functions hand their pages (ADR-0010), signed with the same
+    /// key that checks subscriptions. The host has checked grants and TTL.
+    fn issueStreamToken(context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, channels: []const []const u8, ttl_ms: i64, send: bool) error{ OutOfMemory, InvalidStreamToken }![]u8 {
+        const self: *Service = @ptrCast(@alignCast(context.?));
+        const expires_at_ms = time_mod.milliTimestamp() + ttl_ms;
+        return self.stream_signer.issue(allocator, tenant_id, channels, expires_at_ms, .{ .send = send }) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            error.InvalidChannel, error.TooManyChannels, error.InvalidTtl => error.InvalidStreamToken,
         };
     }
 

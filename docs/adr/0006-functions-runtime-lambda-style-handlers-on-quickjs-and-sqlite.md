@@ -147,7 +147,7 @@ that bytecode at import time. Their source is kept as a fallback.
 | Module | Backed by |
 |---|---|
 | `tagline:data` | `kv` (existing collection binding), `db` (documents, ADR-0005), and `transaction()` |
-| `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest |
+| `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest. `streamToken(channels, { ttlSeconds, send })`: a stream token for channels the function may publish to, for its pages (ADR-0010); see [the reference](../reference/functions-htmx.md#live-updates) |
 | `tagline:log` | Structured logging tagged with the invocation ID |
 | `tagline:http` | An Express-style `Router` for HTTP functions, written in JavaScript (`functions/src/js/http.js`, compiled into the runtime; see [the reference](../reference/functions-http-router.md)). Restricted outbound `fetch` will be added here (later; see below) |
 | `tagline:secrets` | Tenant secrets stored on the server (`/api/secrets`, `tagline-fn secret`) and granted by name in the manifest; see [the reference](../reference/functions-crypto-and-secrets.md) |

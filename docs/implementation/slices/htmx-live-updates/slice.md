@@ -46,6 +46,22 @@ ADR-0010 Live updates, slice 5
 - Streams reference update: publishing HTML, `sse-swap`, `_gap`,
   `htmx:sseError` reload, and setting `TAGLINE_STREAM_SECRET` for pages.
 
+### Decisions made in coding
+
+- `*` is refused: a `stream:*` publish grant is invalid at deploy, so no
+  function could hold the grant it would need.
+- A missing grant throws `code: "permission-denied"`; bad channels or
+  lifetimes throw `RangeError`; without a token source (`tagline-fn run`),
+  `code: "unavailable"`.
+- The hub sends WebSocket events as `{"id","type","data"}` JSON, which
+  htmx's ws extension would not swap. `tagline-ws-1.js`, our own small htmx
+  extension served with htmx, hands the ws extension the `data` string and
+  turns `_gap`/`_error` into `tagline:gap`/`tagline:error` events.
+  `page({ htmx: { extensions: ["ws"] } })` loads it; pages use
+  `hx-ext="ws, tagline-ws"`. The hub's frame format is unchanged.
+- The app's source signs with the same `stream_signer` that checks
+  subscriptions; signer errors map to `InvalidStreamToken`, never a crash.
+
 ### Excluded
 
 - Changes to hub limits, replay or token format.
@@ -56,15 +72,15 @@ ADR-0010 Live updates, slice 5
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `make tagline-host-test TAGLINE_TEST_FILTER='stream token'`; `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Not run. |
-| Manual browser | always | Live list and WebSocket OOB swap observed on a local server | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `make tagline-host-test TAGLINE_TEST_FILTER='stream token'`; `cd functions && zig build test --summary all`; then `make tagline-host-ci` | Passed: functions 76 + 8 (runtime and sandbox `streamToken` tests), host service and hub tests, host CI exit 0. |
+| Manual browser | always | Live list and WebSocket OOB swap observed on a local server | Server-level check passed with curl: a deployed function's page carries a minted token, the SSE subscription with it receives the escaped `<li>` posted through the page's form, a bad token and another channel get 401. Not yet observed in a browser. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass` (browser check pending)
 
 ## Failure, restart, and resource cases
 

@@ -140,3 +140,54 @@ test "WebSocket messages invoke stream-triggered functions, which can answer the
         h.on_close(h.context, &capture.stream);
     }
 }
+
+test "HTML fragments published as text reach SSE as raw lines and WebSocket as a string" {
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+
+    _ = try fixture.service.deploy("acme", "board", "{\"grants\":{\"publish\":[\"stream:board\"]}}",
+        \\import { publish } from "tagline:events";
+        \\import { html } from "tagline:html";
+        \\export function handler() {
+        \\  publish("stream:board", "card", String(html`<li id="card-1">${"Milk & eggs"}</li>
+        \\<li id="card-2" hx-swap-oob="true">two</li>`));
+        \\}
+    );
+
+    var sse: Capture = undefined;
+    sse.init();
+    defer sse.out.deinit(testing.allocator);
+    var ws: Capture = undefined;
+    ws.init();
+    defer ws.out.deinit(testing.allocator);
+    var contexts: [2]context_mod.Context = undefined;
+    for (&contexts, [_]*Capture{ &sse, &ws }, [_]bool{ false, true }) |*ctx, capture, websocket| {
+        ctx.* = context_mod.Context.init(testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
+        try fixture.service.hub.subscribe(ctx, "acme", "board", if (websocket) .websocket else .sse, .{ .last = 0 }, false);
+        const handler = ctx.stream_handler.?;
+        capture.stream.handler = handler;
+        handler.on_open(handler.context, &capture.stream);
+    }
+    defer for (&contexts) |*ctx| ctx.deinit();
+
+    _ = try fixture.service.enqueue("acme", "board", "api", "{}");
+    const Delivered = struct {
+        fn done(captures: *const [2]*Capture) bool {
+            return std.mem.find(u8, captures[0].out.items, "event: card\n") != null and
+                std.mem.find(u8, captures[1].out.items, "\"type\":\"card\"") != null;
+        }
+    };
+    const both = [2]*Capture{ &sse, &ws };
+    try fixture.runUntil(&both, Delivered.done);
+
+    // htmx's sse extension joins the data lines with "\n": the fragment as published.
+    try testing.expect(std.mem.find(u8, sse.out.items, "event: card\ndata: <li id=\"card-1\">Milk &amp; eggs</li>\ndata: <li id=\"card-2\" hx-swap-oob=\"true\">two</li>\n\n") != null);
+    // tagline-ws hands the ws extension the `data` string.
+    try testing.expect(std.mem.find(u8, ws.out.items, "\"type\":\"card\",\"data\":\"<li id=\\\"card-1\\\">Milk &amp; eggs</li>\\n<li id=\\\"card-2\\\" hx-swap-oob=\\\"true\\\">two</li>\"}") != null);
+
+    for (both) |capture| {
+        const h = capture.stream.handler.?;
+        h.on_close(h.context, &capture.stream);
+    }
+}

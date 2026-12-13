@@ -12,12 +12,17 @@ pub const version = "2.0.11";
 /// The URL prefix of the assets, without a trailing slash.
 pub const path_prefix = "/_tagline/htmx/" ++ version;
 
+/// The served name of `js/tagline-ws.js`.
+pub const tagline_ws = "tagline-ws-1.js";
+
 pub const Asset = struct {
     name: []const u8,
     bytes: []const u8,
     content_type: []const u8 = "text/javascript; charset=utf-8",
     /// Strong ETag. The bytes of a name never change within a version.
     etag: []const u8,
+    /// From an npm package, with a checksum in the vendor README.
+    vendored: bool = true,
 };
 
 fn asset(comptime name: []const u8) Asset {
@@ -32,6 +37,14 @@ pub const assets = [_]Asset{
     asset("htmx.min.js"),
     asset("sse.min.js"),
     asset("ws.min.js"),
+    // Ours: unwraps the stream hub's WebSocket events for the ws extension.
+    // Responses are immutable: bump the number in the name when it changes.
+    .{
+        .name = tagline_ws,
+        .bytes = @embedFile("js/tagline-ws.js"),
+        .etag = "\"htmx-" ++ version ++ "-" ++ tagline_ws ++ "\"",
+        .vendored = false,
+    },
 };
 
 /// The asset for a version and name from the URL, or null.
@@ -60,6 +73,7 @@ test "htmx assets are embedded and found by version and name" {
     try std.testing.expect(std.mem.indexOf(u8, htmx.bytes, "htmx") != null);
     try std.testing.expect(find(version, "sse.min.js") != null);
     try std.testing.expect(find(version, "ws.min.js") != null);
+    try std.testing.expect(std.mem.indexOf(u8, find(version, tagline_ws).?.bytes, "defineExtension(\"tagline-ws\"") != null);
     try std.testing.expect(find("1.9.12", "htmx.min.js") == null);
     try std.testing.expect(find(version, "htmx.js") == null);
     try std.testing.expect(find(version, "../htmx.min.js") == null);
@@ -69,6 +83,7 @@ test "htmx assets are embedded and found by version and name" {
 test "htmx assets match the checksums in the vendor README" {
     const readme = @embedFile("js/vendor/htmx/README.md");
     for (assets) |item| {
+        if (!item.vendored) continue;
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(item.bytes, &digest, .{});
         const hex = std.fmt.bytesToHex(digest, .lower);

@@ -97,6 +97,7 @@ pub const Supervisor = struct {
             .resolver = request.resolver,
             .secrets = request.secrets,
             .key_sets = request.key_sets,
+            .stream_tokens = request.stream_tokens,
         };
         // Rolls back a transaction the handler left open, including when
         // the process dies mid-transaction.
@@ -335,6 +336,13 @@ const Session = struct {
                 const refresh = try r.byte();
                 try r.end();
                 try w.bytes(try host.keySet(arena, uri, refresh != 0));
+            },
+            .stream_token => {
+                const channels = try r.bytes();
+                const ttl_ms = try r.int();
+                const send = try r.byte();
+                try r.end();
+                try w.bytes(try host.streamToken(arena, channels, ttl_ms, send != 0));
             },
         }
     }

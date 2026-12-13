@@ -104,7 +104,8 @@ Write `hx-on:*` handlers as literal template text.
 
 `page({ htmx: true })` loads htmx from the server
 (`/_tagline/htmx/<version>/htmx.min.js`, exported as `HTMX_PATH`), and
-`htmx: { extensions: ["sse", "ws"] }` also loads those extensions. It
+`htmx: { extensions: ["sse", "ws"] }` also loads those extensions (`ws`
+with `tagline-ws`, see [live updates](functions-htmx.md#live-updates)). It
 writes an `htmx-config` meta element with `HTMX_CONFIG`:
 
 - `selfRequestsOnly: true`;

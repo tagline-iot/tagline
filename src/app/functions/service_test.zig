@@ -8,6 +8,7 @@ const response_mod = @import("../../lib/http/response.zig");
 const functions = @import("functions");
 
 const testing = std.testing;
+const time_mod = @import("../../lib/time.zig");
 
 pub const Fixture = struct {
     tmp: std.testing.TmpDir,
@@ -390,4 +391,31 @@ test "document triggers can watch one document or an id prefix" {
     const seen = (try fixture.kvGet("acme", "seen")).?;
     defer testing.allocator.free(seen);
     try testing.expectEqualStrings("3", seen);
+}
+
+test "functions mint stream tokens that the hub's signer accepts" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+
+    _ = try fixture.service.deploy("acme", "board", "{\"grants\":{\"publish\":[\"stream:board\"]}}",
+        \\import { streamToken } from "tagline:events";
+        \\export function handler() {
+        \\  let denied;
+        \\  try { streamToken("other"); } catch (e) { denied = e.code; }
+        \\  return { token: streamToken("board", { ttlSeconds: 60 }), denied };
+        \\}
+    );
+    var captured = try fixture.invokeHttp("acme", "board", "{}");
+    const parsed = try std.json.parseFromSlice(struct { token: []const u8, denied: []const u8 }, testing.allocator, captured.text(), .{});
+    defer parsed.deinit();
+    try testing.expectEqualStrings("permission-denied", parsed.value.denied);
+
+    const signer = fixture.service.stream_signer;
+    const now = time_mod.milliTimestamp();
+    try testing.expect(signer.allows(parsed.value.token, "acme", "board", now));
+    try testing.expect(!signer.allows(parsed.value.token, "acme", "other", now));
+    try testing.expect(!signer.allows(parsed.value.token, "globex", "board", now));
+    try testing.expect(!signer.allows(parsed.value.token, "acme", "board", now + 61_000));
+    try testing.expect(!(signer.access(parsed.value.token, "acme", "board", now).?.send));
 }
