@@ -50,6 +50,8 @@ void lw_tcp_listener_close(
 
 void lw_tcp_set_data(lw_tcp *tcp, void *data);
 void *lw_tcp_get_data(lw_tcp *tcp);
+/* Writes the peer's IP address as text, NUL-terminated; 0 or a libuv error. */
+int lw_tcp_peer_ip(lw_tcp *tcp, char *buffer, size_t capacity);
 int lw_tcp_read_start(lw_tcp *tcp, void *context, lw_tcp_read_cb on_read);
 int lw_tcp_read_stop(lw_tcp *tcp);
 

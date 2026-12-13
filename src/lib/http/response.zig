@@ -82,6 +82,7 @@ pub const Status = enum(u16) {
     method_not_allowed = 405,
     conflict = 409,
     gone = 410,
+    payload_too_large = 413,
     range_not_satisfiable = 416,
     unprocessable_entity = 422,
     unsupported_media_type = 415,
@@ -118,6 +119,7 @@ pub const Status = enum(u16) {
             .method_not_allowed => "Method Not Allowed",
             .conflict => "Conflict",
             .gone => "Gone",
+            .payload_too_large => "Payload Too Large",
             .range_not_satisfiable => "Range Not Satisfiable",
             .unprocessable_entity => "Unprocessable Entity",
             .unsupported_media_type => "Unsupported Media Type",
@@ -324,6 +326,22 @@ pub const Response = struct {
             return err;
         };
         try self.setHeader(owned_name, owned_value);
+    }
+
+    /// Like `setOwnedHeader`, but adds the header even when one with the same
+    /// name exists, for headers that may repeat such as `Set-Cookie`.
+    pub fn addOwnedHeader(self: *Response, name: []const u8, value: []const u8) !void {
+        const owned_name = try self.allocator.dupe(u8, name);
+        self.owned_header_values.append(self.allocator, owned_name) catch |err| {
+            self.allocator.free(owned_name);
+            return err;
+        };
+        const owned_value = try self.allocator.dupe(u8, value);
+        self.owned_header_values.append(self.allocator, owned_value) catch |err| {
+            self.allocator.free(owned_value);
+            return err;
+        };
+        try self.headers.append(self.allocator, .{ .name = owned_name, .value = owned_value });
     }
 
     pub fn setCookie(self: *Response, cookie: Cookie) !void {

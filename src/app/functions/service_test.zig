@@ -4,6 +4,8 @@ const app_mod = @import("../../app.zig");
 const uv_mod = @import("../../lib/uv.zig");
 const deferred_mod = @import("../../lib/http/deferred.zig");
 const service_mod = @import("service.zig");
+const response_mod = @import("../../lib/http/response.zig");
+const functions = @import("functions");
 
 const testing = std.testing;
 
@@ -167,6 +169,39 @@ test "deploy and invoke over HTTP with a deferred response" {
     try testing.expectError(error.NoHttpTrigger, fixture.service.startHttp("acme", "quiet", "{}", null));
     try testing.expectError(error.InvalidName, fixture.service.deploy("Acme", "hello", "{}", "x"));
     try testing.expectError(error.UnsupportedTrigger, fixture.service.deploy("acme", "hello", "{\"triggers\":[{\"type\":\"mqtt\"}]}", "x"));
+}
+
+test "http triggers carry their options; a prepared invocation can be cancelled" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "api", "{\"triggers\":[{\"type\":\"http\",\"event\":\"request\",\"auth\":\"none\"}]}", "export const handler = (e) => e.method;");
+    const invocation = try fixture.service.prepareHttp("acme", "api");
+    try testing.expectEqual(functions.manifest.HttpTrigger{ .event = .request, .auth = .none }, invocation.trigger);
+    fixture.service.cancelHttp(invocation);
+    try testing.expectEqual(functions.manifest.HttpTrigger{ .event = .request, .auth = .none }, (try fixture.service.httpTriggerOf("acme", "api")).?);
+    _ = try fixture.service.deploy("acme", "quiet", "{\"triggers\":[]}", "export const handler = () => 1;");
+    try testing.expectEqual(@as(?functions.manifest.HttpTrigger, null), try fixture.service.httpTriggerOf("acme", "quiet"));
+    try testing.expectError(error.NoHttpTrigger, fixture.service.prepareHttp("acme", "quiet"));
+}
+
+test "responses can set several cookies and a base64 body" {
+    var res = response_mod.Response.init(testing.allocator);
+    defer res.deinit();
+    var outcome = functions.Outcome{ .allocator = testing.allocator, .failure = null, .body = try testing.allocator.dupe(u8,
+        \\{"statusCode":200,"headers":{"content-type":"image/gif"},"cookies":["a=1; Path=/","b=2; HttpOnly",7,"bad\nvalue"],
+        \\ "body":"R0lGODlh","isBase64Encoded":true}
+    ) };
+    defer outcome.deinit();
+    try service_mod.writeResponse(&res, &outcome, "id");
+    var cookies: usize = 0;
+    for (res.headers.items) |header| if (std.mem.eql(u8, header.name, "Set-Cookie")) {
+        cookies += 1;
+        try testing.expectEqualStrings(if (cookies == 1) "a=1; Path=/" else "b=2; HttpOnly", header.value);
+    };
+    try testing.expectEqual(@as(usize, 2), cookies);
+    try testing.expectEqualStrings("GIF89a", res.body);
+    try testing.expectEqualStrings("image/gif", res.content_type.?);
 }
 
 const KvCheck = struct {

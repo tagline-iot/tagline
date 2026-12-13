@@ -36,8 +36,17 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.scope_list, users_mod.listScopes, &authenticated),
     api_mod.route(api_mod.function_list, functions_mod.list, &authenticated),
     api_mod.route(api_mod.function_deploy, functions_mod.deploy, &authenticated),
-    api_mod.route(api_mod.function_invoke, functions_mod.invoke, &authenticated),
+    // Before the invoke routes, whose sub-path would also match "async".
     api_mod.route(api_mod.function_invoke_async, functions_mod.invokeAsync, &authenticated),
+    // The function's trigger decides who may call, so these authenticate in
+    // the handler.
+    api_mod.route(api_mod.function_invoke, functions_mod.invoke, &.{}),
+    api_mod.route(api_mod.function_invoke_get, functions_mod.invoke, &.{}),
+    api_mod.route(api_mod.function_invoke_put, functions_mod.invoke, &.{}),
+    api_mod.route(api_mod.function_invoke_patch, functions_mod.invoke, &.{}),
+    api_mod.route(api_mod.function_invoke_delete, functions_mod.invoke, &.{}),
+    // Only so the global CORS middleware answers preflight requests.
+    router_mod.Route.init(.OPTIONS, "/fn/:tenant/:name/:path?*", functions_mod.invoke, &.{}),
     api_mod.route(api_mod.data_get, data_mod.get, &authenticated),
     api_mod.route(api_mod.data_put, data_mod.put, &authenticated),
     api_mod.route(api_mod.data_patch, data_mod.patch, &authenticated),

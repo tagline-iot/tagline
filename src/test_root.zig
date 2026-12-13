@@ -50,6 +50,7 @@ test {
     _ = @import("app/repository/impl/functions_repository.zig");
     _ = @import("app/functions/service.zig");
     _ = @import("app/functions/service_test.zig");
+    _ = @import("app/functions/http_event.zig");
     _ = @import("app/http/impl/functions_handler.zig");
     _ = @import("app/http/impl/data_handler.zig");
     _ = @import("app/functions/change_feed.zig");

@@ -57,6 +57,12 @@ pub const Tcp = struct {
         try check(lw.lw_tcp_read_start(self.handle, null, Wrapper.callback));
     }
 
+    /// The peer's IP address as text, in `buffer` (46 bytes fit IPv6).
+    pub fn peerIp(self: Tcp, buffer: []u8) ![]const u8 {
+        try check(lw.lw_tcp_peer_ip(self.handle, buffer.ptr, buffer.len));
+        return std.mem.sliceTo(buffer, 0);
+    }
+
     pub fn sendCopy(self: Tcp, data: []const u8, comptime on_done: fn (Tcp, c_int, usize) void) !void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int, len: usize) callconv(.c) void {

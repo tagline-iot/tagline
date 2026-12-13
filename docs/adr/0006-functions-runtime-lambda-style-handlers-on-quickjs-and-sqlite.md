@@ -111,15 +111,17 @@ export async function handler(event, context) {
 - `context` holds `invocationId`, `functionName`, `version`, `tenant`,
   `deadlineMs`, `attempt`, the trigger type, and the caller's identity when
   one is authenticated.
-- HTTP triggers map `{ statusCode, headers, body }` to a response; a `body`
-  that is not a string is sent as JSON. Other triggers may return any JSON
-  value; it is recorded, not delivered.
+- HTTP triggers map `{ statusCode, headers, cookies, body, isBase64Encoded }`
+  to a response: `cookies` is a list of `Set-Cookie` values, a `body` that
+  is not a string is sent as JSON, and a base64 `body` is decoded when
+  `isBase64Encoded` is true. Other triggers may return any JSON value; it is
+  recorded, not delivered.
 
 ### Triggers and delivery
 
 | Trigger | Semantics |
 |---|---|
-| `http` | Synchronous. `POST /fn/:tenant/:name` through the existing router and middleware. Returns the result or an explicit error; no retry. |
+| `http` | Synchronous. `POST /fn/:tenant/:name` through the existing router and middleware; with `"event": "request"`, any method on `/fn/:tenant/:name` and its sub-paths. Returns the result or an explicit error; no retry. |
 | `mqtt` | At least once. A new libuv MQTT subscriber writes the message into the invocation outbox, then sends the QoS 1 acknowledgement after commit. |
 | `schedule` | At least once. A scheduler enqueues one invocation per due slot. |
 | `document` | At least once. A change-feed consumer (ADR-0005) with a durable cursor enqueues an invocation for each matching change. |
@@ -144,7 +146,7 @@ deployed bundle. Bytecode is never loaded.
 | `tagline:data` | `kv` (existing collection binding), `db` (documents, ADR-0005), and `transaction()` |
 | `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest |
 | `tagline:log` | Structured logging tagged with the invocation ID |
-| `tagline:http` | Restricted outbound `fetch` (later; see below) |
+| `tagline:http` | An Express-style `Router` for HTTP functions, written in JavaScript (`functions/src/js/http.js`, compiled into the runtime; see [the reference](../reference/functions-http-router.md)). Restricted outbound `fetch` will be added here (later; see below) |
 | `tagline:secrets` | Secrets granted in the manifest (later) |
 
 **Transactions are synchronous by design.** `transaction(fn)` runs `fn`
@@ -326,6 +328,25 @@ Behavior worth knowing:
   The same tick prunes the feed every minute, with the ADR-0005 retention
   defaults, and runs `PRAGMA optimize` hourly. A consumer that falls behind
   the hard retention limit is logged and resumes at the head.
+- **HTTP requests.** `{"type": "http"}` takes two options. `"event"` is
+  `"body"` (the default: the JSON body of `POST /fn/:tenant/:name` is the
+  event; other methods give 405 and sub-paths 404) or `"request"`: any
+  method on `/fn/:tenant/:name` and `/fn/:tenant/:name/<path>` reaches
+  the function, and the event is
+  `{method, path, rawPath, rawQueryString, query, headers, cookies, body, isBase64Encoded, requestContext: {requestId, sourceIp, userAgent, timeEpochMs}}`
+  (`src/app/functions/http_event.zig`), shaped like an API Gateway HTTP
+  event. `path` is the sub-path, `/` for none. Header names are lowercase
+  and repeated headers are joined. `cookies` is parsed from `Cookie`, which
+  is not repeated in `headers`. A body that is not UTF-8 is base64, and the
+  whole event is limited to 1 MiB (413). `"auth"` is `"admin"` (the default:
+  the admin credentials, which the function never sees; `Authorization` is
+  left out of `headers`) or `"none"`: anyone may call, and the function
+  authenticates the caller itself. The concurrency limit (503 when busy) is
+  the only protection a public function has. `sourceIp` is the peer, or the
+  last `X-Forwarded-For` hop with `TAGLINE_TRUSTED_REVERSE_PROXY`.
+  `POST /fn/:tenant/:name/async` always needs the admin credentials, so the
+  sub-path `async` is not routed to the function for `POST`. From the CLI:
+  `--request` and `--public`.
 - **Data API.** `GET/PUT/PATCH/DELETE /api/data/:tenant/:collection/:id`
   (ETag = version, `If-Match` for compare-and-swap, `If-Match: 0` on PUT =
   create only), `POST /api/data/:tenant/:collection` (generated id),

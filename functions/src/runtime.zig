@@ -14,6 +14,8 @@
 //!   enqueues an outbox event to a destination granted by the manifest.
 //! - `tagline:log` exports `log` (and `debug`/`info`/`warn`/`error`);
 //!   `console` logs to the same sink.
+//! - `tagline:http` is JavaScript (`js/http.js`): an Express-style `Router`
+//!   for functions that receive the whole HTTP request.
 //!
 //! Storage goes through a `Host` (see host.zig), which enforces grants and
 //! the tenant binding. Calls are synchronous on the calling thread; the
@@ -437,6 +439,19 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{"publish"} },
         .{ .name = "tagline:log", .init = &initLogModule, .exports = &.{ "log", "debug", "info", "warn", "error" } },
     };
+    // Modules written in JavaScript, compiled when first imported.
+    const sources = [_]struct { name: []const u8, source: [:0]const u8 }{
+        .{ .name = "tagline:http", .source = @embedFile("js/http.js") },
+    };
+    for (sources) |module| {
+        if (!std.mem.eql(u8, name, module.name)) continue;
+        const compiled = qjs.JS_Eval(context, module.source.ptr, module.source.len, name_ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+        if (qjs.JS_IsException(compiled)) return null;
+        const definition = quickjs.moduleDef(compiled);
+        // The runtime keeps the module; this reference is not needed.
+        qjs.JS_FreeValue(context, compiled);
+        return definition;
+    }
     for (modules) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
         const definition = qjs.JS_NewCModule(context, name_ptr, module.init) orelse return null;
@@ -1240,6 +1255,30 @@ test "thrown errors and rejections report the message and stack" {
     try expectFailure(&thrown, .exception, "TypeError: bad input");
     var rejected = invoke(testing.allocator, testRequest("export async function handler() { await 1; throw new Error('later'); }"));
     try expectFailure(&rejected, .exception, "Error: later");
+}
+
+test "tagline:http routes a request event" {
+    var request = testRequest(
+        \\import { Router, HttpError } from "tagline:http";
+        \\const app = new Router();
+        \\app.get("/users/:id", (req, res) => res.cookie("seen", req.params.id).json({ id: req.params.id, q: req.query.q }));
+        \\app.post("/users", (req, res) => res.status(201).json(req.body));
+        \\app.get("/missing", () => { throw new HttpError(404, "no such thing"); });
+        \\const handler1 = app.handler();
+        \\export async function handler(event, context) {
+        \\  const base = { rawPath: "/fn/acme/app", rawQueryString: "", headers: {}, cookies: {}, body: null, isBase64Encoded: false, requestContext: {} };
+        \\  const get = await handler1({ ...base, method: "GET", path: "/users/7", query: { q: "x" } }, context);
+        \\  const post = await handler1({ ...base, method: "POST", path: "/users", headers: { "content-type": "application/json" }, body: event.json }, context);
+        \\  const missing = await handler1({ ...base, method: "GET", path: "/missing", query: {} }, context);
+        \\  const wrong = await handler1({ ...base, method: "DELETE", path: "/users", query: {} }, context);
+        \\  return [get, post, missing.statusCode, missing.body, wrong.statusCode, wrong.headers.allow];
+        \\}
+    );
+    request.event_json = "{\"json\":\"{\\\"name\\\":\\\"Ada\\\"}\"}";
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[{\"statusCode\":200,\"headers\":{\"content-type\":\"application/json\"},\"cookies\":[\"seen=7; Path=/\"],\"body\":\"{\\\"id\\\":\\\"7\\\",\\\"q\\\":\\\"x\\\"}\"}," ++
+        "{\"statusCode\":201,\"headers\":{\"content-type\":\"application/json\"},\"body\":\"{\\\"name\\\":\\\"Ada\\\"}\"}," ++
+        "404,\"{\\\"error\\\":\\\"no such thing\\\"}\",405,\"POST\"]");
 }
 
 test "load failures: syntax, missing export, and foreign imports" {

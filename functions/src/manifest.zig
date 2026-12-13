@@ -8,7 +8,8 @@
 //! ```json
 //! {"handler": "handler",
 //!  "limits": {"memory_mb": 16, "cpu_ms": 100, "timeout_ms": 5000, "concurrency": 4},
-//!  "triggers": [{"type": "http"}, {"type": "schedule", "every_seconds": 60},
+//!  "triggers": [{"type": "http", "event": "request", "auth": "none"},
+//!               {"type": "schedule", "every_seconds": 60},
 //!               {"type": "document", "collection": "devices", "ops": ["create", "update"]},
 //!               {"type": "document", "collection": "settings", "id": "global"},
 //!               {"type": "document", "collection": "devices", "id_prefix": "sensor-"},
@@ -43,13 +44,32 @@ pub const Error = error{
 };
 
 pub const Trigger = union(enum) {
-    http,
+    http: HttpTrigger,
     schedule: struct { every_seconds: u32 },
     /// Invoke the function for each committed change to the collection.
     document: DocumentTrigger,
     /// Invoke the function for messages WebSocket clients send on a stream
     /// channel, and optionally when clients connect or disconnect (ADR-0009).
     stream: StreamTrigger,
+};
+
+/// How `/fn/<tenant>/<name>` reaches the function.
+pub const HttpTrigger = struct {
+    pub const Event = enum {
+        /// The JSON request body is the event; only `POST /fn/<tenant>/<name>`.
+        body,
+        /// The event describes the whole request (method, sub-path, query,
+        /// headers, cookies, raw body); any method and sub-path.
+        request,
+    };
+    pub const Auth = enum {
+        /// Callers need the admin credentials.
+        admin,
+        /// Anyone may call; the function checks credentials itself.
+        none,
+    };
+    event: Event = .body,
+    auth: Auth = .admin,
 };
 
 pub const StreamEventKind = enum { message, connect, disconnect };
@@ -139,8 +159,15 @@ pub const Manifest = struct {
     }
 
     pub fn hasHttpTrigger(self: *const Manifest) bool {
-        for (self.triggers) |trigger| if (trigger == .http) return true;
-        return false;
+        return self.httpTrigger() != null;
+    }
+
+    pub fn httpTrigger(self: *const Manifest) ?HttpTrigger {
+        for (self.triggers) |trigger| switch (trigger) {
+            .http => |http| return http,
+            else => {},
+        };
+        return null;
     }
 
     pub fn runtimeLimits(self: *const Manifest) runtime.Limits {
@@ -175,7 +202,12 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
     for (self.triggers, 0..) |trigger, index| {
         if (index != 0) try w.writeByte(',');
         switch (trigger) {
-            .http => try w.writeAll("{\"type\":\"http\"}"),
+            .http => |http| {
+                try w.writeAll("{\"type\":\"http\"");
+                if (http.event != .body) try w.print(",\"event\":\"{s}\"", .{@tagName(http.event)});
+                if (http.auth != .admin) try w.print(",\"auth\":\"{s}\"", .{@tagName(http.auth)});
+                try w.writeByte('}');
+            },
             .schedule => |schedule| try w.print("{{\"type\":\"schedule\",\"every_seconds\":{d}}}", .{schedule.every_seconds}),
             .document => |document| {
                 try w.writeAll("{\"type\":\"document\",\"collection\":");
@@ -235,6 +267,8 @@ const RawTrigger = struct {
     ops: ?[]const []const u8 = null,
     channel: ?[]const u8 = null,
     events: ?[]const []const u8 = null,
+    event: ?[]const u8 = null,
+    auth: ?[]const u8 = null,
 };
 
 const RawKvGrant = struct {
@@ -289,11 +323,18 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
             continue;
         }
         if (has_stream_fields) return error.InvalidTrigger;
+        const has_http_fields = raw_trigger.event != null or raw_trigger.auth != null;
         if (std.mem.eql(u8, raw_trigger.type, "http")) {
             if (raw_trigger.every_seconds != null or has_document_fields or http_seen) return error.InvalidTrigger;
             http_seen = true;
-            trigger.* = .http;
-        } else if (std.mem.eql(u8, raw_trigger.type, "schedule")) {
+            var http = HttpTrigger{};
+            if (raw_trigger.event) |value| http.event = std.meta.stringToEnum(HttpTrigger.Event, value) orelse return error.InvalidTrigger;
+            if (raw_trigger.auth) |value| http.auth = std.meta.stringToEnum(HttpTrigger.Auth, value) orelse return error.InvalidTrigger;
+            trigger.* = .{ .http = http };
+            continue;
+        }
+        if (has_http_fields) return error.InvalidTrigger;
+        if (std.mem.eql(u8, raw_trigger.type, "schedule")) {
             if (has_document_fields) return error.InvalidTrigger;
             const every = raw_trigger.every_seconds orelse return error.InvalidTrigger;
             if (every == 0 or every > 7 * 24 * 3600) return error.InvalidTrigger;
@@ -503,6 +544,27 @@ test "defaults give an HTTP-only function with no grants" {
     try std.testing.expect(manifest.hasHttpTrigger());
     try std.testing.expect(!manifest.kv_read and !manifest.kv_write);
     try std.testing.expectEqual(@as(u64, 5_000 * std.time.ns_per_ms), manifest.runtimeLimits().timeout_ns);
+}
+
+test "http triggers choose the event format and who may call" {
+    const a = std.testing.allocator;
+    var plain = try parse(a, "{\"triggers\":[{\"type\":\"http\"}]}");
+    defer plain.deinit();
+    try std.testing.expectEqual(HttpTrigger{}, plain.httpTrigger().?);
+    const plain_json = try plain.canonicalJson(a);
+    defer a.free(plain_json);
+    try std.testing.expect(std.mem.indexOf(u8, plain_json, "[{\"type\":\"http\"}]") != null);
+
+    var public = try parse(a, "{\"triggers\":[{\"type\":\"http\",\"event\":\"request\",\"auth\":\"none\"}]}");
+    defer public.deinit();
+    try std.testing.expectEqual(HttpTrigger{ .event = .request, .auth = .none }, public.httpTrigger().?);
+    const public_json = try public.canonicalJson(a);
+    defer a.free(public_json);
+    try std.testing.expect(std.mem.indexOf(u8, public_json, "{\"type\":\"http\",\"event\":\"request\",\"auth\":\"none\"}") != null);
+
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"http\",\"event\":\"raw\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"http\",\"auth\":\"basic\"}]}"));
+    try std.testing.expectError(error.InvalidTrigger, parse(a, "{\"triggers\":[{\"type\":\"schedule\",\"every_seconds\":5,\"auth\":\"none\"}]}"));
 }
 
 test "canonical JSON round-trips" {

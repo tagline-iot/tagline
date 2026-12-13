@@ -21,6 +21,7 @@ Complete and dry; no tutorials and no opinions.
 ## Documents
 
 <!-- docs-list:start -->
+- [tagline:http: the router for HTTP functions](functions-http-router.md)
 - [LoRaWAN codec and cryptography](lorawan-codec-crypto.md)
 - [Outbox load benchmark](outbox-load-benchmark.md)
 <!-- docs-list:end -->

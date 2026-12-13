@@ -25,7 +25,10 @@ pub const usage =
     \\manifest options:
     \\  --manifest <path>        a complete manifest (JSON); excludes the options below
     \\  --handler <name>         exported handler name (default: handler)
-    \\  --http                   HTTP trigger (POST /fn/<tenant>/<name>)
+    \\  --http                   HTTP trigger (POST /fn/<tenant>/<name>, JSON body as the event)
+    \\  --request                HTTP trigger whose event is the whole request: any method and
+    \\                           sub-path (/fn/<tenant>/<name>/...), query, headers, cookies, body
+    \\  --public                 HTTP trigger anyone may call, without admin credentials
     \\  --every <seconds>        schedule trigger; repeatable
     \\  --on <collection>[/<id>|/<prefix>*][:ops]
     \\                           document trigger on a collection, one document, or
@@ -117,6 +120,10 @@ const Server = struct {
 pub const ManifestFlags = struct {
     handler: ?[]const u8 = null,
     http: bool = false,
+    /// HTTP trigger with `"event": "request"`; implies `http`.
+    http_request: bool = false,
+    /// HTTP trigger with `"auth": "none"`; implies `http`.
+    public: bool = false,
     every: std.ArrayList(u32) = .empty,
     on: std.ArrayList([]const u8) = .empty,
     on_stream: std.ArrayList([]const u8) = .empty,
@@ -140,7 +147,7 @@ pub const ManifestFlags = struct {
     }
 
     fn any(self: ManifestFlags) bool {
-        return self.handler != null or self.http or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
+        return self.handler != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null;
     }
@@ -246,6 +253,10 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         if (std.mem.eql(u8, argument, "--http")) {
             if (!options.deploys(command)) return error.NotForThisCommand;
             flags.http = true;
+            continue;
+        } else if (std.mem.eql(u8, argument, "--request") or std.mem.eql(u8, argument, "--public")) {
+            if (!options.deploys(command)) return error.NotForThisCommand;
+            if (argument[2] == 'r') flags.http_request = true else flags.public = true;
             continue;
         } else if (std.mem.eql(u8, argument, "--dry-run")) {
             if (!options.deploys(command)) return error.NotForThisCommand;
@@ -444,10 +455,24 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
         }
         try json.endObject();
     }
-    if (flags.http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0 or flags.no_default_trigger) {
+    const http = flags.http or flags.http_request or flags.public;
+    if (http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0 or flags.no_default_trigger) {
         try json.objectField("triggers");
         try json.beginArray();
-        if (flags.http) try json.write(.{ .type = "http" });
+        if (http) {
+            try json.beginObject();
+            try json.objectField("type");
+            try json.write("http");
+            if (flags.http_request) {
+                try json.objectField("event");
+                try json.write("request");
+            }
+            if (flags.public) {
+                try json.objectField("auth");
+                try json.write("none");
+            }
+            try json.endObject();
+        }
         for (flags.every.items) |seconds| try json.write(.{ .type = "schedule", .every_seconds = seconds });
         for (flags.on.items) |spec| {
             const on = try parseOn(spec);
@@ -870,6 +895,24 @@ test "flags build a manifest the parser accepts" {
     defer bad.deinit(allocator);
     try bad.documents.append(allocator, "orders");
     try std.testing.expectError(error.InvalidDocumentGrant, buildManifest(allocator, bad));
+}
+
+test "--request and --public build an http trigger" {
+    const allocator = std.testing.allocator;
+    var flags = ManifestFlags{ .http_request = true, .public = true };
+    defer flags.deinit(allocator);
+    const json = try buildManifest(allocator, flags);
+    defer allocator.free(json);
+    try std.testing.expectEqualStrings("{\"triggers\":[{\"type\":\"http\",\"event\":\"request\",\"auth\":\"none\"}],\"grants\":{}}", json);
+    var manifest = try functions.manifest.parse(allocator, json);
+    defer manifest.deinit();
+    try std.testing.expectEqual(functions.manifest.HttpTrigger{ .event = .request, .auth = .none }, manifest.httpTrigger().?);
+
+    var only_public = ManifestFlags{ .public = true };
+    defer only_public.deinit(allocator);
+    const public_json = try buildManifest(allocator, only_public);
+    defer allocator.free(public_json);
+    try std.testing.expectEqualStrings("{\"triggers\":[{\"type\":\"http\",\"auth\":\"none\"}],\"grants\":{}}", public_json);
 }
 
 test "--on-stream builds stream triggers" {

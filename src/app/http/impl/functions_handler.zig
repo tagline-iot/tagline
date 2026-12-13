@@ -4,12 +4,20 @@
 //!     GET  /api/functions/:tenant         list active versions
 //!     POST /fn/:tenant/:name              invoke synchronously (HTTP trigger)
 //!     POST /fn/:tenant/:name/async        enqueue an asynchronous invocation
+//!     *    /fn/:tenant/:name[/path...]    any method and sub-path, for an HTTP
+//!                                         trigger with "event": "request"
+//!
+//! The function's HTTP trigger decides who may call: admin credentials by
+//! default, anyone with `"auth": "none"`. The async route always needs the
+//! admin credentials.
 
 const std = @import("std");
 
 const context_mod = @import("../../../lib/http/context.zig");
 const response_mod = @import("../../../lib/http/response.zig");
 const service_mod = @import("../../functions/service.zig");
+const http_event = @import("../../functions/http_event.zig");
+const time_mod = @import("../../../lib/time.zig");
 const functions_repo = @import("../../repository/impl/functions_repository.zig");
 
 const Context = context_mod.Context;
@@ -95,20 +103,67 @@ fn eventJson(ctx: *Context) ?[]const u8 {
     return if (valid) body else null;
 }
 
+/// Every method on `/fn/:tenant/:name` and `/fn/:tenant/:name/:path*`.
 pub fn invoke(ctx: *Context) !void {
     const functions = service(ctx) orelse return unavailable(ctx);
     const target = params(ctx) orelse return error.BadRequest;
-    const event = eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
-    const invocation = functions.startHttp(target.tenant, target.name, event, ctx.user_id) catch |err| return invocationError(ctx, err);
+    const sub_path = ctx.param("path") orelse "";
+    const invocation = functions.prepareHttp(target.tenant, target.name) catch |err| return invocationError(ctx, err);
+    var submitted = false;
+    defer if (!submitted) functions.cancelHttp(invocation);
+    const trigger = invocation.trigger;
+
+    const identity: ?[]const u8 = switch (trigger.auth) {
+        .admin => try ctx.services.authenticator.authenticateBasic(ctx.allocator, ctx.req.header("Authorization")),
+        .none => null,
+    };
+    var owned_event: ?[]u8 = null;
+    defer if (owned_event) |value| ctx.allocator.free(value);
+    const event = switch (trigger.event) {
+        .body => blk: {
+            if (sub_path.len != 0) return fail(ctx, .not_found, "not_found", "this function takes requests only at /fn/<tenant>/<name>; deploy it with --request for sub-paths");
+            if (ctx.req.method != .POST) {
+                try ctx.res.setHeader("Allow", "POST");
+                return fail(ctx, .method_not_allowed, "method_not_allowed", "this function takes POST only; deploy it with --request for other methods");
+            }
+            break :blk eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
+        },
+        .request => blk: {
+            owned_event = try requestEvent(ctx, sub_path, trigger.auth == .admin);
+            if (owned_event.?.len > max_event_bytes) return fail(ctx, .payload_too_large, "event_too_large", "the request is too large for a function event (1 MiB)");
+            break :blk owned_event.?;
+        },
+    };
+    submitted = true;
+    functions.submitHttp(invocation, event, identity) catch |err| return invocationError(ctx, err);
     // Nothing touches the invocation's result before the handler returns:
     // completions reach the event loop through a later callback.
     invocation.deferred = ctx.deferResponse() catch null;
 }
 
+fn requestEvent(ctx: *Context, sub_path: []const u8, hide_authorization: bool) ![]u8 {
+    return http_event.writeAlloc(ctx.allocator, ctx.req, .{
+        .sub_path = sub_path,
+        .request_id = ctx.request_id,
+        .source_ip = ctx.client_ip,
+        .time_ms = time_mod.milliTimestamp(),
+        .hide_authorization = hide_authorization,
+    });
+}
+
+/// Always needs the admin credentials (the route's middleware); the event
+/// follows the function's HTTP trigger, and is the body without one.
 pub fn invokeAsync(ctx: *Context) !void {
     const functions = service(ctx) orelse return unavailable(ctx);
     const target = params(ctx) orelse return error.BadRequest;
-    const event = eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
+    const trigger = functions.httpTriggerOf(target.tenant, target.name) catch |err| return invocationError(ctx, err);
+    var owned_event: ?[]u8 = null;
+    defer if (owned_event) |value| ctx.allocator.free(value);
+    const event = if (trigger != null and trigger.?.event == .request) blk: {
+        owned_event = try requestEvent(ctx, "", true);
+        if (owned_event.?.len > max_event_bytes) return fail(ctx, .payload_too_large, "event_too_large", "the request is too large for a function event (1 MiB)");
+        break :blk owned_event.?;
+    } else eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
     const id = functions.enqueue(target.tenant, target.name, "http", event) catch |err| return invocationError(ctx, err);
     try ctx.res.setJsonStatus(.accepted, .{ .invocationId = &id });
 }

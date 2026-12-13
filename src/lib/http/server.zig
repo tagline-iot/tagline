@@ -134,6 +134,8 @@ pub fn serviceBufferedClient(
     const services = services_mod.Services.init(app, runtime_config);
     var ctx = context_mod.Context.init(app.allocator, services, req);
     defer ctx.deinit();
+    var ip_buffer: [64]u8 = undefined;
+    ctx.client_ip = clientIp(conn, req, runtime_config.trusted_reverse_proxy, &ip_buffer);
 
     dispatcher.handle(&ctx) catch |err| {
         logger_mod.err("http", "dispatcher_failed", "http dispatcher failed", .{
@@ -484,4 +486,17 @@ fn expectsContinue(headers: []const u8) bool {
         }
     }
     return false;
+}
+
+/// The peer address, or behind a trusted reverse proxy the hop it appended
+/// last to `X-Forwarded-For` (earlier hops are client-supplied).
+fn clientIp(conn: *Connection, req: request_mod.Request, trusted_proxy: bool, buffer: []u8) ?[]const u8 {
+    if (trusted_proxy) {
+        if (req.header("X-Forwarded-For")) |value| {
+            const last = std.mem.findScalarLast(u8, value, ',');
+            const hop = std.mem.trim(u8, if (last) |index| value[index + 1 ..] else value, " \t");
+            if (hop.len != 0) return hop;
+        }
+    }
+    return conn.tcp.peerIp(buffer) catch null;
 }

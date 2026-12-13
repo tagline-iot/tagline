@@ -374,6 +374,16 @@ void *lw_tcp_get_data(lw_tcp *tcp) {
     return tcp->data;
 }
 
+int lw_tcp_peer_ip(lw_tcp *tcp, char *buffer, size_t capacity) {
+    struct sockaddr_storage address;
+    int length = sizeof(address);
+    int status = uv_tcp_getpeername(&tcp->handle, (struct sockaddr *)&address, &length);
+    if (status != 0) return status;
+    if (address.ss_family == AF_INET6) return uv_ip6_name((const struct sockaddr_in6 *)&address, buffer, capacity);
+    if (address.ss_family == AF_INET) return uv_ip4_name((const struct sockaddr_in *)&address, buffer, capacity);
+    return UV_EAFNOSUPPORT;
+}
+
 int lw_tcp_read_start(lw_tcp *tcp, void *context, lw_tcp_read_cb on_read) {
     tcp->read_context = context;
     tcp->on_read = on_read;

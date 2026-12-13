@@ -22,6 +22,9 @@ pub const Context = struct {
     res: response_mod.Response,
     user_id: ?[]const u8 = null,
     request_id: ?[]const u8 = null,
+    /// The client's IP address: the peer, or behind a trusted reverse proxy
+    /// the last `X-Forwarded-For` hop. Valid for the request's lifetime.
+    client_ip: ?[]const u8 = null,
     params: std.ArrayListUnmanaged(RouteParam) = .empty,
     /// Set by `deferResponse`; the server sends the response later.
     deferred: ?*Deferred = null,

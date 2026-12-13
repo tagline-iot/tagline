@@ -28,7 +28,18 @@ pub const scope_list = api(.GET, "/api/scopes", "List scopes", "Scope page");
 
 pub const function_list = Endpoint{ .name = "function_list", .method = .GET, .path = "/api/functions/:tenant", .summary = "List a tenant's active functions", .requires_auth = true, .success_description = "Functions" };
 pub const function_deploy = Endpoint{ .name = "function_deploy", .method = .PUT, .path = "/api/functions/:tenant/:name", .summary = "Deploy a function version from {\"manifest\", \"source\"}", .requires_auth = true, .success_status = .created, .success_description = "Deployed" };
-pub const function_invoke = Endpoint{ .name = "function_invoke", .method = .POST, .path = "/fn/:tenant/:name", .summary = "Invoke a function; the JSON body is the event", .requires_auth = true, .success_description = "The function's response" };
+/// Every method on a function's URL and its sub-paths. The function's HTTP
+/// trigger decides who may call (admin by default, anyone with "auth": "none")
+/// and what the event is (the JSON body for POST, or the whole request).
+pub const function_invoke = invokeEndpoint("function_invoke", .POST, "Invoke a function: the JSON body is the event, or with \"event\": \"request\" the whole request (any method, sub-path, query, headers, cookies)");
+pub const function_invoke_get = invokeEndpoint("function_invoke_get", .GET, "Invoke a function with \"event\": \"request\"");
+pub const function_invoke_put = invokeEndpoint("function_invoke_put", .PUT, "Invoke a function with \"event\": \"request\"");
+pub const function_invoke_patch = invokeEndpoint("function_invoke_patch", .PATCH, "Invoke a function with \"event\": \"request\"");
+pub const function_invoke_delete = invokeEndpoint("function_invoke_delete", .DELETE, "Invoke a function with \"event\": \"request\"");
+
+fn invokeEndpoint(name: []const u8, method: request_mod.Method, summary: []const u8) Endpoint {
+    return .{ .name = name, .method = method, .path = "/fn/:tenant/:name/:path?*", .summary = summary, .requires_auth = true, .success_description = "The function's response" };
+}
 pub const function_invoke_async = Endpoint{ .name = "function_invoke_async", .method = .POST, .path = "/fn/:tenant/:name/async", .summary = "Enqueue an asynchronous invocation", .requires_auth = true, .success_status = .accepted, .success_description = "Enqueued" };
 
 pub const data_get = Endpoint{ .name = "data_get", .method = .GET, .path = "/api/data/:tenant/:collection/:id", .summary = "Read a document; the ETag is its version", .requires_auth = true, .success_description = "Document" };
@@ -53,7 +64,7 @@ pub const stream_token = Endpoint{ .name = "stream_token", .method = .POST, .pat
 pub const stream_list = Endpoint{ .name = "stream_list", .method = .GET, .path = "/api/streams/:tenant", .summary = "A tenant's stream channels with subscriber counts", .requires_auth = true, .success_description = "Channels" };
 pub const stream_dashboard = Endpoint{ .name = "stream_dashboard", .method = .GET, .path = "/streams/dashboard", .summary = "A demo page that charts a stream channel", .success_description = "HTML page" };
 
-pub const documented_endpoints = [_]Endpoint{ health, user_list, user_create, user_get, user_update, user_delete, scope_list, function_list, function_deploy, function_invoke, function_invoke_async, data_get, data_put, data_patch, data_delete, data_create, data_query, data_changes, index_list, index_ensure, index_drop, worker_list, worker_get, worker_put, worker_delete, worker_pause, worker_resume, stream_subscribe, stream_token, stream_list, stream_dashboard };
+pub const documented_endpoints = [_]Endpoint{ health, user_list, user_create, user_get, user_update, user_delete, scope_list, function_list, function_deploy, function_invoke_async, function_invoke, function_invoke_get, function_invoke_put, function_invoke_patch, function_invoke_delete, data_get, data_put, data_patch, data_delete, data_create, data_query, data_changes, index_list, index_ensure, index_drop, worker_list, worker_get, worker_put, worker_delete, worker_pause, worker_resume, stream_subscribe, stream_token, stream_list, stream_dashboard };
 
 pub fn route(endpoint: Endpoint, handler: runtime_mod.HandlerFn, middlewares: []const runtime_mod.Middleware) router_mod.Route {
     return router_mod.Route.initNamed(endpoint.name, endpoint.method, endpoint.path, handler, middlewares);
@@ -154,7 +165,7 @@ fn writeOpenApiPath(writer: anytype, path: []const u8) !void {
         if (!first) try writer.writeByte('/');
         first = false;
         if (segment.len >= 2 and segment[0] == ':') {
-            try writer.print("{{{s}}}", .{segment[1..]});
+            try writer.print("{{{s}}}", .{std.mem.trimEnd(u8, segment[1..], "?*")});
         } else try writer.writeAll(segment);
     }
     try writer.writeByte('"');

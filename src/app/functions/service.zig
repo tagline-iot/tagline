@@ -289,6 +289,15 @@ pub const Service = struct {
     /// reported before anything runs. On success, set the returned
     /// invocation's `deferred` before control returns to the event loop.
     pub fn startHttp(self: *Service, tenant_id: []const u8, name: []const u8, event_json: []const u8, identity: ?[]const u8) !*HttpInvocation {
+        const invocation = try self.prepareHttp(tenant_id, name);
+        try self.submitHttp(invocation, event_json, identity);
+        return invocation;
+    }
+
+    /// Load the active version of a function with an HTTP trigger. The
+    /// caller reads `invocation.trigger` to authenticate and build the event,
+    /// then calls `submitHttp`, or `cancelHttp` to give up.
+    pub fn prepareHttp(self: *Service, tenant_id: []const u8, name: []const u8) !*HttpInvocation {
         if (self.loop == null) return error.NotStarted;
         if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
         var version = (try functions_repo.Repository.init(self.control).loadActive(self.allocator, tenant_id, name)) orelse return error.FunctionNotFound;
@@ -303,11 +312,23 @@ pub const Service = struct {
         };
         // From here the invocation owns the version and manifest.
         invocation.* = .{ .service = self, .version = version, .manifest = manifest, .job = undefined };
+        invocation.trigger = invocation.manifest.httpTrigger() orelse {
+            invocation.release();
+            return error.NoHttpTrigger;
+        };
+        return invocation;
+    }
+
+    pub fn cancelHttp(_: *Service, invocation: *HttpInvocation) void {
+        invocation.release();
+    }
+
+    /// Run a prepared invocation; on error it is released.
+    pub fn submitHttp(self: *Service, invocation: *HttpInvocation, event_json: []const u8, identity: ?[]const u8) !void {
         errdefer invocation.release();
-        if (!invocation.manifest.hasHttpTrigger()) return error.NoHttpTrigger;
-        const tenant = try self.tenantRuntime(tenant_id);
+        const tenant = try self.tenantRuntime(invocation.version.tenant_id);
         invocation.event_json = try self.allocator.dupe(u8, event_json);
-        invocation.filename = try std.fmt.allocPrint(self.allocator, "{s}.js", .{name});
+        invocation.filename = try std.fmt.allocPrint(self.allocator, "{s}.js", .{invocation.version.name});
         if (identity) |value| invocation.identity = try self.allocator.dupe(u8, value);
         randomId(&invocation.invocation_id);
         invocation.job = self.job(&invocation.version, &invocation.manifest, tenant, .{
@@ -325,7 +346,6 @@ pub const Service = struct {
             else => error.Busy,
         };
         self.in_flight += 1;
-        return invocation;
     }
 
     fn job(self: *Service, version: *const functions_repo.Version, manifest: *const Manifest, tenant: *TenantRuntime, context: functions.runtime.Context, event_json: []const u8, filename: []const u8) functions.Job {
@@ -387,6 +407,16 @@ pub const Service = struct {
 
     /// Enqueue an invocation of the active version in the tenant's outbox.
     /// Returns the invocation ID (32 hex characters).
+    /// The HTTP trigger of a function's active version, or null if it has none.
+    pub fn httpTriggerOf(self: *Service, tenant_id: []const u8, name: []const u8) !?functions.manifest.HttpTrigger {
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
+        var version = (try functions_repo.Repository.init(self.control).loadActive(self.allocator, tenant_id, name)) orelse return error.FunctionNotFound;
+        defer version.deinit(self.allocator);
+        var manifest = try functions.manifest.parse(self.allocator, version.manifest);
+        defer manifest.deinit();
+        return manifest.httpTrigger();
+    }
+
     pub fn enqueue(self: *Service, tenant_id: []const u8, name: []const u8, trigger: []const u8, event_json: []const u8) ![32]u8 {
         if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
         const version = (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, name)) orelse return error.FunctionNotFound;
@@ -1212,6 +1242,8 @@ pub const HttpInvocation = struct {
     version: functions_repo.Version,
     manifest: Manifest,
     job: functions.Job,
+    /// The function's HTTP trigger, set by `prepareHttp`.
+    trigger: functions.manifest.HttpTrigger = .{},
     invocation_id: [32]u8 = undefined,
     event_json: []u8 = &.{},
     filename: []u8 = &.{},
@@ -1258,8 +1290,9 @@ pub const HttpInvocation = struct {
 };
 
 /// Map an outcome to an HTTP response. A result object with a numeric
-/// `statusCode` sets the status, `headers`, and `body` (strings as text,
-/// other values as JSON); any other result is sent as JSON with 200.
+/// `statusCode` sets the status, `headers`, `cookies` (each a `Set-Cookie`
+/// value) and `body` (strings as text, other values as JSON, base64 decoded
+/// when `isBase64Encoded`); any other result is sent as JSON with 200.
 pub fn writeResponse(res: *response_mod.Response, outcome: *const functions.Outcome, invocation_id: []const u8) !void {
     try res.setOwnedHeader("X-Invocation-Id", invocation_id);
     if (outcome.failure) |kind| {
@@ -1305,17 +1338,48 @@ pub fn writeResponse(res: *response_mod.Response, outcome: *const functions.Outc
         },
         else => {},
     };
+    if (object.get("cookies")) |cookies| switch (cookies) {
+        .array => |items| for (items.items[0..@min(items.items.len, max_response_cookies)]) |item| switch (item) {
+            .string => |cookie| if (allowedCookie(cookie)) try res.addOwnedHeader("Set-Cookie", cookie),
+            else => {},
+        },
+        else => {},
+    };
     const status: response_mod.Status = @fromBackingInt(code);
     const body = object.get("body") orelse std.json.Value.null;
     switch (body) {
         .null => res.setOwnedBody(status, try ownedContentType(res, content_type orelse "text/plain; charset=utf-8"), try res.allocator.alloc(u8, 0)),
-        .string => |text| res.setOwnedBody(status, try ownedContentType(res, content_type orelse "text/plain; charset=utf-8"), try res.allocator.dupe(u8, text)),
+        .string => |text| if (isBase64Encoded(object)) {
+            const decoder = std.base64.standard.Decoder;
+            const size = decoder.calcSizeForSlice(text) catch return res.setJsonStatus(.internal_server_error, .{ .@"error" = "invalid_result", .message = "body is not valid base64" });
+            const owned_type = try ownedContentType(res, content_type orelse "application/octet-stream");
+            const bytes = try res.allocator.alloc(u8, size);
+            decoder.decode(bytes, text) catch {
+                res.allocator.free(bytes);
+                return res.setJsonStatus(.internal_server_error, .{ .@"error" = "invalid_result", .message = "body is not valid base64" });
+            };
+            res.setOwnedBody(status, owned_type, bytes);
+        } else res.setOwnedBody(status, try ownedContentType(res, content_type orelse "text/plain; charset=utf-8"), try res.allocator.dupe(u8, text)),
         else => {
             const json = try std.json.Stringify.valueAlloc(res.allocator, body, .{});
             errdefer res.allocator.free(json);
             res.setOwnedBody(status, try ownedContentType(res, content_type orelse "application/json"), json);
         },
     }
+}
+
+const max_response_cookies = 32;
+
+/// A `Set-Cookie` value: at most 4 KiB, without control characters.
+fn allowedCookie(value: []const u8) bool {
+    if (value.len == 0 or value.len > 4096) return false;
+    for (value) |byte| if (byte < ' ' or byte == 0x7f) return false;
+    return true;
+}
+
+fn isBase64Encoded(object: std.json.ObjectMap) bool {
+    const value = object.get("isBase64Encoded") orelse return false;
+    return value == .bool and value.bool;
 }
 
 fn ownedContentType(res: *response_mod.Response, value: []const u8) ![]const u8 {

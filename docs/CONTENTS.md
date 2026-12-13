@@ -168,7 +168,7 @@ Path: `docs/guides/test-functions-workers-and-streams.md`
 <summary>Sections</summary>
 
 - [1. Prepare](guides/test-functions-workers-and-streams.md#1-prepare)
-- [2. Deploy everything](guides/test-functions-workers-and-streams.md#2-deploy-everything)
+- [2. Deploy](guides/test-functions-workers-and-streams.md#2-deploy)
 - [3. Watch the streams (SSE)](guides/test-functions-workers-and-streams.md#3-watch-the-streams-sse)
 - [4. HTTP lambdas](guides/test-functions-workers-and-streams.md#4-http-lambdas)
 - [5. Document triggers](guides/test-functions-workers-and-streams.md#5-document-triggers)
@@ -4383,6 +4383,24 @@ Path: `docs/reference/README.md`
 - [What belongs here](reference/README.md#what-belongs-here)
 - [What does not](reference/README.md#what-does-not)
 - [Documents](reference/README.md#documents)
+
+### [tagline:http: the router for HTTP functions](reference/functions-http-router.md)
+
+Path: `docs/reference/functions-http-router.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Router](reference/functions-http-router.md#router)
+- [Handlers and middleware](reference/functions-http-router.md#handlers-and-middleware)
+- [Errors](reference/functions-http-router.md#errors)
+- [req](reference/functions-http-router.md#req)
+- [res](reference/functions-http-router.md#res)
+- [Other exports](reference/functions-http-router.md#other-exports)
+- [Without --request](reference/functions-http-router.md#without---request)
+- [Running a handler locally](reference/functions-http-router.md#running-a-handler-locally)
+
+</details>
 
 ### [LoRaWAN codec and cryptography](reference/lorawan-codec-crypto.md)
 

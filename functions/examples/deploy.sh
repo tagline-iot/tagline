@@ -1,52 +1,141 @@
 #!/usr/bin/env bash
-# Deploys every example to one tenant. See docs/guides/test-functions-workers-and-streams.md.
+# Deploys the examples to one tenant: all of them, or only the cases named.
+# See docs/guides/test-functions-workers-and-streams.md.
 #
-#   TAGLINE_URL=http://127.0.0.1:9080 TAGLINE_ADMIN_USER=admin TAGLINE_ADMIN_PASS=admin \
-#     functions/examples/deploy.sh [tenant] [mqtt-url]
+#   export TAGLINE_URL=http://127.0.0.1:9080 TAGLINE_ADMIN_USER=admin TAGLINE_ADMIN_PASS=admin
+#   functions/examples/deploy.sh [--tenant <t>] [--mqtt <url>] [case...]
 #
-# mqtt-url defaults to mqtt://127.0.0.1:1884 (the server itself listens on 1883);
-# pass "none" to skip the MQTT worker.
+#   functions/examples/deploy.sh                    # everything, tenant acme
+#   functions/examples/deploy.sh websocket          # only the chat function
+#   functions/examples/deploy.sh http documents     # several cases
+#   functions/examples/deploy.sh --tenant demo cron
+#   functions/examples/deploy.sh --list             # the cases
+#
+# --mqtt defaults to mqtt://127.0.0.1:1884 (the server itself listens on 1883).
 set -euo pipefail
 
-tenant=${1:-acme}
-mqtt=${2:-mqtt://127.0.0.1:1884}
 here=$(cd "$(dirname "$0")" && pwd)
 fn=${TAGLINE_FN:-$here/../zig-out/bin/tagline-fn}
+# The same defaults as `make tagline-host-run`; export these to override.
 export TAGLINE_URL=${TAGLINE_URL:-http://127.0.0.1:9080}
+export TAGLINE_ADMIN_USER=${TAGLINE_ADMIN_USER:-admin}
+export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
+tenant=acme
+mqtt=mqtt://127.0.0.1:1884
+
+# case: the functions or workers it deploys, and what it shows.
+cases=(
+    "http|hello orders|HTTP lambdas"
+    "api|api|Public HTTP lambda that receives the whole request (headers, cookies, query)"
+    "documents|order-audit settings-watch|Document triggers (all changes; one document)"
+    "schedule|heartbeat|Schedule trigger every 5 s"
+    "mqtt|ingest|MQTT worker on sensors/+/telemetry"
+    "cron|report|Cron worker every minute"
+    "websocket|chat|Stream trigger for WebSocket messages"
+)
+
+usage() {
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    echo
+    list
+}
+
+list() {
+    echo "cases (a function name works too):"
+    for entry in "${cases[@]}"; do
+        IFS='|' read -r name members description <<<"$entry"
+        printf '  %-10s %-28s %s\n' "$name" "$members" "$description"
+    done
+}
 
 step() { printf '\n==> %s\n' "$*"; }
 
-step "HTTP lambda: hello"
-"$fn" deploy "$tenant" hello "$here/hello.js" --http --kv rw
+deploy_one() {
+    case "$1" in
+    hello)
+        step "HTTP lambda: hello"
+        "$fn" deploy "$tenant" hello "$here/hello.js" --http --kv rw ;;
+    orders)
+        step "HTTP lambda that writes documents: orders"
+        "$fn" deploy "$tenant" orders "$here/orders.js" --http --documents orders=rw ;;
+    api)
+        step "Public HTTP lambda with the whole request as its event: api"
+        "$fn" deploy "$tenant" api "$here/api.js" --request --public --kv rw ;;
+    order-audit)
+        step "Document trigger on every orders change: order-audit"
+        "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \
+            --on orders:create,update,delete --documents audit=w --publish stream:orders ;;
+    settings-watch)
+        step "Document trigger on one document (settings/global, updates only): settings-watch"
+        "$fn" deploy "$tenant" settings-watch "$here/settings-watch.js" --on settings/global:update --kv rw ;;
+    heartbeat)
+        step "Schedule trigger every 5 s: heartbeat"
+        "$fn" deploy "$tenant" heartbeat "$here/heartbeat.js" --every 5 --kv rw --publish stream:metrics ;;
+    ingest)
+        step "MQTT worker on sensors/+/telemetry from $mqtt: ingest"
+        "$fn" worker deploy "$tenant" ingest "$here/ingest.js" \
+            --source "$mqtt" --topic 'sensors/+/telemetry' --batch 10 --max-wait-ms 200 \
+            --documents readings=w --publish stream:metrics ;;
+    report)
+        step "Cron worker every minute: report"
+        "$fn" worker deploy "$tenant" report "$here/report.js" --cron '* * * * *' \
+            --documents readings=r --documents reports=w ;;
+    chat)
+        step "Stream trigger for WebSocket messages on chat: chat"
+        "$fn" deploy "$tenant" chat "$here/chat.js" \
+            --on-stream chat:message,connect,disconnect --publish stream:chat ;;
+    *)
+        return 1 ;;
+    esac
+}
 
-step "HTTP lambda that writes documents: orders"
-"$fn" deploy "$tenant" orders "$here/orders.js" --http --documents orders=rw
+selected=()
+while (($#)); do
+    case "$1" in
+    -h | --help) usage; exit 0 ;;
+    --list) list; exit 0 ;;
+    --tenant) tenant=${2:?--tenant needs a value}; shift 2 ;;
+    --mqtt) mqtt=${2:?--mqtt needs a value}; shift 2 ;;
+    -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+    *) selected+=("$1"); shift ;;
+    esac
+done
+((${#selected[@]})) || selected=(all)
 
-step "Document trigger on every orders change: order-audit"
-"$fn" deploy "$tenant" order-audit "$here/order-audit.js" \
-    --on orders:create,update,delete --documents audit=w --publish stream:orders
+# Expand case names to function names, keeping order and dropping repeats.
+names=()
+add() { [[ " ${names[*]-} " == *" $1 "* ]] || names+=("$1"); }
+for want in "${selected[@]}"; do
+    found=false
+    for entry in "${cases[@]}"; do
+        IFS='|' read -r name list_ description <<<"$entry"
+        read -ra members <<<"$list_"
+        if [[ $want == all || $want == "$name" ]]; then
+            for m in "${members[@]}"; do add "$m"; done
+            found=true
+        elif [[ " ${members[*]} " == *" $want "* ]]; then
+            add "$want"
+            found=true
+        fi
+    done
+    $found || { echo "unknown case: $want" >&2; list >&2; exit 2; }
+done
 
-step "Document trigger on one document (settings/global, updates only): settings-watch"
-"$fn" deploy "$tenant" settings-watch "$here/settings-watch.js" --on settings/global:update --kv rw
-
-step "Schedule trigger every 5 s: heartbeat"
-"$fn" deploy "$tenant" heartbeat "$here/heartbeat.js" --every 5 --kv rw --publish stream:metrics
-
-if [[ "$mqtt" != none ]]; then
-    step "MQTT worker on sensors/+/telemetry: ingest"
-    "$fn" worker deploy "$tenant" ingest "$here/ingest.js" \
-        --source "$mqtt" --topic 'sensors/+/telemetry' --batch 10 --max-wait-ms 200 \
-        --documents readings=w --publish stream:metrics
+if [[ ! -x $fn ]]; then
+    echo "error: $fn not found; build it with: (cd functions && zig build)" >&2
+    exit 1
 fi
+status=$(curl -s -o /dev/null -w '%{http_code}' -u "$TAGLINE_ADMIN_USER:$TAGLINE_ADMIN_PASS" "$TAGLINE_URL/api/functions/$tenant" || true)
+case "$status" in
+200) ;;
+000) echo "error: no server at $TAGLINE_URL; start it with: make tagline-host-run (or set TAGLINE_URL)" >&2; exit 1 ;;
+404) echo "error: $TAGLINE_URL has no functions API; it is probably a server built before functions existed. Restart it: make tagline-host-run" >&2; exit 1 ;;
+401 | 403) echo "error: $TAGLINE_URL rejected user '$TAGLINE_ADMIN_USER'; set TAGLINE_ADMIN_USER and TAGLINE_ADMIN_PASS to the server's admin login" >&2; exit 1 ;;
+*) echo "warning: $TAGLINE_URL/api/functions/$tenant answered $status; trying anyway" >&2 ;;
+esac
 
-step "Cron worker every minute: report"
-"$fn" worker deploy "$tenant" report "$here/report.js" --cron '* * * * *' \
-    --documents readings=r --documents reports=w
+for name in "${names[@]}"; do deploy_one "$name"; done
 
-step "Stream trigger for WebSocket messages on chat: chat"
-"$fn" deploy "$tenant" chat "$here/chat.js" \
-    --on-stream chat:message,connect,disconnect --publish stream:chat
-
-step "Deployed"
-"$fn" list "$tenant"
-"$fn" worker list "$tenant"
+step "Deployed to $tenant: ${names[*]}"
+"$fn" list "$tenant" | jq -c '.functions[] | {name, version, triggers: .manifest.triggers}' 2>/dev/null || "$fn" list "$tenant"
+"$fn" worker list "$tenant" | jq -c '.workers[] | {name, state: .status.state, nextRunAtMs: .status.nextRunAtMs}' 2>/dev/null || "$fn" worker list "$tenant"

@@ -7,7 +7,7 @@
 <summary>On this page</summary>
 
 - [1. Prepare](#1-prepare)
-- [2. Deploy everything](#2-deploy-everything)
+- [2. Deploy](#2-deploy)
 - [3. Watch the streams (SSE)](#3-watch-the-streams-sse)
 - [4. HTTP lambdas](#4-http-lambdas)
 - [5. Document triggers](#5-document-triggers)
@@ -27,6 +27,7 @@ that it worked. The examples are in [functions/examples](../../functions/example
 |---|---|---|---|
 | HTTP lambda | `hello.js` | `--http` | Greets, counts calls in KV |
 | HTTP lambda with documents | `orders.js` | `--http` | Validates input, creates `orders/<id>` |
+| Public HTTP lambda, whole request | `api.js` | `--request --public` | Routes on method and sub-path, reads query, headers and cookies, sets cookies |
 | Document trigger | `order-audit.js` | `--on orders:create,update,delete` | Writes `audit/*`, publishes to the `orders` stream |
 | Document trigger, one document | `settings-watch.js` | `--on settings/global:update` | Runs only when `settings/global` is updated |
 | Schedule | `heartbeat.js` | `--every 5` | Publishes a point to the `metrics` stream every 5 s |
@@ -71,22 +72,49 @@ export TAGLINE_URL=http://127.0.0.1:9080 TAGLINE_ADMIN_USER=admin TAGLINE_ADMIN_
 
 Terminal 4 is for watching streams.
 
-## 2. Deploy everything
+## 2. Deploy
 
-In terminal 3:
+In terminal 3, deploy every case:
 
 ```sh
-functions/examples/deploy.sh acme
+functions/examples/deploy.sh
 ```
 
 Each step prints `{"tenant":"acme","name":…,"version":1,…}`. The script ends
 by listing the functions and workers; both workers should show
-`"state":"running"`, and `report` has a `nextRunAtMs`. If you have no broker,
-run `functions/examples/deploy.sh acme none` to skip the MQTT worker.
+`"state":"running"`, and `report` has a `nextRunAtMs`.
 
-Running the script again deploys version 2 of each function; that is fine.
+To test one case at a time, name it. Each section below starts with the
+command that deploys only what it needs:
+
+```sh
+functions/examples/deploy.sh --list           # the cases and their functions
+functions/examples/deploy.sh websocket        # just the chat function
+functions/examples/deploy.sh http documents   # several cases
+functions/examples/deploy.sh heartbeat        # one function, by name
+```
+
+| Case | Deploys |
+|---|---|
+| `http` | `hello`, `orders` |
+| `api` | `api` |
+| `documents` | `order-audit`, `settings-watch` |
+| `schedule` | `heartbeat` |
+| `mqtt` | `ingest` (needs the broker) |
+| `cron` | `report` |
+| `websocket` | `chat` |
+
+Options: `--tenant <name>` deploys to another tenant (default `acme`), and
+`--mqtt <url>` points the MQTT worker at another broker (default
+`mqtt://127.0.0.1:1884`). Without the exports from step 1, the script uses the
+`make tagline-host-run` defaults (`http://127.0.0.1:9080`, `admin`/`admin`).
+It checks the server first and says so if none is running or the login is
+wrong. The `tagline-fn` commands in later steps still need the exports. Deploying again creates the next version of each
+function, and replaces a worker's spec; that is fine.
 
 ## 3. Watch the streams (SSE)
+
+Deploy: `deploy.sh schedule` (the heartbeat feeds the `metrics` channel).
 
 Do this before the next steps so you see events arrive live. In terminal 4:
 
@@ -123,6 +151,8 @@ heartbeat, and `s1`, `s2` once the MQTT step runs.
 
 ## 4. HTTP lambdas
 
+Deploy: `deploy.sh http`.
+
 ```sh
 tagline-fn invoke acme hello '{"name":"Ada"}'
 ```
@@ -148,7 +178,84 @@ curl -u admin:admin -w ' %{http_code}\n' -X POST "$TAGLINE_URL/fn/acme/orders" -
 # {"error":"expected {item: string, qty: number}"} 400
 ```
 
+### The whole request: headers, cookies, query, any method
+
+Deploy: `deploy.sh api`.
+
+By default a function gets only the JSON body of a `POST`. Deployed with
+`--request`, it gets the whole request, at any method and any sub-path of
+`/fn/<tenant>/<name>`. With `--public`, anyone may call it without the admin
+credentials, so it checks credentials itself. The `api` example has both, and
+is written with `tagline:http`, the built-in Express-style router (see
+[the reference](../reference/functions-http-router.md)). No `-u admin:admin` is
+needed below:
+
+```sh
+curl "$TAGLINE_URL/fn/acme/api?name=Ada"
+# {"hello":"Ada","from":"127.0.0.1"}
+```
+
+See everything the function receives:
+
+```sh
+curl -s -H 'Cookie: theme=dark' -H 'X-Tag: one' "$TAGLINE_URL/fn/acme/api/echo?tag=a&tag=b" | jq
+```
+
+```json
+{
+  "method": "GET",
+  "path": "/echo",
+  "rawPath": "/fn/acme/api/echo",
+  "rawQueryString": "tag=a&tag=b",
+  "query": { "tag": "a,b" },
+  "headers": { "host": "127.0.0.1:9080", "user-agent": "curl/8.21.0", "accept": "*/*", "x-tag": "one" },
+  "cookies": { "theme": "dark" },
+  "body": null,
+  "isBase64Encoded": false,
+  "requestContext": { "requestId": "…", "sourceIp": "127.0.0.1", "userAgent": "curl/8.21.0", "timeEpochMs": 1797170754702 }
+}
+```
+
+A session with cookies. `/login` sets two cookies at once, and `/me` reads
+them back. Send JSON with `content-type: application/json`; `curl -d` alone
+says the body is a form:
+
+```sh
+J='content-type: application/json'
+curl -i -c /tmp/jar -X POST "$TAGLINE_URL/fn/acme/api/login" -H "$J" -d '{"user":"ada"}'
+# HTTP/1.1 204 No Content
+# Set-Cookie: session=…; Max-Age=3600; Path=/fn/; HttpOnly; SameSite=Lax
+# Set-Cookie: user=ada; Max-Age=3600; Path=/
+curl -b /tmp/jar "$TAGLINE_URL/fn/acme/api/me"     # {"user":"ada"}
+curl -i "$TAGLINE_URL/fn/acme/api/me"              # 401 without the cookie
+```
+
+Notes, a sub-router mounted at `/notes` behind the session check:
+
+```sh
+curl -b /tmp/jar -X POST "$TAGLINE_URL/fn/acme/api/notes" -H "$J" -d '{"text":"buy milk"}'   # 201 {"id":1,...}
+curl -b /tmp/jar "$TAGLINE_URL/fn/acme/api/notes"                                          # [{"id":1,"text":"buy milk"}]
+curl -b /tmp/jar -X POST "$TAGLINE_URL/fn/acme/api/notes" -H "$J" -d '{}'                  # 422 {"error":"expected {text}"}
+curl -b /tmp/jar -X DELETE "$TAGLINE_URL/fn/acme/api/notes/1"                              # 204
+curl -i -b /tmp/jar -X PUT "$TAGLINE_URL/fn/acme/api/notes"                                # 405, Allow: GET, POST, HEAD
+```
+
+A binary response: the handler sends bytes, which go out base64-encoded with
+`isBase64Encoded: true`:
+
+```sh
+curl -s -o pixel.gif "$TAGLINE_URL/fn/acme/api/pixel.gif" && file pixel.gif   # GIF image data
+```
+
+Functions without `--request` keep the old behaviour. `GET /fn/acme/hello`
+answers 405, and a sub-path answers 404. Without `--public`, a call needs the
+admin credentials, and the function never sees them: `Authorization` is left
+out of `headers`.
+
 ## 5. Document triggers
+
+Deploy: `deploy.sh http documents` (the `orders` function creates the first
+order; with only `documents`, create it through the data API instead).
 
 Create an order through the `orders` function, then change it through the
 data API:
@@ -194,6 +301,8 @@ curl -s -u admin:admin "$TAGLINE_URL/api/changes/acme?after=0&limit=20" | jq -c 
 
 ## 6. MQTT worker
 
+Deploy: `deploy.sh mqtt` (with the broker from step 1 running).
+
 Publish a few readings to the broker:
 
 ```sh
@@ -232,6 +341,9 @@ tagline-fn worker resume acme ingest
 
 ## 7. Cron worker
 
+Deploy: `deploy.sh mqtt cron`. The report summarises the readings from the
+MQTT step; with no readings it reports `"sensors":0`.
+
 `report` runs at the start of every minute (UTC). Wait for the next minute,
 then:
 
@@ -245,6 +357,8 @@ The server log shows `report: 2 sensors, min 13, max 23`. Cron also accepts
 `*/15 * * * *`, `0 3 * * mon-fri`, `@hourly` and `@daily`.
 
 ## 8. WebSocket: browser messages to a function
+
+Deploy: `deploy.sh websocket`.
 
 Issue one token that may send and one that may only read:
 
@@ -306,8 +420,10 @@ that folder to start from an empty database. Stop mosquitto with Ctrl-C.
 | Symptom | Cause |
 |---|---|
 | `401` from the CLI or `curl` | `TAGLINE_ADMIN_USER`/`TAGLINE_ADMIN_PASS` not exported in that terminal |
+| `make tagline-host-run` exits at once with "is the port in use?" or "failed to bind HTTP socket" | Another server holds 9080 or 1883; find it with `ss -ltnp 'sport = :9080'` and stop it |
+| `deploy.sh` says "no functions API", or deploy fails with `405 Method Not Allowed` | The server on 9080 is an old build started before functions existed; stop it and run `make tagline-host-run` again |
 | `401` on `/stream/...` | Token expired, for another tenant or channel, or issued before a server restart |
-| Worker `ingest` stays `connecting` with a `lastError` | The broker is not on 1884, or the URL given to `deploy.sh` is wrong |
+| Worker `ingest` stays `connecting` with a `lastError` | The broker is not on 1884, or the `--mqtt` URL given to `deploy.sh` is wrong |
 | Nothing in the server log from a triggered function | It may have failed and be waiting for a retry; look for `warn` or `error` lines in the server log |
 | `settings-watch` did not run | Only an update to `settings/global` triggers it; a create or another id does not |
 | No `report` yet | Cron runs at the next whole minute; check `nextRunAtMs` in `worker status` |
