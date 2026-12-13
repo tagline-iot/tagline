@@ -95,6 +95,8 @@ pub const Supervisor = struct {
             .grants = request.grants,
             .limits = request.limits,
             .resolver = request.resolver,
+            .secrets = request.secrets,
+            .key_sets = request.key_sets,
         };
         // Rolls back a transaction the handler left open, including when
         // the process dies mid-transaction.
@@ -322,6 +324,17 @@ const Session = struct {
                 const spec = try r.bytes();
                 try r.end();
                 try w.bytes(try host.docQuery(arena, collection, spec));
+            },
+            .secret_get => {
+                const name = try r.bytes();
+                try r.end();
+                try w.optionalBytes(try host.secretGet(arena, name));
+            },
+            .key_set => {
+                const uri = try r.bytes();
+                const refresh = try r.byte();
+                try r.end();
+                try w.bytes(try host.keySet(arena, uri, refresh != 0));
             },
         }
     }

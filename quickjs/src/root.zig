@@ -92,6 +92,15 @@ pub const OwnedRuntime = struct {
         budget.deadline_ns = std.math.add(u64, threadCpuNs(), limit) catch std.math.maxInt(u64);
     }
 
+    /// Leave `ns` of thread CPU time out of the current budget: for native
+    /// work, such as password hashing, that a script cannot drive in a loop
+    /// faster than the wall-clock deadline allows.
+    pub fn excludeCpu(self: *const OwnedRuntime, ns: u64) void {
+        const budget = self.budget.?;
+        if (budget.limit_ns == null) return;
+        budget.deadline_ns = std.math.add(u64, budget.deadline_ns, ns) catch std.math.maxInt(u64);
+    }
+
     /// Interrupt any execution that runs past `deadline_ns`, an absolute
     /// `monotonicNs` time; `null` clears it. Unlike the CPU budget, the
     /// deadline is not re-armed per execution: it bounds the whole
@@ -178,7 +187,7 @@ pub fn monotonicNs() u64 {
 }
 
 /// CPU time consumed by the calling thread, in nanoseconds.
-fn threadCpuNs() u64 {
+pub fn threadCpuNs() u64 {
     var ts: std.c.timespec = undefined;
     if (std.c.clock_gettime(std.c.CLOCK.THREAD_CPUTIME_ID, &ts) != 0) return std.math.maxInt(u64);
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));

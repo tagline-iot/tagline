@@ -14,6 +14,10 @@
 // Handlers get (req, res, next). Middleware calls `await next()` to run the
 // rest of the chain; error handlers take four arguments (err, req, res, next).
 // A handler that returns a value without sending sends that value.
+//
+// Authentication middleware (jwtAuth, basicAuth, apiKey) sets `req.auth`
+// (token claims) or `req.user`; authorization middleware (requireAuth,
+// requireScope, requireRole, requireClaim, authorize) answers 401 or 403.
 
 const STATUS_TEXT = {
     200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 301: "Moved Permanently", 302: "Found",
@@ -25,13 +29,17 @@ const STATUS_TEXT = {
 
 const METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
 
-/** An error that becomes an HTTP response: `throw new HttpError(404, "no such user")`. */
+/**
+ * An error that becomes an HTTP response: `throw new HttpError(404, "no such user")`.
+ * `headers` are added to the response, e.g. WWW-Authenticate for a 401.
+ */
 export class HttpError extends Error {
-    constructor(status, message, details) {
+    constructor(status, message, details, headers) {
         super(message ?? STATUS_TEXT[status] ?? "Error");
         this.name = "HttpError";
         this.status = status;
         this.details = details;
+        this.headers = headers;
         // Messages of 4xx errors are for the client; 5xx messages are hidden.
         this.expose = status < 500;
     }
@@ -329,7 +337,7 @@ function toHttpError(err) {
     if (err instanceof HttpError) return err;
     const status = Number(err?.status ?? err?.statusCode);
     if (status >= 400 && status < 600) {
-        const error = new HttpError(status, err.message);
+        const error = new HttpError(status, err.message, undefined, err.headers);
         error.expose = err.expose ?? status < 500;
         return error;
     }
@@ -485,6 +493,7 @@ function errorResponse(res, err, options) {
     res.sent = false;
     res.headers = { ...res.headers };
     delete res.headers["content-type"];
+    if (httpError?.headers) res.set(httpError.headers);
     return res.status(status).json(body).toResult();
 }
 
@@ -513,6 +522,205 @@ export function cors(options = {}) {
             if (options.maxAge) res.set("access-control-max-age", String(options.maxAge));
             return res.sendStatus(204);
         }
+        return next();
+    };
+}
+
+// --- authentication and authorization --------------------------------------------
+
+function challenge(scheme, params) {
+    const parts = Object.entries(params)
+        .filter(([, value]) => value !== undefined)
+        .map(([key, value]) => `${key}="${String(value).replace(/["\\]/g, "")}"`);
+    return parts.length ? `${scheme} ${parts.join(", ")}` : scheme;
+}
+
+function unauthorized(message, scheme = "Bearer", params = {}) {
+    return new HttpError(401, message, undefined, { "www-authenticate": challenge(scheme, params) });
+}
+
+const RESOLVED_OPTIONS = ["secret", "key", "jwksUri", "issuer", "audience", "subject"];
+
+/** The token of an `Authorization: Bearer <token>` header. */
+export function bearerToken(req) {
+    const header = req.get("authorization") ?? "";
+    const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
+    return match ? match[1] : undefined;
+}
+
+/**
+ * Verify a JWT bearer token and put its claims in `req.auth`.
+ *
+ *   app.use(jwtAuth({
+ *       jwksUri: "https://idp.example/.well-known/jwks.json",  // grant it: --jwks <url>
+ *       issuer: "https://idp.example/", audience: "my-api", algorithms: ["RS256"],
+ *   }));
+ *
+ * Options are those of `jwt.verify` from tagline:crypto, plus:
+ * - `secret`, `key`, `jwksUri`, `issuer`, `audience` and `subject` may be
+ *   functions of the request returning the value (or a Promise of it), e.g.
+ *   `secret: () => secrets.require("jwt-key")`; null means not given;
+ * - `getToken(req)`: where the token is (default: the Bearer header);
+ * - `credentialsRequired` (default true): false lets requests without a
+ *   token through, unauthenticated; a token that is present must be valid;
+ * - `property` (default "auth"): where the claims go on `req`;
+ * - `realm`: for the WWW-Authenticate header.
+ */
+export function jwtAuth(options = {}) {
+    const { getToken = bearerToken, credentialsRequired = true, property = "auth", realm, ...verifyOptions } = options;
+    return async (req, res, next) => {
+        const token = await getToken(req);
+        if (!token) {
+            if (!credentialsRequired) return next();
+            throw unauthorized("a bearer token is required", "Bearer", { realm });
+        }
+        const { jwt } = await import("tagline:crypto");
+        const settings = { ...verifyOptions };
+        for (const name of RESOLVED_OPTIONS) {
+            if (typeof settings[name] === "function") settings[name] = (await settings[name](req)) ?? undefined;
+        }
+        try {
+            req[property] = await jwt.verify(token, settings);
+        } catch (err) {
+            if (err?.name !== "JwtError") throw err;
+            throw unauthorized(err.message, "Bearer", { realm, error: "invalid_token", error_description: err.message });
+        }
+        return next();
+    };
+}
+
+/**
+ * HTTP Basic authentication. `verify(user, password, req)` returns the
+ * principal to put in `req.user` (true means `{name: user}`), or a falsy
+ * value to refuse. Compare passwords with `verifyPassword` from tagline:crypto.
+ */
+export function basicAuth({ verify, realm = "tagline", property = "user" } = {}) {
+    if (typeof verify !== "function") throw new TypeError("basicAuth needs a verify(user, password, req) function");
+    return async (req, res, next) => {
+        const match = /^Basic\s+(\S+)\s*$/i.exec(req.get("authorization") ?? "");
+        if (!match) throw unauthorized("credentials are required", "Basic", { realm, charset: "UTF-8" });
+        const { fromBase64, utf8Decode } = await import("tagline:crypto");
+        let decoded;
+        try {
+            decoded = utf8Decode(fromBase64(match[1]));
+        } catch {
+            throw unauthorized("malformed credentials", "Basic", { realm, charset: "UTF-8" });
+        }
+        const separator = decoded.indexOf(":");
+        if (separator < 0) throw unauthorized("malformed credentials", "Basic", { realm, charset: "UTF-8" });
+        const user = decoded.slice(0, separator);
+        const principal = await verify(user, decoded.slice(separator + 1), req);
+        if (!principal) throw unauthorized("invalid credentials", "Basic", { realm, charset: "UTF-8" });
+        req[property] = principal === true ? { name: user } : principal;
+        return next();
+    };
+}
+
+/**
+ * API keys from a header (default `x-api-key`) or a query parameter.
+ * `verify(key, req)` returns the principal for `req.user`, or a falsy value.
+ * Store keys hashed (`digest("sha256", key, "hex")`) and look the hash up.
+ */
+export function apiKey({ header = "x-api-key", query, verify, property = "user" } = {}) {
+    if (typeof verify !== "function") throw new TypeError("apiKey needs a verify(key, req) function");
+    return async (req, res, next) => {
+        const key = req.get(header) ?? (query ? req.query[query] : undefined);
+        if (!key) throw unauthorized("an API key is required", "ApiKey", { header });
+        const principal = await verify(key, req);
+        if (!principal) throw unauthorized("invalid API key", "ApiKey", { header });
+        req[property] = principal === true ? { key } : principal;
+        return next();
+    };
+}
+
+function authenticated(req) {
+    return req.auth !== undefined || req.user !== undefined;
+}
+
+/** 401 unless an authentication middleware accepted the request. */
+export function requireAuth() {
+    return (req, res, next) => {
+        if (!authenticated(req)) throw unauthorized("authentication is required");
+        return next();
+    };
+}
+
+function words(value) {
+    if (value === undefined || value === null) return [];
+    if (Array.isArray(value)) return value.flatMap(words);
+    return String(value).split(/\s+/).filter(Boolean);
+}
+
+/** The scopes of the request: OAuth `scope`/`scp`, Auth0 `permissions`, `req.user.scopes`. */
+export function scopesOf(req) {
+    const claims = req.auth ?? {};
+    return new Set([...words(claims.scope), ...words(claims.scp), ...words(claims.permissions), ...words(req.user?.scopes)]);
+}
+
+/** The roles of the request: `roles`, Keycloak `realm_access.roles`, Cognito `cognito:groups`, `groups`, `req.user.roles`. */
+export function rolesOf(req) {
+    const claims = req.auth ?? {};
+    return new Set([
+        ...words(claims.roles), ...words(claims.realm_access?.roles), ...words(claims["cognito:groups"]),
+        ...words(claims.groups), ...words(req.user?.roles),
+    ]);
+}
+
+/** 403 unless the request has every one of `scopes`. */
+export function requireScope(...scopes) {
+    const wanted = scopes.flat();
+    return (req, res, next) => {
+        if (!authenticated(req)) throw unauthorized("authentication is required");
+        const granted = scopesOf(req);
+        const missing = wanted.filter((scope) => !granted.has(scope));
+        if (missing.length) {
+            throw new HttpError(403, `missing scope: ${missing.join(" ")}`, undefined, {
+                "www-authenticate": challenge("Bearer", { error: "insufficient_scope", scope: wanted.join(" ") }),
+            });
+        }
+        return next();
+    };
+}
+
+/** 403 unless the request has at least one of `roles`. */
+export function requireRole(...roles) {
+    const wanted = roles.flat();
+    return (req, res, next) => {
+        if (!authenticated(req)) throw unauthorized("authentication is required");
+        const granted = rolesOf(req);
+        if (!wanted.some((role) => granted.has(role))) throw new HttpError(403, `requires role: ${wanted.join(" or ")}`);
+        return next();
+    };
+}
+
+/**
+ * 403 unless claim `name` (a dotted path into `req.auth`, then `req.user`)
+ * equals one of `values`, or contains one when it is a list. With no
+ * values, the claim only has to be present and truthy.
+ */
+export function requireClaim(name, ...values) {
+    const path = name.split(".");
+    const lookup = (object) => path.reduce((value, key) => (value == null ? undefined : value[key]), object);
+    return (req, res, next) => {
+        if (!authenticated(req)) throw unauthorized("authentication is required");
+        const actual = lookup(req.auth) ?? lookup(req.user);
+        const ok = values.length === 0 ? Boolean(actual) : asArray(actual).some((value) => values.includes(value));
+        if (!ok) throw new HttpError(403, `claim ${name} is not accepted`);
+        return next();
+    };
+}
+
+function asArray(value) {
+    return value === undefined ? [] : Array.isArray(value) ? value : [value];
+}
+
+/**
+ * 403 unless `check(req)` (may be async) returns true: for rules about the
+ * resource, e.g. `authorize(async (req) => (await db.get("notes", req.params.id))?.data.owner === req.auth.sub)`.
+ */
+export function authorize(check, message = "not allowed") {
+    return async (req, res, next) => {
+        if (!(await check(req))) throw new HttpError(403, message);
         return next();
     };
 }

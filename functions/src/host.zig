@@ -50,6 +50,20 @@ pub const Grants = struct {
     /// Destinations `publish` may target, matched exactly.
     publish: []const []const u8 = &.{},
     documents: []const CollectionGrant = &.{},
+    /// Tenant secrets the function may read, by name.
+    secrets: []const []const u8 = &.{},
+    /// JWKS URLs the function may fetch keys from, matched exactly.
+    key_sets: []const []const u8 = &.{},
+
+    pub fn allowsSecret(self: Grants, name: []const u8) bool {
+        for (self.secrets) |granted| if (std.mem.eql(u8, granted, name)) return true;
+        return false;
+    }
+
+    pub fn allowsKeySet(self: Grants, uri: []const u8) bool {
+        for (self.key_sets) |granted| if (std.mem.eql(u8, granted, uri)) return true;
+        return false;
+    }
 
     /// A `stream:<channel>` grant also covers replies to one of the
     /// channel's connections, `stream:<channel>@<connection>`.
@@ -75,6 +89,33 @@ pub const Grants = struct {
 pub const FunctionResolver = struct {
     context: ?*anyopaque = null,
     resolve: *const fn (context: ?*anyopaque, tenant: []const u8, name: []const u8) ?i64,
+};
+
+pub const max_secret_name_bytes = 64;
+/// The most bytes a secret value may have.
+pub const max_secret_value_bytes = 16 * 1024;
+
+/// A secret name: 1-64 of `A-Z a-z 0-9 _ - .`, starting with a letter or digit.
+pub fn validSecretName(name: []const u8) bool {
+    if (name.len == 0 or name.len > max_secret_name_bytes or !std.ascii.isAlphanumeric(name[0])) return false;
+    for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_' and c != '-' and c != '.') return false;
+    return true;
+}
+
+/// Reads tenant secrets; the server keeps them outside the tenant store.
+pub const SecretSource = struct {
+    context: ?*anyopaque = null,
+    /// The secret's value, owned by the caller; null when it is not set.
+    get: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, name: []const u8) error{ OutOfMemory, Storage }!?[]u8,
+};
+
+/// Fetches JSON Web Key Sets (RFC 7517) for verifying tokens, with caching.
+pub const KeySetSource = struct {
+    context: ?*anyopaque = null,
+    /// The key set at `uri` as JSON, owned by the caller. `refresh` asks
+    /// for a copy newer than the cached one, for a key ID it lacks; the
+    /// source may rate-limit refreshes and return the cached copy.
+    fetch: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) error{ OutOfMemory, KeySetUnavailable }![]u8,
 };
 
 pub const Error = error{
@@ -120,6 +161,12 @@ pub const Error = error{
     HostUnavailable,
     /// A stream event payload that is not UTF-8 text.
     InvalidPayload,
+    SecretDenied,
+    /// No secret source is configured (secrets need the server).
+    SecretsUnavailable,
+    KeySetDenied,
+    /// The key set could not be fetched, or is not a JSON Web Key Set.
+    KeySetUnavailable,
 };
 
 /// The tag byte of a stored KV value.
@@ -168,6 +215,8 @@ pub const Host = struct {
         doc_get: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error!?[]u8,
         doc_write: *const fn (*anyopaque, documents.WriteOp) Error!?documents.Write,
         doc_query: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
+        secret_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
+        key_set: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool) Error![]u8,
     };
 
     /// The tagged value under `key`, owned by the caller.
@@ -213,6 +262,14 @@ pub const Host = struct {
     pub fn docQuery(self: Host, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {
         return self.vtable.doc_query(self.ptr, allocator, collection, spec_json);
     }
+    /// A granted tenant secret, owned by the caller; null when not set.
+    pub fn secretGet(self: Host, allocator: std.mem.Allocator, name: []const u8) Error!?[]u8 {
+        return self.vtable.secret_get(self.ptr, allocator, name);
+    }
+    /// A granted JSON Web Key Set, owned by the caller.
+    pub fn keySet(self: Host, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) Error![]u8 {
+        return self.vtable.key_set(self.ptr, allocator, uri, refresh);
+    }
 };
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -227,6 +284,8 @@ pub const LocalHost = struct {
     grants: Grants,
     limits: Limits,
     resolver: ?FunctionResolver = null,
+    secrets: ?SecretSource = null,
+    key_sets: ?KeySetSource = null,
     tx: ?kvstore.Transaction = null,
     published: usize = 0,
 
@@ -253,6 +312,8 @@ pub const LocalHost = struct {
         .doc_get = docGet,
         .doc_write = docWrite,
         .doc_query = docQuery,
+        .secret_get = secretGet,
+        .key_set = keySet,
     };
 
     fn of(ptr: *anyopaque) *LocalHost {
@@ -464,6 +525,20 @@ pub const LocalHost = struct {
         const store = try self.checkDocuments(collection, true);
         if (try self.activeTx()) |tx| return documents.writeIn(tx, op, self.limits.documents) catch |err| documentError(err);
         return documents.write(store, op, self.limits.documents) catch |err| documentError(err);
+    }
+
+    fn secretGet(ptr: *anyopaque, allocator: std.mem.Allocator, name: []const u8) Error!?[]u8 {
+        const self = of(ptr);
+        if (!self.grants.allowsSecret(name)) return error.SecretDenied;
+        const source = self.secrets orelse return error.SecretsUnavailable;
+        return source.get(source.context, allocator, self.tenant, name);
+    }
+
+    fn keySet(ptr: *anyopaque, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) Error![]u8 {
+        const self = of(ptr);
+        if (!self.grants.allowsKeySet(uri)) return error.KeySetDenied;
+        const source = self.key_sets orelse return error.KeySetUnavailable;
+        return source.fetch(source.context, allocator, uri, refresh);
     }
 
     fn docQuery(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {

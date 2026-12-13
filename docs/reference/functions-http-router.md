@@ -11,6 +11,7 @@
 - [Errors](#errors)
 - [req](#req)
 - [res](#res)
+- [Authentication and authorization](#authentication-and-authorization)
 - [Other exports](#other-exports)
 - [Without --request](#without---request)
 - [Running a handler locally](#running-a-handler-locally)
@@ -186,13 +187,106 @@ Methods that set something return `res`, so they chain:
 | `end([body])` | Sends what is set so far |
 | `locals` | Shared with `req.locals` |
 
+## Authentication and authorization
+
+A function deployed with `--public` decides for itself who may call it. The
+router has middleware for the usual schemes. Authentication middleware
+checks a credential and puts the caller in `req.auth` (token claims) or
+`req.user`, or answers 401 with a `WWW-Authenticate` header.
+Authorization middleware then answers 403 unless the caller may do this.
+
+```js
+import { Router, jwtAuth, requireScope, requireRole, authorize } from "tagline:http";
+
+const app = new Router();
+const user = jwtAuth({
+    jwksUri: "https://idp.example/.well-known/jwks.json",   // also granted with --jwks
+    issuer: "https://idp.example/",
+    audience: "notes-api",
+});
+
+app.get("/notes", user, requireScope("read:notes"), listNotes);
+app.delete("/notes/:id", user, requireScope("write:notes"), authorize(ownsNote), deleteNote);
+app.get("/admin", user, requireRole("admin"), adminPage);
+```
+
+`app.use(user)` protects every route that follows it instead.
+[functions/examples/auth.js](../../functions/examples/auth.js) is a complete
+example. `functions/examples/deploy.sh auth` deploys it, and
+[functions/examples/fake-idp.py](../../functions/examples/fake-idp.py)
+stands in for the identity provider. The tokens, keys and secrets underneath
+are described in [tagline:crypto and tagline:secrets](functions-crypto-and-secrets.md).
+
+### Authentication
+
+| Middleware | Credential | On success |
+|---|---|---|
+| `jwtAuth(options)` | `Authorization: Bearer <JWT>` | `req.auth` = the claims |
+| `basicAuth({verify, realm?})` | `Authorization: Basic ...`; `verify(user, password, req)` returns the user | `req.user` = what `verify` returned (`true` means `{name}`) |
+| `apiKey({verify, header?, query?})` | The `x-api-key` header (or `header`), or the query parameter `query`; `verify(key, req)` returns the caller | `req.user` = what `verify` returned (`true` means `{key}`) |
+
+`jwtAuth` takes the options of
+[`jwt.verify`](functions-crypto-and-secrets.md#jwtverifytoken-options)
+(`secret`, `key` or `jwksUri`, plus `algorithms`, `issuer`, `audience` and
+others), and these:
+
+| Option | Default | Does |
+|---|---|---|
+| `credentialsRequired` | `true` | `false` lets requests without a token through, without `req.auth`; a token that is sent must still be valid |
+| `getToken(req)` | the Bearer header | Where the token is, such as a cookie: `(req) => req.cookies.token` |
+| `property` | `"auth"` | The `req` property for the claims |
+| `realm` | | For `WWW-Authenticate` |
+
+`secret`, `key`, `jwksUri`, `issuer`, `audience` and `subject` may also be
+functions of the request, which may be async. The middleware calls them on
+every request, so configuration can live in secrets rather than in code:
+
+```js
+import { secrets } from "tagline:secrets";
+
+const user = jwtAuth({
+    jwksUri: () => secrets.require("jwks-url"),
+    issuer: () => secrets.get("jwt-issuer"),        // null: not checked
+});
+const internal = jwtAuth({ secret: () => secrets.require("service-key"), algorithms: ["HS256"] });
+```
+
+An invalid token answers 401 with
+`WWW-Authenticate: Bearer error="invalid_token", error_description="..."`,
+and the message says why: expired, wrong audience, signature mismatch, and
+so on.
+
+### Authorization
+
+| Middleware | Answers 403 unless |
+|---|---|
+| `requireAuth()` | An authentication middleware accepted the request (otherwise 401) |
+| `requireScope(...scopes)` | The caller has every one of `scopes`. A miss also sets `WWW-Authenticate: Bearer error="insufficient_scope"` |
+| `requireRole(...roles)` | The caller has at least one of `roles` |
+| `requireClaim(name, ...values)` | Claim `name` (a dotted path such as `org.id`, in `req.auth`, then `req.user`) equals one of `values`, or holds one when it is a list. With no values it must be present and truthy |
+| `authorize(check, message?)` | `check(req)` returns true; it may be async. Use it for rules about the resource, such as ownership |
+
+Providers put scopes and roles in different claims, and these middleware
+read all the common ones. `scopesOf(req)` and `rolesOf(req)` return them as
+a `Set`:
+
+| | Read from |
+|---|---|
+| Scopes | `scope` (space-separated, OAuth 2), `scp` (Entra ID, Okta), `permissions` (Auth0), `req.user.scopes` |
+| Roles | `roles`, `realm_access.roles` (Keycloak), `cognito:groups` (Cognito), `groups`, `req.user.roles` |
+
+Authentication and authorization failures go through the router's error
+handling, so an error handler (`app.use((err, req, res, next) => ...)`)
+sees them as `HttpError`s with status 401 or 403.
+
 ## Other exports
 
 | Export | Does |
 |---|---|
-| `HttpError` | `new HttpError(status, message?, details?)` |
+| `HttpError` | `new HttpError(status, message?, details?, headers?)`; `headers` are added to the error response |
 | `cors(options)` | Middleware that sets `Access-Control-Allow-Origin` for `origin` (a string or a list; `*` by default), with `credentials: true` for cookies. The server answers preflight `OPTIONS` requests itself, for any origin, before they reach the function |
 | `base64Encode(bytes)`, `base64Decode(text)` | Between `Uint8Array` and base64 |
+| `bearerToken(req)` | The token of an `Authorization: Bearer` header, or `undefined` |
 | `Request`, `Response` | The classes behind `req` and `res`, to test handlers without a server |
 
 ## Without --request

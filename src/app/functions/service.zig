@@ -47,6 +47,10 @@ const kv = @import("../../lib/db/kv.zig");
 const change_feed = @import("change_feed.zig");
 const transport_mod = @import("../outbox/transport.zig");
 const workers_repo = @import("../repository/impl/workers_repository.zig");
+const secrets_repo = @import("../repository/impl/secrets_repository.zig");
+
+pub const SecretInfo = secrets_repo.SecretInfo;
+pub const freeSecretInfos = secrets_repo.freeInfos;
 const runner_mod = @import("../workers/runner.zig");
 const sources_mod = @import("../workers/sources.zig");
 const source_mod = @import("../workers/source.zig");
@@ -153,6 +157,9 @@ pub const Service = struct {
     stream_signer: token_mod.Signer,
     /// Orders client events queued in the same millisecond (loop thread).
     client_event_counter: u32 = 0,
+    /// JSON Web Key Sets fetched for `jwt.verify`, shared by all tenants:
+    /// a key set is public, and the URL must be granted to each function.
+    key_sets: functions.key_sets.Cache,
 
     pub fn init(allocator: std.mem.Allocator, control: *Db, config: Config, fallback: ?transport_mod.Transport) !*Service {
         const self = try allocator.create(Service);
@@ -166,8 +173,11 @@ pub const Service = struct {
             .io_backend = std.Io.Threaded.init(allocator, .{}),
             .hub = undefined,
             .stream_signer = token_mod.Signer.init(config.stream_secret),
+            .key_sets = undefined,
         };
         errdefer self.io_backend.deinit();
+        self.key_sets = functions.key_sets.Cache.init(allocator, self.io_backend.io(), .{}, functions.key_sets.http_fetcher);
+        errdefer self.key_sets.deinit();
         self.hub = try hub_mod.Hub.create(allocator, config.streams);
         errdefer self.hub.destroy();
         self.hub.sink = .{ .context = self, .deliver = onClientEvent };
@@ -235,6 +245,8 @@ pub const Service = struct {
         if (self.timer) |timer| timer.closeWith(onTimerClosed);
         if (self.async_handle) |handle| handle.close(onAsyncClosed);
         if (self.loop) |loop| loop.run(.nowait) catch {};
+        // The pool has stopped, so no invocation reads the cache any more.
+        self.key_sets.deinit();
         self.io_backend.deinit();
         self.allocator.destroy(self);
     }
@@ -360,6 +372,8 @@ pub const Service = struct {
                 .grants = manifest.grants(),
                 .log = .{ .context = self, .write = writeLog },
                 .resolver = .{ .context = self, .resolve = resolveVersion },
+                .secrets = .{ .context = self, .get = readSecret },
+                .key_sets = self.key_sets.source(),
             },
             .database_path = tenant.database_path,
             .concurrency_limit = manifest.limits.concurrency,
@@ -537,6 +551,39 @@ pub const Service = struct {
 
     /// Create or replace a worker. Its function must exist. Returns the new
     /// revision; a running worker restarts with it.
+    // --- secrets -------------------------------------------------------------
+
+    /// Store a tenant secret, creating the tenant when it does not exist
+    /// yet. Returns true when the secret is new.
+    pub fn putSecret(self: *Service, tenant_id: []const u8, name: []const u8, value: []const u8) !bool {
+        if (!functions.manifest.validName(tenant_id)) return error.InvalidName;
+        if (!functions.runtime.validSecretName(name)) return error.InvalidSecretName;
+        if (value.len == 0 or value.len > functions.runtime.max_secret_value_bytes or !std.unicode.utf8ValidateSlice(value)) return error.InvalidSecretValue;
+        try self.ensureTenant(tenant_id);
+        const created = try secrets_repo.Repository.init(self.control).put(tenant_id, name, value, time_mod.milliTimestamp());
+        logger_mod.info("functions", "secret_saved", "secret saved", .{ .tenant_id = tenant_id, .secret = name });
+        return created;
+    }
+
+    pub fn listSecrets(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]secrets_repo.SecretInfo {
+        return secrets_repo.Repository.init(self.control).list(allocator, tenant_id);
+    }
+
+    pub fn deleteSecret(self: *Service, tenant_id: []const u8, name: []const u8) !void {
+        if (!try secrets_repo.Repository.init(self.control).delete(tenant_id, name)) return error.SecretNotFound;
+        logger_mod.info("functions", "secret_deleted", "secret deleted", .{ .tenant_id = tenant_id, .secret = name });
+    }
+
+    /// `tagline:secrets` reads; called on pool threads (or the supervisor's)
+    /// after the runtime checked the grant.
+    fn readSecret(context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8) error{ OutOfMemory, Storage }!?[]u8 {
+        const self: *Service = @ptrCast(@alignCast(context.?));
+        return secrets_repo.Repository.init(self.control).get(allocator, tenant_id, name) catch |err| switch (err) {
+            error.OutOfMemory => error.OutOfMemory,
+            else => error.Storage,
+        };
+    }
+
     pub fn putWorker(self: *Service, tenant_id: []const u8, name: []const u8, spec_json: []const u8) !i64 {
         if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
         var spec = try functions.worker.parse(self.allocator, spec_json);

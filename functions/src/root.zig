@@ -9,6 +9,8 @@
 //! - `sandbox` runs invocations in confined child processes.
 //! - `worker` validates the specs of workers that feed functions (ADR-0008).
 //! - `cron` parses the schedules of cron workers.
+//! - `crypto` is `tagline:crypto`: hashes, passwords and JWT signatures.
+//! - `key_sets` fetches and caches JSON Web Key Sets for token checks.
 
 pub const runtime = @import("runtime.zig");
 pub const pool = @import("pool.zig");
@@ -18,6 +20,8 @@ pub const host = @import("host.zig");
 pub const sandbox = @import("sandbox.zig");
 pub const worker = @import("worker.zig");
 pub const cron = @import("cron.zig");
+pub const crypto = @import("crypto.zig");
+pub const key_sets = @import("key_sets.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -35,4 +39,6 @@ test {
     _ = sandbox;
     _ = worker;
     _ = cron;
+    _ = crypto;
+    _ = key_sets;
 }

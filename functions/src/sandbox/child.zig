@@ -147,6 +147,8 @@ pub const RemoteHost = struct {
         .doc_get = docGet,
         .doc_write = docWrite,
         .doc_query = docQuery,
+        .secret_get = secretGet,
+        .key_set = keySet,
     };
 
     fn of(ptr: *anyopaque) *RemoteHost {
@@ -294,6 +296,24 @@ pub const RemoteHost = struct {
             else => return self.fail(),
         };
         return .{ .op = change, .version = try self.decoded(r.int()), .seq = try self.decoded(r.int()) };
+    }
+
+    fn secretGet(ptr: *anyopaque, allocator: std.mem.Allocator, name: []const u8) host_mod.Error!?[]u8 {
+        const self = of(ptr);
+        var w = try self.start(.secret_get);
+        try w.bytes(name);
+        var r = try self.finish(&w);
+        const value = (try self.decoded(r.optionalBytes())) orelse return null;
+        return try allocator.dupe(u8, value);
+    }
+
+    fn keySet(ptr: *anyopaque, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) host_mod.Error![]u8 {
+        const self = of(ptr);
+        var w = try self.start(.key_set);
+        try w.bytes(uri);
+        try w.byte(@intFromBool(refresh));
+        var r = try self.finish(&w);
+        return try allocator.dupe(u8, try self.decoded(r.bytes()));
     }
 
     fn docQuery(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) host_mod.Error![]u8 {

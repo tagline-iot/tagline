@@ -55,6 +55,7 @@ test {
     _ = @import("app/http/impl/data_handler.zig");
     _ = @import("app/functions/change_feed.zig");
     _ = @import("app/repository/impl/workers_repository.zig");
+    _ = @import("app/repository/impl/secrets_repository.zig");
     _ = @import("app/workers/runner.zig");
     _ = @import("app/workers/sources.zig");
     _ = @import("app/workers/cron_source.zig");

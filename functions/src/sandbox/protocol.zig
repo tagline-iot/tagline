@@ -39,6 +39,8 @@ pub const Op = enum(u8) {
     doc_get,
     doc_write,
     doc_query,
+    secret_get,
+    key_set,
 };
 
 pub const DecodeError = error{Malformed};
@@ -173,7 +175,22 @@ pub fn readStruct(comptime T: type, r: *Reader) DecodeError!T {
 
 // --- host errors ---------------------------------------------------------------------
 
-const host_errors = @typeInfo(host_mod.Error).error_set.error_names.?;
+/// Host error names in a fixed order, so the code of an error is the same in
+/// the supervisor and in the child, which are separate compilations: the
+/// order `@typeInfo` gives follows the compilation's global error numbering.
+const host_errors = blk: {
+    const declared = @typeInfo(host_mod.Error).error_set.error_names.?;
+    var names: [declared.len][]const u8 = undefined;
+    for (declared, 0..) |name, index| names[index] = name;
+    @setEvalBranchQuota(100_000);
+    std.mem.sortUnstable([]const u8, &names, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    const sorted = names;
+    break :blk sorted;
+};
 
 comptime {
     if (host_errors.len > 255) @compileError("host error codes must fit in a byte");

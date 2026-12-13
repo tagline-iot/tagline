@@ -15,7 +15,12 @@
 //! - `tagline:log` exports `log` (and `debug`/`info`/`warn`/`error`);
 //!   `console` logs to the same sink.
 //! - `tagline:http` is JavaScript (`js/http.js`): an Express-style `Router`
-//!   for functions that receive the whole HTTP request.
+//!   for functions that receive the whole HTTP request, with authentication
+//!   middleware.
+//! - `tagline:secrets` exports `secrets.get(name)` for granted secrets.
+//! - `tagline:crypto` is JavaScript (`js/crypto.js`) over the natives in
+//!   `tagline:crypto/core` (`crypto.zig`): random bytes, hashes, HMAC,
+//!   passwords and JSON Web Tokens, with JWKS fetched through the host.
 //!
 //! Storage goes through a `Host` (see host.zig), which enforces grants and
 //! the tenant binding. Calls are synchronous on the calling thread; the
@@ -28,6 +33,7 @@ const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const envelope = @import("envelope.zig");
 const host_mod = @import("host.zig");
+const crypto_mod = @import("crypto.zig");
 const qjs = quickjs.c_api;
 
 const documents = kvstore.documents;
@@ -36,6 +42,10 @@ pub const Limits = host_mod.Limits;
 pub const Grants = host_mod.Grants;
 pub const CollectionGrant = host_mod.CollectionGrant;
 pub const FunctionResolver = host_mod.FunctionResolver;
+pub const SecretSource = host_mod.SecretSource;
+pub const validSecretName = host_mod.validSecretName;
+pub const max_secret_value_bytes = host_mod.max_secret_value_bytes;
+pub const KeySetSource = host_mod.KeySetSource;
 pub const Host = host_mod.Host;
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -82,6 +92,10 @@ pub const Request = struct {
     store: ?*kvstore.Store = null,
     log: ?LogSink = null,
     resolver: ?FunctionResolver = null,
+    /// Where `tagline:secrets` reads granted secrets; null throws.
+    secrets: ?SecretSource = null,
+    /// Where `tagline:crypto` fetches granted JWKS URLs; null throws.
+    key_sets: ?KeySetSource = null,
 };
 
 pub const FailureKind = enum {
@@ -172,6 +186,8 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request) Outcome {
         .grants = request.grants,
         .limits = request.limits,
         .resolver = request.resolver,
+        .secrets = request.secrets,
+        .key_sets = request.key_sets,
     };
     defer local.finish();
     var invocation = Invocation{
@@ -438,10 +454,13 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         .{ .name = "tagline:data", .init = &initDataModule, .exports = &.{ "kv", "db", "transaction" } },
         .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{"publish"} },
         .{ .name = "tagline:log", .init = &initLogModule, .exports = &.{ "log", "debug", "info", "warn", "error" } },
+        .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
+        .{ .name = "tagline:crypto/core", .init = &initCryptoCoreModule, .exports = &.{"core"} },
     };
     // Modules written in JavaScript, compiled when first imported.
     const sources = [_]struct { name: []const u8, source: [:0]const u8 }{
         .{ .name = "tagline:http", .source = @embedFile("js/http.js") },
+        .{ .name = "tagline:crypto", .source = @embedFile("js/crypto.js") },
     };
     for (sources) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
@@ -496,6 +515,16 @@ const Op = enum(c_int) {
     tx_db_update,
     tx_db_delete,
     tx_db_query,
+    secret_get,
+    key_set,
+    crypto_random,
+    crypto_digest,
+    crypto_hmac,
+    crypto_equal,
+    crypto_hash_password,
+    crypto_verify_password,
+    crypto_verify,
+    crypto_sign,
 };
 
 fn nativeFunction(context: *qjs.JSContext, op: Op, name: [*:0]const u8, length: c_int, data: ?qjs.JSValue) qjs.JSValue {
@@ -547,6 +576,40 @@ fn initDataModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) cal
     const transaction_function = nativeFunction(context, .transaction, "transaction", 1, null);
     if (qjs.JS_IsException(transaction_function)) return -1;
     return qjs.JS_SetModuleExport(context, module, "transaction", transaction_function);
+}
+
+const secrets_wrapper_source =
+    \\(n) => Object.freeze({
+    \\  get: async (name) => n.get(name),
+    \\  require: async (name) => {
+    \\    const value = n.get(name);
+    \\    if (value == null) { const e = new Error(`secret ${name} is not set`); e.code = "not-found"; throw e; }
+    \\    return value;
+    \\  },
+    \\})
+;
+
+fn initSecretsModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
+    const context = maybe_context.?;
+    const natives = nativeObject(context, &.{.{ "get", .secret_get, 1 }}, null) orelse return -1;
+    const secrets = callWrapper(context, secrets_wrapper_source, natives) orelse return -1;
+    return qjs.JS_SetModuleExport(context, module, "secrets", secrets);
+}
+
+fn initCryptoCoreModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
+    const context = maybe_context.?;
+    const core = nativeObject(context, &.{
+        .{ "randomBytes", .crypto_random, 1 },
+        .{ "digest", .crypto_digest, 2 },
+        .{ "hmac", .crypto_hmac, 3 },
+        .{ "timingSafeEqual", .crypto_equal, 2 },
+        .{ "hashPassword", .crypto_hash_password, 1 },
+        .{ "verifyPassword", .crypto_verify_password, 2 },
+        .{ "verify", .crypto_verify, 4 },
+        .{ "sign", .crypto_sign, 3 },
+        .{ "keySet", .key_set, 2 },
+    }, null) orelse return -1;
+    return qjs.JS_SetModuleExport(context, module, "core", core);
 }
 
 fn initEventsModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
@@ -617,6 +680,16 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .db_update => dbWrite(self, .update, args, false),
         .db_delete => dbWrite(self, .delete, args, false),
         .db_query => dbQuery(self, args),
+        .secret_get => secretGet(self, args),
+        .key_set => keySet(self, args),
+        .crypto_random => cryptoRandom(self, args),
+        .crypto_digest => cryptoDigest(self, args, false),
+        .crypto_hmac => cryptoDigest(self, args, true),
+        .crypto_equal => cryptoEqual(self, args),
+        .crypto_hash_password => cryptoPassword(self, args, false),
+        .crypto_verify_password => cryptoPassword(self, args, true),
+        .crypto_verify => cryptoVerify(self, args),
+        .crypto_sign => cryptoSign(self, args),
         .transaction => transaction(self, args),
         .tx_get,
         .tx_put,
@@ -721,6 +794,10 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.Busy => qjs.JS_ThrowInternalError(context, "%s", "storage is busy"),
         error.Storage => qjs.JS_ThrowInternalError(context, "%s", "storage failure"),
         error.HostUnavailable => qjs.JS_ThrowInternalError(context, "%s", "the host is unavailable"),
+        error.SecretDenied => throwCoded(context, "permission-denied", "the function has no grant for this secret"),
+        error.SecretsUnavailable => throwCoded(context, "unavailable", "secrets are not available here"),
+        error.KeySetDenied => throwCoded(context, "permission-denied", "the function has no grant for this JWKS URL"),
+        error.KeySetUnavailable => throwCoded(context, "unavailable", "the JWKS could not be fetched or is not a JSON Web Key Set"),
     };
 }
 
@@ -729,6 +806,181 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
 fn checkOutsideTransaction(self: *Invocation, in_tx: bool) ?qjs.JSValue {
     if (self.tx_open and !in_tx) return throwType(self.ctx(), "a transaction is active; use the tx object inside transaction()");
     return null;
+}
+
+// --- secrets and crypto ----------------------------------------------------------
+
+fn secretGet(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const name = stringArgument(self, if (args.len > 0) args[0] else quickjs.undefinedValue()) catch |err| return switch (err) {
+        error.NotString => throwType(self.ctx(), "get(name) needs a secret name"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(self.ctx()),
+    };
+    defer self.allocator.free(name);
+    const value = (self.host.secretGet(self.allocator, name) catch |err| return throwHost(self.ctx(), err)) orelse return quickjs.nullValue();
+    defer self.allocator.free(value);
+    return qjs.JS_NewStringLen(self.ctx(), value.ptr, value.len);
+}
+
+fn keySet(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const uri = stringArgument(self, if (args.len > 0) args[0] else quickjs.undefinedValue()) catch |err| return switch (err) {
+        error.NotString => throwType(self.ctx(), "keySet(uri) needs a URL"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(self.ctx()),
+    };
+    defer self.allocator.free(uri);
+    const refresh = args.len > 1 and qjs.JS_ToBool(self.ctx(), args[1]) == 1;
+    // Fetching waits on the network, not on the script.
+    const started = quickjs.threadCpuNs();
+    const json = self.host.keySet(self.allocator, uri, refresh) catch |err| return throwHost(self.ctx(), err);
+    self.owner.excludeCpu(quickjs.threadCpuNs() -| started);
+    defer self.allocator.free(json);
+    return qjs.JS_NewStringLen(self.ctx(), json.ptr, json.len);
+}
+
+const max_crypto_input = 4 * 1024 * 1024;
+
+/// A string (as UTF-8), Uint8Array or ArrayBuffer argument, owned by the caller.
+fn bytesArgument(self: *Invocation, value: qjs.JSValue) error{ NotBytes, TooLarge, OutOfMemory }![]u8 {
+    const context = self.ctx();
+    if (qjs.JS_IsString(value)) {
+        var len: usize = 0;
+        const text = qjs.JS_ToCStringLen2(context, &len, value, false) orelse return error.OutOfMemory;
+        defer qjs.JS_FreeCString(context, text);
+        if (len > max_crypto_input) return error.TooLarge;
+        return self.allocator.dupe(u8, text[0..len]);
+    }
+    var size: usize = 0;
+    if (qjs.JS_GetTypedArrayType(value) == qjs.JS_TYPED_ARRAY_UINT8) {
+        const data = qjs.JS_GetUint8Array(context, &size, value) orelse return error.NotBytes;
+        if (size > max_crypto_input) return error.TooLarge;
+        return self.allocator.dupe(u8, data[0..size]);
+    }
+    if (qjs.JS_IsArrayBuffer(value)) {
+        const data = qjs.JS_GetArrayBuffer(context, &size, value) orelse return error.NotBytes;
+        if (size > max_crypto_input) return error.TooLarge;
+        return self.allocator.dupe(u8, data[0..size]);
+    }
+    return error.NotBytes;
+}
+
+fn bytesError(self: *Invocation, err: error{ NotBytes, TooLarge, OutOfMemory }, what: [:0]const u8) qjs.JSValue {
+    return switch (err) {
+        error.NotBytes => qjs.JS_ThrowTypeError(self.ctx(), "%s must be a string, Uint8Array or ArrayBuffer", what.ptr),
+        error.TooLarge => throwRange(self.ctx(), "crypto input is larger than 4 MiB"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(self.ctx()),
+    };
+}
+
+fn newBytes(self: *Invocation, bytes: []const u8) qjs.JSValue {
+    return qjs.JS_NewUint8ArrayCopy(self.ctx(), bytes.ptr, bytes.len);
+}
+
+fn enumArgument(comptime E: type, self: *Invocation, value: qjs.JSValue) ?E {
+    const text = stringArgument(self, value) catch return null;
+    defer self.allocator.free(text);
+    return std.meta.stringToEnum(E, text);
+}
+
+fn cryptoRandom(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    var length: i64 = 0;
+    if (args.len < 1 or qjs.JS_ToInt64(self.ctx(), &length, args[0]) < 0 or length < 0 or length > 65536)
+        return throwRange(self.ctx(), "randomBytes(n) takes 0 to 65536");
+    const bytes = self.allocator.alloc(u8, @intCast(length)) catch return qjs.JS_ThrowOutOfMemory(self.ctx());
+    defer self.allocator.free(bytes);
+    std.c.arc4random_buf(bytes.ptr, bytes.len);
+    return newBytes(self, bytes);
+}
+
+fn cryptoDigest(self: *Invocation, args: []const qjs.JSValue, keyed: bool) qjs.JSValue {
+    const needed: usize = if (keyed) 3 else 2;
+    if (args.len < needed) return throwType(self.ctx(), if (keyed) "hmac(algorithm, key, data)" else "digest(algorithm, data)");
+    const hash = enumArgument(crypto_mod.Hash, self, args[0]) orelse return throwType(self.ctx(), "algorithm must be sha1, sha256, sha384 or sha512");
+    const data = bytesArgument(self, args[needed - 1]) catch |err| return bytesError(self, err, "data");
+    defer self.allocator.free(data);
+    var out: [crypto_mod.max_digest_length]u8 = undefined;
+    if (!keyed) return newBytes(self, crypto_mod.digest(hash, data, &out));
+    const key = bytesArgument(self, args[1]) catch |err| return bytesError(self, err, "key");
+    defer self.allocator.free(key);
+    return newBytes(self, crypto_mod.hmac(hash, key, data, &out));
+}
+
+fn cryptoEqual(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    if (args.len < 2) return throwType(self.ctx(), "timingSafeEqual(a, b)");
+    const a = bytesArgument(self, args[0]) catch |err| return bytesError(self, err, "a");
+    defer self.allocator.free(a);
+    const b = bytesArgument(self, args[1]) catch |err| return bytesError(self, err, "b");
+    defer self.allocator.free(b);
+    return qjs.JS_NewBool(self.ctx(), crypto_mod.timingSafeEqual(a, b));
+}
+
+fn cryptoPassword(self: *Invocation, args: []const qjs.JSValue, check: bool) qjs.JSValue {
+    if (args.len < @as(usize, if (check) 2 else 1)) return throwType(self.ctx(), if (check) "verifyPassword(password, hash)" else "hashPassword(password)");
+    const password = stringArgument(self, args[0]) catch return throwType(self.ctx(), "the password must be a string");
+    defer {
+        std.crypto.secureZero(u8, password);
+        self.allocator.free(password);
+    }
+    // Hashing is deliberately slow; it is bounded by the wall-clock limit
+    // rather than the script's CPU budget.
+    const started = quickjs.threadCpuNs();
+    defer self.owner.excludeCpu(quickjs.threadCpuNs() -| started);
+    if (check) {
+        const hash = stringArgument(self, args[1]) catch return throwType(self.ctx(), "the hash must be a string");
+        defer self.allocator.free(hash);
+        const matches = crypto_mod.verifyPassword(self.allocator, password, hash) catch |err| return switch (err) {
+            error.OutOfMemory => qjs.JS_ThrowOutOfMemory(self.ctx()),
+            error.PasswordTooLong => throwRange(self.ctx(), "the password is longer than 4096 bytes"),
+            error.InvalidHash => throwCoded(self.ctx(), "invalid-argument", "not an Argon2 password hash, or its cost is too high"),
+        };
+        return qjs.JS_NewBool(self.ctx(), matches);
+    }
+    var out: [crypto_mod.max_password_hash_bytes]u8 = undefined;
+    const hash = crypto_mod.hashPassword(self.allocator, password, &out) catch |err| return switch (err) {
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(self.ctx()),
+        error.PasswordTooLong => throwRange(self.ctx(), "the password is longer than 4096 bytes"),
+        error.InvalidHash => qjs.JS_ThrowInternalError(self.ctx(), "%s", "password hashing failed"),
+    };
+    return qjs.JS_NewStringLen(self.ctx(), hash.ptr, hash.len);
+}
+
+fn jwkError(context: *qjs.JSContext, err: crypto_mod.KeyError) qjs.JSValue {
+    return switch (err) {
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+        error.InvalidKey => throwCoded(context, "invalid-key", "the key is not a JWK for this algorithm"),
+        error.UnsupportedKey => throwCoded(context, "unsupported-key", "this key size or algorithm is not supported"),
+        error.InvalidSignature => throwCoded(context, "invalid-signature", "invalid signature"),
+    };
+}
+
+/// verify(algorithm, jwkJson, data, signature) -> boolean
+fn cryptoVerify(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    if (args.len < 4) return throwType(self.ctx(), "verify(algorithm, jwk, data, signature)");
+    const algorithm = enumArgument(crypto_mod.Algorithm, self, args[0]) orelse return throwCoded(self.ctx(), "unsupported-algorithm", "algorithm must be RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or EdDSA");
+    const jwk = stringArgument(self, args[1]) catch return throwType(self.ctx(), "the key must be a JWK as JSON");
+    defer self.allocator.free(jwk);
+    const data = bytesArgument(self, args[2]) catch |err| return bytesError(self, err, "data");
+    defer self.allocator.free(data);
+    const signature = bytesArgument(self, args[3]) catch |err| return bytesError(self, err, "signature");
+    defer self.allocator.free(signature);
+    const valid = crypto_mod.verify(self.allocator, algorithm, jwk, data, signature) catch |err| return jwkError(self.ctx(), err);
+    return qjs.JS_NewBool(self.ctx(), valid);
+}
+
+/// sign(algorithm, jwkJson, data) -> Uint8Array
+fn cryptoSign(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    if (args.len < 3) return throwType(self.ctx(), "sign(algorithm, jwk, data)");
+    const algorithm = enumArgument(crypto_mod.Algorithm, self, args[0]) orelse return throwCoded(self.ctx(), "unsupported-algorithm", "algorithm must be ES256, ES384 or EdDSA");
+    const jwk = stringArgument(self, args[1]) catch return throwType(self.ctx(), "the key must be a JWK as JSON");
+    defer {
+        std.crypto.secureZero(u8, jwk);
+        self.allocator.free(jwk);
+    }
+    const data = bytesArgument(self, args[2]) catch |err| return bytesError(self, err, "data");
+    defer self.allocator.free(data);
+    var noise: [64]u8 = undefined;
+    std.c.arc4random_buf(&noise, noise.len);
+    var out: [crypto_mod.max_signature_length]u8 = undefined;
+    const signature = crypto_mod.sign(self.allocator, algorithm, jwk, data, noise, &out) catch |err| return jwkError(self.ctx(), err);
+    return newBytes(self, signature);
 }
 
 // --- kv ----------------------------------------------------------------------
@@ -1279,6 +1531,185 @@ test "tagline:http routes a request event" {
     try expectSuccess(&outcome, "[{\"statusCode\":200,\"headers\":{\"content-type\":\"application/json\"},\"cookies\":[\"seen=7; Path=/\"],\"body\":\"{\\\"id\\\":\\\"7\\\",\\\"q\\\":\\\"x\\\"}\"}," ++
         "{\"statusCode\":201,\"headers\":{\"content-type\":\"application/json\"},\"body\":\"{\\\"name\\\":\\\"Ada\\\"}\"}," ++
         "404,\"{\\\"error\\\":\\\"no such thing\\\"}\",405,\"POST\"]");
+}
+
+const test_jwks = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"k1\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"xIjTGwvsWF1gJI8WFTCHWOj8aldVHNhopjQU2KYNkzbJU_pyPdDbunZRT8l5JXdR4LM0GlVKP9PKsNH1sc5y6nbbbPxqZej8pjLYJI0Yc30h1WFTRm8yMIG11gh87uPN7Crmv8D-etqbFPNQpVjp07Msqxf7IFkqkD0mZWsHsk79kx7mbCb1q0CBdcf8YuAB57tfxJRosAiic86YG6urbE87TXpWq1GDAp3-LZcUyP4lTIH4njc5HmeHb8RUcbFULjlQnEFEOWZdMXuA-lEDMY7UOCyojl1qaAo7_Gnp7Gm8TLGqydFoLqjsbF9wfEJcozfppoHLmUVPWVBaGPFw5w\",\"e\":\"AQAB\"}]}";
+/// Signed by openssl with the RSA key of `test_jwks`; expires in 2100.
+const test_rs256_token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImsxIn0.eyJpc3MiOiJodHRwczovL2lkcC50ZXN0LyIsImF1ZCI6ImFwaSIsInN1YiI6InVzZXItMSIsInNjb3BlIjoicmVhZDpub3RlcyB3cml0ZTpub3RlcyIsInJvbGVzIjpbImVkaXRvciJdLCJpYXQiOjE3NjUwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.EaGaKz4bQIIG9cvg6qOsUUdF76pG74vQ7re5aD76NgkQrtEzlVP0eQvG2B_19aow_Y7MZKZgqkWuSysStXpUQm8IQzI9KpoJDTzKrsxKSfYsFKsj7IpNvAxg9wmp_Jq5IeaaCL-W-hYYwJfvZ1uLYdQogHyEwz_GEZSFX_Xp-uW1DXkTbC0lgxODB38Y3JfGOHgwKH6BWjtxpE9r06O2xjN01xZsPznqgPSGCRPdhw6tns-fYEr6xAdohDnzN32aOrZde_x9Gbj5QaeGHYcR7_yfgXIv3F7Du5iv0bHloL1Xt_O6_uPw5z0AKy4QHE57OVhJ01WRWsHkPF34eWStfQ";
+
+const TestKeySets = struct {
+    fetches: usize = 0,
+    refreshes: usize = 0,
+
+    fn fetch(context: ?*anyopaque, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) error{ OutOfMemory, KeySetUnavailable }![]u8 {
+        const self: *TestKeySets = @ptrCast(@alignCast(context.?));
+        if (!std.mem.eql(u8, uri, "https://idp.test/jwks")) return error.KeySetUnavailable;
+        self.fetches += 1;
+        if (!refresh) return allocator.dupe(u8, "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"retired\",\"n\":\"AQAB\",\"e\":\"AQAB\"}]}");
+        self.refreshes += 1;
+        return allocator.dupe(u8, test_jwks);
+    }
+};
+
+fn testSecret(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, name: []const u8) error{ OutOfMemory, Storage }!?[]u8 {
+    _ = context;
+    if (!std.mem.eql(u8, tenant, "acme")) return null;
+    if (std.mem.eql(u8, name, "jwt-key")) return try allocator.dupe(u8, "s3cret");
+    return null;
+}
+
+test "tagline:crypto hashes and signs and verifies tokens" {
+    var request = testRequest(
+        \\import { digest, hmac, toHex, toBase64, fromBase64, utf8Decode, timingSafeEqual, randomBytes, randomUUID, jwt } from "tagline:crypto";
+        \\const ec = {"kty":"EC","crv":"P-256","x":"dVVMi-8em8Ge11fQg522KSESod7pB0S-Co7O182wgxs","y":"HJmEC_rhoHYeqzgdLUVgxptzUOVyWUgZlEw-cV69uOA","d":"PWh_rHcIn2l13uvK6EPTdFHk-EtlBRvy_uePs5EIxxk"};
+        \\const ed = {"kty":"OKP","crv":"Ed25519","d":"nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"};
+        \\async function code(promise) { try { await promise; return "ok"; } catch (e) { return e.code ?? String(e); } }
+        \\export async function handler() {
+        \\  const token = await jwt.sign({ sub: "u1" }, "secret", { expiresIn: 60, issuer: "me", audience: "api" });
+        \\  const claims = await jwt.verify(token, { secret: "secret", issuer: "me", audience: ["api", "other"] });
+        \\  const { d, ...ecPublic } = ec;
+        \\  const es = await jwt.verify(await jwt.sign({ sub: "u2" }, ec, { expiresIn: 60 }), { key: ecPublic, algorithms: ["ES256"] });
+        \\  const { d: edSecret, ...edPublic } = ed;
+        \\  const edToken = await jwt.sign({ sub: "u3" }, ed, { expiresIn: 60 });
+        \\  const edClaims = await jwt.verify(edToken, { key: { keys: [edPublic] }, algorithms: ["EdDSA"] });
+        \\  const codes = await Promise.all([
+        \\    code(jwt.verify(token, { secret: "other" })),
+        \\    code(jwt.verify(token, { secret: "secret", issuer: "you" })),
+        \\    code(jwt.verify(token, { secret: "secret", audience: "web" })),
+        \\    code(jwt.verify(token, { key: ecPublic, algorithms: ["ES256"] })),
+        \\    code(jwt.verify(token, { key: ecPublic, algorithms: ["HS256"] })),
+        \\    code(jwt.verify(token.split(".").slice(0, 2).join("."), { secret: "secret" })),
+        \\    code(jwt.verify(await jwt.sign({ exp: 1000 }, "secret"), { secret: "secret" })),
+        \\    code(jwt.verify(await jwt.sign({}, "secret"), { secret: "secret" })),
+        \\    code(jwt.verify(edToken, { key: ecPublic, algorithms: ["EdDSA"] })),
+        \\    code(jwt.verify(edToken.slice(0, -4) + "AAAA", { key: edPublic, algorithms: ["EdDSA"] })),
+        \\    code(jwt.verify("eyJhbGciOiJub25lIn0.e30.", { secret: "secret", algorithms: ["none", "HS256"] })),
+        \\  ]);
+        \\  return {
+        \\    sha: digest("sha256", "abc", "hex"),
+        \\    mac: hmac("sha256", "key", "The quick brown fox jumps over the lazy dog", "hex"),
+        \\    b64: [toBase64("hi?"), utf8Decode(fromBase64("aGk_")), toHex(new Uint8Array([0, 255]))],
+        \\    equal: [timingSafeEqual("a", "a"), timingSafeEqual("a", "b"), timingSafeEqual("a", "ab")],
+        \\    random: [randomBytes(16).length, randomBytes(8, "hex").length, /^[0-9a-f-]{36}$/.test(randomUUID()) && randomUUID()[14]],
+        \\    claims: [claims.sub, claims.iss, claims.aud, es.sub, edClaims.sub],
+        \\    codes,
+        \\  };
+        \\}
+    );
+    request.limits.cpu_time_ns = 500 * std.time.ns_per_ms;
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"sha\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\"," ++
+        "\"mac\":\"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\"," ++
+        "\"b64\":[\"aGk/\",\"hi?\",\"00ff\"],\"equal\":[true,false,false],\"random\":[16,16,\"4\"]," ++
+        "\"claims\":[\"u1\",\"me\",\"api\",\"u2\",\"u3\"]," ++
+        "\"codes\":[\"invalid-signature\",\"issuer-mismatch\",\"audience-mismatch\",\"algorithm-not-allowed\",\"key-not-found\"," ++
+        "\"malformed\",\"expired\",\"malformed\",\"key-not-found\",\"invalid-signature\",\"algorithm-not-allowed\"]}");
+}
+
+test "tagline:crypto verifies RS256 tokens with a granted JWKS, refreshing for a new key" {
+    var key_sets = TestKeySets{};
+    var request = testRequest(
+        \\import { jwt } from "tagline:crypto";
+        \\const options = { jwksUri: "https://idp.test/jwks", issuer: "https://idp.test/", audience: "api", now: 1765000100000 };
+        \\export async function handler(event) {
+        \\  const first = await jwt.verify(event.token, options);
+        \\  const second = await jwt.verify(event.token, options);
+        \\  let denied;
+        \\  try { await jwt.verify(event.token, { ...options, jwksUri: "https://evil.test/jwks" }); } catch (e) { denied = e.code; }
+        \\  return [first.sub, second.scope, denied];
+        \\}
+    );
+    request.event_json = "{\"token\":\"" ++ test_rs256_token ++ "\"}";
+    request.grants = .{ .key_sets = &.{"https://idp.test/jwks"} };
+    request.key_sets = .{ .context = &key_sets, .fetch = TestKeySets.fetch };
+    request.limits.cpu_time_ns = 500 * std.time.ns_per_ms;
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"user-1\",\"read:notes write:notes\",\"permission-denied\"]");
+    // The stale copy, then one refresh; the second verify used the cached set.
+    try testing.expectEqual(@as(usize, 2), key_sets.fetches);
+    try testing.expectEqual(@as(usize, 1), key_sets.refreshes);
+}
+
+test "tagline:secrets reads granted secrets only" {
+    var request = testRequest(
+        \\import { secrets } from "tagline:secrets";
+        \\async function code(promise) { try { return await promise; } catch (e) { return e.code; } }
+        \\export async function handler() {
+        \\  return [await secrets.get("jwt-key"), await secrets.get("unset"), await code(secrets.require("unset")), await code(secrets.get("db-password"))];
+        \\}
+    );
+    request.grants = .{ .secrets = &.{ "jwt-key", "unset" } };
+    request.secrets = .{ .get = testSecret };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"s3cret\",null,\"not-found\",\"permission-denied\"]");
+
+    var unconfigured = testRequest(
+        \\import { secrets } from "tagline:secrets";
+        \\export async function handler() { try { await secrets.get("jwt-key"); } catch (e) { return e.code; } }
+    );
+    unconfigured.grants = .{ .secrets = &.{"jwt-key"} };
+    var no_source = invoke(testing.allocator, unconfigured);
+    try expectSuccess(&no_source, "\"unavailable\"");
+}
+
+test "tagline:http authenticates and authorizes requests" {
+    var key_sets = TestKeySets{};
+    var request = testRequest(
+        \\import { Router, jwtAuth, basicAuth, apiKey, requireScope, requireRole, requireClaim, authorize } from "tagline:http";
+        \\import { secrets } from "tagline:secrets";
+        \\import { jwt } from "tagline:crypto";
+        \\const app = new Router();
+        \\const idp = jwtAuth({ jwksUri: "https://idp.test/jwks", issuer: "https://idp.test/", audience: "api", now: 1765000100000 });
+        \\app.get("/notes", idp, requireScope("read:notes"), (req) => ({ sub: req.auth.sub }));
+        \\app.delete("/notes/:id", idp, requireScope("delete:notes"), () => "gone");
+        \\app.get("/admin", idp, requireRole("admin", "owner"), () => "admin");
+        \\app.get("/mine/:sub", idp, authorize((req) => req.params.sub === req.auth.sub, "not yours"), requireClaim("roles", "editor"), () => "mine");
+        \\app.get("/internal", jwtAuth({ secret: () => secrets.require("jwt-key"), algorithms: ["HS256"] }), (req) => req.auth.svc);
+        \\app.get("/basic", basicAuth({ realm: "ops", verify: (user, password) => user === "ada" && password === "pw:1" }), (req) => req.user.name);
+        \\app.get("/key", apiKey({ verify: (key) => key === "k-1" && { client: "c1" } }), (req) => req.user.client);
+        \\app.get("/open", jwtAuth({ secret: "s3cret", credentialsRequired: false }), (req) => req.auth?.svc ?? "anonymous");
+        \\const handle = app.handler();
+        \\export async function handler(event, context) {
+        \\  const call = async (method, path, headers = {}) => {
+        \\    const res = await handle({ method, path, rawPath: path, rawQueryString: "", query: {}, headers, cookies: {}, body: null, isBase64Encoded: false, requestContext: {} }, context);
+        \\    return [res.statusCode, res.headers["www-authenticate"] ?? (res.headers["content-type"]?.includes("json") ? JSON.parse(res.body) : res.body)];
+        \\  };
+        \\  const bearer = { authorization: `Bearer ${event.token}` };
+        \\  const internal = await jwt.sign({ svc: "billing" }, "s3cret", { expiresIn: 60 });
+        \\  return [
+        \\    await call("GET", "/notes", bearer),
+        \\    await call("GET", "/notes"),
+        \\    await call("GET", "/notes", { authorization: "Bearer x.y.z" }),
+        \\    await call("DELETE", "/notes/1", bearer),
+        \\    await call("GET", "/admin", bearer),
+        \\    await call("GET", "/mine/user-1", bearer),
+        \\    await call("GET", "/mine/user-2", bearer),
+        \\    await call("GET", "/internal", { authorization: `Bearer ${internal}` }),
+        \\    await call("GET", "/basic", { authorization: "Basic " + "YWRhOnB3OjE=" }),
+        \\    await call("GET", "/basic", { authorization: "Basic " + "YWRhOm5v" }),
+        \\    await call("GET", "/key", { "x-api-key": "k-1" }),
+        \\    await call("GET", "/key", { "x-api-key": "k-2" }),
+        \\    await call("GET", "/open"),
+        \\    await call("GET", "/open", { authorization: `Bearer ${internal}` }),
+        \\  ];
+        \\}
+    );
+    request.event_json = "{\"token\":\"" ++ test_rs256_token ++ "\"}";
+    request.grants = .{ .key_sets = &.{"https://idp.test/jwks"}, .secrets = &.{"jwt-key"} };
+    request.key_sets = .{ .context = &key_sets, .fetch = TestKeySets.fetch };
+    request.secrets = .{ .get = testSecret };
+    request.limits.cpu_time_ns = 500 * std.time.ns_per_ms;
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[[200,{\"sub\":\"user-1\"}]," ++
+        "[401,\"Bearer\"]," ++
+        "[401,\"Bearer error=\\\"invalid_token\\\", error_description=\\\"the token's header is not base64url JSON\\\"\"]," ++
+        "[403,\"Bearer error=\\\"insufficient_scope\\\", scope=\\\"delete:notes\\\"\"]," ++
+        "[403,{\"error\":\"requires role: admin or owner\"}]," ++
+        "[200,\"mine\"],[403,{\"error\":\"not yours\"}]," ++
+        "[200,\"billing\"]," ++
+        "[200,\"ada\"],[401,\"Basic realm=\\\"ops\\\", charset=\\\"UTF-8\\\"\"]," ++
+        "[200,\"c1\"],[401,\"ApiKey header=\\\"x-api-key\\\"\"]," ++
+        "[200,\"anonymous\"],[200,\"billing\"]]");
 }
 
 test "load failures: syntax, missing export, and foreign imports" {

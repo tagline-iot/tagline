@@ -34,6 +34,10 @@ const usage =
     \\  --data <path>          SQLite file for tagline:data and tagline:events
     \\  --kv <none|r|rw>       kv grant when no manifest is given (default: rw with --data)
     \\  --publish <dest>       allow publish to <dest>; repeatable
+    \\  --secret <name>=<value>  a tenant secret for tagline:secrets (granted unless a
+    \\                         manifest is given, which must grant it); repeatable
+    \\  --jwks <url>           allow jwt.verify to fetch keys from <url> when no manifest
+    \\                         is given; fetched for real; repeatable
     \\  --tenant <id>          context.tenant (default: local)
     \\  --timeout-ms <n>       wall-clock limit (default: 5000)
     \\  --cpu-ms <n>           CPU limit per execution step (default: 100)
@@ -51,11 +55,19 @@ const Options = struct {
     data: ?[]const u8 = null,
     kv: ?[]const u8 = null,
     publish: std.ArrayList([]const u8) = .empty,
+    secrets: std.ArrayList([]const u8) = .empty,
+    jwks: std.ArrayList([]const u8) = .empty,
     tenant: []const u8 = "local",
     timeout_ms: ?u32 = null,
     cpu_ms: ?u32 = null,
     memory_mb: ?u32 = null,
     isolate: bool = false,
+
+    fn deinit(self: *Options, allocator: std.mem.Allocator) void {
+        self.publish.deinit(allocator);
+        self.secrets.deinit(allocator);
+        self.jwks.deinit(allocator);
+    }
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -80,7 +92,7 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print("{s}", .{usage});
         return if (err == error.Help) 0 else 2;
     };
-    defer options.publish.deinit(allocator);
+    defer options.deinit(allocator);
 
     const cwd = std.Io.Dir.cwd();
     const source = cwd.readFileAlloc(io, options.path, allocator, .limited(1024 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ options.path, @errorName(err) });
@@ -116,8 +128,22 @@ pub fn main(init: std.process.Init) !u8 {
             .kv_read = !std.mem.eql(u8, kv, "none"),
             .kv_write = std.mem.eql(u8, kv, "rw"),
             .publish = options.publish.items,
+            .key_sets = options.jwks.items,
         };
     }
+    // Without a manifest, each --secret grants itself.
+    var secret_names: std.ArrayList([]const u8) = .empty;
+    defer secret_names.deinit(allocator);
+    for (options.secrets.items) |pair| {
+        const equals = std.mem.findScalar(u8, pair, '=') orelse return fail("--secret takes <name>=<value>", .{});
+        if (!functions.runtime.validSecretName(pair[0..equals])) return fail("invalid secret name in --secret {s}", .{pair[0..equals]});
+        try secret_names.append(allocator, pair[0..equals]);
+    }
+    if (manifest == null) request.grants.secrets = secret_names.items;
+    request.secrets = .{ .context = &options.secrets, .get = localSecret };
+    var key_sets = functions.key_sets.Cache.init(allocator, io, .{}, functions.key_sets.http_fetcher);
+    defer key_sets.deinit();
+    request.key_sets = key_sets.source();
     if (options.handler) |handler| request.handler = handler;
     if (options.timeout_ms) |ms| request.limits.timeout_ns = @as(u64, ms) * std.time.ns_per_ms;
     if (options.cpu_ms) |ms| request.limits.cpu_time_ns = @as(u64, ms) * std.time.ns_per_ms;
@@ -150,6 +176,17 @@ fn fail(comptime format: []const u8, args: anytype) u8 {
     return 1;
 }
 
+/// A `--secret <name>=<value>` value.
+fn localSecret(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, name: []const u8) error{ OutOfMemory, Storage }!?[]u8 {
+    _ = tenant;
+    const pairs: *const std.ArrayList([]const u8) = @ptrCast(@alignCast(context.?));
+    for (pairs.items) |pair| {
+        const equals = std.mem.findScalar(u8, pair, '=') orelse continue;
+        if (std.mem.eql(u8, pair[0..equals], name)) return try allocator.dupe(u8, pair[equals + 1 ..]);
+    }
+    return null;
+}
+
 fn writeLog(_: ?*anyopaque, level: functions.runtime.LogLevel, _: *const functions.runtime.Context, message: []const u8) void {
     std.debug.print("[{s}] {s}\n", .{ @tagName(level), message });
 }
@@ -159,7 +196,7 @@ fn parseArgs(allocator: std.mem.Allocator, arguments: *std.process.Args.Iterator
     if (std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h")) return error.Help;
     if (!std.mem.eql(u8, command, "run")) return error.UnknownCommand;
     var options = Options{ .path = "" };
-    errdefer options.publish.deinit(allocator);
+    errdefer options.deinit(allocator);
     while (arguments.next()) |argument| {
         if (std.mem.eql(u8, argument, "--help") or std.mem.eql(u8, argument, "-h")) return error.Help;
         if (std.mem.eql(u8, argument, "--isolate")) {
@@ -179,6 +216,10 @@ fn parseArgs(allocator: std.mem.Allocator, arguments: *std.process.Args.Iterator
                 options.kv = value;
             } else if (std.mem.eql(u8, argument, "--publish")) {
                 try options.publish.append(allocator, value);
+            } else if (std.mem.eql(u8, argument, "--secret")) {
+                try options.secrets.append(allocator, value);
+            } else if (std.mem.eql(u8, argument, "--jwks")) {
+                try options.jwks.append(allocator, value);
             } else if (std.mem.eql(u8, argument, "--tenant")) {
                 options.tenant = value;
             } else if (std.mem.eql(u8, argument, "--timeout-ms")) {

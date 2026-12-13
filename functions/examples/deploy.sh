@@ -12,6 +12,8 @@
 #   functions/examples/deploy.sh --list             # the cases
 #
 # --mqtt defaults to mqtt://127.0.0.1:1884 (the server itself listens on 1883).
+# --idp is the token issuer for the auth case (default http://127.0.0.1:8000/,
+# where functions/examples/fake-idp.py serve listens).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,11 +24,13 @@ export TAGLINE_ADMIN_USER=${TAGLINE_ADMIN_USER:-admin}
 export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
 tenant=acme
 mqtt=mqtt://127.0.0.1:1884
+idp=http://127.0.0.1:8000/
 
 # case: the functions or workers it deploys, and what it shows.
 cases=(
     "http|hello orders|HTTP lambdas"
     "api|api|Public HTTP lambda that receives the whole request (headers, cookies, query)"
+    "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
     "schedule|heartbeat|Schedule trigger every 5 s"
     "mqtt|ingest|MQTT worker on sensors/+/telemetry"
@@ -35,7 +39,7 @@ cases=(
 )
 
 usage() {
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     echo
     list
 }
@@ -61,6 +65,25 @@ deploy_one() {
     api)
         step "Public HTTP lambda with the whole request as its event: api"
         "$fn" deploy "$tenant" api "$here/api.js" --request --public --kv rw ;;
+    notes)
+        step "HTTP lambda with token auth: notes (issuer $idp)"
+        local jwks="${idp%/}/.well-known/jwks.json"
+        "$fn" secret set "$tenant" jwks-url "$jwks"
+        "$fn" secret set "$tenant" jwt-issuer "$idp"
+        "$fn" secret set "$tenant" jwt-audience notes-api
+        # Generated once; re-running the case keeps them.
+        if ! "$fn" secret list "$tenant" | grep -q '"service-key"'; then
+            openssl rand -hex 32 | "$fn" secret set "$tenant" service-key -
+        fi
+        if ! "$fn" secret list "$tenant" | grep -q '"ops-api-key"'; then
+            local key
+            key=$(openssl rand -hex 16)
+            printf '%s' "$key" | "$fn" secret set "$tenant" ops-api-key -
+            echo "ops API key (x-api-key for POST /service/token): $key"
+        fi
+        "$fn" deploy "$tenant" notes "$here/auth.js" --request --public --documents notes=rw \
+            --jwks "$jwks" --secret jwks-url --secret jwt-issuer --secret jwt-audience \
+            --secret service-key --secret ops-api-key ;;
     order-audit)
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \
@@ -96,6 +119,7 @@ while (($#)); do
     --list) list; exit 0 ;;
     --tenant) tenant=${2:?--tenant needs a value}; shift 2 ;;
     --mqtt) mqtt=${2:?--mqtt needs a value}; shift 2 ;;
+    --idp) idp=${2:?--idp needs a value}; shift 2 ;;
     -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     *) selected+=("$1"); shift ;;
     esac

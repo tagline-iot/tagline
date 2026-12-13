@@ -252,6 +252,65 @@ answers 405, and a sub-path answers 404. Without `--public`, a call needs the
 admin credentials, and the function never sees them: `Authorization` is left
 out of `headers`.
 
+### Token authentication: an identity provider's JWTs
+
+`auth` deploys `notes`, a notes API that accepts RS256 tokens from an
+identity provider, checks scopes, roles and ownership, and issues
+service-to-service tokens. A stand-in provider signs the tokens and serves
+its public keys:
+
+```sh
+functions/examples/fake-idp.py serve &              # JWKS on http://127.0.0.1:8000
+functions/examples/deploy.sh auth                   # secrets, grants and the function
+```
+
+`deploy.sh auth` stores the provider's address in tenant secrets and grants
+the function `--jwks` for its key set. It prints a generated API key for the
+service-token endpoint.
+
+```sh
+N=$TAGLINE_URL/fn/acme/notes
+ADA=$(functions/examples/fake-idp.py token --sub ada --scope "read:notes write:notes")
+BOB=$(functions/examples/fake-idp.py token --sub bob --scope "read:notes write:notes")
+RO=$(functions/examples/fake-idp.py token --sub carol --scope read:notes)
+ROOT=$(functions/examples/fake-idp.py token --sub root --scope read:notes --role admin)
+
+curl -i "$N/me"                                     # 401, WWW-Authenticate: Bearer
+curl -H "authorization: Bearer $ADA" "$N/me"        # {"sub":"ada","scopes":["read:notes","write:notes"],"roles":[]}
+curl -H "authorization: Bearer $ADA" -X POST "$N/notes" -H "$J" -d '{"text":"hello"}'   # 201 {"id":"…","text":"hello"}
+curl -i -H "authorization: Bearer $RO" -X POST "$N/notes" -H "$J" -d '{"text":"x"}'     # 403 missing scope: write:notes
+curl -H "authorization: Bearer $BOB" "$N/notes/<id>"                                    # 403 not your note
+curl -H "authorization: Bearer $ROOT" "$N/notes/<id>"                                   # 200: admins see every note
+curl -H "authorization: Bearer $BOB" "$N/admin/notes"                                   # 403 requires role: admin
+```
+
+Tokens that must fail:
+
+```sh
+curl -H "authorization: Bearer $(functions/examples/fake-idp.py token --ttl -120)" "$N/me"            # 401 the token has expired
+curl -H "authorization: Bearer $(functions/examples/fake-idp.py token --audience other)" "$N/me"      # 401 not for this audience
+curl -H "authorization: Bearer ${ADA%????}AAAA" "$N/me"                                            # 401 signature does not match
+```
+
+Key rotation: `functions/examples/fake-idp.py rotate` replaces the
+provider's key. A token signed with the new key is refused with `no key …`
+until the server refetches the key set. A refetch is allowed once a minute,
+so the token is accepted within a minute. Real providers publish a key
+before they sign with it, which avoids this window.
+
+Service-to-service tokens: exchange the printed API key for a short-lived
+HS256 token, signed with the `service-key` secret:
+
+```sh
+ST=$(curl -s -X POST -H "x-api-key: <printed key>" "$N/service/token" -H "$J" -d '{"service":"billing"}' | jq -r .token)
+curl -H "authorization: Bearer $ST" "$N/service/count"    # {"caller":"billing","notes":…}
+curl -H "authorization: Bearer $ST" "$N/me"               # 401 algorithm HS256 is not accepted
+```
+
+`tagline-fn secret list acme` shows the secrets the case stored, by name
+only. See [the router's auth middleware](../reference/functions-http-router.md#authentication-and-authorization)
+and [tagline:crypto and tagline:secrets](../reference/functions-crypto-and-secrets.md).
+
 ## 5. Document triggers
 
 Deploy: `deploy.sh http documents` (the `orders` function creates the first

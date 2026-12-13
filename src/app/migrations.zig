@@ -140,6 +140,21 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 7) {
+        // Tenant secrets for `tagline:secrets`, read by functions granted
+        // them by name. Values are stored as given: protect the control
+        // database file like the secrets themselves.
+        try tx.exec(
+            "CREATE TABLE function_secrets (" ++
+                "tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id), name TEXT NOT NULL, value TEXT NOT NULL, " ++
+                "created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name));",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(7, 'function_secrets');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 

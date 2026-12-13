@@ -10,6 +10,7 @@ const functions_mod = @import("impl/functions_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
 const streams_mod = @import("impl/streams_handler.zig");
+const secrets_mod = @import("impl/secrets_handler.zig");
 const recover_mod = @import("../../lib/http/middleware/recover.zig");
 const logger_mod = @import("../../lib/http/middleware/logger.zig");
 const request_id_mod = @import("../../lib/http/middleware/request_id.zig");
@@ -63,6 +64,9 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.worker_delete, workers_mod.delete, &authenticated),
     api_mod.route(api_mod.worker_pause, workers_mod.pause, &authenticated),
     api_mod.route(api_mod.worker_resume, workers_mod.@"resume", &authenticated),
+    api_mod.route(api_mod.secret_list, secrets_mod.list, &authenticated),
+    api_mod.route(api_mod.secret_put, secrets_mod.put, &authenticated),
+    api_mod.route(api_mod.secret_delete, secrets_mod.delete, &authenticated),
     // Subscribing authenticates itself: browsers pass a stream token.
     api_mod.route(api_mod.stream_subscribe, streams_mod.subscribe, &.{}),
     api_mod.route(api_mod.stream_token, streams_mod.issueToken, &authenticated),

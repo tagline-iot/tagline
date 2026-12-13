@@ -1,6 +1,6 @@
-//! `tagline-fn deploy | list | invoke | worker | stream`: manage functions
-//! (ADR-0006), workers (ADR-0008) and streams (ADR-0009) on a running server
-//! through its HTTP API. The
+//! `tagline-fn deploy | list | invoke | worker | stream | secret`: manage
+//! functions (ADR-0006), workers (ADR-0008), streams (ADR-0009) and tenant
+//! secrets on a running server through its HTTP API. The
 //! server validates, versions and activates; this side builds the request,
 //! checks the manifest or spec early for a readable error, and prints the
 //! server's answer.
@@ -17,6 +17,9 @@ pub const usage =
     \\       tagline-fn worker status|pause|resume|delete <tenant> <name> [server options]
     \\       tagline-fn stream token <tenant> <channel>... [--ttl <seconds>] [--send] [server options]
     \\       tagline-fn stream list <tenant> [server options]
+    \\       tagline-fn secret set <tenant> <name> [<value> | - | --from-file <path>] [server options]
+    \\       tagline-fn secret list <tenant> [server options]
+    \\       tagline-fn secret delete <tenant> <name> [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
@@ -39,6 +42,9 @@ pub const usage =
     \\  --kv <r|rw>              kv grant
     \\  --documents <coll>=<r|w|rw>  document grant (coll may be *); repeatable
     \\  --publish <dest>         publish grant (topic, function:<name> or stream:<channel>); repeatable
+    \\  --secret <name>          grant reading tenant secret <name> (tagline:secrets); repeatable
+    \\  --jwks <url>             grant fetching a JSON Web Key Set for jwt.verify (https, or
+    \\                           http on localhost); repeatable
     \\  --timeout-ms <n>  --cpu-ms <n>  --memory-mb <n>  --concurrency <n>
     \\  --dry-run                print the request body instead of sending it
     \\
@@ -69,6 +75,12 @@ pub const usage =
     \\type, data), or answer one client with "stream:<channel>@<connectionId>", given
     \\a --publish stream:<channel> grant. /streams/dashboard charts a channel.
     \\
+    \\secret set stores a tenant secret that functions granted --secret <name>
+    \\read with tagline:secrets. The value is the argument, the file of
+    \\--from-file, or standard input with - (one trailing newline is dropped);
+    \\prefer the last two, which keep it out of shell history. secret list
+    \\shows names and update times, never values.
+    \\
     \\server options:
     \\  --url <url>              server base URL (default: $TAGLINE_URL or http://127.0.0.1:8080)
     \\  --user <name>            admin user (default: $TAGLINE_ADMIN_USER)
@@ -78,11 +90,13 @@ pub const usage =
 
 pub const max_source_bytes = 1024 * 1024;
 
-pub const Command = enum { deploy, list, invoke, worker, stream };
+pub const Command = enum { deploy, list, invoke, worker, stream, secret };
 
 pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
 
 pub const StreamAction = enum { token, list };
+
+pub const SecretAction = enum { set, list, delete };
 
 /// Worker spec options; `null` and empty mean "not given".
 pub const WorkerFlags = struct {
@@ -130,6 +144,8 @@ pub const ManifestFlags = struct {
     kv: ?[]const u8 = null,
     documents: std.ArrayList([]const u8) = .empty,
     publish: std.ArrayList([]const u8) = .empty,
+    secrets: std.ArrayList([]const u8) = .empty,
+    jwks: std.ArrayList([]const u8) = .empty,
     timeout_ms: ?u32 = null,
     cpu_ms: ?u32 = null,
     memory_mb: ?u32 = null,
@@ -144,11 +160,14 @@ pub const ManifestFlags = struct {
         self.on_stream.deinit(allocator);
         self.documents.deinit(allocator);
         self.publish.deinit(allocator);
+        self.secrets.deinit(allocator);
+        self.jwks.deinit(allocator);
     }
 
     fn any(self: ManifestFlags) bool {
         return self.handler != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
+            self.secrets.items.len != 0 or self.jwks.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null;
     }
 };
@@ -164,6 +183,8 @@ const Options = struct {
     stream_action: ?StreamAction = null,
     ttl_seconds: ?u32 = null,
     stream_send: bool = false,
+    secret_action: ?SecretAction = null,
+    from_file: ?[]const u8 = null,
     spec_path: ?[]const u8 = null,
     worker: WorkerFlags = .{},
 
@@ -208,6 +229,17 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
             return 2;
         };
     }
+    if (command == .secret) {
+        const action = arguments.next() orelse "";
+        if (std.mem.eql(u8, action, "--help") or std.mem.eql(u8, action, "-h")) {
+            std.debug.print("{s}", .{usage});
+            return 0;
+        }
+        options.secret_action = std.meta.stringToEnum(SecretAction, action) orelse {
+            std.debug.print("error: secret takes set, list or delete\n\n{s}", .{usage});
+            return 2;
+        };
+    }
     parseArgs(allocator, command, arguments, &options) catch |err| {
         if (err == error.Help) {
             std.debug.print("{s}", .{usage});
@@ -222,6 +254,7 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
         .invoke => invoke(init, &options),
         .worker => worker(init, &options),
         .stream => stream(init, &options),
+        .secret => secret(init, &options),
     } catch |err| fail("{s}", .{@errorName(err)});
 }
 
@@ -245,7 +278,7 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
     const flags = &options.flags;
     while (arguments.next()) |argument| {
         if (std.mem.eql(u8, argument, "--help") or std.mem.eql(u8, argument, "-h")) return error.Help;
-        if (!std.mem.startsWith(u8, argument, "--")) {
+        if (!std.mem.startsWith(u8, argument, "--") or std.mem.eql(u8, argument, "-")) {
             try options.positional.append(allocator, argument);
             continue;
         }
@@ -285,6 +318,9 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         } else if (std.mem.eql(u8, argument, "--ttl")) {
             if (options.stream_action != .token) return error.NotForThisCommand;
             options.ttl_seconds = try positive(value);
+        } else if (std.mem.eql(u8, argument, "--from-file")) {
+            if (options.secret_action != .set) return error.NotForThisCommand;
+            options.from_file = value;
         } else if (!options.deploys(command)) {
             return error.UnknownOption;
         } else if (command == .worker and try parseWorkerOption(allocator, argument, value, options)) {
@@ -306,6 +342,10 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             try flags.documents.append(allocator, value);
         } else if (std.mem.eql(u8, argument, "--publish")) {
             try flags.publish.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--secret")) {
+            try flags.secrets.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--jwks")) {
+            try flags.jwks.append(allocator, value);
         } else if (std.mem.eql(u8, argument, "--timeout-ms")) {
             flags.timeout_ms = try positive(value);
         } else if (std.mem.eql(u8, argument, "--cpu-ms")) {
@@ -329,6 +369,11 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         .stream => switch (options.stream_action.?) {
             .token => count >= 2 and count <= 17,
             .list => count == 1,
+        },
+        .secret => switch (options.secret_action.?) {
+            .set => if (options.from_file != null) count == 2 else count == 3,
+            .list => count == 1,
+            .delete => count == 2,
         },
     };
     if (!valid_count) return error.WrongArgumentCount;
@@ -552,6 +597,14 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
         try json.objectField("publish");
         try json.write(flags.publish.items);
     }
+    if (flags.secrets.items.len != 0) {
+        try json.objectField("secrets");
+        try json.write(flags.secrets.items);
+    }
+    if (flags.jwks.items.len != 0) {
+        try json.objectField("jwks");
+        try json.write(flags.jwks.items);
+    }
     try json.endObject();
     try json.endObject();
 }
@@ -771,9 +824,64 @@ fn manifestMessage(err: functions.manifest.Error) []const u8 {
         error.InvalidLimits => "a limit is out of range",
         error.InvalidTrigger => "a trigger is invalid (document ops are create, update, delete)",
         error.UnsupportedTrigger => "mqtt triggers are not supported yet",
-        error.InvalidGrant => "a publish or documents grant is invalid or duplicated",
+        error.InvalidGrant => "a grant is invalid or duplicated (secret names are 1-64 of A-Z a-z 0-9 _ - . starting with a letter or digit; jwks URLs are https, or http on localhost)",
         else => @errorName(err),
     };
+}
+
+fn secret(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const positional = options.positional.items;
+    const tenant = positional[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (options.secret_action.? == .list) {
+        const target = try std.fmt.allocPrint(allocator, "/api/secrets/{s}", .{tenant});
+        defer allocator.free(target);
+        return send(init, options.server, .GET, target, null);
+    }
+    const name = positional[1];
+    if (!functions.runtime.validSecretName(name))
+        return fail("secret names are 1-64 of A-Z a-z 0-9 _ - . starting with a letter or digit", .{});
+    const target = try std.fmt.allocPrint(allocator, "/api/secrets/{s}/{s}", .{ tenant, name });
+    defer allocator.free(target);
+    if (options.secret_action.? == .delete) return send(init, options.server, .DELETE, target, null);
+
+    const limit = functions.runtime.max_secret_value_bytes + 2;
+    var owned: ?[]u8 = null;
+    defer if (owned) |bytes| {
+        std.crypto.secureZero(u8, bytes);
+        allocator.free(bytes);
+    };
+    var value: []const u8 = undefined;
+    if (options.from_file) |path| {
+        owned = std.Io.Dir.cwd().readFileAlloc(init.io, path, allocator, .limited(limit)) catch |err|
+            return fail("cannot read {s}: {s}", .{ path, @errorName(err) });
+        value = trimNewline(owned.?);
+    } else if (std.mem.eql(u8, positional[2], "-")) {
+        var buffer: [4096]u8 = undefined;
+        var stdin = std.Io.File.stdin().reader(init.io, &buffer);
+        owned = stdin.interface.allocRemaining(allocator, .limited(limit)) catch |err|
+            return fail("cannot read standard input: {s}", .{@errorName(err)});
+        value = trimNewline(owned.?);
+    } else value = positional[2];
+    if (value.len == 0) return fail("the secret is empty", .{});
+    if (value.len > functions.runtime.max_secret_value_bytes) return fail("the secret is over {d} bytes", .{functions.runtime.max_secret_value_bytes});
+    if (!std.unicode.utf8ValidateSlice(value)) return fail("the secret must be UTF-8 text (base64-encode binary values)", .{});
+
+    var body: std.Io.Writer.Allocating = .init(allocator);
+    defer {
+        std.crypto.secureZero(u8, body.writer.buffer);
+        body.deinit();
+    }
+    try std.json.Stringify.value(.{ .value = value }, .{}, &body.writer);
+    return send(init, options.server, .PUT, target, body.written());
+}
+
+/// Drop one trailing newline, which `echo` and editors add.
+fn trimNewline(bytes: []const u8) []const u8 {
+    if (std.mem.endsWith(u8, bytes, "\r\n")) return bytes[0 .. bytes.len - 2];
+    if (std.mem.endsWith(u8, bytes, "\n")) return bytes[0 .. bytes.len - 1];
+    return bytes;
 }
 
 fn stream(init: std.process.Init, options: *Options) !u8 {
@@ -913,6 +1021,24 @@ test "--request and --public build an http trigger" {
     const public_json = try buildManifest(allocator, only_public);
     defer allocator.free(public_json);
     try std.testing.expectEqualStrings("{\"triggers\":[{\"type\":\"http\",\"auth\":\"none\"}],\"grants\":{}}", public_json);
+}
+
+test "--secret and --jwks build grants the parser accepts" {
+    const allocator = std.testing.allocator;
+    var flags = ManifestFlags{ .http_request = true };
+    defer flags.deinit(allocator);
+    try flags.secrets.append(allocator, "jwt-key");
+    try flags.jwks.append(allocator, "https://idp.example/.well-known/jwks.json");
+    const json = try buildManifest(allocator, flags);
+    defer allocator.free(json);
+    try std.testing.expectEqualStrings("{\"triggers\":[{\"type\":\"http\",\"event\":\"request\"}],\"grants\":" ++
+        "{\"secrets\":[\"jwt-key\"],\"jwks\":[\"https://idp.example/.well-known/jwks.json\"]}}", json);
+    var manifest = try functions.manifest.parse(allocator, json);
+    defer manifest.deinit();
+    try std.testing.expect(manifest.grants().allowsSecret("jwt-key"));
+    try std.testing.expect(manifest.grants().allowsKeySet("https://idp.example/.well-known/jwks.json"));
+    try std.testing.expectEqualStrings("a", trimNewline("a\n"));
+    try std.testing.expectEqualStrings("a\n", trimNewline("a\n\r\n"));
 }
 
 test "--on-stream builds stream triggers" {

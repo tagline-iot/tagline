@@ -147,7 +147,8 @@ deployed bundle. Bytecode is never loaded.
 | `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest |
 | `tagline:log` | Structured logging tagged with the invocation ID |
 | `tagline:http` | An Express-style `Router` for HTTP functions, written in JavaScript (`functions/src/js/http.js`, compiled into the runtime; see [the reference](../reference/functions-http-router.md)). Restricted outbound `fetch` will be added here (later; see below) |
-| `tagline:secrets` | Secrets granted in the manifest (later) |
+| `tagline:secrets` | Tenant secrets stored on the server (`/api/secrets`, `tagline-fn secret`) and granted by name in the manifest; see [the reference](../reference/functions-crypto-and-secrets.md) |
+| `tagline:crypto` | Random values, hashes, HMAC, Argon2id passwords and JSON Web Tokens. Key sets for `jwt.verify` are fetched and cached by the server, from URLs granted in the manifest (`jwks`), because the sandbox has no network |
 
 **Transactions are synchronous by design.** `transaction(fn)` runs `fn`
 synchronously with a transaction object that offers KV, document, and

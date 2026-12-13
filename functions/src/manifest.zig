@@ -16,7 +16,9 @@
 //!               {"type": "stream", "channel": "metrics", "events": ["message", "connect"]}],
 //!  "grants": {"kv": {"read": true, "write": true},
 //!             "documents": {"devices": ["read", "write"], "alerts": ["write"]},
-//!             "publish": ["alerts-webhook", "function:audit"]}}
+//!             "publish": ["alerts-webhook", "function:audit"],
+//!             "secrets": ["jwt-key"],
+//!             "jwks": ["https://idp.example/.well-known/jwks.json"]}}
 //! ```
 
 const std = @import("std");
@@ -28,6 +30,9 @@ pub const max_destination_bytes = 128;
 pub const max_publish_grants = 32;
 pub const max_triggers = 16;
 pub const max_collection_grants = 32;
+pub const max_secret_grants = 32;
+pub const max_key_set_grants = 8;
+pub const max_key_set_url_bytes = 512;
 pub const function_destination_prefix = "function:";
 /// Events for `stream:<channel>` go to the stream hub (ADR-0009).
 pub const stream_destination_prefix = "stream:";
@@ -153,6 +158,10 @@ pub const Manifest = struct {
     kv_write: bool,
     publish: []const []const u8,
     documents: []const runtime.CollectionGrant,
+    /// Tenant secrets `tagline:secrets` may read.
+    secrets: []const []const u8 = &.{},
+    /// JWKS URLs `jwt.verify` may fetch keys from.
+    key_sets: []const []const u8 = &.{},
 
     pub fn deinit(self: *Manifest) void {
         self.arena.deinit();
@@ -179,7 +188,14 @@ pub const Manifest = struct {
     }
 
     pub fn grants(self: *const Manifest) runtime.Grants {
-        return .{ .kv_read = self.kv_read, .kv_write = self.kv_write, .publish = self.publish, .documents = self.documents };
+        return .{
+            .kv_read = self.kv_read,
+            .kv_write = self.kv_write,
+            .publish = self.publish,
+            .documents = self.documents,
+            .secrets = self.secrets,
+            .key_sets = self.key_sets,
+        };
     }
 
     /// The normalized JSON form; the caller owns the result.
@@ -255,6 +271,14 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
     }
     try w.writeAll("},\"publish\":");
     try std.json.Stringify.value(self.publish, .{}, w);
+    if (self.secrets.len != 0) {
+        try w.writeAll(",\"secrets\":");
+        try std.json.Stringify.value(self.secrets, .{}, w);
+    }
+    if (self.key_sets.len != 0) {
+        try w.writeAll(",\"jwks\":");
+        try std.json.Stringify.value(self.key_sets, .{}, w);
+    }
     try w.writeAll("}}");
 }
 
@@ -281,6 +305,8 @@ const RawGrants = struct {
     /// Collection name (or `*`) to a list of `read` and `write`.
     documents: std.json.ArrayHashMap([]const []const u8) = .{},
     publish: []const []const u8 = &.{},
+    secrets: []const []const u8 = &.{},
+    jwks: []const []const u8 = &.{},
 };
 
 const Raw = struct {
@@ -356,6 +382,19 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
 
     const document_grants = try parseDocumentGrants(a, raw.grants.documents);
 
+    const secrets = raw.grants.secrets;
+    if (secrets.len > max_secret_grants) return error.InvalidGrant;
+    for (secrets, 0..) |name, index| {
+        if (!runtime.validSecretName(name)) return error.InvalidGrant;
+        for (secrets[0..index]) |earlier| if (std.mem.eql(u8, earlier, name)) return error.InvalidGrant;
+    }
+    const key_sets = raw.grants.jwks;
+    if (key_sets.len > max_key_set_grants) return error.InvalidGrant;
+    for (key_sets, 0..) |url, index| {
+        if (!validKeySetUrl(url)) return error.InvalidGrant;
+        for (key_sets[0..index]) |earlier| if (std.mem.eql(u8, earlier, url)) return error.InvalidGrant;
+    }
+
     return .{
         .arena = arena,
         .handler = raw.handler,
@@ -365,7 +404,34 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         .kv_write = raw.grants.kv.write,
         .publish = publish,
         .documents = document_grants,
+        .secrets = secrets,
+        .key_sets = key_sets,
     };
+}
+
+/// An https URL with a host, or an http URL on the loopback interface (for
+/// development). No credentials, fragment, spaces or control characters.
+pub fn validKeySetUrl(url: []const u8) bool {
+    if (url.len == 0 or url.len > max_key_set_url_bytes) return false;
+    for (url) |c| if (c <= ' ' or c >= 0x7f or c == '#' or c == '\\') return false;
+    const rest = if (std.mem.startsWith(u8, url, "https://"))
+        url["https://".len..]
+    else if (std.mem.startsWith(u8, url, "http://"))
+        url["http://".len..]
+    else
+        return false;
+    const authority = rest[0 .. std.mem.findScalar(u8, rest, '/') orelse rest.len];
+    if (authority.len == 0 or std.mem.findScalar(u8, authority, '@') != null) return false;
+    if (std.mem.startsWith(u8, url, "http://")) {
+        const host = if (std.mem.startsWith(u8, authority, "["))
+            authority[0 .. (std.mem.findScalar(u8, authority, ']') orelse return false) + 1]
+        else
+            authority[0 .. std.mem.findScalar(u8, authority, ':') orelse authority.len];
+        const loopback = [_][]const u8{ "localhost", "127.0.0.1", "[::1]" };
+        for (loopback) |name| if (std.ascii.eqlIgnoreCase(host, name)) return true;
+        return false;
+    }
+    return true;
 }
 
 fn validCollection(name: []const u8) bool {
@@ -614,6 +680,11 @@ test "invalid manifests are rejected with the failing part" {
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"a b\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"x\",\"x\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"function:Bad\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"secrets\":[\"-x\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"secrets\":[\"k\",\"k\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"jwks\":[\"http://idp.example/jwks\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"jwks\":[\"https://user@idp.example/jwks\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"jwks\":[\"ftp://idp.example/jwks\"]}}"));
 }
 
 test "document triggers and collection grants round-trip canonically" {
@@ -710,4 +781,23 @@ test "stream triggers and per-connection destinations" {
     try std.testing.expect(streamTarget("stream:chat").?.connection == null);
     try std.testing.expectEqualStrings("stream:chat", StreamTarget.channelDestination("stream:chat@a1b2"));
     try std.testing.expect(validDestination("stream:chat@a1b2") and !validDestination("stream:chat@") and !validDestination("stream:chat@a-b"));
+}
+
+test "secrets and jwks grants round-trip" {
+    const a = std.testing.allocator;
+    var manifest = try parse(a,
+        \\{"grants":{"secrets":["jwt-key","stripe.api_key"],
+        \\ "jwks":["https://idp.example/.well-known/jwks.json","http://127.0.0.1:8000/jwks.json","http://localhost/jwks"]}}
+    );
+    defer manifest.deinit();
+    const granted = manifest.grants();
+    try std.testing.expect(granted.allowsSecret("stripe.api_key"));
+    try std.testing.expect(!granted.allowsSecret("other"));
+    try std.testing.expect(granted.allowsKeySet("http://127.0.0.1:8000/jwks.json"));
+    const canonical = try manifest.canonicalJson(a);
+    defer a.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "\"secrets\":[\"jwt-key\",\"stripe.api_key\"],\"jwks\":[") != null);
+    var again = try parse(a, canonical);
+    defer again.deinit();
+    try std.testing.expectEqual(@as(usize, 3), again.key_sets.len);
 }

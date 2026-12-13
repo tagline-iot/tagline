@@ -4384,6 +4384,22 @@ Path: `docs/reference/README.md`
 - [What does not](reference/README.md#what-does-not)
 - [Documents](reference/README.md#documents)
 
+### [tagline:crypto and tagline:secrets](reference/functions-crypto-and-secrets.md)
+
+Path: `docs/reference/functions-crypto-and-secrets.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Grants](reference/functions-crypto-and-secrets.md#grants)
+- [tagline:secrets](reference/functions-crypto-and-secrets.md#taglinesecrets)
+- [Encodings](reference/functions-crypto-and-secrets.md#encodings)
+- [Random values, hashes and HMAC](reference/functions-crypto-and-secrets.md#random-values-hashes-and-hmac)
+- [Passwords](reference/functions-crypto-and-secrets.md#passwords)
+- [JSON Web Tokens](reference/functions-crypto-and-secrets.md#json-web-tokens)
+
+</details>
+
 ### [tagline:http: the router for HTTP functions](reference/functions-http-router.md)
 
 Path: `docs/reference/functions-http-router.md`
@@ -4396,6 +4412,7 @@ Path: `docs/reference/functions-http-router.md`
 - [Errors](reference/functions-http-router.md#errors)
 - [req](reference/functions-http-router.md#req)
 - [res](reference/functions-http-router.md#res)
+- [Authentication and authorization](reference/functions-http-router.md#authentication-and-authorization)
 - [Other exports](reference/functions-http-router.md#other-exports)
 - [Without --request](reference/functions-http-router.md#without---request)
 - [Running a handler locally](reference/functions-http-router.md#running-a-handler-locally)
