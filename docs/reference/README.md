@@ -30,4 +30,5 @@ Complete and dry; no tutorials and no opinions.
 - [tagline:underscore](functions-underscore.md)
 - [LoRaWAN codec and cryptography](lorawan-codec-crypto.md)
 - [Outbox load benchmark](outbox-load-benchmark.md)
+- [Tenant static assets](tenant-static-assets.md)
 <!-- docs-list:end -->

@@ -142,6 +142,14 @@ Path: `docs/adr/0010-htmx-pages-from-functions.md`
 - [Decision](adr/0010-htmx-pages-from-functions.md#decision)
 - [Consequences](adr/0010-htmx-pages-from-functions.md#consequences)
 
+### [ADR-0011: Static assets per tenant](adr/0011-static-assets-per-tenant.md)
+
+Path: `docs/adr/0011-static-assets-per-tenant.md`
+
+- [Context](adr/0011-static-assets-per-tenant.md#context)
+- [Decision](adr/0011-static-assets-per-tenant.md#decision)
+- [Consequences](adr/0011-static-assets-per-tenant.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -4620,6 +4628,22 @@ Path: `docs/reference/outbox-load-benchmark.md`
 - [Command](reference/outbox-load-benchmark.md#command)
 - [Environment and workload](reference/outbox-load-benchmark.md#environment-and-workload)
 - [Observed runs](reference/outbox-load-benchmark.md#observed-runs)
+
+### [Tenant static assets](reference/tenant-static-assets.md)
+
+Path: `docs/reference/tenant-static-assets.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Serving](reference/tenant-static-assets.md#serving)
+- [Paths and types](reference/tenant-static-assets.md#paths-and-types)
+- [Limits](reference/tenant-static-assets.md#limits)
+- [Admin API](reference/tenant-static-assets.md#admin-api)
+- [CLI](reference/tenant-static-assets.md#cli)
+- [From a function](reference/tenant-static-assets.md#from-a-function)
+
+</details>
 
 ## kvstore
 

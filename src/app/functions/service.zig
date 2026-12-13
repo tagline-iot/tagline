@@ -36,6 +36,9 @@ const db_mod = @import("../../lib/db.zig");
 const sqlite_mod = @import("../../lib/db/sqlite.zig");
 const uv_mod = @import("../../lib/uv.zig");
 const time_mod = @import("../../lib/time.zig");
+const static_assets = @import("../static_assets.zig");
+const assets_repo = @import("../repository/impl/assets_repository.zig");
+pub const freeAssetInfos = assets_repo.freeInfos;
 const logger_mod = @import("../../lib/logger.zig");
 const deferred_mod = @import("../../lib/http/deferred.zig");
 const response_mod = @import("../../lib/http/response.zig");
@@ -573,6 +576,39 @@ pub const Service = struct {
     pub fn deleteSecret(self: *Service, tenant_id: []const u8, name: []const u8) !void {
         if (!try secrets_repo.Repository.init(self.control).delete(tenant_id, name)) return error.SecretNotFound;
         logger_mod.info("functions", "secret_deleted", "secret deleted", .{ .tenant_id = tenant_id, .secret = name });
+    }
+
+    pub const AssetSaved = struct { result: assets_repo.PutResult, content_type: []const u8, sha256: [64]u8 };
+
+    /// Store a tenant asset (ADR-0011), creating the tenant if needed.
+    pub fn putAsset(self: *Service, tenant_id: []const u8, path: []const u8, body: []const u8) !AssetSaved {
+        if (!functions.manifest.validName(tenant_id)) return error.InvalidName;
+        if (!static_assets.validPath(path)) return error.InvalidAssetPath;
+        if (body.len > static_assets.max_asset_bytes) return error.AssetTooLarge;
+        const content_type = static_assets.contentType(path).?;
+        const sha256 = static_assets.sha256Hex(body);
+        try self.ensureTenant(tenant_id);
+        const result = try assets_repo.Repository.init(self.control).put(tenant_id, path, content_type, &sha256, body, time_mod.milliTimestamp(), .{
+            .max_assets = static_assets.max_assets_per_tenant,
+            .max_bytes = static_assets.max_bytes_per_tenant,
+        });
+        if (result != .unchanged) logger_mod.info("functions", "asset_saved", "asset saved", .{ .tenant_id = tenant_id, .path = path, .size = body.len });
+        return .{ .result = result, .content_type = content_type, .sha256 = sha256 };
+    }
+
+    /// The asset, owned by the caller, with its bytes only when `with_body`.
+    pub fn getAsset(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, path: []const u8, with_body: bool) !?assets_repo.Asset {
+        if (!functions.manifest.validName(tenant_id) or !static_assets.validPath(path)) return null;
+        return assets_repo.Repository.init(self.control).get(allocator, tenant_id, path, with_body);
+    }
+
+    pub fn listAssets(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]assets_repo.AssetInfo {
+        return assets_repo.Repository.init(self.control).list(allocator, tenant_id);
+    }
+
+    pub fn deleteAsset(self: *Service, tenant_id: []const u8, path: []const u8) !void {
+        if (!try assets_repo.Repository.init(self.control).delete(tenant_id, path)) return error.AssetNotFound;
+        logger_mod.info("functions", "asset_deleted", "asset deleted", .{ .tenant_id = tenant_id, .path = path });
     }
 
     /// `tagline:secrets` reads; called on pool threads (or the supervisor's)

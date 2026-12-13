@@ -155,6 +155,21 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 8) {
+        // Static assets per tenant (ADR-0011), served at /static/:tenant/...
+        // `sha256` is lowercase hex, the ETag.
+        try tx.exec(
+            "CREATE TABLE tenant_assets (" ++
+                "tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id), path TEXT NOT NULL, content_type TEXT NOT NULL, " ++
+                "sha256 TEXT NOT NULL, size INTEGER NOT NULL CHECK (size >= 0), body BLOB NOT NULL, " ++
+                "created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, path));",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(8, 'tenant_assets');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 

@@ -26,4 +26,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0008](0008-workers-managed-sources-feeding-functions.md) | Proposed | Workers: managed sources feeding functions |
 | [ADR-0009](0009-streams-sse-and-websocket-fan-out-from-functions.md) | Proposed | Streams: SSE and WebSocket fan-out from functions |
 | [ADR-0010](0010-htmx-pages-from-functions.md) | Proposed | htmx pages from functions |
+| [ADR-0011](0011-static-assets-per-tenant.md) | Proposed | Static assets per tenant |
 <!-- adr-index:end -->

@@ -1894,6 +1894,21 @@ test "tagline:html page() loads htmx from the server's path" {
         "\"errors\":true,\"noErrors\":true,\"unknown\":\"TypeError\"}");
 }
 
+test "tagline:http req.asset links to the tenant's static assets" {
+    const request = testRequest(
+        \\import { Request } from "tagline:http";
+        \\export function handler(event, context) {
+        \\  const req = new Request({ method: "GET", path: "/", rawPath: "/fn/acme/app" }, context);
+        \\  let missing = null;
+        \\  try { new Request({}, {}).asset("x.css"); } catch (error) { missing = error.message; }
+        \\  return { css: req.asset("css/app.css"), slash: req.asset("/img/logo one.svg"), missing };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"css\":\"/static/acme/css/app.css\",\"slash\":\"/static/acme/img/logo%20one.svg\"," ++
+        "\"missing\":\"req.asset needs the invocation's tenant\"}");
+}
+
 test "tagline:htmx reads htmx requests and shapes responses" {
     const request = testRequest(
         \\import { Router, HttpError } from "tagline:http";

@@ -8,6 +8,7 @@ const openapi_mod = @import("impl/openapi_handler.zig");
 const users_mod = @import("impl/users_handler.zig");
 const frontend_mod = @import("impl/frontend_handler.zig");
 const htmx_assets_mod = @import("impl/htmx_assets_handler.zig");
+const assets_mod = @import("impl/assets_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
@@ -76,6 +77,11 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.stream_dashboard, streams_mod.dashboard, &.{}),
     // Public: function pages load htmx from here (ADR-0010).
     api_mod.route(api_mod.htmx_asset, htmx_assets_mod.handle, &.{}),
+    // Tenant assets (ADR-0011): serving is public, uploads are admin-only.
+    api_mod.route(api_mod.asset_serve, assets_mod.serve, &.{}),
+    api_mod.route(api_mod.asset_put, assets_mod.put, &authenticated),
+    api_mod.route(api_mod.asset_list, assets_mod.list, &authenticated),
+    api_mod.route(api_mod.asset_delete, assets_mod.delete, &authenticated),
     // Keep this last: API and operational routes take precedence over the SPA.
     router_mod.Route.init(.GET, "/*", frontend_mod.handle, &.{}),
 };
@@ -91,4 +97,16 @@ test "htmx assets route is public and does not shadow the frontend's /assets" {
 
     const spa = try dispatcher.router.match(request_mod.Request.init(.GET, "/assets/index.js", "/assets/index.js", "", &.{}));
     try std.testing.expect(spa.matched.route.handler == frontend_mod.handle);
+}
+
+test "tenant assets are served publicly and managed with admin credentials" {
+    const request_mod = @import("../../lib/http/request.zig");
+    const serve = try dispatcher.router.match(request_mod.Request.init(.GET, "/static/acme/css/app.css", "/static/acme/css/app.css", "", &.{}));
+    try std.testing.expectEqualStrings("asset_serve", serve.matched.route.name.?);
+    try std.testing.expectEqual(@as(usize, 0), serve.matched.route.middlewares.len);
+    const upload = try dispatcher.router.match(request_mod.Request.init(.PUT, "/api/assets/acme/css/app.css", "/api/assets/acme/css/app.css", "", &.{}));
+    try std.testing.expectEqualStrings("asset_put", upload.matched.route.name.?);
+    try std.testing.expectEqualStrings("auth", upload.matched.route.middlewares[0].name);
+    const listing = try dispatcher.router.match(request_mod.Request.init(.GET, "/api/assets/acme", "/api/assets/acme", "", &.{}));
+    try std.testing.expectEqualStrings("asset_list", listing.matched.route.name.?);
 }

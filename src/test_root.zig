@@ -23,6 +23,9 @@ test {
     _ = @import("app/http/impl/users_handler.zig");
     _ = @import("app/http/impl/frontend_handler.zig");
     _ = @import("app/http/impl/htmx_assets_handler.zig");
+    _ = @import("app/http/impl/assets_handler.zig");
+    _ = @import("app/static_assets.zig");
+    _ = @import("app/repository/impl/assets_repository.zig");
     _ = @import("app/http/routes.zig");
     _ = @import("app/http/frontend_assets.zig");
     _ = @import("lib/http/response.zig");

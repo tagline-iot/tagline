@@ -158,6 +158,7 @@ generic for 5xx. If it sends nothing or throws, the JSON above is used.
 | `originalPath`, `baseUrl` | The full path within the function, and the mount prefix of the router |
 | `prefix` | Where the function is mounted on the server, e.g. `/fn/acme/todos` |
 | `url(path)` | An absolute path within the function: `prefix + baseUrl + path`. Use it for links and form actions, which then work wherever the function is mounted |
+| `asset(path)` | The URL of one of the tenant's [static assets](tenant-static-assets.md): `req.asset("css/app.css")` is `/static/acme/css/app.css` |
 | `params` | Route parameters |
 | `query` | Decoded query; repeated keys are joined with `,` |
 | `headers`, `get(name)`, `header(name)` | Headers with lowercase names; `get` ignores case |

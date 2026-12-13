@@ -141,6 +141,17 @@ export class Request {
         return this.prefix + this.baseUrl + (rest.startsWith("/") ? rest : `/${rest}`);
     }
 
+    /**
+     * The URL of one of the tenant's static assets (ADR-0011):
+     * `req.asset("css/app.css")` is "/static/acme/css/app.css".
+     */
+    asset(path) {
+        const tenant = this.context?.tenant;
+        if (!tenant) throw new Error("req.asset needs the invocation's tenant");
+        const rest = String(path).replace(/^\/+/, "");
+        return `/static/${encodeURIComponent(tenant)}/${rest.split("/").map(encodeURIComponent).join("/")}`;
+    }
+
     /** A request header, case-insensitively: `req.get("content-type")`. */
     get(name) {
         return this.headers[name.toLowerCase()];

@@ -1,4 +1,4 @@
-//! `tagline-fn deploy | list | invoke | worker | stream | secret`: manage
+//! `tagline-fn deploy | list | invoke | worker | stream | secret | asset`: manage
 //! functions (ADR-0006), workers (ADR-0008), streams (ADR-0009) and tenant
 //! secrets on a running server through its HTTP API. The
 //! server validates, versions and activates; this side builds the request,
@@ -20,6 +20,9 @@ pub const usage =
     \\       tagline-fn secret set <tenant> <name> [<value> | - | --from-file <path>] [server options]
     \\       tagline-fn secret list <tenant> [server options]
     \\       tagline-fn secret delete <tenant> <name> [server options]
+    \\       tagline-fn asset put <tenant> <file-or-directory> [--prefix <path>] [server options]
+    \\       tagline-fn asset list <tenant> [server options]
+    \\       tagline-fn asset delete <tenant> <path> [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
@@ -81,6 +84,12 @@ pub const usage =
     \\prefer the last two, which keep it out of shell history. secret list
     \\shows names and update times, never values.
     \\
+    \\asset put uploads a file, or every file under a directory, as tenant
+    \\static assets served at /static/<tenant>/<path> (ADR-0011). Paths are
+    \\relative to the directory (a file's own name), under --prefix if given.
+    \\Unchanged files are skipped; hidden files and files of types the server
+    \\does not serve (such as .html) are reported and skipped.
+    \\
     \\server options:
     \\  --url <url>              server base URL (default: $TAGLINE_URL or http://127.0.0.1:8080)
     \\  --user <name>            admin user (default: $TAGLINE_ADMIN_USER)
@@ -90,13 +99,15 @@ pub const usage =
 
 pub const max_source_bytes = 1024 * 1024;
 
-pub const Command = enum { deploy, list, invoke, worker, stream, secret };
+pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset };
 
 pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
 
 pub const StreamAction = enum { token, list };
 
 pub const SecretAction = enum { set, list, delete };
+
+pub const AssetAction = enum { put, list, delete };
 
 /// Worker spec options; `null` and empty mean "not given".
 pub const WorkerFlags = struct {
@@ -184,6 +195,8 @@ const Options = struct {
     ttl_seconds: ?u32 = null,
     stream_send: bool = false,
     secret_action: ?SecretAction = null,
+    asset_action: ?AssetAction = null,
+    prefix: ?[]const u8 = null,
     from_file: ?[]const u8 = null,
     spec_path: ?[]const u8 = null,
     worker: WorkerFlags = .{},
@@ -240,6 +253,17 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
             return 2;
         };
     }
+    if (command == .asset) {
+        const action = arguments.next() orelse "";
+        if (std.mem.eql(u8, action, "--help") or std.mem.eql(u8, action, "-h")) {
+            std.debug.print("{s}", .{usage});
+            return 0;
+        }
+        options.asset_action = std.meta.stringToEnum(AssetAction, action) orelse {
+            std.debug.print("error: asset takes put, list or delete\n\n{s}", .{usage});
+            return 2;
+        };
+    }
     parseArgs(allocator, command, arguments, &options) catch |err| {
         if (err == error.Help) {
             std.debug.print("{s}", .{usage});
@@ -255,6 +279,7 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
         .worker => worker(init, &options),
         .stream => stream(init, &options),
         .secret => secret(init, &options),
+        .asset => asset(init, &options),
     } catch |err| fail("{s}", .{@errorName(err)});
 }
 
@@ -318,6 +343,9 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         } else if (std.mem.eql(u8, argument, "--ttl")) {
             if (options.stream_action != .token) return error.NotForThisCommand;
             options.ttl_seconds = try positive(value);
+        } else if (std.mem.eql(u8, argument, "--prefix")) {
+            if (options.asset_action != .put) return error.NotForThisCommand;
+            options.prefix = std.mem.trim(u8, value, "/");
         } else if (std.mem.eql(u8, argument, "--from-file")) {
             if (options.secret_action != .set) return error.NotForThisCommand;
             options.from_file = value;
@@ -374,6 +402,10 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             .set => if (options.from_file != null) count == 2 else count == 3,
             .list => count == 1,
             .delete => count == 2,
+        },
+        .asset => switch (options.asset_action.?) {
+            .put, .delete => count == 2,
+            .list => count == 1,
         },
     };
     if (!valid_count) return error.WrongArgumentCount;
@@ -877,6 +909,119 @@ fn secret(init: std.process.Init, options: *Options) !u8 {
     return send(init, options.server, .PUT, target, body.written());
 }
 
+fn asset(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const positional = options.positional.items;
+    const tenant = positional[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    switch (options.asset_action.?) {
+        .list => {
+            const target = try std.fmt.allocPrint(allocator, "/api/assets/{s}", .{tenant});
+            defer allocator.free(target);
+            return send(init, options.server, .GET, target, null);
+        },
+        .delete => {
+            const target = try std.fmt.allocPrint(allocator, "/api/assets/{s}/{s}", .{ tenant, std.mem.trim(u8, positional[1], "/") });
+            defer allocator.free(target);
+            return send(init, options.server, .DELETE, target, null);
+        },
+        .put => return putAssets(init, options, tenant, positional[1]),
+    }
+}
+
+/// Hashes of the tenant's assets by path, to skip unchanged files.
+fn remoteHashes(init: std.process.Init, options: *Options, tenant: []const u8, arena: std.mem.Allocator) !std.StringHashMapUnmanaged([]const u8) {
+    var hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
+    const target = try std.fmt.allocPrint(arena, "/api/assets/{s}", .{tenant});
+    var reply = try call(init, options.server, .GET, target, null, "application/json");
+    defer reply.deinit(init.gpa);
+    if (!reply.ok()) return hashes;
+    const Listing = struct { assets: []const struct { path: []const u8, sha256: []const u8 } };
+    const parsed = std.json.parseFromSliceLeaky(Listing, arena, reply.body, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return hashes;
+    for (parsed.assets) |item| try hashes.put(arena, item.path, item.sha256);
+    return hashes;
+}
+
+fn putAssets(init: std.process.Init, options: *Options, tenant: []const u8, source: []const u8) !u8 {
+    const io = init.io;
+    var arena_state = std.heap.ArenaAllocator.init(init.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const prefix = options.prefix orelse "";
+
+    // (local path, asset path) pairs.
+    var files: std.ArrayList([2][]const u8) = .empty;
+    const cwd = std.Io.Dir.cwd();
+    const stat = cwd.statFile(io, source, .{}) catch |err| return fail("cannot read {s}: {s}", .{ source, @errorName(err) });
+    if (stat.kind == .directory) {
+        var dir = cwd.openDir(io, source, .{ .iterate = true }) catch |err| return fail("cannot open {s}: {s}", .{ source, @errorName(err) });
+        defer dir.close(io);
+        var walker = try dir.walk(arena);
+        defer walker.deinit();
+        while (try walker.next(io)) |entry| {
+            if (entry.kind != .file) continue;
+            const relative = try std.mem.replaceOwned(u8, arena, entry.path, std.fs.path.sep_str, "/");
+            const local = try std.fs.path.join(arena, &.{ source, entry.path });
+            try files.append(arena, .{ local, relative });
+        }
+        std.mem.sort([2][]const u8, files.items, {}, struct {
+            fn lessThan(_: void, a: [2][]const u8, b: [2][]const u8) bool {
+                return std.mem.lessThan(u8, a[1], b[1]);
+            }
+        }.lessThan);
+    } else {
+        try files.append(arena, .{ source, std.fs.path.basename(source) });
+    }
+
+    var hashes = remoteHashes(init, options, tenant, arena) catch |err| return failCall(options.server, err);
+    var uploaded: usize = 0;
+    var unchanged: usize = 0;
+    var skipped: usize = 0;
+    var failed: usize = 0;
+    for (files.items) |file| {
+        const path = if (prefix.len == 0) file[1] else try std.fmt.allocPrint(arena, "{s}/{s}", .{ prefix, file[1] });
+        var hidden = false;
+        var segments = std.mem.splitScalar(u8, path, '/');
+        while (segments.next()) |segment| if (segment.len != 0 and segment[0] == '.') {
+            hidden = true;
+        };
+        if (hidden) {
+            skipped += 1;
+            continue;
+        }
+        const bytes = cwd.readFileAlloc(io, file[0], init.gpa, .limited(64 * 1024 * 1024)) catch |err| {
+            std.debug.print("error: cannot read {s}: {s}\n", .{ file[0], @errorName(err) });
+            failed += 1;
+            continue;
+        };
+        defer init.gpa.free(bytes);
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        if (hashes.get(path)) |remote| if (std.mem.eql(u8, remote, &hex)) {
+            unchanged += 1;
+            continue;
+        };
+        const target = try std.fmt.allocPrint(arena, "/api/assets/{s}/{s}", .{ tenant, path });
+        var reply = call(init, options.server, .PUT, target, bytes, "application/octet-stream") catch |err| return failCall(options.server, err);
+        defer reply.deinit(init.gpa);
+        if (reply.ok()) {
+            uploaded += 1;
+            try printStdout(io, try std.fmt.allocPrint(arena, "uploaded {s} ({d} bytes)", .{ path, bytes.len }));
+        } else if (@backingInt(reply.status) == 400 and files.items.len > 1) {
+            // A directory may hold files the server does not serve (README.md, .html).
+            skipped += 1;
+            std.debug.print("skipped {s}: not a path or type the server serves\n", .{path});
+        } else {
+            failed += 1;
+            std.debug.print("{s}: ", .{path});
+            reply.printError();
+        }
+    }
+    try printStdout(io, try std.fmt.allocPrint(arena, "{d} uploaded, {d} unchanged, {d} skipped, {d} failed", .{ uploaded, unchanged, skipped, failed }));
+    return if (failed == 0) 0 else 1;
+}
+
 /// Drop one trailing newline, which `echo` and editors add.
 fn trimNewline(bytes: []const u8) []const u8 {
     if (std.mem.endsWith(u8, bytes, "\r\n")) return bytes[0 .. bytes.len - 2];
@@ -913,38 +1058,68 @@ fn stream(init: std.process.Init, options: *Options) !u8 {
 /// Send one request; print the response body on stdout for 2xx (exit 0),
 /// on stderr with the status otherwise (exit 1).
 fn send(init: std.process.Init, server: Server, method: std.http.Method, target: []const u8, body: ?[]const u8) !u8 {
+    var reply = call(init, server, method, target, body, "application/json") catch |err| return failCall(server, err);
+    defer reply.deinit(init.gpa);
+    if (reply.ok()) {
+        try printStdout(init.io, reply.body);
+        return 0;
+    }
+    reply.printError();
+    return 1;
+}
+
+const Reply = struct {
+    status: std.http.Status,
+    body: []u8,
+
+    fn ok(self: Reply) bool {
+        const code = @backingInt(self.status);
+        return code >= 200 and code < 300;
+    }
+
+    fn printError(self: Reply) void {
+        std.debug.print("error: {d} {s}\n{s}\n", .{ @backingInt(self.status), self.status.phrase() orelse "", self.body });
+    }
+
+    fn deinit(self: *Reply, allocator: std.mem.Allocator) void {
+        allocator.free(self.body);
+    }
+};
+
+fn failCall(server: Server, err: anyerror) u8 {
+    return switch (err) {
+        error.NoUser => fail("no admin user: set TAGLINE_ADMIN_USER or pass --user", .{}),
+        error.NoPassword => fail("no admin password: set TAGLINE_ADMIN_PASS or pass --password", .{}),
+        else => fail("cannot reach {s}: {s}", .{ server.url, @errorName(err) }),
+    };
+}
+
+/// One request with admin credentials; the reply's body is owned by the caller.
+fn call(init: std.process.Init, server: Server, method: std.http.Method, target: []const u8, body: ?[]const u8, content_type: []const u8) !Reply {
     const allocator = init.gpa;
-    const io = init.io;
-    const user = server.user orelse return fail("no admin user: set TAGLINE_ADMIN_USER or pass --user", .{});
-    const password = server.password orelse return fail("no admin password: set TAGLINE_ADMIN_PASS or pass --password", .{});
+    const user = server.user orelse return error.NoUser;
+    const password = server.password orelse return error.NoPassword;
     const authorization = try basicAuthorization(allocator, user, password);
     defer allocator.free(authorization);
     const url = try std.fmt.allocPrint(allocator, "{s}{s}", .{ std.mem.trimEnd(u8, server.url, "/"), target });
     defer allocator.free(url);
 
-    var client: std.http.Client = .{ .allocator = allocator, .io = io };
+    var client: std.http.Client = .{ .allocator = allocator, .io = init.io };
     defer client.deinit();
     var response: std.Io.Writer.Allocating = .init(allocator);
     defer response.deinit();
-    const result = client.fetch(.{
+    const result = try client.fetch(.{
         .location = .{ .url = url },
         .method = method,
         .payload = body,
         .keep_alive = false,
         .headers = .{
             .authorization = .{ .override = authorization },
-            .content_type = .{ .override = "application/json" },
+            .content_type = .{ .override = content_type },
         },
         .response_writer = &response.writer,
-    }) catch |err| return fail("cannot reach {s}: {s}", .{ server.url, @errorName(err) });
-
-    const status = @backingInt(result.status);
-    if (status >= 200 and status < 300) {
-        try printStdout(io, response.written());
-        return 0;
-    }
-    std.debug.print("error: {d} {s}\n{s}\n", .{ status, result.status.phrase() orelse "", response.written() });
-    return 1;
+    });
+    return .{ .status = result.status, .body = try response.toOwnedSlice() };
 }
 
 pub fn basicAuthorization(allocator: std.mem.Allocator, user: []const u8, password: []const u8) ![]u8 {
