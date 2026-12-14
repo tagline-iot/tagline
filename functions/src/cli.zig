@@ -28,7 +28,7 @@ const Options = local.Options;
 const usage =
     \\usage: tagline-fn run <handler.js> [event-json] [options]
     \\       tagline-fn sandbox-check
-    \\       tagline-fn deploy | list | invoke | worker | stream | secret | asset | logs | replay ...   (see tagline-fn deploy --help)
+    \\       tagline-fn deploy | list | invoke | worker | stream | secret | asset | logs | replay | debug ...   (see tagline-fn deploy --help)
     \\
     \\options:
     \\  --event-file <path>    read the event JSON from a file

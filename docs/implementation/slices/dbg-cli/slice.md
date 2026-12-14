@@ -39,6 +39,11 @@ ADR-0013 Sessions and access, slice 5
 
 - `tagline-fn debug <tenant> <function> [event] [--invocation <id>] [--worker <name>] [--version <n>]`.
 
+Implemented as:
+
+- `functions/src/remote.zig`: `tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--json]`. The function may be left out with `--invocation` or `--worker`. It prints when the session ends, the DevTools URL, a VS Code `launch.json` attach entry (`"type": "node"`, `websocketAddress`, `continueOnAttach`) and the WebSocket URL. `--json` prints the server's answer instead.
+- Arguments are checked before the request: a target is needed, a function and `--worker` exclude each other, and so do an event and `--invocation`; the event must be JSON.
+
 ### Excluded
 
 - Opening a browser.
@@ -48,14 +53,14 @@ ADR-0013 Sessions and access, slice 5
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test`; a live session. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd functions && zig build test`; a live session. | Passed: functions 99 and CLI 13 tests (2 new: the request body and argument checks; the printed instructions). Live: against a server on port 9080, `tagline-fn debug acme calc '{"n":4}'` printed the entry; a CDP client attached with its `websocketAddress` and got the result `{"total":10}` and close code 1000; a second session got 409; a missing target exits with an argument error. Not run: attaching from Chrome DevTools or VS Code themselves. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -63,7 +68,8 @@ ADR-0013 Sessions and access, slice 5
 
 ## Remaining limitations
 
-- None recorded yet.
+- The CLI cannot close a session; use `DELETE /api/debug/<tenant>/<session>`, or wait for its limits.
+- The printed entry has not yet been tried in VS Code itself.
 
 ## Slice sizing
 

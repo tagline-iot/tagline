@@ -1,4 +1,4 @@
-//! `tagline-fn deploy | list | invoke | worker | stream | secret | asset`: manage
+//! `tagline-fn deploy | list | invoke | worker | stream | secret | asset | debug`: manage
 //! functions (ADR-0006), workers (ADR-0008), streams (ADR-0009) and tenant
 //! secrets on a running server through its HTTP API. The
 //! server validates, versions and activates; this side builds the request,
@@ -28,6 +28,7 @@ pub const usage =
     \\       tagline-fn logs <tenant> [function] [--failed | --status <status>] [--trigger <trigger>] [--trace <trace-id>] [--limit <n>] [--follow] [--json] [server options]
     \\       tagline-fn logs <tenant> --id <invocation-id> [--json] [server options]
     \\       tagline-fn replay <tenant> <invocation-id> [--data <path>] [--secret <name>=<value>]... [server options]
+    \\       tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--json] [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
@@ -98,6 +99,14 @@ pub const usage =
     \\Unchanged files are skipped; hidden files and files of types the server
     \\does not serve (such as .html) are reported and skipped.
     \\
+    \\debug creates a debug session on the server (ADR-0013) and prints a DevTools
+    \\URL and a VS Code attach entry. The run uses the function's active version
+    \\(or --version) with the event given, the captured event of --invocation, or
+    \\for a cron --worker its next firing. Its writes go to a copy of the tenant
+    \\data and are discarded. The URL admits one connection; the session ends
+    \\with the run, after 10 minutes without a debugger message, or after 30.
+    \\--json prints the server's answer instead.
+    \\
     \\server options:
     \\  --url <url>              server base URL (default: $TAGLINE_URL or http://127.0.0.1:8080)
     \\  --user <name>            admin user (default: $TAGLINE_ADMIN_USER)
@@ -107,7 +116,7 @@ pub const usage =
 
 pub const max_source_bytes = 1024 * 1024;
 
-pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset, logs, replay };
+pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset, logs, replay, debug };
 
 pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
 
@@ -206,6 +215,14 @@ const LogsFlags = struct {
     id: ?[]const u8 = null,
 };
 
+/// `tagline-fn debug` options.
+pub const DebugFlags = struct {
+    invocation: ?[]const u8 = null,
+    worker: ?[]const u8 = null,
+    version: ?u32 = null,
+    json: bool = false,
+};
+
 const Options = struct {
     positional: std.ArrayList([]const u8) = .empty,
     server: Server = .{},
@@ -227,6 +244,7 @@ const Options = struct {
     /// `tagline-fn replay`: the local data file and secrets.
     replay_data: ?[]const u8 = null,
     replay_secrets: std.ArrayList([]const u8) = .empty,
+    debug: DebugFlags = .{},
 
     fn deinit(self: *Options, allocator: std.mem.Allocator) void {
         self.positional.deinit(allocator);
@@ -310,6 +328,7 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
         .asset => asset(init, &options),
         .logs => logs(init, &options),
         .replay => replay(init, &options),
+        .debug => debug(init, &options),
     } catch |err| fail("{s}", .{@errorName(err)});
 }
 
@@ -331,6 +350,11 @@ fn argumentMessage(err: anyerror) []const u8 {
         error.InvalidQueryWord => "--status and --trigger take a word of a-z, 0-9 and _",
         error.IdAndFilters => "--id shows one invocation; it cannot be combined with filters or --follow",
         error.FailedAndStatus => "pass --failed or --status, not both",
+        error.InvalidName => "names use lowercase letters, digits, '-' and '_' (at most 64)",
+        error.NoDebugTarget => "name a function, a --worker or an --invocation",
+        error.FunctionAndWorker => "name a function or a --worker, not both",
+        error.EventAndInvocation => "give an event or an --invocation, not both",
+        error.InvalidEvent => "the event must be JSON",
         else => @errorName(err),
     };
 }
@@ -372,6 +396,9 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             if (command != .invoke) return error.NotForThisCommand;
             options.async_invoke = true;
             continue;
+        } else if (command == .debug and std.mem.eql(u8, argument, "--json")) {
+            options.debug.json = true;
+            continue;
         } else if (std.mem.eql(u8, argument, "--failed") or std.mem.eql(u8, argument, "--follow") or std.mem.eql(u8, argument, "--json")) {
             if (command != .logs) return error.NotForThisCommand;
             if (std.mem.eql(u8, argument, "--failed")) {
@@ -402,6 +429,15 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
                 options.replay_data = value;
             } else if (std.mem.eql(u8, argument, "--secret")) {
                 try options.replay_secrets.append(allocator, value);
+            } else return error.UnknownOption;
+        } else if (command == .debug) {
+            if (std.mem.eql(u8, argument, "--invocation")) {
+                options.debug.invocation = value;
+            } else if (std.mem.eql(u8, argument, "--worker")) {
+                if (!functions.manifest.validName(value)) return error.InvalidName;
+                options.debug.worker = value;
+            } else if (std.mem.eql(u8, argument, "--version")) {
+                options.debug.version = try positive(value);
             } else return error.UnknownOption;
         } else if (command == .logs) {
             if (std.mem.eql(u8, argument, "--status")) {
@@ -480,6 +516,7 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         },
         .logs => if (options.logs.id != null) count == 1 else count == 1 or count == 2,
         .replay => count == 2,
+        .debug => count >= 1 and count <= 3,
     };
     if (!valid_count) return error.WrongArgumentCount;
     if (command == .logs) {
@@ -488,6 +525,7 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         if (by_id and list_flags) return error.IdAndFilters;
         if (options.logs.failed and options.logs.status != null) return error.FailedAndStatus;
     }
+    if (command == .debug) try checkDebugArgs(options);
     if (options.manifest_path != null and flags.any()) return error.ManifestAndFlags;
     if (command == .worker) {
         if (options.spec_path != null and (options.worker.anySource() or options.worker.function != null)) return error.SpecAndFlags;
@@ -1339,6 +1377,117 @@ fn replay(init: std.process.Init, options: *Options) !u8 {
     });
 }
 
+/// `tagline-fn debug <tenant> [function] [event-json]`: positional
+/// `function` and `event`, and which combinations make a target.
+fn checkDebugArgs(options: *const Options) !void {
+    const positional = options.positional.items;
+    const function: ?[]const u8 = if (positional.len >= 2) positional[1] else null;
+    const event: ?[]const u8 = if (positional.len == 3) positional[2] else null;
+    if (function) |name| if (!functions.manifest.validName(name)) return error.InvalidName;
+    if (function != null and options.debug.worker != null) return error.FunctionAndWorker;
+    if (function == null and options.debug.worker == null and options.debug.invocation == null) return error.NoDebugTarget;
+    if (event != null and options.debug.invocation != null) return error.EventAndInvocation;
+}
+
+/// The body of `POST /api/debug/:tenant`. `event_json` must be JSON.
+pub fn debugRequest(allocator: std.mem.Allocator, function: ?[]const u8, event_json: ?[]const u8, flags: DebugFlags) ![]u8 {
+    if (event_json) |event| {
+        if (!(std.json.validate(allocator, event) catch false)) return error.InvalidEvent;
+    }
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    try json.beginObject();
+    if (function) |name| {
+        try json.objectField("function");
+        try json.write(name);
+    }
+    if (flags.worker) |name| {
+        try json.objectField("worker");
+        try json.write(name);
+    }
+    if (flags.version) |number| {
+        try json.objectField("version");
+        try json.write(number);
+    }
+    if (flags.invocation) |id| {
+        try json.objectField("invocationId");
+        try json.write(id);
+    }
+    if (event_json) |event| {
+        try json.objectField("event");
+        try json.beginWriteRaw();
+        try json.writer.writeAll(event);
+        json.endWriteRaw();
+    }
+    try json.endObject();
+    return out.toOwnedSlice();
+}
+
+pub const DebugSession = struct {
+    session: []const u8,
+    websocketUrl: []const u8,
+    devtoolsUrl: []const u8,
+    expiresAtMs: i64,
+};
+
+/// What `tagline-fn debug` prints: how to attach Chrome DevTools and VS
+/// Code to the session.
+pub fn writeDebugInstructions(allocator: std.mem.Allocator, w: *std.Io.Writer, tenant: []const u8, label: []const u8, session: DebugSession) !void {
+    const expires_s: u64 = @intCast(@max(0, @divFloor(session.expiresAtMs, 1000)));
+    const day_seconds = std.time.epoch.EpochSeconds{ .secs = expires_s };
+    const time = day_seconds.getDaySeconds();
+    try w.print("Debug session {s} for {s}/{s}, until {d:0>2}:{d:0>2}:{d:0>2} UTC. Its URL admits one connection.\n\n", .{
+        session.session, tenant, label, time.getHoursIntoDay(), time.getMinutesIntoHour(), time.getSecondsIntoMinute(),
+    });
+    try w.print("Chrome: paste into the address bar\n  {s}\n\n", .{session.devtoolsUrl});
+    try w.writeAll("VS Code: add to \"configurations\" in .vscode/launch.json, then start it\n");
+    var json: std.json.Stringify = .{ .writer = w, .options = .{ .whitespace = .indent_2 } };
+    const name = try std.fmt.allocPrint(allocator, "tagline {s}/{s}", .{ tenant, label });
+    defer allocator.free(name);
+    try json.write(.{
+        .type = "node",
+        .request = "attach",
+        .name = name,
+        .websocketAddress = session.websocketUrl,
+        .continueOnAttach = true,
+    });
+    try w.print("\n\nWebSocket (any CDP client): {s}\n", .{session.websocketUrl});
+}
+
+/// `tagline-fn debug`: create a debug session (ADR-0013) and print how to
+/// attach to it.
+fn debug(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const positional = options.positional.items;
+    const tenant = positional[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    const function: ?[]const u8 = if (positional.len >= 2) positional[1] else null;
+    const event: ?[]const u8 = if (positional.len == 3) positional[2] else null;
+    const body = debugRequest(allocator, function, event, options.debug) catch |err| return fail("{s}", .{argumentMessage(err)});
+    defer allocator.free(body);
+    const target = try std.fmt.allocPrint(allocator, "/api/debug/{s}", .{tenant});
+    defer allocator.free(target);
+    var reply = call(init, options.server, .POST, target, body, "application/json") catch |err| return failCall(options.server, err);
+    defer reply.deinit(allocator);
+    if (!reply.ok()) {
+        reply.printError();
+        return 1;
+    }
+    if (options.debug.json) {
+        try printStdout(init.io, reply.body);
+        return 0;
+    }
+    const parsed = std.json.parseFromSlice(DebugSession, allocator, reply.body, .{ .ignore_unknown_fields = true }) catch return fail("unexpected reply: {s}", .{reply.body});
+    defer parsed.deinit();
+    const label = function orelse options.debug.worker orelse options.debug.invocation.?;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try writeDebugInstructions(allocator, &out.writer, tenant, label, parsed.value);
+    try printStdout(init.io, out.written());
+    return 0;
+}
+
 /// Send one request; print the response body on stdout for 2xx (exit 0),
 /// on stderr with the status otherwise (exit 1).
 fn send(init: std.process.Init, server: Server, method: std.http.Method, target: []const u8, body: ?[]const u8) !u8 {
@@ -1603,4 +1752,62 @@ test "a replay takes the captured event and the version's manifest and source" {
     var uncaptured = try replayOf(allocator, "{\"function\":\"pay\",\"version\":1}");
     defer uncaptured.deinit();
     try std.testing.expect(uncaptured.event_json == null);
+}
+
+test "debug arguments make a session request" {
+    const allocator = std.testing.allocator;
+    const body = try debugRequest(allocator, "calc", "{\"n\": 4}", .{ .version = 2 });
+    defer allocator.free(body);
+    try std.testing.expectEqualStrings("{\"function\":\"calc\",\"version\":2,\"event\":{\"n\": 4}}", body);
+    const replayed = try debugRequest(allocator, null, null, .{ .invocation = "debug:\"x", .worker = "nightly" });
+    defer allocator.free(replayed);
+    try std.testing.expectEqualStrings("{\"worker\":\"nightly\",\"invocationId\":\"debug:\\\"x\"}", replayed);
+    try std.testing.expectError(error.InvalidEvent, debugRequest(allocator, "calc", "{n:", .{}));
+
+    var options = Options{};
+    defer options.deinit(allocator);
+    try options.positional.append(allocator, "acme");
+    try std.testing.expectError(error.NoDebugTarget, checkDebugArgs(&options));
+    options.debug.invocation = "abc";
+    try checkDebugArgs(&options);
+    try options.positional.append(allocator, "calc");
+    try options.positional.append(allocator, "{}");
+    try std.testing.expectError(error.EventAndInvocation, checkDebugArgs(&options));
+    options.debug.invocation = null;
+    try checkDebugArgs(&options);
+    options.debug.worker = "nightly";
+    try std.testing.expectError(error.FunctionAndWorker, checkDebugArgs(&options));
+    options.debug.worker = null;
+    options.positional.items[1] = "Calc";
+    try std.testing.expectError(error.InvalidName, checkDebugArgs(&options));
+}
+
+test "debug prints a DevTools URL and a VS Code attach entry" {
+    const allocator = std.testing.allocator;
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    defer out.deinit();
+    try writeDebugInstructions(allocator, &out.writer, "acme", "calc", .{
+        .session = "0123",
+        .websocketUrl = "ws://127.0.0.1:9080/debug/acme/0123?token=ab",
+        .devtoolsUrl = "devtools://devtools/bundled/js_app.html?v8only=true&ws=127.0.0.1:9080/debug/acme/0123%3Ftoken%3Dab",
+        .expiresAtMs = 1_797_240_931_796,
+    });
+    try std.testing.expectEqualStrings(
+        \\Debug session 0123 for acme/calc, until 09:35:31 UTC. Its URL admits one connection.
+        \\
+        \\Chrome: paste into the address bar
+        \\  devtools://devtools/bundled/js_app.html?v8only=true&ws=127.0.0.1:9080/debug/acme/0123%3Ftoken%3Dab
+        \\
+        \\VS Code: add to "configurations" in .vscode/launch.json, then start it
+        \\{
+        \\  "type": "node",
+        \\  "request": "attach",
+        \\  "name": "tagline acme/calc",
+        \\  "websocketAddress": "ws://127.0.0.1:9080/debug/acme/0123?token=ab",
+        \\  "continueOnAttach": true
+        \\}
+        \\
+        \\WebSocket (any CDP client): ws://127.0.0.1:9080/debug/acme/0123?token=ab
+        \\
+    , out.written());
 }
