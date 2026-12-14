@@ -9,6 +9,8 @@
       "cwd": "${workspaceFolder}",
       "args": [],
       "env": {
+        "TAGLINE_ADMIN_USER": "admin",
+        "TAGLINE_ADMIN_PASS": "admin",
         "TAGLINE_DB_PATH": "${workspaceFolder}/data/tagline.db",
         "TAGLINE_FRONTEND_PATH": "${workspaceFolder}/ui",
         "TAGLINE_LOG_DIR": "${workspaceFolder}/data/logs"
@@ -17,15 +19,25 @@
       "stopOnEntry": false
     },
     {
-      // Debugs one request of the todos function on the running server
-      // (ADR-0013). Start "Tagline: run with todos" first.
-      "name": "Tagline: debug todos",
+      // Attaches the native debugger to a server that is already running,
+      // e.g. from "Tagline: run": pick the tagline process from the list.
+      "name": "Tagline: attach",
+      "type": "lldb",
+      "request": "attach",
+      "pid": "${command:pickMyProcess}"
+    },
+    {
+      // Debugs the deployed function in the open file (e.g.
+      // functions/examples/todo.js) on the running server, with an event
+      // picked in the terminal (ADR-0013). Start the server first, e.g.
+      // "Tagline: run with todos".
+      "name": "Tagline: debug current file",
       "type": "node",
       "request": "attach",
       "websocketAddress": "ws://127.0.0.1:9229/",
       "continueOnAttach": true,
-      "preLaunchTask": "Tagline: todos debug session",
-      "postDebugTask": "Tagline: stop todos debug session"
+      "preLaunchTask": "Tagline: debug session for current file",
+      "postDebugTask": "Tagline: stop debug session"
     }
   ]
 }

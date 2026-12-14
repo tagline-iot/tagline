@@ -128,7 +128,8 @@ deploy_one() {
         fi
         "$fn" asset put "$tenant" "$here/todo-assets" --prefix todo
         "$fn" deploy "$tenant" todos "$here/todo.js" --request --public \
-            --documents todo_lists=rw --secret todo-users --secret todo-session-key --secret todo-csrf ;;
+            --documents todo_lists=rw --secret todo-users --secret todo-session-key --secret todo-csrf \
+            --capture-events ;;
     order-audit)
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \

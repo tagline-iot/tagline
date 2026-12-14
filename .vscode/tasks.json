@@ -69,20 +69,22 @@
       "problemMatcher": []
     },
     {
-      "label": "Tagline: todos debug session",
-      "detail": "Create a debug session for the todos function and relay it to ws://127.0.0.1:9229/",
+      "label": "Tagline: debug session for current file",
+      "detail": "Find the deployed function in the open file, pick an event, and relay a debug session to ws://127.0.0.1:9229/",
       "type": "shell",
       "command": "node",
       "args": [
-        "functions/examples/todo-debug.mjs",
-        "${input:todoScenario}"
+        "functions/tools/tagline-debug.mjs",
+        "${file}"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
       },
       "isBackground": true,
+      // Focused, to answer which event to send.
       "presentation": {
         "reveal": "always",
+        "focus": true,
         "panel": "dedicated",
         "clear": true
       },
@@ -98,10 +100,10 @@
       }
     },
     {
-      "label": "Tagline: stop todos debug session",
-      "detail": "End the todos debug session task (run after debugging stops)",
+      "label": "Tagline: stop debug session",
+      "detail": "End the debug session task (run after debugging stops)",
       "type": "shell",
-      "command": "echo ${input:stopTodoDebugSession}",
+      "command": "echo ${input:stopDebugSession}",
       "presentation": {
         "reveal": "never",
         "close": true
@@ -187,22 +189,10 @@
   ],
   "inputs": [
     {
-      "id": "todoScenario",
-      "type": "pickString",
-      "description": "Which todos request to debug",
-      "options": [
-        { "label": "page: GET / as alice (the list)", "value": "page" },
-        { "label": "add: POST /todos as alice (adds a todo, discarded)", "value": "add" },
-        { "label": "login: POST /login as alice (password check)", "value": "login" },
-        { "label": "signed-out: GET / without a session (redirect)", "value": "signed-out" }
-      ],
-      "default": "page"
-    },
-    {
-      "id": "stopTodoDebugSession",
+      "id": "stopDebugSession",
       "type": "command",
       "command": "workbench.action.tasks.terminate",
-      "args": "Tagline: todos debug session"
+      "args": "Tagline: debug session for current file"
     }
   ]
 }

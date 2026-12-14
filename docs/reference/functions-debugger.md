@@ -144,6 +144,37 @@ number.
 tagline-fn debug acme todos --source functions/examples/todo.js
 ```
 
+### From the editor with F5
+
+In this repository, VS Code (or VSCodium) can debug the function in the open
+file. Open the file, choose *Tagline: debug current file* in *Run and
+Debug*, and press F5. The task terminal asks which event to send; set
+breakpoints in the file and the run stops at them.
+
+The entry runs `functions/tools/tagline-debug.mjs <file>`, which you can
+also run from a terminal:
+
+1. It finds the deployed function whose source has the file's SHA-256. If
+   none does, it takes the function named like the file and warns that
+   lines may be off.
+2. It offers these events:
+   - those in `<name>.debug.mjs` next to the file: a module that exports
+     `events`, async functions `(context) => event`, for events that need
+     work first, such as signing in
+     ([`todo.debug.mjs`](../../functions/examples/todo.debug.mjs));
+   - those in `<name>.events.json`: `{"<event name>": <event>, …}`;
+   - the last 3 invocations of the version, when it was deployed with
+     `--capture-events`;
+   - an empty event.
+3. It creates the session with the file as `sourceUrl`, and relays it to
+   `ws://127.0.0.1:9229/`, where the editor attaches.
+
+Stopping the debugger closes the session. To choose without the prompt,
+give the event's name or number as the second argument or in
+`TAGLINE_DEBUG_EVENT`. The script reads `TAGLINE_URL`, `TAGLINE_ADMIN_USER`,
+`TAGLINE_ADMIN_PASS`, `TAGLINE_TENANT` (`acme`) and `TAGLINE_DEBUG_PORT`
+(`9229`).
+
 ### What the debugger does
 
 - Breakpoints by line, set and removed at any time. Conditions on

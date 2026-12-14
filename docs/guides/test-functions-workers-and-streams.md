@@ -590,6 +590,11 @@ command again for each attempt.
 3. The run stops at the throw; the *Call Stack* and *Variables* views show
    the frames as in DevTools.
 
+In this repository you can skip the copying: open `orders.js`, choose
+*Tagline: debug current file* and press F5, then pick the recorded
+invocation in the terminal. See
+[From the editor with F5](../reference/functions-debugger.md#from-the-editor-with-f5).
+
 The run sees `orders/o-1`, as the server's invocation did, but whatever it
 writes goes to a copy that is discarded. Its record has trigger `debug`:
 
