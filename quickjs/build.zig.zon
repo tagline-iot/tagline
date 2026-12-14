@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .quickjs = .{
-            .url = "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.11.0.tar.gz",
-            .hash = "N-V-__8AANwwPADifZgLM5c0bdNEmVNBWEFypTxHDKvgF4c5",
+            .url = "https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz",
+            .hash = "N-V-__8AAEonRQDLGmzE5rsLWtgt8tvcL5ZUZSQFr0vq4ree",
         },
         .kvstore = .{
             .path = "../kvstore",

@@ -165,7 +165,7 @@ pub const OwnedRuntime = struct {
         }
     }
 
-    fn interruptHandler(_: ?*qjs.JSRuntime, opaque_ptr: ?*anyopaque) callconv(.c) c_int {
+    fn interruptHandler(_: ?*qjs.JSContext, opaque_ptr: ?*anyopaque) callconv(.c) c_int {
         const budget: *CpuBudget = @ptrCast(@alignCast(opaque_ptr orelse return 0));
         if (budget.wall_deadline_ns != std.math.maxInt(u64) and monotonicNs() >= budget.wall_deadline_ns) {
             budget.tripped = .deadline;
@@ -269,7 +269,7 @@ test "standalone runtime owns context, jobs, roots, and repeated teardown" {
     qjs.JS_FreeValue(owner.context(), value);
 
     while (owner.executePendingJobs()) {}
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_FULFILLED), qjs.JS_PromiseState(owner.context(), root.get()));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_FULFILLED), qjs.JS_PromiseState(owner.context(), root.get()));
     owner.runGC();
     root.deinit();
     root.deinit();

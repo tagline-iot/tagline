@@ -222,7 +222,7 @@ fn runExample() !void {
         std.debug.print("QuickJS script Promise rejected: {s}\n", .{diagnostic});
         return error.ScriptRejected;
     }
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_FULFILLED), state);
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_FULFILLED), state);
     try std.testing.expect(!logs.failed);
     var transcript: std.ArrayListUnmanaged(u8) = .empty;
     defer transcript.deinit(allocator);
@@ -258,7 +258,7 @@ test "QuickJS example diagnostics retain the script source name" {
 
     const rejected = qjs.JS_Eval(ctx, "Promise.reject(new Error('boom'))".ptr, "Promise.reject(new Error('boom'))".len, "storage.js", qjs.JS_EVAL_TYPE_GLOBAL);
     defer qjs.JS_FreeValue(ctx, rejected);
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, rejected));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, rejected));
     const rejection_diagnostic = try scriptDiagnostic(ctx, "storage.js", qjs.JS_PromiseResult(ctx, rejected));
     defer std.testing.allocator.free(rejection_diagnostic);
     try std.testing.expect(std.mem.startsWith(u8, rejection_diagnostic, "storage.js: "));

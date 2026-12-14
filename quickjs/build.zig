@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     quickjs_lib.root_module.addIncludePath(quickjs_dep.path("."));
-    inline for (.{ "cutils.c", "dtoa.c", "libregexp.c", "libunicode.c" }) |source| {
+    inline for (.{ "dtoa.c", "libregexp.c", "libunicode.c" }) |source| {
         quickjs_lib.root_module.addCSourceFile(.{ .file = quickjs_dep.path(source), .flags = &.{"-D_GNU_SOURCE"} });
     }
     // quickjs.c with this package's patches (tools/patch_quickjs.zig); its

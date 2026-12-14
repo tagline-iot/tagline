@@ -1413,12 +1413,12 @@ test "quickjs close settles queued and worker-in-flight operations" {
     const in_flight = try eval(ctx, "collection.put('first', 1)");
     gate.waitEntered();
     const queued = try eval(ctx, "collection.put('second', 2)");
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, in_flight));
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, queued));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, in_flight));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, queued));
 
     binding.close();
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, in_flight));
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, queued));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, in_flight));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, queued));
     gate.release();
     while (true) {
         while (!poster.mutex.tryLock()) std.atomic.spinLoopHint();
@@ -1464,7 +1464,7 @@ test "quickjs collections scan, delete, isolate prefixes, and reject unsupported
 
     const first = try eval(ctx, "collection.put('p.one', {ok:true})");
     waitForPromise(ctx, &poster, first);
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_FULFILLED), qjs.JS_PromiseState(ctx, first));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_FULFILLED), qjs.JS_PromiseState(ctx, first));
     qjs.JS_FreeValue(ctx, first);
     const second = try eval(ctx, "collection.put('p.two', new Uint8Array([0,255,0]))");
     waitForPromise(ctx, &poster, second);
@@ -1548,7 +1548,7 @@ test "quickjs collections scan, delete, isolate prefixes, and reject unsupported
 
     const malformed = try eval(ctx, "collection.scan('')");
     waitForPromise(ctx, &poster, malformed);
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, malformed));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, malformed));
     qjs.JS_FreeValue(ctx, malformed);
 
     const cleanup = qjs.JS_GetGlobalObject(ctx);
@@ -1686,10 +1686,10 @@ test "quickjs failed host post rejects on owner thread" {
         if (dropped) break;
         std.Thread.yield() catch {};
     }
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, promise));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, promise));
     store.drainDropped();
     waitForPromise(ctx, &poster, promise);
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
     qjs.JS_FreeValue(ctx, promise);
     const cleanup = qjs.JS_GetGlobalObject(ctx);
     _ = qjs.JS_SetPropertyStr(ctx, cleanup, "collection", undefinedValue());
@@ -1725,13 +1725,13 @@ test "quickjs owner cancels posted completion and keeps deinit idempotent" {
         if (ready) break;
         std.Thread.yield() catch {};
     }
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, promise));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, promise));
     binding.close();
     while (!poster.mutex.tryLock()) std.atomic.spinLoopHint();
     var completion_item = poster.completions.orderedRemove(0);
     poster.mutex.unlock();
     binding.cancelCompletion(&completion_item);
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
     qjs.JS_FreeValue(ctx, promise);
 
     binding.deinit();
@@ -1774,7 +1774,7 @@ test "quickjs final completion releases accounting before state destruction" {
     qjs.JS_RunGC(runtime);
 
     pump(ctx, &poster);
-    try std.testing.expectEqual(@as(c_uint, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
+    try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_REJECTED), qjs.JS_PromiseState(ctx, promise));
     qjs.JS_FreeValue(ctx, promise);
     qjs.JS_FreeContext(ctx);
     qjs.JS_FreeRuntime(runtime);

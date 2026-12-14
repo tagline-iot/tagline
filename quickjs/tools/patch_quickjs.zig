@@ -17,7 +17,7 @@ const Patch = struct {
     replace: []const u8,
 };
 
-/// ADR-0012 Errors: quickjs-ng 0.11 records source positions only at
+/// ADR-0012 Errors: quickjs-ng (0.11 through 0.18) records source positions only at
 /// expression statements, calls, binary operators and `throw`. An error
 /// raised by `return x.a.b`, `const v = o[k].f` or a property read inside
 /// an expression is reported at the previous recorded position, often the
