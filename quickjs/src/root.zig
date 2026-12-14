@@ -9,6 +9,8 @@ const qjs = @import("quickjs_c");
 
 /// The one translated QuickJS API shared by all host-side adapters.
 pub const c_api = qjs;
+/// The engine's debugger API (ADR-0013).
+pub const debug = @import("debug.zig");
 
 /// Owns a QuickJS runtime and its default context.
 ///
@@ -380,4 +382,7 @@ test "default limits allow ordinary recursion depth" {
     defer owner.deinit();
 
     try expectEvalInt(&owner, "(function depth(n) { return n === 0 ? 0 : 1 + depth(n - 1); })(500)", 500);
+}
+test {
+    _ = debug;
 }

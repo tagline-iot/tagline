@@ -16,6 +16,8 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "tools",
+        "patches",
         "examples",
         "README.md",
     },

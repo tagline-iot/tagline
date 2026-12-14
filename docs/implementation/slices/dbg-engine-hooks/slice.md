@@ -37,9 +37,10 @@ ADR-0013 Engine hooks, slice 1
 
 ### Included
 
-- The patch tool patches `quickjs.h` and `quickjs-opcode.h` as well as `quickjs.c`.
-- PR #1421 ported onto v0.18.0 as exact-match patches; `BC_VERSION` bump included.
-- Zig bindings and tests in `quickjs/src`.
+- `quickjs/patches/debugger-api.diff`: the PR's diff, without its `api-test.c` part. All 21 hunks apply to v0.18.0 unchanged.
+- `quickjs/tools/patch_quickjs.zig` applies unified diffs. A hunk's context and removed lines must occur exactly once in the file; line numbers are ignored. It writes patched `quickjs.c`, `quickjs.h` and `quickjs-opcode.h` to one directory, which comes first on every include path. The tool has a test.
+- A text patch fixing `JS_EvalInStackFrame` so it sees every binding of the innermost scope. The PR started the scope chain at the first variable declared, and the chain runs backwards.
+- `quickjs/src/debug.zig`: `setTraceHandler` with a `TraceHandler`, `stackDepth`, `localVariables`, `setVariable`, `evalInFrame` and `atomText`.
 
 ### Excluded
 
@@ -50,14 +51,14 @@ ADR-0013 Engine hooks, slice 1
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd quickjs && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd quickjs && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: quickjs 29 tests, functions 98, host CI exit 0. Tests cover:<br>- statements traced only in code parsed with a handler, with function names and lines;<br>- `debugger;` flagged, and nothing traced after the handler is removed;<br>- arguments, locals and closures listed with their kinds, and the caller's frame read;<br>- `const` writes rejected, unknown names reported, and a write that changes the result;<br>- eval in a frame, including inside a nested block;<br>- abort throws `InternalError: aborted by debugger`;<br>- the patch tool applies hunks by text and rejects ambiguous or foreign hunks. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -65,7 +66,9 @@ ADR-0013 Engine hooks, slice 1
 
 ## Remaining limitations
 
-- None recorded yet.
+- Frame eval picks the deepest block scope of the function, not the block the frame is paused in. Paused after a block ends, it can still see that block's bindings, and with two sibling blocks it may see the wrong one.
+- `debugger;` now always compiles to `OP_debugger_stmt`, which does nothing without a handler.
+- The PR is not merged. Each engine upgrade must re-apply it.
 
 ## Slice sizing
 

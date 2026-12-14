@@ -4,16 +4,31 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const quickjs_dep = b.dependency("quickjs", .{});
+    // quickjs.c, quickjs.h and quickjs-opcode.h with this package's changes
+    // (tools/patch_quickjs.zig, patches/*.diff). The patched directory comes
+    // first on include paths; other headers resolve from upstream.
+    const patcher = b.addExecutable(.{
+        .name = "patch-quickjs",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/patch_quickjs.zig"),
+            .target = b.graph.host,
+        }),
+    });
+    const patch = b.addRunArtifact(patcher);
+    patch.addDirectoryArg(quickjs_dep.path("."));
+    const patched = patch.addOutputDirectoryArg("quickjs");
+    patch.addFileArg(b.path("patches/debugger-api.diff"));
     const kvstore_dep = b.dependency("kvstore", .{ .target = target, .optimize = optimize });
     const kvstore = kvstore_dep.module("kvstore");
     const async_kvstore = kvstore_dep.module("kvstore_async");
     const sqlite_lib = kvstore_dep.artifact("sqlite3");
 
     const quickjs_c = b.addTranslateC(.{
-        .root_source_file = quickjs_dep.path("quickjs.h"),
+        .root_source_file = patched.path(b, "quickjs.h"),
         .target = target,
         .optimize = optimize,
     });
+    quickjs_c.addIncludePath(patched);
     quickjs_c.addIncludePath(quickjs_dep.path("."));
     const quickjs_c_module = quickjs_c.createModule();
 
@@ -22,6 +37,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    quickjs_runtime.addIncludePath(patched);
     quickjs_runtime.addIncludePath(quickjs_dep.path("."));
     quickjs_runtime.addImport("quickjs_c", quickjs_c_module);
 
@@ -36,23 +52,12 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
+    quickjs_lib.root_module.addIncludePath(patched);
     quickjs_lib.root_module.addIncludePath(quickjs_dep.path("."));
     inline for (.{ "dtoa.c", "libregexp.c", "libunicode.c" }) |source| {
         quickjs_lib.root_module.addCSourceFile(.{ .file = quickjs_dep.path(source), .flags = &.{"-D_GNU_SOURCE"} });
     }
-    // quickjs.c with this package's patches (tools/patch_quickjs.zig); its
-    // includes still resolve from the upstream directory.
-    const patcher = b.addExecutable(.{
-        .name = "patch-quickjs",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tools/patch_quickjs.zig"),
-            .target = b.graph.host,
-        }),
-    });
-    const patch = b.addRunArtifact(patcher);
-    patch.addFileArg(quickjs_dep.path("quickjs.c"));
-    const patched_quickjs = patch.addOutputFileArg("quickjs.c");
-    quickjs_lib.root_module.addCSourceFile(.{ .file = patched_quickjs, .flags = &.{"-D_GNU_SOURCE"} });
+    quickjs_lib.root_module.addCSourceFile(.{ .file = patched.path(b, "quickjs.c"), .flags = &.{"-D_GNU_SOURCE"} });
     quickjs_lib.root_module.addCSourceFile(.{ .file = b.path("src/cshim/quickjs_shim.c") });
     // Exported so dependents (the functions package, the app) link the same
     // engine build.
@@ -72,6 +77,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) });
+    ffi_tests.root_module.addIncludePath(patched);
     ffi_tests.root_module.addIncludePath(quickjs_dep.path("."));
     ffi_tests.root_module.addImport("quickjs_c", quickjs_c_module);
     ffi_tests.root_module.linkLibrary(quickjs_lib);
@@ -93,7 +99,13 @@ pub fn build(b: *std.Build) void {
     const adapter_step = b.step("quickjs-test", "Run QuickJS collection adapter tests");
     adapter_step.dependOn(&adapter_run.step);
 
+    const patcher_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/patch_quickjs.zig"),
+        .target = b.graph.host,
+    }) });
+
     const test_step = b.step("test", "Run standalone FFI and QuickJS adapter tests");
+    test_step.dependOn(&b.addRunArtifact(patcher_tests).step);
     test_step.dependOn(&ffi_run.step);
     test_step.dependOn(&adapter_run.step);
 

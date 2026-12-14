@@ -47,9 +47,13 @@ its own **debug run**. A real invocation never pauses.
 ### Engine hooks
 
 - PR #1421's changes to `quickjs.c`, `quickjs.h` and `quickjs-opcode.h` are
-  carried as patches on v0.18.0 in `quickjs/tools/patch_quickjs.zig`. The tool
-  is extended to patch the header files too. Each patch still must match
-  exactly once, so an upgrade that moves the code fails the build.
+  carried as the unified diff `quickjs/patches/debugger-api.diff`, applied on
+  v0.18.0 by `quickjs/tools/patch_quickjs.zig`. The tool writes patched
+  copies of all three files. Each hunk's text must match exactly once, so an
+  upgrade that moves the code fails the build.
+- One fix on top of the PR, as a text patch: `JS_EvalInStackFrame` could not
+  see `let`/`const` bindings declared after the first one in the innermost
+  scope. It should be offered upstream.
 - The patches are removed when upstream merges the PR. Each engine upgrade
   re-applies them, and the engine tests show whether they still work.
 - `quickjs/src` gets Zig bindings for the hooks, with tests in the quickjs
@@ -171,8 +175,10 @@ dependency order:
   re-apply them until upstream merges PR #1421. If upstream merges a
   different API, the bindings change, but the core's channel and CDP surface
   do not.
-- **Bytecode format:** the PR bumps `BC_VERSION`. Functions are deployed as
-  source and compiled per run, so no stored bytecode is affected.
+- **Bytecode format:** the patch adds two opcodes (254 of 256 used) but
+  does not bump `BC_VERSION`. Functions are deployed as source and compiled
+  per run, and the built-in modules are compiled by the same patched engine
+  at build time, so no stored bytecode is affected.
 - **Memory:** a debug run holds a snapshot of its tenant database, up to the
   limit, for the session's lifetime. That and the per-server session limit
   bound the cost.
