@@ -147,33 +147,47 @@ tagline-fn debug acme todos --source functions/examples/todo.js
 ### From the editor with F5
 
 In this repository, VS Code (or VSCodium) can debug the function in the open
-file. Open the file, choose *Tagline: debug current file* in *Run and
-Debug*, and press F5. The task terminal asks which event to send; set
-breakpoints in the file and the run stops at them.
+file against a request you just made:
+
+1. Deploy the function with `--capture-events`, so the server records its
+   requests.
+2. Make the request: in a browser, with curl, or wait for its trigger.
+3. Open the function's file, choose *Tagline: debug current file* in *Run
+   and Debug*, set breakpoints, and press F5.
+4. The task terminal lists the last 3 requests, newest first. Press Enter
+   for the latest. The run replays it and stops at your breakpoints.
 
 The entry runs `functions/tools/tagline-debug.mjs <file>`, which you can
-also run from a terminal:
+also run from a terminal. It finds the deployed function whose source has
+the file's SHA-256; if none does, it takes the function named like the file
+and warns that lines may be off. Only requests to that version are listed,
+so redeploying starts the list again. It creates the session with the file
+as `sourceUrl` and relays it to `ws://127.0.0.1:9229/`, where the editor
+attaches. Stopping the debugger closes the session.
 
-1. It finds the deployed function whose source has the file's SHA-256. If
-   none does, it takes the function named like the file and warns that
-   lines may be off.
-2. It offers these events:
-   - those in `<name>.debug.mjs` next to the file: a module that exports
-     `events`, async functions `(context) => event`, for events that need
-     work first, such as signing in
-     ([`todo.debug.mjs`](../../functions/examples/todo.debug.mjs));
-   - those in `<name>.events.json`: `{"<event name>": <event>, …}`;
-   - the last 3 invocations of the version, when it was deployed with
-     `--capture-events`;
-   - an empty event.
-3. It creates the session with the file as `sourceUrl`, and relays it to
-   `ws://127.0.0.1:9229/`, where the editor attaches.
+The replay is a copy: the caller has already had its answer, and what the
+run writes is discarded. Capture also removes cookies, tokens, passwords
+and authorization headers ([Replay](functions-observability.md#replay)),
+so a request that needs a sign-in replays signed out and is turned away.
 
-Stopping the debugger closes the session. To choose without the prompt,
-give the event's name or number as the second argument or in
-`TAGLINE_DEBUG_EVENT`. The script reads `TAGLINE_URL`, `TAGLINE_ADMIN_USER`,
-`TAGLINE_ADMIN_PASS`, `TAGLINE_TENANT` (`acme`) and `TAGLINE_DEBUG_PORT`
-(`9229`).
+**`<name>.debug.mjs`** next to the file fixes that, and is optional. It can
+export:
+
+- `replay`, an async function `(event, context) => event`: it gets each
+  recorded request before it is sent, and can sign it in again;
+- `events`, async functions `(context) => event`, offered after the
+  recorded requests: requests prepared in code, for when there is none to
+  replay yet.
+
+`context` is `{base, tenant, name, admin, fail}`;
+`functions/tools/debug-events.mjs` has helpers for cookies and request
+events. [`todo.debug.mjs`](../../functions/examples/todo.debug.mjs) signs
+in as alice in both.
+
+To choose without the prompt, give the request's number or ID (or a
+prepared event's name) as the second argument or in `TAGLINE_DEBUG_EVENT`.
+The script reads `TAGLINE_URL`, `TAGLINE_ADMIN_USER`, `TAGLINE_ADMIN_PASS`,
+`TAGLINE_TENANT` (`acme`) and `TAGLINE_DEBUG_PORT` (`9229`).
 
 ### What the debugger does
 

@@ -591,8 +591,8 @@ command again for each attempt.
    the frames as in DevTools.
 
 In this repository you can skip the copying: open `orders.js`, choose
-*Tagline: debug current file* and press F5, then pick the recorded
-invocation in the terminal. See
+*Tagline: debug current file* and press F5. The failed request is the
+latest recorded one, so press Enter in the terminal. See
 [From the editor with F5](../reference/functions-debugger.md#from-the-editor-with-f5).
 
 The run sees `orders/o-1`, as the server's invocation did, but whatever it

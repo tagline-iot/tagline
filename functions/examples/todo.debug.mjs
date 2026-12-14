@@ -1,14 +1,16 @@
-// Events for debugging todo.js with functions/tools/tagline-debug.mjs (in
-// VS Code: open todo.js, choose "Tagline: debug current file", press F5).
+// Debugging todo.js with functions/tools/tagline-debug.mjs (in VS Code: open
+// todo.js, choose "Tagline: debug current file", press F5).
 //
+// The usual way: click in the app, then debug that request; it is listed
+// first. Capture removes its cookies and CSRF token, so `replay` signs it in
+// again as alice, with a fresh session and token.
+//
+// Prepared requests, listed after the recorded ones:
 //   page         GET /            as alice: the list, rendered
 //   add          POST /todos      as alice: adds "Debugged todo" (htmx request)
 //   login        POST /login      alice signs in: password check, session cookie
 //   signed-out   GET /            without a session: redirected to /login
 //
-// Each signs in as alice over HTTP first, for real cookies and a CSRF token.
-// `replay` does the same for a request recorded from a browser (capture
-// removes its cookies and CSRF token), so it runs signed in as alice.
 // Needs the example deployed with known passwords:
 //   TODO_ALICE_PASSWORD=alice TODO_BOB_PASSWORD=bob functions/examples/deploy.sh todo
 // TODO_ALICE_PASSWORD (alice) gives alice's password.

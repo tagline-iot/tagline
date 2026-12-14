@@ -10,21 +10,23 @@
 // breakpoint lines may be off.
 //
 // The events offered, in this order:
-//   - <name>.debug.mjs next to the file: a module exporting `events`, an
-//     object of async functions (context) => event, for events that need
-//     work first, such as signing in. `context` is {base, tenant, name,
-//     admin, fail}; functions/tools/debug-events.mjs has helpers.
-//   - <name>.events.json next to the file: {"<event name>": <event>, ...}.
-//   - the last 3 invocations of this version, when it captures events
-//     (deployed with --capture-events). Capture removes cookies, tokens and
-//     authorization headers, so a replay is signed out. When the events
-//     module also exports `replay`, an async function (event, context) =>
-//     event, the script fetches the recorded event and sends what `replay`
-//     makes of it instead, e.g. with a fresh sign-in. Requests the module
-//     makes itself (user agent "tagline-debug") are not listed.
+//   - the last 3 requests to this version, newest first, when it captures
+//     events (deployed with --capture-events). Make the request (in a
+//     browser, with curl, ...), then debug it.
+//   - from <name>.debug.mjs next to the file, when there is one:
+//     `events`, an object of async functions (context) => event, for
+//     requests prepared in code. `context` is {base, tenant, name, admin,
+//     fail}; functions/tools/debug-events.mjs has helpers.
 //   - an empty event, {}.
+// Capture removes cookies, tokens, passwords and authorization headers, so
+// a recorded request replays signed out. For a function behind a sign-in,
+// <name>.debug.mjs exports `replay`, an async function (event, context) =>
+// event that signs the request in again; the script sends what it returns.
+// Requests the module makes itself (user agent "tagline-debug") are not
+// listed.
 // Choose with the [event] argument or TAGLINE_DEBUG_EVENT (a name or a
-// number); otherwise the script asks, or takes the first without a terminal.
+// number); otherwise the script asks. Enter, or no terminal, takes the
+// first: the latest request.
 //
 // The session's script is the file itself, so breakpoints set in it apply.
 // The relay listens on ws://127.0.0.1:9229/ (TAGLINE_DEBUG_PORT); the
@@ -87,45 +89,38 @@ if (!fn) {
 
 // --- which event ----------------------------------------------------------------
 
-const context = { base, tenant, name: fn.name, admin, fail, replay: null };
-const choices = [];
+const context = { base, tenant, name: fn.name, admin, fail };
 const module = join(dirname(file), `${stem}.debug.mjs`);
-if (existsSync(module)) {
-    const imported = await import(pathToFileURL(module).href);
-    const { events = {} } = imported;
-    context.replay = imported.replay;
-    for (const [name, make] of Object.entries(events)) choices.push({ name, label: `${name} (${basename(module)})`, make: () => make(context) });
-}
-const json = join(dirname(file), `${stem}.events.json`);
-if (existsSync(json)) {
-    let events;
-    try {
-        events = JSON.parse(readFileSync(json, "utf8"));
-    } catch (err) {
-        fail(`${basename(json)}: ${err.message}`);
-    }
-    for (const [name, event] of Object.entries(events)) choices.push({ name, label: `${name} (${basename(json)})`, make: async () => event });
-}
-if (fn.manifest?.debug?.capture_events) {
-    const recent = await api("GET", `/api/invocations/${tenant}?function=${encodeURIComponent(fn.name)}&limit=10`);
+const { events = {}, replay = null } = existsSync(module) ? await import(pathToFileURL(module).href) : {};
+const choices = [];
+
+const capturing = fn.manifest?.debug?.capture_events === true;
+if (capturing) {
+    const recent = await api("GET", `/api/invocations/${tenant}?function=${encodeURIComponent(fn.name)}&limit=20`);
     const listed = (recent.json?.invocations ?? []).filter((record) => record.trigger !== "debug" && record.version === fn.version);
-    // The recorded events, for the request line and to leave out our own.
-    const records = [];
+    let found = 0;
     for (const record of listed) {
-        if (records.length === 3) break;
-        const full = await api("GET", `/api/invocations/${tenant}/${record.id}`);
-        const event = full.json?.event;
-        if (event?.headers?.["user-agent"] === "tagline-debug") continue;
-        records.push({ ...record, event });
-    }
-    for (const record of records) {
+        if (found === 3) break;
+        // The recorded event: for the request line, and to leave out the
+        // module's own requests and those whose event was not kept.
+        const event = (await api("GET", `/api/invocations/${tenant}/${record.id}`)).json?.event;
+        if (!event || event.headers?.["user-agent"] === "tagline-debug") continue;
+        found += 1;
         const when = new Date(record.startedAtMs).toLocaleTimeString();
         const outcome = record.error ? `${record.status}: ${record.error.message.split("\n")[0]}` : record.status;
-        const line = record.event?.method ? `${record.event.method} ${record.event.path} ` : record.event ? "" : "(event not recorded) ";
-        const replayed = context.replay && record.event ? ", replayed signed in" : "";
-        choices.push({ name: record.id, label: `${line}at ${when} (invocation ${record.id.slice(0, 8)}, ${record.trigger}, ${outcome}${replayed})`, invocation: record.id, event: record.event });
+        const line = event.method ? `${event.method} ${event.path}` : `${record.trigger} event`;
+        const signedIn = replay ? ", replayed signed in" : "";
+        choices.push({
+            name: record.id,
+            label: `${line} at ${when} (${outcome}${signedIn})`,
+            make: async () => (replay ? replay(event, context) : event),
+        });
     }
+    if (found === 0) console.log(`No requests to ${fn.name}@${fn.version} recorded yet: make one (in a browser, with curl, ...), then debug again.`);
+} else {
+    console.log(`${fn.name} does not record its requests. To debug real ones, deploy it with --capture-events, make a request, then debug again.`);
 }
+for (const [name, make] of Object.entries(events)) choices.push({ name, label: `${name} (${basename(module)})`, make: () => make(context) });
 choices.push({ name: "empty", label: "empty event {}", make: async () => ({}) });
 
 async function choose() {
@@ -146,11 +141,7 @@ async function choose() {
 
 const chosen = await choose();
 const sourceUrl = pathToFileURL(file).href;
-const request = chosen.invocation && context.replay && chosen.event
-    ? { function: fn.name, version: fn.version, event: await context.replay(chosen.event, context), sourceUrl }
-    : chosen.invocation
-    ? { invocationId: chosen.invocation, sourceUrl }
-    : { function: fn.name, version: fn.version, event: await chosen.make(), sourceUrl };
+const request = { function: fn.name, version: fn.version, event: await chosen.make(), sourceUrl };
 
 // --- the session and the relay ------------------------------------------------------
 
