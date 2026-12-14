@@ -36,6 +36,7 @@ const kvstore = @import("kvstore");
 const envelope = @import("envelope.zig");
 const host_mod = @import("host.zig");
 const crypto_mod = @import("crypto.zig");
+const debug = @import("debug.zig");
 const qjs = quickjs.c_api;
 
 const documents = kvstore.documents;
@@ -107,6 +108,10 @@ pub const Request = struct {
     key_sets: ?KeySetSource = null,
     /// Where `streamToken` in `tagline:events` gets tokens; null throws.
     stream_tokens: ?StreamTokenSource = null,
+    /// A debugger client for this run (ADR-0013). The run waits before its
+    /// first statement until the client starts it; its time limits stop
+    /// while it is paused. Borrowed for the invocation.
+    debug: ?*debug.Session = null,
 };
 
 pub const FailureKind = enum {
@@ -161,6 +166,9 @@ pub const Outcome = struct {
 };
 
 const max_message_bytes = 4096;
+
+/// The longest a debugger's evaluation may run while the run is paused.
+const max_debug_evaluation_ns = 5 * std.time.ns_per_s;
 
 /// A failure's text split into its parts (ADR-0012 Errors). All three
 /// borrow from the text.
@@ -238,8 +246,6 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
         .cpu_time_ns = request.limits.cpu_time_ns,
     }) catch return oom(allocator);
     defer owner.deinit();
-    const deadline_ns = quickjs.monotonicNs() +| request.limits.timeout_ns;
-    owner.setDeadline(deadline_ns);
 
     var local = host_mod.LocalHost{
         .allocator = allocator,
@@ -263,13 +269,21 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
         .request = &request,
         .owner = &owner,
         .host = host,
-        .deadline_unix_ms = unixMs() +| @as(i64, @intCast(request.limits.timeout_ns / std.time.ns_per_ms)),
     };
     defer invocation.finish();
     const ctx = owner.context();
     qjs.JS_SetContextOpaque(ctx, &invocation);
     qjs.JS_SetModuleLoaderFunc(owner.runtime(), null, &loadModule, &invocation);
     if (!installConsole(ctx)) return invocation.failFromException(.internal);
+    // Before any code is parsed, so that all of it can stop; released
+    // before the runtime.
+    defer if (request.debug) |session| session.detach();
+    if (request.debug) |session| {
+        session.attach(ctx, request.filename, request.source) catch return oom(allocator);
+        session.clock = invocation.debugClock();
+        session.waitForStart() catch return Outcome.fail(allocator, .cancelled, "the debugger disconnected before the run started");
+    }
+    invocation.startClock();
 
     // Compile and evaluate the module, then resolve the handler export.
     const compiled = qjs.JS_Eval(ctx, source_z.ptr, request.source.len, filename_z.ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
@@ -322,7 +336,10 @@ const Invocation = struct {
     allocator: std.mem.Allocator,
     request: *const Request,
     owner: *quickjs.OwnedRuntime,
-    deadline_unix_ms: i64,
+    /// The wall-clock deadline, as `monotonicNs` and as Unix milliseconds
+    /// for the context object; set by `startClock`.
+    deadline_ns: u64 = std.math.maxInt(u64),
+    deadline_unix_ms: i64 = 0,
     log_bytes: usize = 0,
     log_truncated: bool = false,
     host: host_mod.Host,
@@ -335,6 +352,59 @@ const Invocation = struct {
     fn finish(self: *Invocation) void {
         if (self.tx_open) self.host.rollback();
         self.tx_open = false;
+    }
+
+    fn startClock(self: *Invocation) void {
+        const timeout_ns = self.request.limits.timeout_ns;
+        self.deadline_ns = quickjs.monotonicNs() +| timeout_ns;
+        self.owner.setDeadline(self.deadline_ns);
+        self.deadline_unix_ms = unixMs() +| @as(i64, @intCast(timeout_ns / std.time.ns_per_ms));
+    }
+
+    /// The run's limits under a debugger (ADR-0013 Debug runs): stopped
+    /// while paused, moved on by the time paused. An evaluation while
+    /// paused gets the CPU budget and at most `max_debug_evaluation_ns`.
+    fn debugClock(self: *Invocation) debug.Clock {
+        const clock = struct {
+            fn of(context: ?*anyopaque) *Invocation {
+                return @ptrCast(@alignCast(context.?));
+            }
+            fn stop(owner: *quickjs.OwnedRuntime) void {
+                owner.setDeadline(null);
+                owner.excludeCpu(std.math.maxInt(u64));
+            }
+            fn pause(context: ?*anyopaque) void {
+                stop(of(context).owner);
+            }
+            fn beginEvaluation(context: ?*anyopaque) void {
+                const self_ = of(context);
+                const limit = @min(self_.request.limits.timeout_ns, max_debug_evaluation_ns);
+                self_.owner.setDeadline(quickjs.monotonicNs() +| limit);
+                self_.owner.armCpuBudget();
+            }
+            fn endEvaluation(context: ?*anyopaque) void {
+                const owner = of(context).owner;
+                stop(owner);
+                owner.clearInterrupt();
+            }
+            fn @"resume"(context: ?*anyopaque, paused_ns: u64) void {
+                const self_ = of(context);
+                self_.deadline_ns +|= paused_ns;
+                self_.owner.setDeadline(self_.deadline_ns);
+                self_.owner.armCpuBudget();
+            }
+            fn interrupted(context: ?*anyopaque) bool {
+                return of(context).owner.lastInterrupt() != .none;
+            }
+        };
+        return .{
+            .context = self,
+            .pause = clock.pause,
+            .begin_evaluation = clock.beginEvaluation,
+            .end_evaluation = clock.endEvaluation,
+            .@"resume" = clock.@"resume",
+            .interrupted = clock.interrupted,
+        };
     }
 
     fn ctx(self: *Invocation) *qjs.JSContext {
@@ -540,6 +610,8 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     // (functions/build.zig); the source is the fallback.
     for (builtin_modules.modules) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
+        // Shown in a debugger's stacks; never stepped into.
+        if (invocationOf(context).request.debug) |session| _ = session.addScript(module.name, module.source, true) catch {};
         return builtinModule(context, module, name_ptr);
     }
     for (modules) |module| {

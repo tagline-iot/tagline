@@ -54,6 +54,13 @@ its own **debug run**. A real invocation never pauses.
 - One fix on top of the PR, as a text patch: `JS_EvalInStackFrame` could not
   see `let`/`const` bindings declared after the first one in the innermost
   scope. It should be offered upstream.
+- Additions of our own, in `quickjs/patches/debugger-frames.diff`:
+  - `JS_GetStackFrameInfo` gives any frame's script, function and position,
+    so a pause shows where each caller is;
+  - `JS_Throw` calls the trace callback with `JS_DEBUG_TRACE_EXCEPTION`
+    before a value is thrown, at the innermost JavaScript frame, for pause
+    on exceptions; `JS_GetDebugThrownValue` reads the value;
+  - `throw` records its position, so the pause is on the right line.
 - The patches are removed when upstream merges the PR. Each engine upgrade
   re-applies them, and the engine tests show whether they still work.
 - `quickjs/src` gets Zig bindings for the hooks, with tests in the quickjs
@@ -87,6 +94,15 @@ in `THIRD_PARTY_NOTICES`.
 - **Start:** a run waits before its first statement until the client sends
   `Runtime.runIfWaitingForDebugger`, so breakpoints can be set before any
   code runs.
+- **One thread:** unlike the original, the core runs on the run's own
+  thread. Paused, it waits on the channel and evaluates where the engine
+  is; running, it polls the channel at each statement. Objects the client
+  sees stay live while paused, and their properties are read when asked
+  for, without calling getters.
+- **Exceptions:** `setPauseOnExceptions` with `all` or `uncaught` pauses
+  where a value is thrown in the function's code, not in built-in modules.
+  The engine cannot tell at that point whether the value will be caught,
+  so `uncaught` pauses as `all` does.
 
 ### Debug runs
 

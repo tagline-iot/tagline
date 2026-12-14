@@ -18,6 +18,7 @@ pub fn build(b: *std.Build) void {
     patch.addDirectoryArg(quickjs_dep.path("."));
     const patched = patch.addOutputDirectoryArg("quickjs");
     patch.addFileArg(b.path("patches/debugger-api.diff"));
+    patch.addFileArg(b.path("patches/debugger-frames.diff"));
     const kvstore_dep = b.dependency("kvstore", .{ .target = target, .optimize = optimize });
     const kvstore = kvstore_dep.module("kvstore");
     const async_kvstore = kvstore_dep.module("kvstore_async");

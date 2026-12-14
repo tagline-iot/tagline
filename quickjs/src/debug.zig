@@ -6,9 +6,13 @@
 //!   Code parsed without a handler has no statement hooks and runs as
 //!   before. The callback runs on the thread executing JavaScript; it may
 //!   block (a paused debugger) and may inspect the stack.
-//! - `stackDepth`, `localVariables`, `setVariable` and `evalInFrame` work on
-//!   the stack of the context's runtime; level 0 is the innermost frame.
-//!   Call them from inside the trace callback.
+//! - `stackDepth`, `frameInfo`, `localVariables`, `setVariable` and
+//!   `evalInFrame` work on the stack of the context's runtime; level 0 is
+//!   the innermost frame. Call them from inside the trace callback.
+//! - The callback also runs when a value is about to be thrown
+//!   (`TraceEvent.exception`), at the innermost JavaScript frame;
+//!   `thrownValue` reads the value. `frameInfo` and the exception event come
+//!   from `patches/debugger-frames.diff`.
 
 const std = @import("std");
 const qjs = @import("quickjs_c");
@@ -24,6 +28,9 @@ pub const TraceEvent = struct {
     column: i32,
     /// A `debugger;` statement rather than a statement boundary.
     debugger_statement: bool,
+    /// A value is about to be thrown here; `thrownValue` reads it. The
+    /// callback's action is ignored for this event.
+    exception: bool = false,
 };
 
 /// What the callback asks the engine to do.
@@ -50,6 +57,7 @@ pub const TraceHandler = struct {
             .line = line,
             .column = column,
             .debugger_statement = flags & qjs.JS_DEBUG_TRACE_DEBUGGER_STMT != 0,
+            .exception = flags & qjs.JS_DEBUG_TRACE_EXCEPTION != 0,
         };
         return switch (self.callback(ctx.?, event, self.context)) {
             .@"continue" => 0,
@@ -72,6 +80,42 @@ pub fn setTraceHandler(ctx: *qjs.JSContext, handler: ?*TraceHandler) void {
 /// Frames on the stack, 0 when none.
 pub fn stackDepth(ctx: *qjs.JSContext) usize {
     return @intCast(qjs.JS_GetStackDepth(ctx));
+}
+
+/// Where a frame is. `filename` and `function` are atoms owned by the
+/// frame, or 0. `line` is null when unknown: a native frame, or a
+/// JavaScript frame that has not called out yet. A caller's position is the
+/// call it is waiting on; the innermost frame's position is the trace
+/// event's.
+pub const FrameInfo = struct {
+    native: bool,
+    filename: Atom,
+    function: Atom,
+    line: ?i32,
+    column: i32,
+};
+
+/// The frame at `level`, or null when the stack is shallower.
+pub fn frameInfo(ctx: *qjs.JSContext, level: usize) ?FrameInfo {
+    var filename: Atom = 0;
+    var function: Atom = 0;
+    var line: c_int = -1;
+    var column: c_int = 0;
+    const kind = qjs.JS_GetStackFrameInfo(ctx, @intCast(level), &filename, &function, &line, &column);
+    if (kind < 0) return null;
+    return .{
+        .native = kind == 1,
+        .filename = filename,
+        .function = function,
+        .line = if (line < 0) null else line,
+        .column = column,
+    };
+}
+
+/// The value being thrown, during an `exception` trace event; undefined
+/// otherwise. Free it.
+pub fn thrownValue(ctx: *qjs.JSContext) qjs.JSValue {
+    return qjs.JS_GetDebugThrownValue(ctx);
 }
 
 pub const Variable = struct {
@@ -345,4 +389,64 @@ test "frame eval sees bindings of the block the frame is paused in" {
         \\f(1)
     ));
     if (recorder.hook_error) |err| return err;
+}
+
+test "throws are reported at the throwing frame, with callers' positions" {
+    var owner = try root.OwnedRuntime.init();
+    defer owner.deinit();
+    const ctx = owner.context();
+    const Seen = struct {
+        throws: usize = 0,
+        line: i32 = 0,
+        message: [64]u8 = undefined,
+        message_len: usize = 0,
+        caller_line: ?i32 = null,
+        native_frames: usize = 0,
+
+        fn trace(c: *qjs.JSContext, event: TraceEvent, context: ?*anyopaque) TraceAction {
+            const self: *@This() = @ptrCast(@alignCast(context.?));
+            if (!event.exception) return .@"continue";
+            self.throws += 1;
+            self.line = event.line;
+            const value = thrownValue(c);
+            defer qjs.JS_FreeValue(c, value);
+            const text = qjs.JS_ToCString(c, value) orelse return .@"continue";
+            defer qjs.JS_FreeCString(c, text);
+            const span = std.mem.span(text);
+            self.message_len = @min(span.len, self.message.len);
+            @memcpy(self.message[0..self.message_len], span[0..self.message_len]);
+            var level: usize = 0;
+            while (frameInfo(c, level)) |frame| : (level += 1) {
+                if (frame.native) self.native_frames += 1;
+            }
+            // Level 0 is `inner`; level 1 waits on the call at line 5.
+            if (frameInfo(c, 1)) |caller| self.caller_line = caller.line;
+            return .@"continue";
+        }
+    };
+    var seen = Seen{};
+    var handler = TraceHandler{ .callback = Seen.trace, .context = &seen };
+    setTraceHandler(ctx, &handler);
+    try testing.expectEqual(@as(f64, 1), try evalNumber(&owner,
+        \\function inner() {
+        \\  throw new Error("boom");
+        \\}
+        \\function outer() {
+        \\  try { inner(); } catch (e) { return 1; }
+        \\}
+        \\outer()
+    ));
+    try testing.expectEqual(@as(usize, 1), seen.throws);
+    try testing.expectEqual(@as(i32, 2), seen.line);
+    try testing.expectEqualStrings("Error: boom", seen.message[0..seen.message_len]);
+    try testing.expectEqual(@as(?i32, 5), seen.caller_line);
+
+    // A native function's throw is reported at the JavaScript caller.
+    seen = .{};
+    try testing.expectEqual(@as(f64, 2), try evalNumber(&owner, "let r = 0;\ntry {\n  JSON.parse('{');\n} catch (e) { r = 2; }\nr"));
+    try testing.expectEqual(@as(usize, 1), seen.throws);
+    try testing.expectEqual(@as(i32, 3), seen.line);
+    try testing.expect(seen.native_frames >= 1);
+    try testing.expectEqual(@as(usize, 0), stackDepth(ctx));
+    try testing.expect(frameInfo(ctx, 0) == null);
 }

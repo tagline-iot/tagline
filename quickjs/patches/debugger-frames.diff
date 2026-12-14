@@ -1,0 +1,190 @@
+Debugger additions on top of debugger-api.diff (ADR-0013 Engine hooks), not
+part of the upstream pull request:
+
+- JS_GetStackFrameInfo: the script, function and position of any frame, so
+  a paused debugger can show callers and not only the frame it stopped in.
+- JS_DEBUG_TRACE_EXCEPTION: JS_Throw calls the trace callback at the
+  innermost bytecode frame before the value becomes the pending exception,
+  with JS_GetDebugThrownValue to read it, for pause on exceptions. Not
+  called while out of memory or from inside such a callback. Places that
+  put back an exception they took (stack trace building, iterator close)
+  use js_restore_exception, so one throw is reported once.
+- OP_throw records its PC, so the position of a `throw` is exact.
+
+Applied by tools/patch_quickjs.zig after debugger-api.diff.
+
+diff --git a/quickjs.c b/quickjs.c
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -622,6 +622,10 @@
+ 
+     JSDebugTraceFunc *debug_trace;
+     void *debug_trace_opaque;
++    /* the value being thrown while debug_trace runs for
++       JS_DEBUG_TRACE_EXCEPTION; borrowed */
++    JSValue debug_thrown;
++    bool in_debug_throw;
+ };
+ 
+ typedef union JSFloat64Union {
+@@ -8306,9 +8310,22 @@
+ }
+ 
+ /* WARNING: obj is freed */
++static void js_debug_trace_throw(JSContext *ctx, JSValueConst obj);
++
++/* Put back an exception that was taken to run other code, without
++   reporting it to the debugger again. */
++static void js_restore_exception(JSContext *ctx, JSValue obj)
++{
++    JS_FreeValue(ctx, ctx->rt->current_exception);
++    ctx->rt->current_exception = obj;
++}
++
+ JSValue JS_Throw(JSContext *ctx, JSValue obj)
+ {
+     JSRuntime *rt = ctx->rt;
++    if (unlikely(ctx->debug_trace) && !ctx->in_debug_throw &&
++        !rt->in_out_of_memory)
++        js_debug_trace_throw(ctx, obj);
+     JS_FreeValue(ctx, rt->current_exception);
+     rt->current_exception = obj;
+     return JS_EXCEPTION;
+@@ -8436,6 +8453,69 @@
+     return b->line_num;
+ }
+ 
++int JS_GetStackFrameInfo(JSContext *ctx, int level, JSAtom *pfilename,
++                         JSAtom *pfuncname, int *pline, int *pcol)
++{
++    JSStackFrame *sf = js_get_stack_frame_at_level(ctx, level);
++    JSFunctionBytecode *b;
++    JSObject *p;
++
++    *pfilename = JS_ATOM_NULL;
++    *pfuncname = JS_ATOM_NULL;
++    *pline = -1;
++    *pcol = 0;
++    if (!sf)
++        return -1;
++    if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
++        return 1;
++    p = JS_VALUE_GET_OBJ(sf->cur_func);
++    if (!js_class_has_bytecode(p->class_id))
++        return 1;
++    b = p->u.func.function_bytecode;
++    *pfilename = b->filename;
++    *pfuncname = b->func_name;
++    if (sf->cur_pc)
++        *pline = find_line_num(ctx, b, sf->cur_pc - b->byte_code_buf - 1, pcol);
++    return 0;
++}
++
++JSValue JS_GetDebugThrownValue(JSContext *ctx)
++{
++    if (!ctx->in_debug_throw)
++        return JS_UNDEFINED;
++    return js_dup(ctx->debug_thrown);
++}
++
++/* Report a value about to be thrown to the debug trace handler, at the
++   innermost bytecode frame, before it becomes the pending exception. */
++static void js_debug_trace_throw(JSContext *ctx, JSValueConst obj)
++{
++    JSStackFrame *sf;
++    JSFunctionBytecode *b = NULL;
++    JSObject *p;
++    int line = -1, col = 0;
++
++    for (sf = ctx->rt->current_stack_frame; sf; sf = sf->prev_frame) {
++        if (JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
++            continue;
++        p = JS_VALUE_GET_OBJ(sf->cur_func);
++        if (js_class_has_bytecode(p->class_id)) {
++            b = p->u.func.function_bytecode;
++            break;
++        }
++    }
++    if (!b || JS_IsUninitialized(obj))
++        return;
++    if (sf->cur_pc)
++        line = find_line_num(ctx, b, sf->cur_pc - b->byte_code_buf - 1, &col);
++    ctx->in_debug_throw = true;
++    ctx->debug_thrown = obj;
++    ctx->debug_trace(ctx, b->filename, b->func_name, line, col,
++                     JS_DEBUG_TRACE_EXCEPTION, ctx->debug_trace_opaque);
++    ctx->debug_thrown = JS_UNDEFINED;
++    ctx->in_debug_throw = false;
++}
++
+ /* in order to avoid executing arbitrary code during the stack trace
+    generation, we only look at simple 'name' properties containing a
+    string. */
+@@ -8534,7 +8614,7 @@
+         stack_trace_limit = fabs(d);
+ 
+     // Restore current exception.
+-    JS_Throw(ctx, saved_exception);
++    js_restore_exception(ctx, saved_exception);
+     saved_exception = JS_UNINITIALIZED;
+ 
+     stack_trace_limit = min_int(stack_trace_limit, countof(csd));
+@@ -8671,7 +8751,7 @@
+         else
+             stack = stack2;
+         JS_FreeValue(ctx, prepare);
+-        JS_Throw(ctx, saved_exception);
++        js_restore_exception(ctx, saved_exception);
+     } else {
+         if (dbuf_error(&dbuf))
+             stack = JS_NULL;
+@@ -17416,7 +17496,7 @@
+     JS_FreeValue(ctx, ret);
+  done:
+     if (is_exception_pending) {
+-        JS_Throw(ctx, ex_obj);
++        js_restore_exception(ctx, ex_obj);
+     }
+     return res;
+ }
+@@ -19030,6 +19110,7 @@
+             BREAK;
+ 
+         CASE(OP_throw):
++            sf->cur_pc = pc;
+             JS_Throw(ctx, *--sp);
+             goto exception;
+ 
+diff --git a/quickjs.h b/quickjs.h
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -570,6 +570,7 @@
+    against a known set of breakpoint locations. */
+ /* Flags passed to JSDebugTraceFunc.  Use bitwise-AND to test specific bits. */
+ #define JS_DEBUG_TRACE_DEBUGGER_STMT (1 << 0) /* triggered by `debugger;` statement */
++#define JS_DEBUG_TRACE_EXCEPTION (1 << 1) /* a value is about to be thrown */
+ 
+ typedef int JSDebugTraceFunc(JSContext *ctx,
+                              JSAtom filename,
+@@ -635,6 +636,21 @@
+                                       const char *input, size_t input_len,
+                                       const char *filename);
+ 
++/* The location of the frame at `level` (0 = current frame): its script and
++   function name atoms (owned by the frame; JS_DupAtom to keep them), and
++   the line and column it is at, or -1 when not known.  Returns 0 for a
++   bytecode frame, 1 for a native frame (no location), -1 when there is no
++   such frame.  A frame's position is where it last called out, so the
++   current frame's position is exact only inside the trace callback for an
++   exception; the callback's own line and column are exact for it. */
++JS_EXTERN int JS_GetStackFrameInfo(JSContext *ctx, int level,
++                                   JSAtom *filename, JSAtom *funcname,
++                                   int *line, int *col);
++
++/* The value being thrown, inside a trace callback called with
++   JS_DEBUG_TRACE_EXCEPTION; JS_UNDEFINED otherwise.  Free it. */
++JS_EXTERN JSValue JS_GetDebugThrownValue(JSContext *ctx);
++
+ /* the following functions are used to select the intrinsic object to
+    save memory */
+ JS_EXTERN JSContext *JS_NewContextRaw(JSRuntime *rt);

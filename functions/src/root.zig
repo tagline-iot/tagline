@@ -13,6 +13,7 @@
 //! - `key_sets` fetches and caches JSON Web Key Sets for token checks.
 //! - `htmx_assets` holds the htmx files the server serves to pages.
 //! - `trace` links invocations into traces (W3C `traceparent`).
+//! - `debug` debugs one run over the DevTools protocol (ADR-0013).
 
 pub const runtime = @import("runtime.zig");
 pub const pool = @import("pool.zig");
@@ -28,6 +29,7 @@ pub const htmx_assets = @import("htmx_assets.zig");
 pub const trace = @import("trace.zig");
 pub const redact = @import("redact.zig");
 pub const trace_host = @import("trace_host.zig");
+pub const debug = @import("debug.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -51,4 +53,5 @@ test {
     _ = trace;
     _ = redact;
     _ = trace_host;
+    _ = debug;
 }
