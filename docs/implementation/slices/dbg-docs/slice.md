@@ -39,6 +39,12 @@ ADR-0013 Consequences, slice 6
 
 - Reference page, guide step, cross-links from the observability page.
 
+Implemented as:
+
+- [The function debugger](../../../reference/functions-debugger.md): sessions, `tagline-fn debug` and the API, attaching Chrome DevTools and VS Code, what the debugger does, time while paused, limits and their settings, and known gaps.
+- Guide step 9, *Step through it on the server*: debug the failed `orders` invocation with `--invocation`, in DevTools and in VS Code, then find its `debug` record.
+- The observability page's Replay section links to the debugger.
+
 ### Excluded
 
 - Changing ADR status without the owner.
@@ -48,14 +54,14 @@ ADR-0013 Consequences, slice 6
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `dokku check --format json` shows no new issues. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `dokku check --format json` shows no new issues. | Passed: no new issues (465, the baseline). The guide's server side was checked live: the `orders` failure, `tagline-fn debug acme --invocation <id>`, a CDP client with pause on all exceptions paused at the built-in `create` with `handler (orders.js)` below it, the run ended with the same error, and `tagline-fn logs acme orders --trigger debug` listed it. The Chrome DevTools and VS Code steps have not been run. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -63,7 +69,8 @@ ADR-0013 Consequences, slice 6
 
 ## Remaining limitations
 
-- None recorded yet.
+- The guide's Chrome DevTools and VS Code steps have not been run in those tools.
+- ADR-0013 stays Proposed until its owner accepts it.
 
 ## Slice sizing
 

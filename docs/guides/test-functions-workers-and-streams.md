@@ -555,6 +555,54 @@ curl -u admin:admin -H 'traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7
 tagline-fn logs acme --trace 0af7651916cd43dd8448eb211c80319c
 ```
 
+### Step through it on the server
+
+Replay runs on your machine. To step through the failure on the server,
+with the tenant's real data, start a debug session for the failed
+invocation. The session is described in
+[The function debugger](../reference/functions-debugger.md).
+
+```sh
+tagline-fn debug acme --invocation <invocation-id>
+```
+
+It prints a DevTools URL and a VS Code entry. Both work once; run the
+command again for each attempt.
+
+**In Chrome DevTools:**
+
+1. Paste the `devtools://` URL into Chrome's address bar.
+2. In *Sources*, check *Pause on caught exceptions* (the debugger pauses on
+   every throw either way).
+3. Resume. The run stops where `create` throws. The stack shows
+   `handler (orders.js)` under the built-in `create`. Select its frame to
+   see the event and the variables.
+4. Resume again. The run ends and DevTools reports that it disconnected.
+   DevTools does not show how the run ended; its record does (below).
+
+**In VS Code:**
+
+1. Add the printed entry to `"configurations"` in `.vscode/launch.json`.
+2. Check *Caught Exceptions* under *Breakpoints* in *Run and Debug*, then
+   start the entry.
+3. The run stops at the throw; the *Call Stack* and *Variables* views show
+   the frames as in DevTools.
+
+The run sees `orders/o-1`, as the server's invocation did, but whatever it
+writes goes to a copy that is discarded. Its record has trigger `debug`:
+
+```sh
+tagline-fn logs acme orders --trigger debug
+# 2026-12-14T09:11:12.112Z  orders@1  debug  exception  47ms  debug:1e18…  Error: the document already exists
+```
+
+Only one session per tenant can be open. If the command answers
+`409 session_exists`, finish or close the other one first:
+
+```sh
+curl -u admin:admin -X DELETE "$TAGLINE_URL/api/debug/acme/<session>"
+```
+
 ## 10. Reset
 
 Stop the server with Ctrl-C. Its data is under `output/tagline-host/`; delete

@@ -1,0 +1,184 @@
+# The function debugger
+
+<!-- docs-nav:start -->
+[Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Debug sessions](#debug-sessions)
+- [Starting a session](#starting-a-session)
+- [Attaching](#attaching)
+- [Limits](#limits)
+- [Known gaps](#known-gaps)
+
+</details>
+<!-- docs-nav:end -->
+
+What a debug session is, how to start one, how to attach Chrome DevTools or
+VS Code, and what the debugger can and cannot do. The design is in
+[ADR-0013](../adr/0013-debugger-for-functions-workers-and-jobs.md).
+
+## Debug sessions
+
+A debug session runs one function once, on the server, under a debugger
+that you attach over a WebSocket. The debugger speaks the Chrome DevTools
+Protocol (CDP).
+
+- **What runs:** the function's active version, or a version you name, with
+  its manifest, grants and secrets.
+- **The event:** one of:
+  - an event you pass;
+  - the captured event of an invocation (the function must be deployed
+    with `--capture-events`; see
+    [Replay](functions-observability.md#replay));
+  - for a cron worker, the batch of its next firing.
+
+  A worker that reads MQTT needs an event or an invocation.
+- **Nothing is kept.** The run reads the tenant's real data, but writes go
+  to an in-memory copy of the tenant database taken when the run starts:
+  KV, documents, transactions and published events. The copy is discarded
+  when the run ends. Nothing is written and no event is delivered.
+- **Real callers are not affected.** The run has its own thread, or its own
+  sandboxed process under `TAGLINE_FUNCTION_ISOLATION=process`. It never
+  takes a worker from the pool.
+- **Its record:** the run is recorded with trigger `debug` and an ID that
+  starts with `debug:`. It appears in `tagline-fn logs`.
+- **Its end:** when the run ends, the client gets `Tagline.runFinished` with
+  the result or the error, and the socket closes with code 1000. A client
+  that disconnects aborts the run, which ends with `aborted by debugger`.
+
+## Starting a session
+
+### tagline-fn debug
+
+```sh
+tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--json] [server options]
+```
+
+| Form | Runs |
+|---|---|
+| `tagline-fn debug acme orders '{"id":"o-1"}'` | `orders` with that event |
+| `tagline-fn debug acme orders` | `orders` with the event `null` |
+| `tagline-fn debug acme --invocation <id>` | the invocation's function and version with its captured event |
+| `tagline-fn debug acme --worker nightly` | a cron worker's function with its next batch |
+| `--version <n>` | that version instead of the active one |
+
+The command prints when the session ends, a DevTools URL, a VS Code attach
+entry and the WebSocket URL:
+
+```text
+Debug session 6986…f84 for acme/orders, until 09:39:09 UTC. Its URL admits one connection.
+
+Chrome: paste into the address bar
+  devtools://devtools/bundled/js_app.html?v8only=true&ws=127.0.0.1:9080/debug/acme/6986…f84%3Ftoken%3Dfea3…
+
+VS Code: add to "configurations" in .vscode/launch.json, then start it
+{
+  "type": "node",
+  "request": "attach",
+  "name": "tagline acme/orders",
+  "websocketAddress": "ws://127.0.0.1:9080/debug/acme/6986…f84?token=fea3…",
+  "continueOnAttach": true
+}
+
+WebSocket (any CDP client): ws://127.0.0.1:9080/debug/acme/6986…f84?token=fea3…
+```
+
+`--json` prints the server's answer instead.
+
+### API
+
+| Endpoint | Auth | Does |
+|---|---|---|
+| `POST /api/debug/:tenant` | admin | Creates a session. Body: `{function \| worker, version?, event? \| invocationId?}`. Answer (201): `{tenant, session, websocketUrl, devtoolsUrl, expiresAtMs}` |
+| `GET /debug/:tenant/:session?token=…` | the token | The session's WebSocket |
+| `DELETE /api/debug/:tenant/:session` | admin | Closes the session and aborts its run (204) |
+
+- The `POST` checks the target. An unknown function, worker or invocation
+  is 404. An invocation without a captured event is 409
+  `event_not_captured`.
+- The token is minted with the session and admits one connection. DevTools
+  cannot send admin credentials on a WebSocket, so the token carries the
+  access. Treat the URLs as secrets until the session ends.
+- The URLs are built from the request's `Host` header, with `wss` when
+  `X-Forwarded-Proto` is `https`. Behind a proxy that rewrites `Host`, build
+  them from the session ID and token.
+
+## Attaching
+
+The run starts when the WebSocket opens. It then waits before its first
+statement until the debugger says it is ready (`Runtime.runIfWaitingForDebugger`),
+so breakpoints can be set before any code runs.
+
+- **Chrome DevTools:** paste the `devtools://` URL into a Chrome or Chromium
+  address bar. Chrome does not open `devtools://` links from other pages.
+  Open the function's file (`orders.js`) under *Sources*, set breakpoints,
+  then resume. DevTools tells the run to start when it attaches.
+- **VS Code:** add the printed entry to `.vscode/launch.json` and start it
+  from *Run and Debug*. `continueOnAttach` lets the run start at once; set
+  breakpoints in the loaded `orders.js`, or use *Pause on exceptions*.
+- **Other clients:** any CDP client that can send
+  `Runtime.runIfWaitingForDebugger`.
+
+A URL works once. To debug again, create another session.
+
+### What the debugger does
+
+- Breakpoints by line, set and removed at any time. Conditions on
+  breakpoints are ignored.
+- Pause, resume, step over, step into and step out.
+- The call stack, with each frame's local and closure variables and the
+  globals.
+- Evaluating expressions in a frame, and changing a variable's value.
+- Pausing on exceptions where the value is thrown.
+- The function's log lines in the console, as `console.log` calls.
+- The result, or the error, as `Tagline.runFinished`. DevTools and VS Code
+  ignore this event; the run's record has the same result
+  (`tagline-fn logs <tenant> --trigger debug`).
+
+Built-in modules (`tagline:http`, …) appear in the stack, but stepping does
+not stop in them and breakpoints cannot be set in them.
+
+### Time while paused
+
+While the run is paused, its timeout, its CPU budget and the sandbox's kill
+timer stop. Between pauses they count as usual, so a function that runs
+past its timeout fails as it would for a real caller. After a pause, the
+CPU budget starts again in full.
+
+## Limits
+
+| Limit | Default | Setting |
+|---|---|---|
+| Sessions per tenant | 1 | — |
+| Sessions per server | 4 | `TAGLINE_DEBUG_MAX_SESSIONS` (1-64) |
+| Time without a debugger message | 10 minutes | `TAGLINE_DEBUG_IDLE_TIMEOUT` (`5m`, `1h`) |
+| Time in total | 30 minutes | `TAGLINE_DEBUG_SESSION_TIMEOUT` |
+| Tenant database size | 64 MiB | — |
+| A debugger message | 1 MiB | — |
+
+- A session past a time limit is closed with code 1008 and its run aborted.
+  A session nobody connects to ends the same way.
+- A second session for a tenant is refused with 409 `session_exists`; one
+  past the server's limit with 429 `too_many_sessions`. Close the first
+  with `DELETE`, or let it end.
+- A tenant database larger than 64 MiB cannot be copied, and the run fails
+  at once with a message that says so. Debug a copy with
+  [`tagline-fn replay --data`](functions-observability.md#tagline-fn-replay)
+  instead.
+- Sessions live in memory: a server restart ends them.
+
+## Known gaps
+
+- *Pause on uncaught exceptions* pauses on every throw in the function's
+  code, as *all exceptions* does. The engine cannot tell at the throw
+  whether the value will be caught.
+- `this` is not shown in frames, and DevTools object previews are limited.
+- A variable changed by evaluated code shows its new value after the next
+  pause.
+- Secrets, JSON Web Key Sets and stream tokens are the real ones; only the
+  tenant's data is copied. `fetch` calls go out as they would for a real
+  run.
+- Not served: profiling, heap snapshots and source maps. Real invocations
+  cannot be paused.

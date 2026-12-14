@@ -288,3 +288,10 @@ and result size, then the totals:
 It prints keys and sizes, not values. Sizes of KV values include a one-byte
 type tag. `--trace` runs the function in the CLI's own process, so it cannot
 be combined with `--isolate`.
+
+### On the server, in a debugger
+
+`tagline-fn debug <tenant> --invocation <id>` runs a captured event again on
+the server, with the tenant's real data, under Chrome DevTools or VS Code.
+Its writes go to a copy that is discarded. See
+[The function debugger](functions-debugger.md).

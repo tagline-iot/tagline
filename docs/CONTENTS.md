@@ -4861,6 +4861,21 @@ Path: `docs/reference/functions-crypto-and-secrets.md`
 
 </details>
 
+### [The function debugger](reference/functions-debugger.md)
+
+Path: `docs/reference/functions-debugger.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Debug sessions](reference/functions-debugger.md#debug-sessions)
+- [Starting a session](reference/functions-debugger.md#starting-a-session)
+- [Attaching](reference/functions-debugger.md#attaching)
+- [Limits](reference/functions-debugger.md#limits)
+- [Known gaps](reference/functions-debugger.md#known-gaps)
+
+</details>
+
 ### [tagline:html](reference/functions-html.md)
 
 Path: `docs/reference/functions-html.md`
