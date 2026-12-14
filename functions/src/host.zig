@@ -311,6 +311,9 @@ pub const LocalHost = struct {
     store: ?*kvstore.Store,
     tenant: []const u8,
     function_name: []const u8,
+    /// Events this invocation publishes to functions continue its trace.
+    invocation_id: []const u8 = "",
+    trace_id: ?[]const u8 = null,
     grants: Grants,
     limits: Limits,
     resolver: ?FunctionResolver = null,
@@ -481,7 +484,10 @@ pub const LocalHost = struct {
         const bytes = if (target) |name| blk: {
             const resolver = self.resolver orelse return error.FunctionDestinationsUnavailable;
             const version = resolver.resolve(resolver.context, self.tenant, name) orelse return error.UnknownFunction;
-            owned_payload = envelope.encode(self.allocator, version, "event", payload.json) catch |err| return switch (err) {
+            owned_payload = envelope.encode(self.allocator, version, "event", payload.json, .{
+                .trace_id = self.trace_id,
+                .parent_id = if (self.invocation_id.len > 0) self.invocation_id else null,
+            }) catch |err| return switch (err) {
                 error.OutOfMemory => error.OutOfMemory,
                 error.InvalidEnvelope => error.PayloadTooLarge,
             };

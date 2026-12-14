@@ -59,7 +59,7 @@ test "events a function publishes to stream: reach subscribers" {
     capture.stream.handler = handler;
     handler.on_open(handler.context, &capture.stream);
 
-    _ = try fixture.service.enqueue("acme", "emit", "api", "{\"n\":3}");
+    _ = try fixture.service.enqueue("acme", "emit", "api", "{\"n\":3}", null);
     try fixture.runUntil(&capture, Capture.hasThree);
     // Published in one millisecond, delivered in the order published.
     const first = std.mem.find(u8, capture.out.items, "\"temp\":20}").?;
@@ -171,7 +171,7 @@ test "HTML fragments published as text reach SSE as raw lines and WebSocket as a
     }
     defer for (&contexts) |*ctx| ctx.deinit();
 
-    _ = try fixture.service.enqueue("acme", "board", "api", "{}");
+    _ = try fixture.service.enqueue("acme", "board", "api", "{}", null);
     const Delivered = struct {
         fn done(captures: *const [2]*Capture) bool {
             return std.mem.find(u8, captures[0].out.items, "event: card\n") != null and

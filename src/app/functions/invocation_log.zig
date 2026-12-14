@@ -164,6 +164,8 @@ fn copyRecord(allocator: std.mem.Allocator, record: Record) !Record {
     copy.error_message = if (record.error_message) |text| try allocator.dupe(u8, text) else null;
     copy.error_stack = if (record.error_stack) |text| try allocator.dupe(u8, text) else null;
     copy.logs = try allocator.dupe(u8, record.logs);
+    copy.trace_id = if (record.trace_id) |text| try allocator.dupe(u8, text) else null;
+    copy.parent_id = if (record.parent_id) |text| try allocator.dupe(u8, text) else null;
     return copy;
 }
 
@@ -183,6 +185,8 @@ pub fn recordOf(context: *const functions.runtime.Context, outcome: *const funct
         .status = if (outcome.failure) |kind| @tagName(kind) else "ok",
         .logs = capture.lines.items,
         .logs_dropped = capture.dropped,
+        .trace_id = context.trace_id,
+        .parent_id = context.parent_id,
     };
     if (outcome.failure != null) {
         const parts = functions.runtime.splitError(outcome.body);
@@ -229,7 +233,7 @@ test "pending records are written in one flush and the queue is bounded" {
     defer testing.allocator.free(path);
     const db = try @import("../../lib/db/sqlite.zig").create(testing.allocator, path);
     defer db.destroy();
-    try db.exec(invocations.schema);
+    try invocations.ensureSchema(db);
 
     var pending = Pending.init(testing.allocator);
     defer pending.deinit();

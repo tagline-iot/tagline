@@ -15,9 +15,23 @@ pub const schema =
     "version INTEGER NOT NULL, trigger TEXT NOT NULL, attempt INTEGER NOT NULL, " ++
     "started_at_ms INTEGER NOT NULL, queue_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL, " ++
     "status TEXT NOT NULL, error_name TEXT, error_message TEXT, error_stack TEXT, " ++
-    "logs TEXT NOT NULL DEFAULT '', logs_dropped INTEGER NOT NULL DEFAULT 0);" ++
+    "logs TEXT NOT NULL DEFAULT '', logs_dropped INTEGER NOT NULL DEFAULT 0, " ++
+    "trace_id TEXT, parent_id TEXT);" ++
     "CREATE INDEX IF NOT EXISTS invocations_by_id ON invocations(id);" ++
     "CREATE INDEX IF NOT EXISTS invocations_by_started ON invocations(started_at_ms);";
+
+/// Create the table, adding columns a table from an earlier build lacks.
+pub fn ensureSchema(db: *Db) !void {
+    try db.exec(schema);
+    db.lock();
+    const has_trace = if (db.prepare("SELECT trace_id FROM invocations LIMIT 0;")) |stmt| blk: {
+        stmt.deinit();
+        break :blk true;
+    } else |_| false;
+    db.unlock();
+    if (!has_trace) try db.exec("ALTER TABLE invocations ADD COLUMN trace_id TEXT; ALTER TABLE invocations ADD COLUMN parent_id TEXT;");
+    try db.exec("CREATE INDEX IF NOT EXISTS invocations_by_trace ON invocations(trace_id) WHERE trace_id IS NOT NULL;");
+}
 
 /// Log lines kept per record; later lines are counted in `logs_dropped`.
 pub const max_log_bytes = 16 * 1024;
@@ -45,6 +59,9 @@ pub const Record = struct {
     /// Empty in list results.
     logs: []const u8 = "",
     logs_dropped: i64 = 0,
+    trace_id: ?[]const u8 = null,
+    /// The invocation that started this one.
+    parent_id: ?[]const u8 = null,
 };
 
 pub const Status = union(enum) {
@@ -63,6 +80,7 @@ pub const Status = union(enum) {
 pub const Filter = struct {
     function: ?[]const u8 = null,
     trigger: ?[]const u8 = null,
+    trace_id: ?[]const u8 = null,
     status: ?Status = null,
     /// Records older than this `seq`, newest first (paging back).
     before: ?i64 = null,
@@ -76,7 +94,7 @@ pub const Retention = struct {
     max_age_ms: i64 = 7 * 24 * 60 * 60_000,
 };
 
-const summary_columns = "seq, id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message";
+const summary_columns = "seq, id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, trace_id, parent_id";
 const full_columns = summary_columns ++ ", error_stack, logs, logs_dropped";
 
 pub const Repository = struct {
@@ -92,8 +110,8 @@ pub const Repository = struct {
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
-            "INSERT INTO invocations(id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, error_stack, logs, logs_dropped) " ++
-                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14);",
+            "INSERT INTO invocations(id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, error_stack, logs, logs_dropped, trace_id, parent_id) " ++
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16);",
         );
         defer stmt.deinit();
         for (records) |record| {
@@ -112,6 +130,8 @@ pub const Repository = struct {
             try stmt.bindOptionalText(12, record.error_stack);
             try stmt.bindText(13, record.logs);
             try stmt.bindInt64(14, record.logs_dropped);
+            try stmt.bindOptionalText(15, record.trace_id);
+            try stmt.bindOptionalText(16, record.parent_id);
             try stmt.expectDone();
         }
         _ = try pruneLocked(tx, retention, now_ms);
@@ -135,6 +155,7 @@ pub const Repository = struct {
         try w.writeAll("SELECT " ++ summary_columns ++ " FROM invocations WHERE 1 = 1");
         if (filter.function != null) try w.writeAll(" AND function = ?1");
         if (filter.trigger != null) try w.writeAll(" AND trigger = ?2");
+        if (filter.trace_id != null) try w.writeAll(" AND trace_id = ?7");
         if (filter.status) |status| switch (status) {
             .ok => try w.writeAll(" AND status = 'ok'"),
             .failed => try w.writeAll(" AND status <> 'ok'"),
@@ -151,6 +172,7 @@ pub const Repository = struct {
         defer stmt.deinit();
         if (filter.function) |value| try stmt.bindText(1, value);
         if (filter.trigger) |value| try stmt.bindText(2, value);
+        if (filter.trace_id) |value| try stmt.bindText(7, value);
         if (filter.status) |status| if (status == .kind) try stmt.bindText(3, status.kind);
         if (filter.before) |value| try stmt.bindInt64(4, value);
         if (filter.after) |value| try stmt.bindInt64(5, value);
@@ -207,11 +229,13 @@ fn readRecord(allocator: std.mem.Allocator, stmt: db_mod.Statement, full: bool) 
         .status = try allocator.dupe(u8, stmt.readText(9) orelse ""),
         .error_name = try optionalText(allocator, stmt, 10),
         .error_message = try optionalText(allocator, stmt, 11),
+        .trace_id = try optionalText(allocator, stmt, 12),
+        .parent_id = try optionalText(allocator, stmt, 13),
     };
     if (full) {
-        record.error_stack = try optionalText(allocator, stmt, 12);
-        record.logs = try allocator.dupe(u8, stmt.readText(13) orelse "");
-        record.logs_dropped = stmt.readInt64(14);
+        record.error_stack = try optionalText(allocator, stmt, 14);
+        record.logs = try allocator.dupe(u8, stmt.readText(15) orelse "");
+        record.logs_dropped = stmt.readInt64(16);
     }
     return record;
 }
@@ -231,7 +255,7 @@ fn openTestDb(tmp: *testing.TmpDir) !*Db {
     defer testing.allocator.free(path);
     const db = try sqlite.create(testing.allocator, path);
     errdefer db.destroy();
-    try db.exec(schema);
+    try ensureSchema(db);
     return db;
 }
 

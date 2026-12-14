@@ -65,6 +65,10 @@ pub const Context = struct {
     attempt: i64 = 1,
     /// The authenticated caller, when there is one.
     identity: ?[]const u8 = null,
+    /// The trace this invocation belongs to, and the invocation that
+    /// started it (ADR-0012 Traces).
+    trace_id: ?[]const u8 = null,
+    parent_id: ?[]const u8 = null,
 };
 
 pub const LogLevel = enum { debug, info, warn, @"error" };
@@ -238,6 +242,8 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request) Outcome {
         .store = request.store,
         .tenant = request.context.tenant,
         .function_name = request.context.function_name,
+        .invocation_id = request.context.invocation_id,
+        .trace_id = request.context.trace_id,
         .grants = request.grants,
         .limits = request.limits,
         .resolver = request.resolver,
@@ -429,6 +435,8 @@ const Invocation = struct {
             setString(context, object, "trigger", info.trigger) and
             qjs.JS_SetPropertyStr(context, object, "attempt", qjs.JS_NewInt64(context, info.attempt)) >= 0 and
             qjs.JS_SetPropertyStr(context, object, "deadlineMs", qjs.JS_NewInt64(context, self.deadline_unix_ms)) >= 0 and
+            setOptionalString(context, object, "traceId", info.trace_id) and
+            setOptionalString(context, object, "parentInvocationId", info.parent_id) and
             (if (info.identity) |identity| setString(context, object, "identity", identity) else qjs.JS_SetPropertyStr(context, object, "identity", quickjs.nullValue()) >= 0);
         if (!ok) {
             qjs.JS_FreeValue(context, object);
@@ -453,6 +461,11 @@ const Invocation = struct {
         sink.write(sink.context, level, &self.request.context, message, fields);
     }
 };
+
+fn setOptionalString(context: *qjs.JSContext, object: qjs.JSValue, name: [*:0]const u8, value: ?[]const u8) bool {
+    if (value) |text| return setString(context, object, name, text);
+    return qjs.JS_SetPropertyStr(context, object, name, quickjs.nullValue()) >= 0;
+}
 
 fn setString(context: *qjs.JSContext, object: qjs.JSValue, name: [*:0]const u8, value: []const u8) bool {
     const string = qjs.JS_NewStringLen(context, value.ptr, value.len);

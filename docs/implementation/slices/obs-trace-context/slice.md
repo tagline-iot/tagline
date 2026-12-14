@@ -37,26 +37,32 @@ ADR-0012 Traces, slice 4
 
 ### Included
 
-- Trace and parent IDs in `Context`, the envelope, log fields and records.
-- Envelope versions stay readable: events without IDs start a new trace.
+- `functions/src/trace.zig`: trace IDs, and W3C `traceparent` parsing and formatting.
+- `Context.trace_id` and `parent_id`, carried to sandboxed children; `context.traceId` and `context.parentInvocationId` in JS (null when absent).
+- Envelope fields `traceId` and `parentId`; invalid values are dropped. Envelopes without them stay readable and start a new trace.
+- `LocalHost.publish` puts the publishing invocation's trace and ID in envelopes for function destinations.
+- HTTP (sync and async) joins a valid `traceparent`; sync responses return one. `X-Request-Id` is logged with the invocation.
+- `trace_id` in function log lines; `trace_id`, `parent_id` and `request_id` in `invocation_completed`/`invocation_failed`. The logger now omits null fields.
+- Records get `trace_id` and `parent_id` columns (added to a table from slice 3 if missing), `?trace=` in the list API, `traceId`/`parentId` in JSON, and `tagline-fn logs --trace`.
 
 ### Excluded
 
 - Export (slice 7).
+- Linking document-triggered invocations to the writer (needs kvstore change-feed columns).
 
 ## Acceptance gates
 
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `make tagline-host-ci`; a live chain HTTP → outbox → function. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `make tagline-host-ci`; a live chain HTTP → outbox → function. | Passed: host CI exit 0, functions 93 tests. Tests: `traceparent` parsing (valid, later versions, invalid), envelopes with and without a trace, the sandbox carries the trace to JS, and a chain HTTP → `first` → `second` → `third` shares one trace with each parent set and `context.traceId` seen by the last. Live, with process isolation: a request with a `traceparent` got it back with the invocation's span; `tagline-fn logs --trace` listed `orders` and both attempts of `audit`; `--id` showed the parent; the server log had `trace_id` and `request_id`. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -64,7 +70,10 @@ ADR-0012 Traces, slice 4
 
 ## Remaining limitations
 
-- None recorded yet.
+- Document-triggered invocations start a new trace instead of joining the writer's.
+- Stream client events start a new trace; a page could pass one with its message later.
+- The async endpoint does not return a `traceparent` (its response is only the invocation ID).
+- The `traceparent` flags are not kept: responses always say sampled (`01`).
 
 ## Slice sizing
 

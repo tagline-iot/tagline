@@ -105,8 +105,11 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
     try testing.expectEqual(@as(i64, 2), document.version);
 
     // The process is reused for the same tenant.
-    var again = supervisor.invoke(request(&fixture.store, "export const handler = (e, ctx) => ctx.tenant;"));
-    try expectBody(&again, "\"acme\"");
+    var traced = request(&fixture.store, "export const handler = (e, ctx) => [ctx.tenant, ctx.traceId, ctx.parentInvocationId];");
+    traced.context.trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    traced.context.parent_id = "parent-1";
+    var again = supervisor.invoke(traced);
+    try expectBody(&again, "[\"acme\",\"4bf92f3577b34da6a3ce929d0e0e4736\",\"parent-1\"]");
     try testing.expectEqual(@as(u64, 1), supervisor.spawned);
 
     // A new tenant gets a new process.

@@ -75,8 +75,13 @@ pub const Fixture = struct {
     /// Invoke over the HTTP path with a deferred response that captures
     /// what the server would send.
     pub fn invokeHttp(fixture: *Fixture, tenant: []const u8, name: []const u8, event: []const u8) !Captured {
+        return fixture.invokeHttpFrom(tenant, name, event, .{});
+    }
+
+    pub fn invokeHttpFrom(fixture: *Fixture, tenant: []const u8, name: []const u8, event: []const u8, origin: service_mod.Service.HttpOrigin) !Captured {
         var captured = Captured{};
-        const invocation = try fixture.service.startHttp(tenant, name, event, "admin");
+        const invocation = try fixture.service.prepareHttp(tenant, name);
+        try fixture.service.submitHttp(invocation, event, "admin", origin);
         const deferred = try deferred_mod.Deferred.create(testing.allocator);
         deferred.attached = true;
         deferred.connection = &captured;
@@ -105,6 +110,7 @@ const Captured = struct {
     body_len: usize = 0,
     content_type: [64]u8 = undefined,
     content_type_len: usize = 0,
+    traceparent: [55]u8 = undefined,
     done: bool = false,
 
     fn send(deferred: *deferred_mod.Deferred) void {
@@ -116,6 +122,7 @@ const Captured = struct {
         const content_type = res.content_type orelse "";
         self.content_type_len = @min(content_type.len, self.content_type.len);
         @memcpy(self.content_type[0..self.content_type_len], content_type[0..self.content_type_len]);
+        for (res.headers.items) |item| if (std.mem.eql(u8, item.name, "traceparent") and item.value.len == 55) @memcpy(&self.traceparent, item.value);
         self.done = true;
     }
 
@@ -264,7 +271,7 @@ test "every invocation leaves a record with its error and log lines" {
     _ = try service.deploy("acme", "flaky", "{\"triggers\":[]}",
         \\export function handler(event, context) { if (context.attempt < 2) throw new RangeError("not yet"); }
     );
-    _ = try service.enqueue("acme", "flaky", "event", "{}");
+    _ = try service.enqueue("acme", "flaky", "event", "{}", null);
     var retried = RecordCount{ .fixture = &fixture, .filter = .{ .function = "flaky" }, .expected = 2 };
     try fixture.runUntil(&retried, RecordCount.done);
 
@@ -293,6 +300,52 @@ test "every invocation leaves a record with its error and log lines" {
 
     try testing.expectEqual(@as(usize, 2), (try service.listInvocations(a, "acme", .{ .status = .failed })).len);
     try testing.expectError(error.TenantNotFound, service.listInvocations(a, "nobody", .{}));
+}
+
+test "a trace follows an HTTP request through the functions it starts" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const service = fixture.service;
+
+    _ = try service.deploy("acme", "first", "{\"grants\":{\"kv\":{\"write\":true},\"publish\":[\"function:second\"]}}",
+        \\import { transaction } from "tagline:data";
+        \\export function handler() { transaction((tx) => tx.publish("function:second", "go", {})); return "ok"; }
+    );
+    _ = try service.deploy("acme", "second", "{\"triggers\":[],\"grants\":{\"kv\":{\"write\":true},\"publish\":[\"function:third\"]}}",
+        \\import { transaction } from "tagline:data";
+        \\export function handler() { transaction((tx) => tx.publish("function:third", "go", {})); }
+    );
+    _ = try service.deploy("acme", "third", "{\"triggers\":[],\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export async function handler(event, context) { await kv.put("seen", { trace: context.traceId, parent: context.parentInvocationId !== null }); }
+    );
+    const trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    var first = try fixture.invokeHttpFrom("acme", "first", "{}", .{ .traceparent = "00-" ++ trace_id ++ "-00f067aa0ba902b7-01", .request_id = "req-1" });
+    try testing.expectEqual(@as(u16, 200), first.status);
+    try testing.expect(std.mem.startsWith(u8, &first.traceparent, "00-" ++ trace_id ++ "-"));
+    var seen = KvCheck{ .fixture = &fixture, .key = "seen", .expected = "{\"trace\":\"" ++ trace_id ++ "\",\"parent\":true}" };
+    try fixture.runUntil(&seen, KvCheck.done);
+    var chain = RecordCount{ .fixture = &fixture, .filter = .{ .trace_id = trace_id }, .expected = 3 };
+    try fixture.runUntil(&chain, RecordCount.done);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const records = try service.listInvocations(arena.allocator(), "acme", .{ .trace_id = trace_id, .after = 0 });
+    try testing.expectEqual(@as(usize, 3), records.len);
+    try testing.expectEqualStrings("first", records[0].function);
+    try testing.expect(records[0].parent_id == null);
+    try testing.expectEqualStrings("second", records[1].function);
+    try testing.expectEqualStrings(records[0].id, records[1].parent_id.?);
+    try testing.expectEqualStrings("third", records[2].function);
+    try testing.expectEqualStrings(records[1].id, records[2].parent_id.?);
+    // The response's span is the first invocation.
+    try testing.expectEqualStrings(records[0].id[0..16], first.traceparent[36..52]);
+
+    // An invalid traceparent starts a new trace; so does a request without one.
+    var fresh = try fixture.invokeHttpFrom("acme", "first", "{}", .{ .traceparent = "00-zz-00f067aa0ba902b7-01" });
+    try testing.expect(!std.mem.startsWith(u8, &fresh.traceparent, "00-" ++ trace_id));
+    try testing.expect(functions.trace.parseTraceparent(&fresh.traceparent) != null);
 }
 
 const KvCheck = struct {
@@ -327,14 +380,14 @@ test "asynchronous invocations run from the tenant outbox, including chained fun
         \\  });
         \\}
     );
-    const id = try fixture.service.enqueue("acme", "orders", "http", "{\"id\":\"o-1\",\"total\":5}");
+    const id = try fixture.service.enqueue("acme", "orders", "http", "{\"id\":\"o-1\",\"total\":5}", null);
     try testing.expectEqual(@as(usize, 32), id.len);
 
     var order = KvCheck{ .fixture = &fixture, .key = "order/o-1", .expected = "{\"id\":\"o-1\",\"total\":5}" };
     try fixture.runUntil(&order, KvCheck.done);
     var audit = KvCheck{ .fixture = &fixture, .key = "audit/o-1", .expected = "{\"trigger\":\"event\",\"attempt\":1}" };
     try fixture.runUntil(&audit, KvCheck.done);
-    try testing.expectError(error.FunctionNotFound, fixture.service.enqueue("acme", "missing", "http", "{}"));
+    try testing.expectError(error.FunctionNotFound, fixture.service.enqueue("acme", "missing", "http", "{}", null));
 }
 
 test "failed asynchronous invocations are retried with the same invocation ID" {
@@ -350,7 +403,7 @@ test "failed asynchronous invocations are retried with the same invocation ID" {
         \\  await kv.put("done", { seen, attempt: context.attempt });
         \\}
     );
-    _ = try fixture.service.enqueue("acme", "flaky", "http", "{}");
+    _ = try fixture.service.enqueue("acme", "flaky", "http", "{}", null);
     var done = KvCheck{ .fixture = &fixture, .key = "done", .expected = "{\"seen\":2,\"attempt\":2}" };
     try fixture.runUntil(&done, KvCheck.done);
 }
@@ -421,7 +474,7 @@ test "document triggers invoke functions for changes after their deploy" {
     try fixture.runUntil(&updated, KvCheck.done);
 
     // A write by a function is picked up by the next tick.
-    _ = try fixture.service.enqueue("acme", "writer", "http", "{\"id\":\"o2\",\"total\":9}");
+    _ = try fixture.service.enqueue("acme", "writer", "http", "{\"id\":\"o2\",\"total\":9}", null);
     const Ticking = struct {
         check: KvCheck,
         fn done(self: *@This()) bool {

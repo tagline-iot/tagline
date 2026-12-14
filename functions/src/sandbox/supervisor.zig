@@ -92,6 +92,8 @@ pub const Supervisor = struct {
             .store = request.store,
             .tenant = request.context.tenant,
             .function_name = request.context.function_name,
+            .invocation_id = request.context.invocation_id,
+            .trace_id = request.context.trace_id,
             .grants = request.grants,
             .limits = request.limits,
             .resolver = request.resolver,
@@ -206,6 +208,8 @@ const Session = struct {
         try w.bytes(context.trigger);
         try w.int(context.attempt);
         try w.optionalBytes(context.identity);
+        try w.optionalBytes(context.trace_id);
+        try w.optionalBytes(context.parent_id);
         try protocol.writeStruct(&w, request.limits);
         try protocol.sendAll(self.fd, w.frame(), self.deadline);
     }

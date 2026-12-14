@@ -320,7 +320,7 @@ pub const Service = struct {
     /// invocation's `deferred` before control returns to the event loop.
     pub fn startHttp(self: *Service, tenant_id: []const u8, name: []const u8, event_json: []const u8, identity: ?[]const u8) !*HttpInvocation {
         const invocation = try self.prepareHttp(tenant_id, name);
-        try self.submitHttp(invocation, event_json, identity);
+        try self.submitHttp(invocation, event_json, identity, .{});
         return invocation;
     }
 
@@ -353,14 +353,25 @@ pub const Service = struct {
         invocation.release();
     }
 
+    /// Where an HTTP invocation came from (ADR-0012 Traces).
+    pub const HttpOrigin = struct {
+        /// The caller's W3C `traceparent`; the invocation joins its trace
+        /// when it is valid.
+        traceparent: ?[]const u8 = null,
+        /// The server's `X-Request-Id`, logged with the invocation.
+        request_id: ?[]const u8 = null,
+    };
+
     /// Run a prepared invocation; on error it is released.
-    pub fn submitHttp(self: *Service, invocation: *HttpInvocation, event_json: []const u8, identity: ?[]const u8) !void {
+    pub fn submitHttp(self: *Service, invocation: *HttpInvocation, event_json: []const u8, identity: ?[]const u8, origin: HttpOrigin) !void {
         errdefer invocation.release();
         const tenant = try self.tenantRuntime(invocation.version.tenant_id);
         invocation.event_json = try self.allocator.dupe(u8, event_json);
         invocation.filename = try std.fmt.allocPrint(self.allocator, "{s}.js", .{invocation.version.name});
         if (identity) |value| invocation.identity = try self.allocator.dupe(u8, value);
+        if (origin.request_id) |value| invocation.request_id = try self.allocator.dupe(u8, value);
         randomId(&invocation.invocation_id);
+        invocation.trace_id = (if (origin.traceparent) |header| functions.trace.parseTraceparent(header) else null) orelse functions.trace.newTraceId();
         invocation.job = self.job(&invocation.version, &invocation.manifest, tenant, .{
             .invocation_id = &invocation.invocation_id,
             .function_name = invocation.version.name,
@@ -368,6 +379,7 @@ pub const Service = struct {
             .tenant = invocation.version.tenant_id,
             .trigger = "http",
             .identity = invocation.identity,
+            .trace_id = &invocation.trace_id,
         }, invocation.event_json, invocation.filename, invocation.capture.sink());
         invocation.job.on_complete = HttpInvocation.complete;
         invocation.job.user_data = invocation;
@@ -450,13 +462,15 @@ pub const Service = struct {
         return manifest.httpTrigger();
     }
 
-    pub fn enqueue(self: *Service, tenant_id: []const u8, name: []const u8, trigger: []const u8, event_json: []const u8) ![32]u8 {
+    /// `traceparent`, when valid, puts the invocation in the caller's trace.
+    pub fn enqueue(self: *Service, tenant_id: []const u8, name: []const u8, trigger: []const u8, event_json: []const u8, traceparent: ?[]const u8) ![32]u8 {
         if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
         const version = (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, name)) orelse return error.FunctionNotFound;
         const tenant = try self.tenantRuntime(tenant_id);
         var id: [32]u8 = undefined;
         randomId(&id);
-        try tenant.enqueue(&id, name, version, trigger, event_json);
+        const joined: ?[32]u8 = if (traceparent) |header| functions.trace.parseTraceparent(header) else null;
+        try tenant.enqueue(&id, name, version, trigger, event_json, .{ .trace_id = if (joined) |*trace_id| trace_id else null });
         return id;
     }
 
@@ -496,7 +510,7 @@ pub const Service = struct {
             const id = try std.fmt.bufPrint(&id_buffer, "schedule:{s}:{d}:{d}", .{ schedule.name, schedule.every_seconds, slot });
             var event_buffer: [96]u8 = undefined;
             const event = try std.fmt.bufPrint(&event_buffer, "{{\"scheduledAtMs\":{d},\"everySeconds\":{d}}}", .{ slot * every_ms, schedule.every_seconds });
-            tenant.enqueue(id, schedule.name, schedule.version, "schedule", event) catch |err| switch (err) {
+            tenant.enqueue(id, schedule.name, schedule.version, "schedule", event, .{}) catch |err| switch (err) {
                 error.SqliteStepFailed => {}, // already enqueued for this slot
                 else => return err,
             };
@@ -830,12 +844,12 @@ pub const Service = struct {
             .dropped = decision.dropped_before,
         });
         if (!decision.allowed) return;
-        const base = .{ .tenant_id = invocation.tenant, .function = invocation.function_name, .version = invocation.version, .invocation_id = invocation.invocation_id };
+        const base = .{ .tenant_id = invocation.tenant, .function = invocation.function_name, .version = invocation.version, .invocation_id = invocation.invocation_id, .trace_id = invocation.trace_id };
         if (attrs.len == 0) return emitLog(level, message, base);
         var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
         defer arena.deinit();
         const value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), attrs, .{}) catch std.json.Value{ .string = attrs };
-        emitLog(level, message, .{ .tenant_id = base.tenant_id, .function = base.function, .version = base.version, .invocation_id = base.invocation_id, .attrs = value });
+        emitLog(level, message, .{ .tenant_id = base.tenant_id, .function = base.function, .version = base.version, .invocation_id = base.invocation_id, .trace_id = base.trace_id, .attrs = value });
     }
 
     fn emitLog(level: functions.runtime.LogLevel, message: []const u8, fields: anytype) void {
@@ -977,7 +991,7 @@ const TenantRuntime = struct {
         try db.exec("PRAGMA synchronous = FULL;");
         try db.exec("PRAGMA busy_timeout = 5000;");
         try db.exec(tenant_outbox_schema);
-        try db.exec(invocations_repo.schema);
+        try invocations_repo.ensureSchema(db);
         var store = try kv.Store.openShared(allocator, db, &.{}, false);
         errdefer store.close();
         const now = time_mod.milliTimestamp();
@@ -1020,9 +1034,13 @@ const TenantRuntime = struct {
 
     /// Insert an invocation event and wake the relay. Call on the
     /// event-loop thread. A duplicate `id` fails with `SqliteStepFailed`.
-    fn enqueue(self: *TenantRuntime, id: []const u8, name: []const u8, version: i64, trigger: []const u8, event_json: []const u8) !void {
+    /// Without a trace ID the invocation starts a new trace.
+    fn enqueue(self: *TenantRuntime, id: []const u8, name: []const u8, version: i64, trigger: []const u8, event_json: []const u8, trace: functions.trace.Trace) !void {
         const allocator = self.service.allocator;
-        const payload = try functions.envelope.encode(allocator, version, trigger, event_json);
+        const fresh = functions.trace.newTraceId();
+        var carried = trace;
+        if (carried.trace_id == null) carried = .{ .trace_id = &fresh };
+        const payload = try functions.envelope.encode(allocator, version, trigger, event_json, carried);
         defer allocator.free(payload);
         const destination = try std.fmt.allocPrint(allocator, "{s}{s}", .{ functions.manifest.function_destination_prefix, name });
         defer allocator.free(destination);
@@ -1083,7 +1101,7 @@ const TenantRuntime = struct {
             std.c.arc4random_buf(&random, random.len);
             var id: [32]u8 = undefined;
             _ = std.fmt.bufPrint(&id, "{x:0>12}{x:0>8}{s}", .{ @as(u48, @truncate(@as(u64, @bitCast(event.at_ms)))), service.client_event_counter, std.fmt.bytesToHex(random, .lower) }) catch unreachable;
-            try self.enqueue(&id, listener.name, listener.version, "stream", event_json.?);
+            try self.enqueue(&id, listener.name, listener.version, "stream", event_json.?, .{});
             enqueued += 1;
         }
         return if (enqueued == 0) .no_listener else .accepted;
@@ -1232,7 +1250,9 @@ const TenantRuntime = struct {
             if (!consumer.matches(change)) continue;
             const event_json = try change_feed.eventJson(allocator, change);
             defer allocator.free(event_json);
-            const payload = try functions.envelope.encode(allocator, consumer.version, change_feed.trigger_name, event_json);
+            // A change does not record who wrote it: each starts a trace.
+            const trace_id = functions.trace.newTraceId();
+            const payload = try functions.envelope.encode(allocator, consumer.version, change_feed.trigger_name, event_json, .{ .trace_id = &trace_id });
             defer allocator.free(payload);
             var id_buffer: [128]u8 = undefined;
             try outbox.enqueueIfAbsentInTransaction(transaction.db(), .{
@@ -1362,6 +1382,7 @@ const TenantRuntime = struct {
         defer manifest.deinit();
         const filename = std.fmt.allocPrint(allocator, "{s}.js", .{name}) catch return .retryable;
         defer allocator.free(filename);
+        const fresh_trace = functions.trace.newTraceId();
         var capture = invocation_log.Capture.init(allocator, service.logSink(), time_mod.milliTimestamp);
         defer capture.deinit();
         var job = service.job(&version, &manifest, self, .{
@@ -1371,6 +1392,9 @@ const TenantRuntime = struct {
             .tenant = self.tenant_id,
             .trigger = invocation.trigger,
             .attempt = event.attempts + 1,
+            // Events queued before traces existed start one here.
+            .trace_id = invocation.trace.trace_id orelse &fresh_trace,
+            .parent_id = invocation.trace.parent_id,
         }, invocation.event_json, filename, capture.sink());
         var outcome = service.pool.invokeBlocking(&job) catch |err| {
             logger_mod.warn("functions", "invocation_deferred", "the worker pool is busy; the invocation will be retried", .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id, .error_name = @errorName(err) });
@@ -1379,7 +1403,7 @@ const TenantRuntime = struct {
         defer outcome.deinit();
         // Events the function published are ready now; scan again at once.
         self.relay.wake();
-        logOutcome(self.tenant_id, name, event.event_id, invocation.trigger, &outcome, job.queue_ns);
+        logOutcome(&job.request.context, &outcome, job.queue_ns, null);
         self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp()));
         const kind = outcome.failure orelse return .acknowledged;
         return if (kind.retryable()) .retryable else .permanent;
@@ -1391,12 +1415,15 @@ const TenantRuntime = struct {
     }
 };
 
-fn logOutcome(tenant_id: []const u8, name: []const u8, invocation_id: []const u8, trigger: []const u8, outcome: *const functions.Outcome, queue_ns: u64) void {
+fn logOutcome(context: *const functions.runtime.Context, outcome: *const functions.Outcome, queue_ns: u64, request_id: ?[]const u8) void {
     const fields = .{
-        .tenant_id = tenant_id,
-        .function = name,
-        .invocation_id = invocation_id,
-        .trigger = trigger,
+        .tenant_id = context.tenant,
+        .function = context.function_name,
+        .invocation_id = context.invocation_id,
+        .trigger = context.trigger,
+        .trace_id = context.trace_id,
+        .parent_id = context.parent_id,
+        .request_id = request_id,
         .duration_ms = outcome.duration_ns / std.time.ns_per_ms,
         .queue_ms = queue_ns / std.time.ns_per_ms,
         .result = if (outcome.failure) |kind| @tagName(kind) else "ok",
@@ -1408,6 +1435,9 @@ fn logOutcome(tenant_id: []const u8, name: []const u8, invocation_id: []const u8
             .function = fields.function,
             .invocation_id = fields.invocation_id,
             .trigger = fields.trigger,
+            .trace_id = fields.trace_id,
+            .parent_id = fields.parent_id,
+            .request_id = fields.request_id,
             .duration_ms = fields.duration_ms,
             .queue_ms = fields.queue_ms,
             .result = fields.result,
@@ -1436,6 +1466,8 @@ pub const HttpInvocation = struct {
     event_json: []u8 = &.{},
     filename: []u8 = &.{},
     identity: ?[]u8 = null,
+    request_id: ?[]u8 = null,
+    trace_id: [32]u8 = undefined,
     /// The invocation's log lines, for its record.
     capture: invocation_log.Capture,
     /// Where the response goes; null if the handler could not defer.
@@ -1457,7 +1489,7 @@ pub const HttpInvocation = struct {
     fn respond(self: *HttpInvocation) void {
         var outcome = self.job.outcome.?;
         defer outcome.deinit();
-        logOutcome(self.version.tenant_id, self.version.name, &self.invocation_id, "http", &outcome, self.job.queue_ns);
+        logOutcome(&self.job.request.context, &outcome, self.job.queue_ns, self.request_id);
         if (self.service.tenants.get(self.version.tenant_id)) |tenant| {
             tenant.pending.push(invocation_log.recordOf(&self.job.request.context, &outcome, self.job.queue_ns, &self.capture, time_mod.milliTimestamp()));
             // Deliver what the function published without waiting for a scan.
@@ -1468,6 +1500,8 @@ pub const HttpInvocation = struct {
             // Public callers get no error details (ADR-0012 Errors).
             const detail = self.trigger.auth == .admin;
             writeResponse(res, &outcome, &self.invocation_id, detail) catch res.setText(.internal_server_error, "internal server error\n");
+            const traceparent = functions.trace.formatTraceparent(&self.trace_id, &self.invocation_id);
+            res.setOwnedHeader("traceparent", &traceparent) catch {};
             deferred.finish();
         }
         self.release();
@@ -1480,6 +1514,7 @@ pub const HttpInvocation = struct {
         allocator.free(self.event_json);
         allocator.free(self.filename);
         if (self.identity) |value| allocator.free(value);
+        if (self.request_id) |value| allocator.free(value);
         self.capture.deinit();
         allocator.destroy(self);
     }

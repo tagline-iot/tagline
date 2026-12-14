@@ -135,7 +135,7 @@ pub fn invoke(ctx: *Context) !void {
         },
     };
     submitted = true;
-    functions.submitHttp(invocation, event, identity) catch |err| return invocationError(ctx, err);
+    functions.submitHttp(invocation, event, identity, .{ .traceparent = ctx.req.header("traceparent"), .request_id = ctx.request_id }) catch |err| return invocationError(ctx, err);
     // Nothing touches the invocation's result before the handler returns:
     // completions reach the event loop through a later callback.
     invocation.deferred = ctx.deferResponse() catch null;
@@ -164,7 +164,7 @@ pub fn invokeAsync(ctx: *Context) !void {
         if (owned_event.?.len > max_event_bytes) return fail(ctx, .payload_too_large, "event_too_large", "the request is too large for a function event (1 MiB)");
         break :blk owned_event.?;
     } else eventJson(ctx) orelse return fail(ctx, .bad_request, "invalid_event", "the request body must be JSON");
-    const id = functions.enqueue(target.tenant, target.name, "http", event) catch |err| return invocationError(ctx, err);
+    const id = functions.enqueue(target.tenant, target.name, "http", event, ctx.req.header("traceparent")) catch |err| return invocationError(ctx, err);
     try ctx.res.setJsonStatus(.accepted, .{ .invocationId = &id });
 }
 

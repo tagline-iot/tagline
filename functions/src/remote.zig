@@ -24,7 +24,7 @@ pub const usage =
     \\       tagline-fn asset put <tenant> <file-or-directory> [--prefix <path>] [server options]
     \\       tagline-fn asset list <tenant> [server options]
     \\       tagline-fn asset delete <tenant> <path> [server options]
-    \\       tagline-fn logs <tenant> [function] [--failed | --status <status>] [--trigger <trigger>] [--limit <n>] [--follow] [--json] [server options]
+    \\       tagline-fn logs <tenant> [function] [--failed | --status <status>] [--trigger <trigger>] [--trace <trace-id>] [--limit <n>] [--follow] [--json] [server options]
     \\       tagline-fn logs <tenant> --id <invocation-id> [--json] [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
@@ -194,6 +194,7 @@ const LogsFlags = struct {
     failed: bool = false,
     status: ?[]const u8 = null,
     trigger: ?[]const u8 = null,
+    trace: ?[]const u8 = null,
     limit: ?u32 = null,
     follow: bool = false,
     json: bool = false,
@@ -316,6 +317,7 @@ fn argumentMessage(err: anyerror) []const u8 {
         error.NotForThisCommand => "that option does not apply to this command",
         error.InvalidLogLevel => "--log-level takes debug, info, warn or error",
         error.InvalidLimit => "--limit takes a number from 1 to 200",
+        error.InvalidTraceId => "--trace takes a trace ID: 32 lowercase hex digits",
         error.InvalidQueryWord => "--status and --trigger take a word of a-z, 0-9 and _",
         error.IdAndFilters => "--id shows one invocation; it cannot be combined with filters or --follow",
         error.FailedAndStatus => "pass --failed or --status, not both",
@@ -386,6 +388,9 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
                 options.logs.status = try queryWord(value);
             } else if (std.mem.eql(u8, argument, "--trigger")) {
                 options.logs.trigger = try queryWord(value);
+            } else if (std.mem.eql(u8, argument, "--trace")) {
+                if (!functions.trace.validTraceId(value)) return error.InvalidTraceId;
+                options.logs.trace = value;
             } else if (std.mem.eql(u8, argument, "--limit")) {
                 const limit = try positive(value);
                 if (limit > 200) return error.InvalidLimit;
@@ -458,7 +463,7 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
     if (!valid_count) return error.WrongArgumentCount;
     if (command == .logs) {
         const by_id = options.logs.id != null;
-        const list_flags = options.logs.failed or options.logs.status != null or options.logs.trigger != null or options.logs.limit != null or options.logs.follow;
+        const list_flags = options.logs.failed or options.logs.status != null or options.logs.trigger != null or options.logs.trace != null or options.logs.limit != null or options.logs.follow;
         if (by_id and list_flags) return error.IdAndFilters;
         if (options.logs.failed and options.logs.status != null) return error.FailedAndStatus;
     }
@@ -1155,6 +1160,7 @@ fn logs(init: std.process.Init, options: *Options) !u8 {
     if (flags.failed) try q.writeAll("&status=failed");
     if (flags.status) |status| try q.print("&status={s}", .{status});
     if (flags.trigger) |trigger| try q.print("&trigger={s}", .{trigger});
+    if (flags.trace) |trace_id| try q.print("&trace={s}", .{trace_id});
 
     var last_seq: i64 = 0;
     var target = try std.fmt.allocPrint(allocator, "/api/invocations/{s}?limit={d}{s}", .{ tenant, flags.limit orelse 20, query.written() });

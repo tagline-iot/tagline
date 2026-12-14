@@ -30,6 +30,8 @@ pub const Record = struct {
     @"error": ?ErrorInfo = null,
     logs: []const LogLine = &.{},
     logsDropped: i64 = 0,
+    traceId: ?[]const u8 = null,
+    parentId: ?[]const u8 = null,
 };
 
 pub const Page = struct {
@@ -83,6 +85,11 @@ pub fn writeDetail(w: *std.Io.Writer, record: Record) !void {
     try w.writeAll("started ");
     try writeTime(w, record.startedAtMs);
     try w.print(", queued {d} ms, ran {d} ms: {s}\n", .{ record.queueMs, record.durationMs, record.status });
+    if (record.traceId) |trace_id| {
+        try w.print("trace {s}", .{trace_id});
+        if (record.parentId) |parent| try w.print(", started by {s}", .{parent});
+        try w.writeAll("\n");
+    }
     if (record.@"error") |info| {
         if (info.name) |name| try w.print("{s}: ", .{name});
         try w.print("{s}\n", .{info.message});
@@ -109,7 +116,7 @@ test "records print as one summary line, or in detail with logs" {
         \\ "queueMs":1,"durationMs":12,"status":"exception",
         \\ "error":{"name":"TypeError","message":"x is undefined\nsecond line","stack":"    at handler (pay.js:5:3)"},
         \\ "logs":[{"atMs":1765618867125,"level":"info","message":"paying","attrs":{"order":"o-1"}},{"atMs":1765618867126,"level":"warn","message":"late"}],
-        \\ "logsDropped":4}
+        \\ "logsDropped":4,"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","parentId":"p-1"}
     ;
     const parsed = try std.json.parseFromSlice(Record, testing.allocator, body, parse_options);
     defer parsed.deinit();
@@ -122,6 +129,7 @@ test "records print as one summary line, or in detail with logs" {
     try testing.expectEqualStrings(
         \\abc  pay@3  http  attempt 2
         \\started 2025-12-13T09:41:07.123Z, queued 1 ms, ran 12 ms: exception
+        \\trace 4bf92f3577b34da6a3ce929d0e0e4736, started by p-1
         \\TypeError: x is undefined
         \\second line
         \\    at handler (pay.js:5:3)

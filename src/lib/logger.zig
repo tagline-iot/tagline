@@ -93,7 +93,7 @@ fn log(level: Level, scope: []const u8, event: []const u8, message: []const u8, 
         .message = message,
         .fields = fields,
     };
-    const encoded = std.json.Stringify.valueAlloc(std.heap.page_allocator, record, .{}) catch return;
+    const encoded = std.json.Stringify.valueAlloc(std.heap.page_allocator, record, .{ .emit_null_optional_fields = false }) catch return;
     defer std.heap.page_allocator.free(encoded);
 
     writeStderr(encoded);

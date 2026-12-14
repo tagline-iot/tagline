@@ -300,7 +300,9 @@ pub const Runner = struct {
         try event.writer.writeAll(",\"messages\":[");
         try event.writer.writeAll(batch.json.items);
         try event.writer.writeAll("]}");
-        const payload = try functions.envelope.encode(allocator, version, trigger_name, event.written());
+        // Each batch starts its own trace (ADR-0012 Traces).
+        const trace_id = functions.trace.newTraceId();
+        const payload = try functions.envelope.encode(allocator, version, trigger_name, event.written(), .{ .trace_id = &trace_id });
         defer allocator.free(payload);
         const destination = try std.fmt.allocPrint(allocator, "{s}{s}", .{ functions.manifest.function_destination_prefix, self.spec.function });
         defer allocator.free(destination);

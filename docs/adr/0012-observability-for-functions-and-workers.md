@@ -127,11 +127,17 @@ exposing details to public callers and without an external service.
 ### Traces
 
 - An HTTP request starts a trace, or joins one from a valid W3C
-  `traceparent` header. The response returns the `traceparent`.
-- `trace_id` and the parent invocation ID travel with every event that
-  starts another invocation:
-  - outbox events, document changes, stream client events;
-  - schedule and worker runs, which start a new trace.
+  `traceparent` header. The response returns the `traceparent`; its span
+  ID is the first 16 hex digits of the invocation ID. The asynchronous
+  endpoint joins a caller's trace the same way.
+- `trace_id` and the parent invocation ID travel in the outbox envelope
+  (`traceId`, `parentId`) of every event a function publishes to another
+  function, so retries keep them.
+- Schedule runs, worker batches, document changes and stream client events
+  start a new trace. A document change does not record which invocation
+  wrote it; linking it would need trace columns in the kvstore change
+  feed, left for later. An envelope without a trace (queued before this
+  change) starts one when it is delivered.
 - They appear in every log line, in the invocation record, and in JS as
   `context.traceId` and `context.parentInvocationId`.
 - The HTTP `X-Request-Id` is logged with the invocation it started.

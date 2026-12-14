@@ -96,6 +96,8 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
             .trigger = try r.bytes(),
             .attempt = try r.int(),
             .identity = try r.optionalBytes(),
+            .trace_id = try r.optionalBytes(),
+            .parent_id = try r.optionalBytes(),
         },
     };
     request.limits = try protocol.readStruct(host_mod.Limits, &r);

@@ -1,6 +1,6 @@
 //! Invocation records (ADR-0012), admin only.
 //!
-//!     GET /api/invocations/:tenant       ?function= &status=ok|failed|<kind> &trigger=
+//!     GET /api/invocations/:tenant       ?function= &status=ok|failed|<kind> &trigger= &trace=<trace-id>
 //!                                        &before=<seq> (newest first) | &after=<seq> (oldest first)
 //!                                        &limit= (default 50, at most 200)
 //!     GET /api/invocations/:tenant/:id   the latest attempt, with its error stack and logs
@@ -39,6 +39,7 @@ pub fn list(ctx: *Context) !void {
     var filter = service_mod.InvocationFilter{};
     filter.function = try ctx.req.queryParamAlloc(a, "function");
     filter.trigger = try ctx.req.queryParamAlloc(a, "trigger");
+    filter.trace_id = try ctx.req.queryParamAlloc(a, "trace");
     if (try ctx.req.queryParamAlloc(a, "status")) |status| filter.status = .parse(status);
     filter.before = number(ctx, "before") catch return fail(ctx, .bad_request, "invalid_query", "before takes a record's seq");
     filter.after = number(ctx, "after") catch return fail(ctx, .bad_request, "invalid_query", "after takes a record's seq");
@@ -115,6 +116,10 @@ fn writeRecord(json: *std.json.Stringify, record: Record, full: bool) !void {
         try json.objectField(field[0]);
         try json.write(field[1]);
     }
+    inline for (.{ .{ "traceId", record.trace_id }, .{ "parentId", record.parent_id } }) |field| if (field[1]) |value| {
+        try json.objectField(field[0]);
+        try json.write(value);
+    };
     if (record.error_message != null or record.error_name != null) {
         try json.objectField("error");
         try json.beginObject();
@@ -201,6 +206,8 @@ test "invocation records are listed, paged and read with their logs" {
     try get(&one);
     try testing.expectEqual(.ok, one.res.status);
     try testing.expect(std.mem.find(u8, one.res.body, "\"stack\":\"    at handler (pay.js:2:") != null);
+    try testing.expect(std.mem.find(u8, one.res.body, "\"traceId\":\"") != null);
+    try testing.expect(std.mem.find(u8, one.res.body, "\"parentId\"") == null);
     try testing.expect(std.mem.find(u8, one.res.body, "\"level\":\"warn\",\"message\":\"checking\",\"attrs\":{\"n\":3}}],\"logsDropped\":0}") != null);
 
     const missing = [_]struct { []const u8, []const context_mod.RouteParam, response_mod.Status }{

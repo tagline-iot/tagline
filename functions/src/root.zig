@@ -12,6 +12,7 @@
 //! - `crypto` is `tagline:crypto`: hashes, passwords and JWT signatures.
 //! - `key_sets` fetches and caches JSON Web Key Sets for token checks.
 //! - `htmx_assets` holds the htmx files the server serves to pages.
+//! - `trace` links invocations into traces (W3C `traceparent`).
 
 pub const runtime = @import("runtime.zig");
 pub const pool = @import("pool.zig");
@@ -24,6 +25,7 @@ pub const cron = @import("cron.zig");
 pub const crypto = @import("crypto.zig");
 pub const key_sets = @import("key_sets.zig");
 pub const htmx_assets = @import("htmx_assets.zig");
+pub const trace = @import("trace.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -44,4 +46,5 @@ test {
     _ = crypto;
     _ = key_sets;
     _ = htmx_assets;
+    _ = trace;
 }
