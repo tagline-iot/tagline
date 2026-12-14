@@ -13,6 +13,7 @@ const functions_mod = @import("impl/functions_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
 const streams_mod = @import("impl/streams_handler.zig");
+const debug_mod = @import("impl/debug_handler.zig");
 const secrets_mod = @import("impl/secrets_handler.zig");
 const invocations_mod = @import("impl/invocations_handler.zig");
 const recover_mod = @import("../../lib/http/middleware/recover.zig");
@@ -79,6 +80,11 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.stream_token, streams_mod.issueToken, &authenticated),
     api_mod.route(api_mod.stream_list, streams_mod.listChannels, &authenticated),
     api_mod.route(api_mod.stream_dashboard, streams_mod.dashboard, &.{}),
+    // Debug sessions (ADR-0013): the WebSocket authenticates with the
+    // session's token, as DevTools cannot send credentials.
+    api_mod.route(api_mod.debug_create, debug_mod.create, &authenticated),
+    api_mod.route(api_mod.debug_connect, debug_mod.connect, &.{}),
+    api_mod.route(api_mod.debug_delete, debug_mod.delete, &authenticated),
     // Public: function pages load htmx from here (ADR-0010).
     api_mod.route(api_mod.htmx_asset, htmx_assets_mod.handle, &.{}),
     // Tenant assets (ADR-0011): serving is public, uploads are admin-only.

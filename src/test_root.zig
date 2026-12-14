@@ -76,4 +76,7 @@ test {
     _ = @import("app/streams/hub.zig");
     _ = @import("app/streams/hub_test.zig");
     _ = @import("app/http/impl/streams_handler.zig");
+    _ = @import("app/debug/sessions.zig");
+    _ = @import("app/debug/sessions_test.zig");
+    _ = @import("app/http/impl/debug_handler.zig");
 }

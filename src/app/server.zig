@@ -114,6 +114,11 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         },
         .sandbox = sandbox_config,
         .stream_secret = runtime_config.stream_secret,
+        .debug_sessions = .{
+            .max_sessions = runtime_config.debug_max_sessions,
+            .idle_ms = runtime_config.debug_idle_timeout_ms,
+            .total_ms = runtime_config.debug_session_timeout_ms,
+        },
     }, publisher.transport()) catch |err| {
         logger_mod.err("functions", "startup_failed", "the functions runtime could not start", .{ .error_name = @errorName(err) });
         return error.ServerStartupFailed;

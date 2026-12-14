@@ -41,6 +41,13 @@ ADR-0013 Sessions and access, slice 4
 - Session tokens, limits and their configuration.
 - Endpoints in `api_metadata`.
 
+Implemented as:
+
+- `src/app/debug/sessions.zig`: the `Manager`, owned by the functions service. It mints a session with a 32-hex id and a 64-hex token, admits one WebSocket per token, starts the run when the socket opens, and closes the socket (code 1000) after `Tagline.runFinished`. Each session's inbox and outbox are guarded by one mutex. The run waits on a condition; its messages and its end wake the loop through a uv_async. The service closes every session and joins their runs before it stops tenants.
+- `Service.prepareDebug` resolves the target without starting it, so a bad target fails the `POST`; `DebugRun.start` takes an end notification; `DebugRun.discard` frees a run that never started. The run now copies its event.
+- `src/app/http/impl/debug_handler.zig`: `POST /api/debug/:tenant` (admin) answers `{tenant, session, websocketUrl, devtoolsUrl, expiresAtMs}`, with `wss` when `X-Forwarded-Proto` is `https`. `GET /debug/:tenant/:session?token=` is the WebSocket. `DELETE /api/debug/:tenant/:session` (admin) closes the session. All three are in `api_metadata` and `routes.zig`.
+- Limits: `TAGLINE_DEBUG_MAX_SESSIONS` (default 4, 1-64), `TAGLINE_DEBUG_IDLE_TIMEOUT` (10m) and `TAGLINE_DEBUG_SESSION_TIMEOUT` (30m). One session per tenant is the service default. A session past a limit gets close code 1008 and its run is aborted. Client messages are at most 1 MiB, and a socket that falls 16 MiB behind is closed.
+
 ### Excluded
 
 - The CLI (slice 5).
@@ -50,14 +57,14 @@ ADR-0013 Sessions and access, slice 4
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `make tagline-host-ci`; a live session in Chrome DevTools and in VS Code. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `make tagline-host-ci`; a live session in Chrome DevTools and in VS Code. | Host CI passed (exit 0); 5 new tests: creating returns the URLs and token; a second session for the tenant (409) and one past the server limit (429) are refused, as are unknown targets; a wrong or reused token is refused; CDP passes both ways and the socket closes with code 1000 after the result; idle and total limits close with 1008 and abort the run; a session nobody connects to expires; a client close frame aborts the run; the limits load from the environment.<br>A live server, in thread and in process isolation, driven by a Node CDP client over a real socket: a breakpoint paused the run, an evaluation on the frame, a console line and the result arrived; the token's reuse, a second session, and `DELETE` while paused (run aborted, record `aborted by debugger`) behaved as specified.<br>Not run: Chrome DevTools and VS Code themselves. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -65,7 +72,10 @@ ADR-0013 Sessions and access, slice 4
 
 ## Remaining limitations
 
-- None recorded yet.
+- Not yet tried in Chrome DevTools or VS Code; only a CDP client that sends what they send.
+- The idle limit counts time without a client message, paused or not. A running function cannot outlast its own timeout, so the difference does not show.
+- Sessions live in memory: a restart ends them all.
+- The URLs use the `Host` header; behind a proxy that rewrites it, build the URL from the session id and token.
 
 ## Slice sizing
 

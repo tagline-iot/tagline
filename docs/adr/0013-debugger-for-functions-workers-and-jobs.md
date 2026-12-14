@@ -160,13 +160,18 @@ A debug session names what to run:
   minted with the session, is valid for one connection, and expires with
   it. DevTools cannot send admin credentials on a WebSocket, so the token
   carries the access.
+  - Creating the session checks the target; the run starts when the
+    WebSocket opens and waits there for the client.
+  - The socket closes with code 1000 after `Tagline.runFinished`.
+- `DELETE /api/debug/:tenant/:session` (admin) closes a session and aborts
+  its run.
 - **Limits** (configurable):
   - one session per tenant at a time;
-  - four sessions per server;
-  - 10 minutes paused without a client message;
-  - 30 minutes in total.
+  - four sessions per server (`TAGLINE_DEBUG_MAX_SESSIONS`);
+  - 10 minutes without a client message (`TAGLINE_DEBUG_IDLE_TIMEOUT`);
+  - 30 minutes in total (`TAGLINE_DEBUG_SESSION_TIMEOUT`).
 
-  A session past a limit is aborted and closed.
+  A session past a limit is aborted and closed with code 1008.
 - `tagline-fn debug <tenant> <function> [event] [--invocation <id>]
   [--worker <name>]` creates a session. It prints the DevTools URL and a
   VS Code `launch.json` attach entry that uses `websocketAddress`.

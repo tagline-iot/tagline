@@ -24,6 +24,12 @@ pub const env_function_namespaces = "TAGLINE_FUNCTION_NAMESPACES";
 /// Key for signing stream tokens; random per process when unset, so tokens
 /// do not survive a restart.
 pub const env_stream_secret = "TAGLINE_STREAM_SECRET";
+/// Debug sessions (ADR-0013): how many the server allows at once (1-64), and
+/// how long one lasts without a client message and in total (durations such
+/// as `10m` or `1h`).
+pub const env_debug_max_sessions = "TAGLINE_DEBUG_MAX_SESSIONS";
+pub const env_debug_idle_timeout = "TAGLINE_DEBUG_IDLE_TIMEOUT";
+pub const env_debug_session_timeout = "TAGLINE_DEBUG_SESSION_TIMEOUT";
 /// Explicit acknowledgement that HTTP is terminated by a TLS reverse proxy.
 /// Without this setting the HTTP listener is restricted to loopback.
 pub const env_trusted_reverse_proxy = "TAGLINE_TRUSTED_REVERSE_PROXY";
@@ -47,6 +53,9 @@ pub const default_udp_bind_address = "0.0.0.0";
 pub const default_http_bind_address = "127.0.0.1";
 pub const default_cleanup_period_ms: i64 = 5 * 60 * 1000; // 5 minutes
 pub const default_function_workers: u16 = 2;
+pub const default_debug_max_sessions: u16 = 4;
+pub const default_debug_idle_timeout_ms: i64 = 10 * 60 * 1000;
+pub const default_debug_session_timeout_ms: i64 = 30 * 60 * 1000;
 
 pub const FunctionIsolation = enum { thread, process };
 pub const FunctionNamespaces = enum { disabled, optional, required };
@@ -80,6 +89,9 @@ pub const Config = struct {
     function_workers: u16 = default_function_workers,
     function_isolation: FunctionIsolation = .thread,
     function_namespaces: FunctionNamespaces = .optional,
+    debug_max_sessions: u16 = default_debug_max_sessions,
+    debug_idle_timeout_ms: i64 = default_debug_idle_timeout_ms,
+    debug_session_timeout_ms: i64 = default_debug_session_timeout_ms,
     http_port: u16,
     db_path: []u8,
     frontend_path: []u8,
@@ -198,6 +210,9 @@ pub const Config = struct {
         if (cfg.function_workers == 0 or cfg.function_workers > 64) return error.InvalidFunctionWorkers;
         cfg.function_isolation = try loadEnumFromEnvMap(FunctionIsolation, env_map, env_function_isolation, .thread);
         cfg.function_namespaces = try loadEnumFromEnvMap(FunctionNamespaces, env_map, env_function_namespaces, .optional);
+        cfg.debug_max_sessions = try loadPortFromEnvMap(env_map, env_debug_max_sessions, default_debug_max_sessions);
+        cfg.debug_idle_timeout_ms = try loadDurationMsFromEnvMap(env_map, env_debug_idle_timeout, default_debug_idle_timeout_ms);
+        cfg.debug_session_timeout_ms = try loadDurationMsFromEnvMap(env_map, env_debug_session_timeout, default_debug_session_timeout_ms);
         cfg.mqtt_broker_host = try loadOwnedStringFromEnvMap(allocator, env_map, env_mqtt_broker_host, default_mqtt_broker_host);
         errdefer allocator.free(cfg.mqtt_broker_host);
         cfg.mqtt_broker_port = try loadPortFromEnvMap(env_map, env_mqtt_broker_port, default_mqtt_broker_port);
@@ -250,6 +265,7 @@ pub const Config = struct {
             });
             return error.AdminAuthenticationRequired;
         }
+        if (self.debug_max_sessions == 0 or self.debug_max_sessions > 64) return error.InvalidDebugMaxSessions;
         if ((self.tls_cert_path == null) != (self.tls_key_path == null)) {
             return error.TlsCertificateAndKeyRequiredTogether;
         }
@@ -272,6 +288,9 @@ pub const Config = struct {
             .function_workers = self.function_workers,
             .function_isolation = @tagName(self.function_isolation),
             .function_namespaces = @tagName(self.function_namespaces),
+            .debug_max_sessions = self.debug_max_sessions,
+            .debug_idle_timeout_ms = self.debug_idle_timeout_ms,
+            .debug_session_timeout_ms = self.debug_session_timeout_ms,
         });
     }
 
@@ -530,6 +549,31 @@ test "load parses cleanup retention periods from env map" {
 
     try std.testing.expectEqual(@as(i64, 7 * 24 * 60 * 60 * 1000), cfg.log_cleanup_period_ms);
     try std.testing.expectEqual(@as(i64, 12 * 60 * 60 * 1000), cfg.metrics_cleanup_period_ms);
+}
+
+test "debug session limits default to the ADR's and load from the env map" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+
+    var defaults = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer defaults.deinit();
+    try std.testing.expectEqual(@as(u16, 4), defaults.debug_max_sessions);
+    try std.testing.expectEqual(@as(i64, 10 * 60 * 1000), defaults.debug_idle_timeout_ms);
+    try std.testing.expectEqual(@as(i64, 30 * 60 * 1000), defaults.debug_session_timeout_ms);
+
+    try env_map.put(env_debug_max_sessions, "2");
+    try env_map.put(env_debug_idle_timeout, "5m");
+    try env_map.put(env_debug_session_timeout, "1h");
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqual(@as(u16, 2), cfg.debug_max_sessions);
+    try std.testing.expectEqual(@as(i64, 5 * 60 * 1000), cfg.debug_idle_timeout_ms);
+    try std.testing.expectEqual(@as(i64, 60 * 60 * 1000), cfg.debug_session_timeout_ms);
+
+    try env_map.put(env_debug_max_sessions, "0");
+    try std.testing.expectError(error.InvalidDebugMaxSessions, Config.loadFromEnvMap(std.testing.allocator, &env_map));
 }
 
 test "load requires complete admin credentials and keeps HTTP on loopback by default" {

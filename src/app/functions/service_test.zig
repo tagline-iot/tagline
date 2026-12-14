@@ -27,6 +27,7 @@ pub const Fixture = struct {
         worker_options: @import("../workers/runner.zig").Options = .{},
         relay_max_attempts: i64 = 5,
         debug_snapshot_limit_bytes: u64 = functions.debug.run.default_snapshot_limit_bytes,
+        debug_sessions: @import("../debug/sessions.zig").Config = .{},
     };
 
     pub fn initWith(fixture: *Fixture, overrides: Overrides) !void {
@@ -51,6 +52,7 @@ pub const Fixture = struct {
             .worker_options = overrides.worker_options,
             .relay_max_attempts = overrides.relay_max_attempts,
             .debug_snapshot_limit_bytes = overrides.debug_snapshot_limit_bytes,
+            .debug_sessions = overrides.debug_sessions,
         }, null);
         errdefer fixture.service.deinit();
         try fixture.service.start(fixture.loop);

@@ -64,6 +64,7 @@ const sources_mod = @import("../workers/sources.zig");
 const source_mod = @import("../workers/source.zig");
 const hub_mod = @import("../streams/hub.zig");
 const token_mod = @import("../streams/token.zig");
+const debug_sessions_mod = @import("../debug/sessions.zig");
 
 const Db = db_mod.Db;
 const Manifest = functions.Manifest;
@@ -110,6 +111,8 @@ pub const Config = struct {
     /// A tenant database larger than this cannot be debugged on the server
     /// (ADR-0013 Debug runs).
     debug_snapshot_limit_bytes: u64 = functions.debug.run.default_snapshot_limit_bytes,
+    /// Debug session limits (ADR-0013 Sessions and access).
+    debug_sessions: debug_sessions_mod.Config = .{},
 };
 
 pub const Error = error{
@@ -178,6 +181,8 @@ pub const Service = struct {
     /// Fans `stream:` events out to subscribers.
     hub: *hub_mod.Hub,
     stream_signer: token_mod.Signer,
+    /// Debug sessions and their runs.
+    debug_sessions: *debug_sessions_mod.Manager,
     /// Orders client events queued in the same millisecond (loop thread).
     client_event_counter: u32 = 0,
     /// JSON Web Key Sets fetched for `jwt.verify`, shared by all tenants:
@@ -197,6 +202,7 @@ pub const Service = struct {
             .fallback = fallback,
             .io_backend = std.Io.Threaded.init(allocator, .{}),
             .hub = undefined,
+            .debug_sessions = undefined,
             .stream_signer = token_mod.Signer.init(config.stream_secret),
             .key_sets = undefined,
             .log_budget = log_budget_mod.LogBudget.init(allocator, config.log_bytes_per_minute),
@@ -208,6 +214,8 @@ pub const Service = struct {
         self.hub = try hub_mod.Hub.create(allocator, config.streams);
         errdefer self.hub.destroy();
         self.hub.sink = .{ .context = self, .deliver = onClientEvent };
+        self.debug_sessions = try debug_sessions_mod.Manager.create(allocator, self, config.debug_sessions);
+        errdefer self.debug_sessions.destroy();
         std.Io.Dir.cwd().createDirPath(self.io(), config.tenant_directory) catch return error.TenantDirectoryUnavailable;
         self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers, .isolation = config.isolation, .sandbox = config.sandbox });
         return self;
@@ -235,6 +243,7 @@ pub const Service = struct {
         self.timer.?.setData(self);
         try self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
         try self.hub.start(loop);
+        try self.debug_sessions.start(loop);
 
         const active = try functions_repo.Repository.init(self.control).listActive(self.allocator, null);
         defer functions_repo.freeVersions(self.allocator, active);
@@ -251,6 +260,8 @@ pub const Service = struct {
     /// answers or drops HTTP invocations still pending. Call after the HTTP
     /// listener closed its connections.
     pub fn deinit(self: *Service) void {
+        // Debug runs record through their tenants: end them first.
+        self.debug_sessions.destroy();
         // Runners store their last batch through the relays: stop them first.
         var runners = self.runners.iterator();
         while (runners.next()) |entry| {
@@ -833,14 +844,23 @@ pub const Service = struct {
     /// keeps `client` usable until it calls `DebugRun.join`, and joins
     /// every run before `deinit`.
     pub fn startDebug(self: *Service, tenant_id: []const u8, target: DebugTarget, client: functions.debug.Channel) !*DebugRun {
+        const run = try self.prepareDebug(tenant_id, target);
+        errdefer run.discard();
+        try run.start(client, null);
+        return run;
+    }
+
+    /// Resolve `target` into a debug run that has not started: what runs,
+    /// and with which event. Fails as `startDebug` would. Call on the
+    /// event-loop thread; then `DebugRun.start` or `DebugRun.discard`.
+    pub fn prepareDebug(self: *Service, tenant_id: []const u8, target: DebugTarget) !*DebugRun {
         if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
         const tenant = try self.tenantRuntime(tenant_id);
         const run = try self.allocator.create(DebugRun);
         errdefer self.allocator.destroy(run);
-        run.* = .{ .service = self, .tenant = tenant, .client = client, .arena = .init(self.allocator) };
+        run.* = .{ .service = self, .tenant = tenant, .arena = .init(self.allocator) };
         errdefer run.release();
         try run.resolve(target);
-        run.thread = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, DebugRun.main, .{run});
         return run;
     }
 
@@ -1468,7 +1488,9 @@ pub const DebugTarget = struct {
 pub const DebugRun = struct {
     service: *Service,
     tenant: *TenantRuntime,
-    client: functions.debug.Channel,
+    client: functions.debug.Channel = undefined,
+    /// Called on the run's thread once the run has ended.
+    on_end: ?Notify = null,
     /// Owns the resolved names and event.
     arena: std.heap.ArenaAllocator,
     version: ?functions_repo.Version = null,
@@ -1479,6 +1501,28 @@ pub const DebugRun = struct {
     thread: std.Thread = undefined,
     done: std.atomic.Value(bool) = .init(false),
     failure: ?functions.FailureKind = null,
+
+    pub const Notify = struct {
+        context: *anyopaque,
+        ended: *const fn (context: *anyopaque) void,
+    };
+
+    /// Run under the debugger client on `client`, on a thread of its own.
+    /// The caller keeps `client` usable until it calls `join`. `on_end`
+    /// is called on that thread when the run has ended; `join` then does
+    /// not wait long.
+    pub fn start(self: *DebugRun, client: functions.debug.Channel, on_end: ?Notify) !void {
+        self.client = client;
+        self.on_end = on_end;
+        self.thread = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, DebugRun.main, .{self});
+    }
+
+    /// Free a run that was prepared and never started.
+    pub fn discard(self: *DebugRun) void {
+        const allocator = self.service.allocator;
+        self.release();
+        allocator.destroy(self);
+    }
 
     /// The run's invocation ID, as its record has it.
     pub fn invocationId(self: *const DebugRun) []const u8 {
@@ -1531,7 +1575,8 @@ pub const DebugRun = struct {
         }
         const name = function orelse return error.NoDebugTarget;
         if (!functions.manifest.validName(name)) return error.InvalidName;
-        self.event_json = event orelse "null";
+        // The run outlives the request that named the event.
+        self.event_json = if (event) |bytes| try a.dupe(u8, bytes) else "null";
 
         const registry = functions_repo.Repository.init(service.control);
         const loaded = if (version) |number|
@@ -1559,7 +1604,12 @@ pub const DebugRun = struct {
     }
 
     fn main(self: *DebugRun) void {
-        defer self.done.store(true, .release);
+        defer {
+            // Read before `done`: once it is set, the run may be freed.
+            const on_end = self.on_end;
+            self.done.store(true, .release);
+            if (on_end) |notify| notify.ended(notify.context);
+        }
         const service = self.service;
         const allocator = service.allocator;
         const version = &self.version.?;
