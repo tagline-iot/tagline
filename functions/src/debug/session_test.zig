@@ -289,6 +289,59 @@ test "debugger statements, pause on exceptions, and Debugger.pause while running
     try run.expectSent(&.{ "\"id\":8", "\"value\":2" });
 }
 
+test "pause on uncaught exceptions skips those a try block of the function catches" {
+    var run: Run = undefined;
+    run.start(&.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.enable\"}" },
+        .{ .send = "{\"id\":2,\"method\":\"Debugger.setPauseOnExceptions\",\"params\":{\"state\":\"uncaught\"}}" },
+        .{ .send = "{\"id\":3,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .send = "{\"id\":4,\"method\":\"Debugger.resume\"}" },
+    }, request("{}",
+        \\function fail(m) { throw new Error(m); }
+        \\export function handler() {
+        \\  try { fail("caught by the caller"); } catch (e) {}
+        \\  for (const v of [1]) { try { fail("in a loop"); } catch (e) {} }
+        \\  try {
+        \\    try { fail("through finally"); } finally {}
+        \\  } catch (e) {}
+        \\  try { JSON.parse("{"); } catch (e) {}
+        \\  try { try { fail("x"); } catch (e) { fail("rethrown"); } } catch (e) {}
+        \\  fail("uncaught");
+        \\}
+    ));
+    defer run.deinit();
+    try testing.expectEqual(@as(?runtime.FailureKind, .exception), run.outcome.failure);
+    var buffer: [8]i64 = undefined;
+    try testing.expectEqualSlices(i64, &.{0}, run.pauseLines(&buffer));
+    try run.expectSent(&.{ "\"reason\":\"exception\"", "Error: uncaught" });
+}
+
+test "an error the router turns into a 500 is uncaught; the function's own catch is not" {
+    var run: Run = undefined;
+    run.start(&.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.enable\"}" },
+        .{ .send = "{\"id\":2,\"method\":\"Debugger.setPauseOnExceptions\",\"params\":{\"state\":\"uncaught\"}}" },
+        .{ .send = "{\"id\":3,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .send = "{\"id\":4,\"method\":\"Debugger.resume\"}" },
+    }, request("{}",
+        \\import { Router } from "tagline:http";
+        \\const app = new Router();
+        \\app.get("/boom", async (req, res) => {
+        \\  try { JSON.parse("{"); } catch (e) {}
+        \\  throw new Error("boom");
+        \\});
+        \\const route = app.handler();
+        \\export async function handler(event, context) {
+        \\  const response = await route({ method: "GET", path: "/boom", rawPath: "/", rawQueryString: "", query: {}, headers: {}, cookies: {}, body: null, isBase64Encoded: false, requestContext: {} }, context);
+        \\  return response.statusCode;
+        \\}
+    ));
+    defer run.deinit();
+    try run.expectResult("500");
+    var buffer: [4]i64 = undefined;
+    try testing.expectEqualSlices(i64, &.{4}, run.pauseLines(&buffer));
+}
+
 test "time stops while paused; evaluations have their own limit" {
     var limited = request("{\"n\":1}", source);
     limited.limits.timeout_ns = 150 * std.time.ns_per_ms;

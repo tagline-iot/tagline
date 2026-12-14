@@ -6,8 +6,8 @@
 //!   in-memory snapshot taken when it starts. KV and document writes,
 //!   transactions and published events go to the snapshot, which is
 //!   dropped at the end.
-//! - **Console:** the function's log lines also reach the client as
-//!   `Runtime.consoleAPICalled`.
+//! - **Console:** the function's log lines, at every level, also reach the
+//!   client as `Runtime.consoleAPICalled`, with where they were written.
 //! - **End:** the client gets `Tagline.runFinished` with the result or the
 //!   error. Closing the connection is the caller's.
 //!
@@ -42,7 +42,7 @@ pub const Options = struct {
 /// Run `request` under the debugger client on `client`. `request.store`,
 /// `request.host` and `request.debug` are replaced.
 pub fn run(allocator: std.mem.Allocator, client: Channel, request: runtime.Request, options: Options) runtime.Outcome {
-    var console = Console{ .allocator = allocator, .client = client, .forward = request.log };
+    var console = Console{ .forward = request.log, .min_level = request.limits.min_log_level };
     var outcome = runDebugged(allocator, client, request, options, &console);
     sendFinished(allocator, client, &outcome);
     return outcome;
@@ -55,6 +55,7 @@ fn runDebugged(allocator: std.mem.Allocator, client: Channel, request: runtime.R
     debugged.store = null;
     debugged.debug = null;
     debugged.log = console.sink();
+    debugged.limits.min_log_level = 0;
 
     var snapshot: kvstore.Store = undefined;
     if (options.database_path) |path| {
@@ -92,11 +93,12 @@ fn tooLarge(allocator: std.mem.Allocator, limit: u64) runtime.Outcome {
     return .{ .allocator = allocator, .failure = .invalid_input, .body = message };
 }
 
-/// Log lines to the client as console messages, and on to `forward`.
+/// Log lines on to `forward` at the levels the function logs at. A debug
+/// run logs every level, which the session shows in the client
+/// (`Session.console`).
 const Console = struct {
-    allocator: std.mem.Allocator,
-    client: Channel,
     forward: ?runtime.LogSink,
+    min_level: u8,
 
     fn sink(self: *Console) runtime.LogSink {
         return .{ .context = self, .write = write };
@@ -104,33 +106,10 @@ const Console = struct {
 
     fn write(context: ?*anyopaque, level: runtime.LogLevel, invocation: *const runtime.Context, message: []const u8, fields: []const u8) void {
         const self: *Console = @ptrCast(@alignCast(context.?));
+        if (@backingInt(level) < self.min_level) return;
         if (self.forward) |forward| forward.write(forward.context, level, invocation, message, fields);
-        var out: std.Io.Writer.Allocating = .init(self.allocator);
-        defer out.deinit();
-        writeConsole(&out.writer, level, message, fields, unixMs()) catch return;
-        // A client that is gone is the run's concern, not the log's.
-        self.client.send(out.written()) catch {};
     }
 };
-
-fn writeConsole(w: *std.Io.Writer, level: runtime.LogLevel, message: []const u8, fields: []const u8, now_ms: i64) !void {
-    try w.writeAll("{\"method\":\"Runtime.consoleAPICalled\",\"params\":{\"type\":");
-    try std.json.Stringify.encodeJsonString(switch (level) {
-        .debug => "debug",
-        .info => "log",
-        .warn => "warning",
-        .@"error" => "error",
-    }, .{}, w);
-    try w.writeAll(",\"args\":[{\"type\":\"string\",\"value\":");
-    try std.json.Stringify.encodeJsonString(message, .{}, w);
-    try w.writeByte('}');
-    if (fields.len > 0) {
-        try w.writeAll(",{\"type\":\"string\",\"value\":");
-        try std.json.Stringify.encodeJsonString(fields, .{}, w);
-        try w.writeByte('}');
-    }
-    try w.print("],\"executionContextId\":1,\"timestamp\":{d}}}}}", .{now_ms});
-}
 
 /// `Tagline.runFinished`: `{status, result}` on success, `{status,
 /// failure, message}` on failure.
@@ -157,12 +136,6 @@ fn monotonicNs() u64 {
     var ts: std.c.timespec = undefined;
     if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
     return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
-
-fn unixMs() i64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.REALTIME, &ts) != 0) return 0;
-    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
 }
 
 // --- tests ------------------------------------------------------------------
@@ -215,17 +188,21 @@ test "a debug run reads real data, writes to a snapshot, and reports logs and th
         .{ .send = "{\"id\":1,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
     });
     defer script.deinit();
-    var outcome = run(testing.allocator, script.channel(), testRequest(
+    var request = testRequest(
         \\import { kv } from "tagline:data";
         \\import { publish } from "tagline:events";
+        \\import { log } from "tagline:log";
         \\export async function handler() {
         \\  const count = await kv.increment("count", 1);
         \\  await kv.put("written", "by the debug run");
         \\  await publish("alerts", "seen", { count });
         \\  console.log("count is", count);
+        \\  log.debug("below the function's log level");
         \\  return { count };
         \\}
-    ), .{ .database_path = database.path });
+    );
+    request.limits.min_log_level = 1;
+    var outcome = run(testing.allocator, script.channel(), request, .{ .database_path = database.path });
     defer outcome.deinit();
     if (outcome.failure != null) std.debug.print("{s}\n", .{outcome.body});
     try testing.expectEqualStrings("{\"count\":42}", outcome.body);
@@ -237,7 +214,9 @@ test "a debug run reads real data, writes to a snapshot, and reports logs and th
     defer checked.deinit();
     try testing.expectEqualStrings("[41,null]", checked.body);
 
-    try testing.expect(script.find(&.{ "\"Runtime.consoleAPICalled\"", "\"type\":\"log\"", "count is 42" }) != null);
+    try testing.expect(script.find(&.{ "\"Runtime.consoleAPICalled\"", "\"type\":\"log\"", "count is 42", "\"stackTrace\"", "\"functionName\":\"handler\"", "\"lineNumber\":7" }) != null);
+    // A debug run shows every level.
+    try testing.expect(script.find(&.{ "\"Runtime.consoleAPICalled\"", "\"type\":\"debug\"", "below the function's log level", "\"callFrames\":[{\"functionName\":\"handler\"", "\"lineNumber\":8" }) != null);
     try testing.expect(script.find(&.{ "\"Tagline.runFinished\"", "\"status\":\"succeeded\",\"result\":{\"count\":42}" }) != null);
 }
 

@@ -1,0 +1,114 @@
+Debugger addition on top of debugger-frames.diff (ADR-0013 Engine hooks),
+not part of the upstream pull request:
+
+- JS_DebugFrameCatches: whether a frame has a try block that would catch
+  an exception thrown now, so a debugger can pause only on uncaught
+  exceptions. A running frame's stack pointer lives in a C local, so each
+  frame records it in debug_sp where it records its PC (every call out),
+  at every statement hook, and when a coroutine resumes. A catch offset
+  on the recorded stack is an active try block. The marker of a for-of
+  loop (offset 0) and a handler that only runs a finally clause and
+  rethrows (`gosub` then `throw`: try/finally, and an exception thrown in
+  a catch block) do not catch.
+
+tools/patch_quickjs.zig records the stack pointer at each `sf->cur_pc = pc`.
+Applied after debugger-frames.diff.
+
+diff --git a/quickjs.c b/quickjs.c
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -440,6 +440,9 @@
+     /* only used in generators. Current stack pointer value. NULL if
+        the function is running. */
+     JSValue *cur_sp;
++    /* the stack pointer when the frame last called out or reached a
++       statement hook; NULL before then. For JS_DebugFrameCatches. */
++    JSValue *debug_sp;
+     /* only set for coroutine frames (async function / generator /
+        async generator): the GC object owning this heap-allocated frame,
+        NULL for ordinary C-stack frames. Lets a var_ref capturing one of
+@@ -8480,9 +8483,41 @@
+ }
+
+ JSValue JS_GetDebugThrownValue(JSContext *ctx)
+ {
+     if (!ctx->in_debug_throw)
+         return JS_UNDEFINED;
+     return js_dup(ctx->debug_thrown);
+ }
+
++int JS_DebugFrameCatches(JSContext *ctx, int level)
++{
++    JSStackFrame *sf = js_get_stack_frame_at_level(ctx, level);
++    JSFunctionBytecode *b;
++    JSObject *p;
++    JSValue *stack_buf, *sp;
++    const uint8_t *handler;
++
++    if (!sf || JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
++        return -1;
++    p = JS_VALUE_GET_OBJ(sf->cur_func);
++    if (!js_class_has_bytecode(p->class_id))
++        return -1;
++    b = p->u.func.function_bytecode;
++    stack_buf = sf->var_buf + b->var_count;
++    sp = sf->debug_sp;
++    if (!sp || sp < stack_buf || sp > stack_buf + b->stack_size)
++        return 0;
++    while (sp > stack_buf) {
++        JSValue val = *--sp;
++        if (JS_VALUE_GET_TAG(val) != JS_TAG_CATCH_OFFSET)
++            continue;
++        if (JS_VALUE_GET_INT(val) == 0)
++            continue; /* for-of: closes the iterator, does not catch */
++        handler = b->byte_code_buf + JS_VALUE_GET_INT(val);
++        if (handler[0] == OP_gosub && handler[5] == OP_throw)
++            continue; /* runs a finally clause and rethrows */
++        return 1;
++    }
++    return 0;
++}
++
+@@ -18495,6 +18532,7 @@
+             stack_buf = sf->var_buf + b->var_count;
+             sp = sf->cur_sp;
+             sf->cur_sp = NULL; /* cur_sp is NULL if the function is running */
++            sf->debug_sp = sp;
+             pc = sf->cur_pc;
+             sf->prev_frame = rt->current_stack_frame;
+             rt->current_stack_frame = sf;
+@@ -18566,6 +18604,7 @@
+     pc = b->byte_code_buf;
+     /* sf->cur_pc must we set to pc before any recursive calls to JS_CallInternal. */
+     sf->cur_pc = NULL;
++    sf->debug_sp = NULL;
+     sf->prev_frame = rt->current_stack_frame;
+     rt->current_stack_frame = sf;
+     ctx = b->realm; /* set the current realm */
+@@ -18583,6 +18622,7 @@
+         SWITCH(pc) {
+         CASE(OP_debug):
+         CASE(OP_debugger_stmt):
+             if (unlikely(ctx->debug_trace)) {
++                sf->debug_sp = sp;
+                 int col_num = 0;
+                 int line_num = -1;
+@@ -21610,4 +21650,5 @@
+     sf->var_buf = sf->arg_buf + arg_buf_len;
+     sf->cur_sp = sf->var_buf + b->var_count;
++    sf->debug_sp = NULL;
+     /* set by the caller once the owning coroutine GC object exists */
+     sf->cur_gc_obj = NULL;
+diff --git a/quickjs.h b/quickjs.h
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -652,2 +652,9 @@
+ JS_EXTERN JSValue JS_GetDebugThrownValue(JSContext *ctx);
+
++/* Whether the frame at `level` (0 = current frame) has a try block that
++   would catch an exception thrown now: 1 when it does, 0 when not, -1
++   for a native frame or no such frame.  A try block whose handler only
++   runs a finally clause and rethrows does not catch.  Exact inside the
++   trace callback (statement or exception) for the frames on the stack. */
++JS_EXTERN int JS_DebugFrameCatches(JSContext *ctx, int level);
++

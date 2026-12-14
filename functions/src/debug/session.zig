@@ -299,10 +299,28 @@ pub const Session = struct {
         if (self.clock) |clock| if (clock.interrupted(clock.context)) return;
         const script = self.scriptOf(event.filename) orelse return;
         if (self.scripts.items[script].builtin) return;
+        if (self.pause_on_exceptions == .uncaught and self.caughtByFunction(ctx)) return;
         const thrown = engine.thrownValue(ctx);
         defer qjs.JS_FreeValue(ctx, thrown);
         // An abort here is seen at the next statement.
         _ = self.pause(ctx, event, script, .{ .kind = .exception }, thrown);
+    }
+
+    /// Whether a try block of the function's own code will catch the
+    /// exception being thrown. Built-in modules do not count: the
+    /// `tagline:http` router turns every error into a 500, and that is the
+    /// exception escaping the function. Only the frames on the stack are
+    /// seen, so an exception thrown after an `await` counts as uncaught
+    /// even when the awaiting caller catches it.
+    fn caughtByFunction(self: *Session, ctx: *qjs.JSContext) bool {
+        var level: usize = 0;
+        while (engine.frameInfo(ctx, level)) |frame| : (level += 1) {
+            if (frame.native) continue;
+            const script = self.scriptOf(frame.filename) orelse continue;
+            if (self.scripts.items[script].builtin) continue;
+            if (engine.frameCatches(ctx, level) orelse false) return true;
+        }
+        return false;
     }
 
     fn pause(self: *Session, ctx: *qjs.JSContext, event: engine.TraceEvent, script: usize, reason: Reason, thrown: ?qjs.JSValue) engine.TraceAction {
@@ -1029,6 +1047,70 @@ pub const Session = struct {
         try s.print("\"{s}{s}\"", .{ text[0..len], suffix });
     }
 
+    /// A log line of the function, as a console message in the client:
+    /// `kind` is the console type (`log`, `debug`, `warning`, `error`). The
+    /// stack trace holds the frames of the function's own code, so the
+    /// client shows where the line was written.
+    pub fn console(self: *Session, ctx: *qjs.JSContext, kind: []const u8, message: []const u8, fields: []const u8) void {
+        if (self.disconnected) return;
+        var out: std.Io.Writer.Allocating = .init(self.allocator);
+        defer out.deinit();
+        self.writeConsole(&out.writer, ctx, kind, message, fields) catch return;
+        self.sendEvent("Runtime.consoleAPICalled", out.written());
+    }
+
+    fn writeConsole(self: *Session, w: *std.Io.Writer, ctx: *qjs.JSContext, kind: []const u8, message: []const u8, fields: []const u8) !void {
+        var s: std.json.Stringify = .{ .writer = w };
+        try s.beginObject();
+        try s.objectField("type");
+        try s.write(kind);
+        try s.objectField("args");
+        try s.beginArray();
+        for ([_][]const u8{ message, fields }, 0..) |text, index| {
+            if (index > 0 and text.len == 0) continue;
+            try s.beginObject();
+            try s.objectField("type");
+            try s.write("string");
+            try s.objectField("value");
+            try s.write(text);
+            try s.endObject();
+        }
+        try s.endArray();
+        try s.objectField("executionContextId");
+        try s.write(1);
+        try s.objectField("timestamp");
+        try s.write(unixMs());
+        try s.objectField("stackTrace");
+        try s.beginObject();
+        try s.objectField("callFrames");
+        try s.beginArray();
+        var level: usize = 0;
+        while (engine.frameInfo(ctx, level)) |info| : (level += 1) {
+            if (info.native) continue;
+            const index = self.scriptOf(info.filename) orelse continue;
+            const script = self.scripts.items[index];
+            if (script.builtin) continue;
+            const line = info.line orelse continue;
+            const name = engine.atomText(ctx, info.function);
+            defer if (name) |text| qjs.JS_FreeCString(ctx, text);
+            try s.beginObject();
+            try s.objectField("functionName");
+            try s.write(if (name) |text| std.mem.span(text) else "");
+            try s.objectField("scriptId");
+            try s.print("\"{d}\"", .{index + 1});
+            try s.objectField("url");
+            try s.write(script.shown_url orelse script.url);
+            try s.objectField("lineNumber");
+            try s.write(@max(line - 1, 0));
+            try s.objectField("columnNumber");
+            try s.write(@max(info.column - 1, 0));
+            try s.endObject();
+        }
+        try s.endArray();
+        try s.endObject();
+        try s.endObject();
+    }
+
     // --- events -----------------------------------------------------------
 
     fn send(self: *Session, message: []const u8) void {
@@ -1235,3 +1317,9 @@ const Params = struct {
         } };
     }
 };
+
+fn unixMs() i64 {
+    var ts: std.c.timespec = undefined;
+    if (std.c.clock_gettime(.REALTIME, &ts) != 0) return 0;
+    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
+}

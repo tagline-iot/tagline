@@ -70,7 +70,7 @@
     },
     {
       "label": "Tagline: debug session for current file",
-      "detail": "Find the deployed function in the open file, pick an event, and relay a debug session to ws://127.0.0.1:9229/",
+      "detail": "Find the deployed function in the open file, deploy it first if its files changed, pick an event, and relay a debug session to ws://127.0.0.1:9229/",
       "type": "shell",
       "command": "node",
       "args": [
@@ -89,9 +89,11 @@
         "clear": true
       },
       // Ready once the relay listens; the task ends when the debugger leaves.
+      // Changed files are deployed first: a compile error goes to Problems.
       "problemMatcher": {
         "owner": "tagline-debug",
-        "pattern": { "regexp": "^__never__ (.*): (.*)$", "file": 1, "message": 2 },
+        "fileLocation": "absolute",
+        "pattern": { "regexp": "^(/.+):(\\d+):(\\d+): error: (.*)$", "file": 1, "line": 2, "column": 3, "message": 4 },
         "background": {
           "activeBegins": true,
           "beginsPattern": "^__never__$",

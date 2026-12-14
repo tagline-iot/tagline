@@ -155,9 +155,16 @@ file against a request you just made:
    triggers and grants and capture turned on.
 2. Make the request: in a browser, with curl, or wait for its trigger.
 3. Open the function's file, choose *Tagline: debug current file* in *Run
-   and Debug*, set breakpoints, and press F5.
+   and Debug*, set breakpoints, and press F5. When the function's files
+   have changed since it was deployed, F5 deploys them first, as the
+   deploy task does. A compile error stops it there, and is listed in
+   *Problems*.
 4. The task terminal lists the last 3 requests, newest first. Press Enter
    for the latest. The run replays it and stops at your breakpoints.
+5. The terminal shows the function's log lines and, when the run ends,
+   its result: the HTTP status, the content type and the body (the first
+   2,000 characters), or the error. The log lines are in the *Debug
+   Console* too, each with the line that wrote it.
 
 The entry runs `functions/tools/tagline-debug.mjs <file>`, which you can
 also run from a terminal (`functions/tools/tagline-deploy.mjs <file>` is
@@ -165,9 +172,12 @@ the deploy task). Both find the function the file is: the deployed function
 whose source has the file's SHA-256; otherwise the one the file was
 deployed or debugged as before, the one named like the file, or the one you
 choose in the terminal. The choice is kept in
-`~/.cache/tagline-debug/links.json`. When the file differs from the
-deployed version, debugging warns that lines may be off. Only requests to that version are listed,
-so redeploying starts the list again. It creates the session with the file
+`~/.cache/tagline-debug/links.json`. Requests to earlier versions are
+listed too, marked with their version (`made to @3`), and replayed against
+the version deployed now: a request made just before a change can be
+debugged after it. With `TAGLINE_DEBUG_DEPLOY=0`, F5 does not deploy:
+it debugs the deployed version, and warns that lines may be off when the
+files differ. It creates the session with the file
 as `sourceUrl` and relays it to `ws://127.0.0.1:9229/`, where the editor
 attaches. Stopping the debugger closes the session.
 
@@ -193,7 +203,9 @@ in as alice in both.
 To choose without the prompt, give the request's number or ID (or a
 prepared event's name) as the second argument or in `TAGLINE_DEBUG_EVENT`.
 The script reads `TAGLINE_URL`, `TAGLINE_ADMIN_USER`, `TAGLINE_ADMIN_PASS`,
-`TAGLINE_TENANT` (`acme`) and `TAGLINE_DEBUG_PORT` (`9229`).
+`TAGLINE_TENANT` (`acme`), `TAGLINE_DEBUG_PORT` (`9229`),
+`TAGLINE_DEBUG_DEPLOY` and `TAGLINE_FN` (the `tagline-fn` it deploys with;
+`functions/zig-out/bin/tagline-fn`).
 
 ### Functions of several files
 
@@ -217,8 +229,15 @@ The todos example is split this way: `todo.js` and
 - The call stack, with each frame's local and closure variables and the
   globals.
 - Evaluating expressions in a frame, and changing a variable's value.
-- Pausing on exceptions where the value is thrown.
-- The function's log lines in the console, as `console.log` calls.
+- Pausing on exceptions where the value is thrown. *Caught exceptions*
+  pauses on every throw in the function's code. *Uncaught exceptions*
+  pauses only when no `try` block of the function's own code will catch
+  it. An error that the `tagline:http` router turns into a 500 is
+  uncaught. A `try` with only `finally`, or a `catch` block that throws,
+  does not count as catching.
+- The function's log lines in the console, at every level (also those
+  below the manifest's `log_level`, which the server's log still leaves
+  out), each with the line that wrote it.
 - The result, or the error, as `Tagline.runFinished`. DevTools and VS Code
   ignore this event; the run's record has the same result
   (`tagline-fn logs <tenant> --trigger debug`).
@@ -257,9 +276,10 @@ CPU budget starts again in full.
 
 ## Known gaps
 
-- *Pause on uncaught exceptions* pauses on every throw in the function's
-  code, as *all exceptions* does. The engine cannot tell at the throw
-  whether the value will be caught.
+- *Uncaught exceptions* sees only the calls on the stack. After an
+  `await`, the function that awaits is not on it, so an exception thrown
+  there pauses even when that caller catches it. A `.catch()` on a promise
+  is not seen either.
 - `this` is not shown in frames, and DevTools object previews are limited.
 - A variable changed by evaluated code shows its new value after the next
   pause.

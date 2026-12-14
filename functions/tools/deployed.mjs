@@ -1,13 +1,16 @@
-// The server, and which deployed function a local file is: shared by
-// tagline-debug.mjs and tagline-deploy.mjs.
+// The server, which deployed function a local file is, and deploying it
+// again: shared by tagline-debug.mjs and tagline-deploy.mjs.
 //
 // Environment: TAGLINE_URL (http://127.0.0.1:9080), TAGLINE_ADMIN_USER and
-// TAGLINE_ADMIN_PASS (admin/admin), TAGLINE_TENANT (acme).
+// TAGLINE_ADMIN_PASS (admin/admin), TAGLINE_TENANT (acme), TAGLINE_FN
+// (functions/zig-out/bin/tagline-fn).
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
 
 export const base = (process.env.TAGLINE_URL || "http://127.0.0.1:9080").replace(/\/$/, "");
 export const adminUser = process.env.TAGLINE_ADMIN_USER || "admin";
@@ -191,4 +194,35 @@ export async function findFunction(file, hash) {
     }
     if (!fn) fail(`${basename(file)} is not deployed in tenant ${tenant} (deployed: ${deployed.map((item) => item.name).join(", ") || "none"})`);
     return found(fn, file);
+}
+
+/** tagline-fn: TAGLINE_FN, or the one built in functions/zig-out. */
+export const taglineFn = process.env.TAGLINE_FN || fileURLToPath(new URL("../zig-out/bin/tagline-fn", import.meta.url));
+
+/**
+ * Deploy `entryFile`, with the files it imports, as a new version of `fn`
+ * with fn's manifest and debug.capture_events on. tagline-fn compiles the
+ * files first and prints file:line:column for an error. Returns the
+ * function as deployed: {...fn, version, manifest}; null when it failed.
+ */
+export function deployAgain(fn, entryFile) {
+    if (!existsSync(taglineFn)) fail(`${taglineFn} is missing: build it with (cd functions && zig build), or set TAGLINE_FN`);
+    const manifest = { ...fn.manifest, debug: { ...fn.manifest?.debug, capture_events: true } };
+    const work = mkdtempSync(join(tmpdir(), "tagline-deploy-"));
+    try {
+        const manifestFile = join(work, "manifest.json");
+        writeFileSync(manifestFile, JSON.stringify(manifest));
+        const deployed = spawnSync(taglineFn, ["deploy", tenant, fn.name, entryFile, "--manifest", manifestFile, "--url", base], {
+            encoding: "utf8",
+            env: { ...process.env, TAGLINE_ADMIN_USER: adminUser, TAGLINE_ADMIN_PASS: adminPass },
+            stdio: ["ignore", "pipe", "inherit"],
+        });
+        if (deployed.status !== 0) {
+            if (deployed.stdout) console.error(deployed.stdout.trim());
+            return null;
+        }
+        return { ...fn, version: JSON.parse(deployed.stdout).version, manifest };
+    } finally {
+        rmSync(work, { recursive: true, force: true });
+    }
 }

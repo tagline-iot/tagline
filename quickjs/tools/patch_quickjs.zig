@@ -19,6 +19,9 @@ const Patch = struct {
     reason: []const u8,
     find: []const u8,
     replace: []const u8,
+    /// How many times `find` occurs; each is replaced. Exactly once for
+    /// most patches.
+    count: usize = 1,
 };
 
 /// Text patches to `quickjs.c`, applied after the diffs.
@@ -187,6 +190,17 @@ const patches = [_]Patch{
         \\            emit_return(s, true);
         ,
     },
+    .{
+        // patches/debugger-catch.diff: JS_DebugFrameCatches reads a frame's
+        // stack up to the stack pointer it last recorded. A frame records
+        // its PC before every call out and wherever an exception can leave
+        // it; record the stack pointer with it. 67 places in quickjs-ng
+        // 0.18, and the one debugger-frames.diff adds to OP_throw.
+        .reason = "record the stack pointer with the PC, for JS_DebugFrameCatches",
+        .find = "sf->cur_pc = pc;",
+        .replace = "sf->cur_pc = pc; sf->debug_sp = sp;",
+        .count = 68,
+    },
 };
 
 /// The files the build takes from the upstream directory; diffs may change
@@ -221,10 +235,10 @@ pub fn main(init: std.process.Init) !u8 {
 
     const c_index = 0;
     for (patches) |patch| {
-        sources[c_index] = replaceOnce(allocator, sources[c_index], patch.find, patch.replace) catch |err| {
+        sources[c_index] = replaceCount(allocator, sources[c_index], patch.find, patch.replace, patch.count) catch |err| {
             std.debug.print("patch-quickjs: cannot apply \"{s}\": {s}\n", .{ patch.reason, switch (err) {
                 error.NotFound => "its text is not in quickjs.c",
-                error.Ambiguous => "its text occurs more than once",
+                error.Ambiguous => "its text occurs a different number of times",
                 else => @errorName(err),
             } });
             return 1;
@@ -251,6 +265,19 @@ fn replaceOnce(allocator: std.mem.Allocator, source: []u8, find: []const u8, rep
     const at = std.mem.find(u8, source, find) orelse return error.NotFound;
     if (std.mem.find(u8, source[at + find.len ..], find) != null) return error.Ambiguous;
     const patched = try std.mem.concat(allocator, u8, &.{ source[0..at], replace, source[at + find.len ..] });
+    allocator.free(source);
+    return patched;
+}
+
+/// Replace each of the `count` occurrences of `find` in `source`; any other
+/// number of occurrences is an error. Frees `source` and returns the new
+/// text.
+fn replaceCount(allocator: std.mem.Allocator, source: []u8, find: []const u8, replace: []const u8, count: usize) error{ OutOfMemory, NotFound, Ambiguous }![]u8 {
+    if (count == 1) return replaceOnce(allocator, source, find, replace);
+    const found = std.mem.count(u8, source, find);
+    if (found == 0) return error.NotFound;
+    if (found != count) return error.Ambiguous;
+    const patched = try std.mem.replaceOwned(u8, allocator, source, find, replace);
     allocator.free(source);
     return patched;
 }

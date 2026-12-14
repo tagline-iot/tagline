@@ -61,6 +61,14 @@ its own **debug run**. A real invocation never pauses.
     before a value is thrown, at the innermost JavaScript frame, for pause
     on exceptions; `JS_GetDebugThrownValue` reads the value;
   - `throw` records its position, so the pause is on the right line.
+- In `quickjs/patches/debugger-catch.diff`, `JS_DebugFrameCatches` says
+  whether a frame has a `try` block that would catch an exception thrown
+  now, for pause on uncaught exceptions. A running frame's stack pointer
+  is a C local, so each frame records it in a new `debug_sp` field:
+  wherever it records its PC (a counted text patch, 68 places), at
+  statement hooks, and when a coroutine resumes. A catch offset on the
+  recorded stack is an active `try`. The marker of a `for-of` loop, and a
+  handler that only runs `finally` and rethrows, do not catch.
 - The patches are removed when upstream merges the PR. Each engine upgrade
   re-applies them, and the engine tests show whether they still work.
 - `quickjs/src` gets Zig bindings for the hooks, with tests in the quickjs
@@ -99,10 +107,14 @@ in `THIRD_PARTY_NOTICES`.
   is; running, it polls the channel at each statement. Objects the client
   sees stay live while paused, and their properties are read when asked
   for, without calling getters.
-- **Exceptions:** `setPauseOnExceptions` with `all` or `uncaught` pauses
+- **Exceptions:** `setPauseOnExceptions` with `all` or `caught` pauses
   where a value is thrown in the function's code, not in built-in modules.
-  The engine cannot tell at that point whether the value will be caught,
-  so `uncaught` pauses as `all` does.
+  `uncaught` pauses there only when no frame of the function's own code
+  catches it (`JS_DebugFrameCatches`). Frames of built-in modules do not
+  count: the `tagline:http` router catches every handler error to answer
+  500, and the developer wants that error. The frames on the stack are
+  all that is seen. An exception after an `await` has no awaiting caller
+  on the stack, so it pauses even when that caller catches it.
 
 ### Debug runs
 
@@ -138,8 +150,11 @@ A debug session names what to run:
     `read`; waits back off with `nanosleep`. The policy is unchanged.
   - The child tells the supervisor when the run waits for the client
     (`debug_hold`), and the supervisor's kill timer stops meanwhile.
-- **Console and result:** the function's log lines also reach the client as
-  `Runtime.consoleAPICalled`. When the run ends, the client gets
+- **Console and result:** the function's log lines, at every level, also
+  reach the client as `Runtime.consoleAPICalled`. The session sends them,
+  with a stack trace of the function's own frames, so the line that wrote
+  each one is shown. Lines below the manifest's level still do not reach
+  the server's log. When the run ends, the client gets
   `Tagline.runFinished` with the result or the error.
 - **Time limits:** while paused, the run's CPU budget, its wall-clock
   timeout and the supervisor's kill timer stop. Between pauses they count

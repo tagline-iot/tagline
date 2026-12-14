@@ -539,15 +539,26 @@ const Invocation = struct {
     }
 
     fn writeLog(self: *Invocation, level: LogLevel, message: []const u8, fields: []const u8) void {
-        const sink = self.request.log orelse return;
+        if (self.request.log == null and self.request.debug == null) return;
         if (self.log_truncated or !self.logEnabled(level)) return;
         if (self.log_bytes + message.len + fields.len > self.request.limits.max_log_bytes) {
             self.log_truncated = true;
-            sink.write(sink.context, .warn, &self.request.context, "log limit reached; further output from this invocation is dropped", "");
+            self.emitLog(.warn, "log limit reached; further output from this invocation is dropped", "");
             return;
         }
         self.log_bytes += message.len + fields.len;
-        sink.write(sink.context, level, &self.request.context, message, fields);
+        self.emitLog(level, message, fields);
+    }
+
+    /// To the sink, and to the debugger client as a console message.
+    fn emitLog(self: *Invocation, level: LogLevel, message: []const u8, fields: []const u8) void {
+        if (self.request.log) |sink| sink.write(sink.context, level, &self.request.context, message, fields);
+        if (self.request.debug) |session| session.console(self.ctx(), switch (level) {
+            .debug => "debug",
+            .info => "log",
+            .warn => "warning",
+            .@"error" => "error",
+        }, message, fields);
     }
 };
 
@@ -929,9 +940,11 @@ fn installConsole(context: *qjs.JSContext) bool {
 }
 
 /// Evaluate `source` (a function expression) and call it with `argument`.
-/// Consumes `argument`.
+/// Consumes `argument`. The debugger counts the wrappers as built-in: it
+/// does not step into them, and a log line's place is its caller's.
 fn callWrapper(context: *qjs.JSContext, comptime source: [:0]const u8, argument: qjs.JSValue) ?qjs.JSValue {
     defer qjs.JS_FreeValue(context, argument);
+    if (invocationOf(context).request.debug) |session| _ = session.addScript("<tagline>", source, true) catch {};
     const factory = qjs.JS_Eval(context, source.ptr, source.len, "<tagline>", qjs.JS_EVAL_TYPE_GLOBAL);
     if (qjs.JS_IsException(factory)) return null;
     defer qjs.JS_FreeValue(context, factory);

@@ -112,6 +112,16 @@ pub fn frameInfo(ctx: *qjs.JSContext, level: usize) ?FrameInfo {
     };
 }
 
+/// Whether the frame at `level` has a try block that would catch an
+/// exception thrown now; null for a native frame or no such frame. A try
+/// block that only runs a `finally` clause and rethrows does not catch.
+/// Exact inside a trace callback.
+pub fn frameCatches(ctx: *qjs.JSContext, level: usize) ?bool {
+    const result = qjs.JS_DebugFrameCatches(ctx, @intCast(level));
+    if (result < 0) return null;
+    return result == 1;
+}
+
 /// The value being thrown, during an `exception` trace event; undefined
 /// otherwise. Free it.
 pub fn thrownValue(ctx: *qjs.JSContext) qjs.JSValue {
