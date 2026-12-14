@@ -124,6 +124,28 @@ pub const Connection = struct {
         return std.mem.span(c.sqlite3_errmsg(self.handle));
     }
 
+    /// The size of the main database in bytes: pages times page size.
+    pub fn databaseBytes(self: Connection) Error!u64 {
+        var total: u64 = 1;
+        for ([_][]const u8{ "PRAGMA page_count;", "PRAGMA page_size;" }) |sql| {
+            const statement = try self.prepare(sql);
+            defer statement.deinit();
+            if (!try statement.next()) return error.Sqlite;
+            total *|= @intCast(@max(statement.readInt64(0), 0));
+        }
+        return total;
+    }
+
+    /// Replace this connection's main database with a consistent copy of
+    /// `source`'s, read in one transaction (SQLite's online backup).
+    pub fn copyFrom(self: Connection, source: Connection) Error!void {
+        const backup = c.sqlite3_backup_init(self.handle, "main", source.handle, "main") orelse return mapCode(c.sqlite3_errcode(self.handle));
+        const stepped = c.sqlite3_backup_step(backup, -1);
+        const finished = c.sqlite3_backup_finish(backup);
+        if (stepped != c.SQLITE_DONE) return mapCode(stepped);
+        try check(finished);
+    }
+
     pub fn setBusyTimeout(self: Connection, milliseconds: u32) Error!void {
         try check(c.sqlite3_busy_timeout(self.handle, @intCast(milliseconds)));
     }
@@ -606,6 +628,21 @@ test "exec runs several statements without a terminator and checked steps map er
     try insert.bindBlob(2, "");
     try std.testing.expectError(error.Constraint, insert.run());
     try std.testing.expectError(error.Sqlite, insert.bindText(3, "out of range"));
+}
+
+test "copyFrom copies a database and databaseBytes measures it" {
+    const source = try Connection.open(":memory:");
+    defer source.close() catch unreachable;
+    try source.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('kept');");
+    const copy = try Connection.open(":memory:");
+    defer copy.close() catch unreachable;
+    try copy.copyFrom(source);
+    try source.exec("DELETE FROM t;");
+    const read = try copy.prepare("SELECT v FROM t;");
+    defer read.deinit();
+    try std.testing.expect(try read.next());
+    try std.testing.expectEqualStrings("kept", read.readText(0).?);
+    try std.testing.expect(try copy.databaseBytes() >= 4096);
 }
 
 test "binary-safe reads keep empty values distinct from NULL" {

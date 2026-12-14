@@ -15,6 +15,7 @@ const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
 const confine = @import("confine.zig");
 const child_mod = @import("child.zig");
+const channel_mod = @import("../debug/channel.zig");
 
 /// argv[1] of a sandbox process.
 pub const marker = "__tagline-function-sandbox";
@@ -67,18 +68,31 @@ pub const Supervisor = struct {
     /// is the tenant store the host calls use; `request.host` is ignored.
     pub fn invoke(self: *Supervisor, request: runtime.Request) runtime.Outcome {
         const started = protocol.monotonicNs();
-        var outcome = self.invokeInner(request);
+        var outcome = self.invokeInner(request, null);
         outcome.duration_ns = protocol.monotonicNs() -| started;
         return outcome;
     }
 
-    fn invokeInner(self: *Supervisor, request: runtime.Request) runtime.Outcome {
+    /// Run one invocation under a debugger (ADR-0013) in a process of its
+    /// own, which is ended afterwards. The client's messages are relayed
+    /// both ways unread; the kill timer stops while the run waits for the
+    /// client. `request.debug` is ignored: the session runs in the process.
+    pub fn invokeDebug(self: *Supervisor, request: runtime.Request, client: channel_mod.Channel) runtime.Outcome {
+        self.stop();
+        defer self.stop();
+        const started = protocol.monotonicNs();
+        var outcome = self.invokeInner(request, client);
+        outcome.duration_ns = protocol.monotonicNs() -| started;
+        return outcome;
+    }
+
+    fn invokeInner(self: *Supervisor, request: runtime.Request, client: ?channel_mod.Channel) runtime.Outcome {
         const allocator = self.allocator;
         if (self.process) |process| {
             if (!std.mem.eql(u8, process.tenant, request.context.tenant) or process.invocations >= self.config.max_invocations) self.stop();
         }
         if (self.process == null) {
-            self.process = self.spawn(request.context.tenant) catch |err| return runtime.Outcome.fail(allocator, .internal, switch (err) {
+            self.process = self.spawn(request.context.tenant, client != null) catch |err| return runtime.Outcome.fail(allocator, .internal, switch (err) {
                 error.OutOfMemory => "out of memory",
                 error.SpawnFailed => "the function sandbox could not be started",
                 error.StartupFailed => "the function sandbox did not start; see the selftest",
@@ -106,7 +120,7 @@ pub const Supervisor = struct {
         defer local.finish();
 
         const deadline = protocol.monotonicNs() +| request.limits.timeout_ns +| self.config.kill_grace_ns;
-        var session = Session{ .allocator = allocator, .request = &request, .host = local.host(), .fd = process.fd, .deadline = deadline };
+        var session = Session{ .allocator = allocator, .request = &request, .host = local.host(), .fd = process.fd, .deadline = deadline, .client = client };
         const result = session.run();
         if (result) |outcome| {
             if (outcome.failure) |kind| switch (kind) {
@@ -140,10 +154,10 @@ pub const Supervisor = struct {
         return reap(process.pid);
     }
 
-    fn spawn(self: *Supervisor, tenant: []const u8) SpawnError!Process {
+    fn spawn(self: *Supervisor, tenant: []const u8, debugged: bool) SpawnError!Process {
         const owned_tenant = try self.allocator.dupe(u8, tenant);
         errdefer self.allocator.free(owned_tenant);
-        const started = try launch(self.config, marker);
+        const started = try launch(self.config, marker, debugged);
         errdefer {
             _ = linux.close(started.fd);
             _ = linux.kill(started.pid, .KILL);
@@ -166,18 +180,50 @@ const Session = struct {
     fd: linux.fd_t,
     deadline: u64,
     log_bytes: usize = 0,
+    /// The debugger client, for a debug run.
+    client: ?channel_mod.Channel = null,
+    client_closed: bool = false,
+    /// Since when the run waits for the debugger; the deadline moves on by
+    /// the time it waited.
+    held_since: ?u64 = null,
 
     const Error = protocol.IoError || protocol.DecodeError || error{ UnexpectedFrame, HostUnavailable };
+
+    /// How often a debug run's client is checked for messages.
+    const client_poll_ms = 10;
 
     fn run(self: *Session) Error!runtime.Outcome {
         try self.sendInvoke();
         while (true) {
-            const frame = try protocol.readFrame(self.allocator, self.fd, self.deadline);
+            if (self.client) |client| {
+                try self.relayClient(client);
+                if (!try protocol.readable(self.fd, client_poll_ms)) {
+                    if (self.held_since == null and protocol.monotonicNs() >= self.deadline) return error.Timeout;
+                    continue;
+                }
+            }
+            const frame = try protocol.readFrame(self.allocator, self.fd, if (self.held_since == null) self.deadline else std.math.maxInt(u64));
             defer self.allocator.free(frame.body);
             var r = protocol.Reader{ .data = frame.body };
             switch (frame.kind) {
                 @backingInt(protocol.Kind.call) => try self.serveCall(&r),
                 @backingInt(protocol.Kind.log) => try self.forwardLog(&r),
+                @backingInt(protocol.Kind.debug_out) => {
+                    const client = self.client orelse return error.UnexpectedFrame;
+                    if (!self.client_closed) client.send(frame.body) catch try self.closeClient();
+                },
+                @backingInt(protocol.Kind.debug_hold) => {
+                    if (self.client == null) return error.UnexpectedFrame;
+                    const held = try r.boolean();
+                    try r.end();
+                    const now = protocol.monotonicNs();
+                    if (held) {
+                        if (self.held_since == null) self.held_since = now;
+                    } else if (self.held_since) |since| {
+                        self.deadline +|= now -| since;
+                        self.held_since = null;
+                    }
+                },
                 @backingInt(protocol.Kind.done) => {
                     const failure = try protocol.failureFromCode(try r.byte());
                     const body = try r.bytes();
@@ -195,6 +241,32 @@ const Session = struct {
                 else => return error.UnexpectedFrame,
             }
         }
+    }
+
+    /// Send the client's waiting messages to the process.
+    fn relayClient(self: *Session, client: channel_mod.Channel) Error!void {
+        while (!self.client_closed) {
+            const message = (client.poll(self.allocator) catch return self.closeClient()) orelse return;
+            defer self.allocator.free(message);
+            if (message.len + 1 > protocol.max_frame_bytes) continue;
+            var w = try protocol.Writer.init(self.allocator, .debug_message);
+            defer w.deinit();
+            try w.raw(message);
+            try protocol.sendAll(self.fd, w.frame(), self.sendDeadline());
+        }
+    }
+
+    /// Tell the process the client left: its run is aborted.
+    fn closeClient(self: *Session) Error!void {
+        if (self.client_closed) return;
+        self.client_closed = true;
+        var w = try protocol.Writer.init(self.allocator, .debug_close);
+        defer w.deinit();
+        try protocol.sendAll(self.fd, w.frame(), self.sendDeadline());
+    }
+
+    fn sendDeadline(self: *const Session) u64 {
+        return if (self.held_since == null) self.deadline else protocol.monotonicNs() +| std.time.ns_per_s;
     }
 
     fn sendInvoke(self: *Session) Error!void {
@@ -216,6 +288,7 @@ const Session = struct {
         try w.optionalBytes(context.trace_id);
         try w.optionalBytes(context.parent_id);
         try protocol.writeStruct(&w, request.limits);
+        try w.byte(@intFromBool(self.client != null));
         try protocol.sendAll(self.fd, w.frame(), self.deadline);
     }
 
@@ -369,7 +442,7 @@ const Started = struct { pid: linux.pid_t, fd: linux.fd_t };
 /// Fork and execute `config.executable` with the sandbox arguments. The
 /// child gets the socket as descriptor 3, /dev/null as stdio, and no other
 /// descriptors, and dies with this thread.
-fn launch(config: Config, comptime which: [:0]const u8) SpawnError!Started {
+fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool) SpawnError!Started {
     var pair: [2]linux.fd_t = undefined;
     if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)) != .SUCCESS) return error.SpawnFailed;
     var parent_end_open = true;
@@ -377,6 +450,10 @@ fn launch(config: Config, comptime which: [:0]const u8) SpawnError!Started {
         _ = linux.close(pair[0]);
     };
     defer _ = linux.close(pair[1]);
+    // A debug sandbox must look for messages without waiting, and may not
+    // call `poll`: its end reads without blocking instead. The flag
+    // belongs to its end only, and survives dup2 and exec.
+    if (nonblocking_child and linux.errno(linux.fcntl(pair[1], linux.F.SETFL, linux.SOCK.NONBLOCK)) != .SUCCESS) return error.SpawnFailed;
     const null_rc = linux.openat(linux.AT.FDCWD, "/dev/null", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     if (linux.errno(null_rc) != .SUCCESS) return error.SpawnFailed;
     const dev_null: linux.fd_t = @intCast(null_rc);
@@ -448,7 +525,7 @@ pub const SelftestError = SpawnError || error{ PolicyNotEnforced, Unconfined };
 /// inside; succeed only if it was killed for a forbidden system call after
 /// being refused a file and a socket.
 pub fn selftest(config: Config) SelftestError!void {
-    const started = try launch(config, selftest_marker);
+    const started = try launch(config, selftest_marker, false);
     _ = linux.close(started.fd);
     const status = reap(started.pid) orelse return error.SpawnFailed;
     if (linux.W.IFSIGNALED(status) and linux.W.TERMSIG(status) == .SYS) return;

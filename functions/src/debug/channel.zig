@@ -46,6 +46,11 @@ pub const Script = struct {
     mark: usize = 0,
     /// Set when a step's `after` never appeared.
     failure: ?[]const u8 = null,
+    /// Every step may be sent on `poll`, as to a relay that only polls (a
+    /// sandbox supervisor). Running out of steps keeps the client
+    /// connected.
+    polled: bool = false,
+    closed: bool = false,
     allocator: std.mem.Allocator,
 
     pub const Step = struct {
@@ -54,6 +59,8 @@ pub const Script = struct {
         running: bool = false,
         /// Milliseconds to wait before sending, as a slow client would.
         delay_ms: u32 = 0,
+        /// Disconnect instead of sending.
+        close: bool = false,
     };
 
     pub fn init(allocator: std.mem.Allocator, steps: []const Step) Script {
@@ -90,28 +97,36 @@ pub const Script = struct {
 
     fn receiveFn(context: ?*anyopaque, allocator: std.mem.Allocator) Error![]u8 {
         const self = of(context);
-        if (self.next >= self.steps.len) return error.Closed;
+        if (self.closed or self.next >= self.steps.len) return error.Closed;
         const step = self.steps[self.next];
         if (step.running or !self.ready(step)) {
             // A blocked session would wait forever: the test is wrong.
             self.failure = step.after orelse step.send;
             return error.Closed;
         }
+        return self.take(allocator, step);
+    }
+
+    fn pollFn(context: ?*anyopaque, allocator: std.mem.Allocator) Error!?[]u8 {
+        const self = of(context);
+        if (self.closed) return error.Closed;
+        if (self.next >= self.steps.len) return null;
+        const step = self.steps[self.next];
+        if (!(step.running or self.polled) or !self.ready(step)) return null;
+        return try self.take(allocator, step);
+    }
+
+    fn take(self: *Script, allocator: std.mem.Allocator, step: Step) Error![]u8 {
         self.next += 1;
         if (step.delay_ms > 0) {
             var remaining: std.c.timespec = .{ .sec = @intCast(step.delay_ms / 1000), .nsec = @intCast(@as(u64, step.delay_ms % 1000) * std.time.ns_per_ms) };
             while (std.c.nanosleep(&remaining, &remaining) != 0) {}
         }
+        if (step.close) {
+            self.closed = true;
+            return error.Closed;
+        }
         return allocator.dupe(u8, step.send);
-    }
-
-    fn pollFn(context: ?*anyopaque, allocator: std.mem.Allocator) Error!?[]u8 {
-        const self = of(context);
-        if (self.next >= self.steps.len) return null;
-        const step = self.steps[self.next];
-        if (!step.running or !self.ready(step)) return null;
-        self.next += 1;
-        return try allocator.dupe(u8, step.send);
     }
 
     /// The messages sent whose text contains `needle`.

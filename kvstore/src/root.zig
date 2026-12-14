@@ -265,6 +265,34 @@ pub const Store = struct {
         return store;
     }
 
+    /// A store over an in-memory copy of the database at `path`, taken in
+    /// one read transaction. Writes go to the copy and are lost when the
+    /// store is closed. A database larger than `max_bytes` is refused with
+    /// `error.TooLarge`.
+    pub fn openSnapshot(allocator: std.mem.Allocator, path: []const u8, max_bytes: u64) (Error || error{TooLarge})!Store {
+        const path_z = allocator.dupeSentinel(u8, path, 0) catch return error.Sqlite;
+        defer allocator.free(path_z);
+        const source = sqlite.Connection.open(path_z) catch |err| return switch (err) {
+            error.CantOpen => error.InvalidPath,
+            else => |other| other,
+        };
+        defer source.close() catch {};
+        try source.setBusyTimeout(busy_timeout_ms);
+        if (try source.databaseBytes() > max_bytes) return error.TooLarge;
+
+        const conn = sqlite.Connection.open(":memory:") catch return error.Sqlite;
+        const state = allocator.create(StoreState) catch {
+            conn.close() catch {};
+            return error.Sqlite;
+        };
+        state.* = .{ .conn = conn, .owns_db = true };
+        var store = Store{ .allocator = allocator, .state = state };
+        errdefer store.close();
+        try conn.copyFrom(source);
+        try store.initialize(true);
+        return store;
+    }
+
     pub fn close(self: *Store) void {
         if (self.state) |opaque_state| {
             const state: *StoreState = @ptrCast(@alignCast(opaque_state));

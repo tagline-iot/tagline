@@ -107,6 +107,9 @@ pub const Config = struct {
     invocation_retention: invocations_repo.Retention = .{},
     /// Key material for stream tokens; null picks a random key per process.
     stream_secret: ?[]const u8 = null,
+    /// A tenant database larger than this cannot be debugged on the server
+    /// (ADR-0013 Debug runs).
+    debug_snapshot_limit_bytes: u64 = functions.debug.run.default_snapshot_limit_bytes,
 };
 
 pub const Error = error{
@@ -118,6 +121,13 @@ pub const Error = error{
     Busy,
     NotStarted,
     WorkerNotFound,
+    /// A debug run names neither a function nor a worker.
+    NoDebugTarget,
+    InvocationNotFound,
+    /// The invocation's event was not captured (ADR-0012 Replay).
+    EventNotCaptured,
+    /// A worker that is not a cron worker needs an event to debug.
+    NoEvent,
 };
 
 /// A registered worker and, when it runs, its runner's status.
@@ -816,6 +826,24 @@ pub const Service = struct {
 
     // --- invocation records (ADR-0012) ------------------------------------------
 
+    // --- debug runs (ADR-0013) ----------------------------------------------------
+
+    /// Start a debug run of `target` under the debugger client on `client`,
+    /// on a thread of its own. Call on the event-loop thread. The caller
+    /// keeps `client` usable until it calls `DebugRun.join`, and joins
+    /// every run before `deinit`.
+    pub fn startDebug(self: *Service, tenant_id: []const u8, target: DebugTarget, client: functions.debug.Channel) !*DebugRun {
+        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        const tenant = try self.tenantRuntime(tenant_id);
+        const run = try self.allocator.create(DebugRun);
+        errdefer self.allocator.destroy(run);
+        run.* = .{ .service = self, .tenant = tenant, .client = client, .arena = .init(self.allocator) };
+        errdefer run.release();
+        try run.resolve(target);
+        run.thread = try std.Thread.spawn(.{ .stack_size = 16 * 1024 * 1024 }, DebugRun.main, .{run});
+        return run;
+    }
+
     /// A tenant's invocation records, newest first (oldest first with
     /// `after`). Slices are allocated with `allocator`; pass an arena. Call
     /// on the event-loop thread.
@@ -1420,6 +1448,146 @@ const TenantRuntime = struct {
     fn reject(self: *TenantRuntime, event: outbox.Event, name: []const u8, reason: []const u8) transport_mod.PublishResult {
         logger_mod.err("functions", "invocation_rejected", reason, .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id });
         return .permanent;
+    }
+};
+
+/// What a debug run runs (ADR-0013 Debug runs): a function, or the
+/// function of a worker; with an event, the captured event of an
+/// invocation, or for a cron worker the event of its next firing.
+pub const DebugTarget = struct {
+    function: ?[]const u8 = null,
+    worker: ?[]const u8 = null,
+    /// The version to run; the invocation's, or the active one, when null.
+    version: ?i64 = null,
+    event_json: ?[]const u8 = null,
+    invocation_id: ?[]const u8 = null,
+};
+
+/// One debug run on its own thread. Its writes go to a snapshot of the
+/// tenant database; its record has trigger `debug`.
+pub const DebugRun = struct {
+    service: *Service,
+    tenant: *TenantRuntime,
+    client: functions.debug.Channel,
+    /// Owns the resolved names and event.
+    arena: std.heap.ArenaAllocator,
+    version: ?functions_repo.Version = null,
+    manifest: ?Manifest = null,
+    event_json: []const u8 = "null",
+    filename: []const u8 = "",
+    invocation_id: [38]u8 = undefined,
+    thread: std.Thread = undefined,
+    done: std.atomic.Value(bool) = .init(false),
+    failure: ?functions.FailureKind = null,
+
+    /// The run's invocation ID, as its record has it.
+    pub fn invocationId(self: *const DebugRun) []const u8 {
+        return &self.invocation_id;
+    }
+
+    /// Whether the run has ended; `join` then does not wait.
+    pub fn finished(self: *const DebugRun) bool {
+        return self.done.load(.acquire);
+    }
+
+    /// Wait for the run to end and free it. Returns how it failed, or null.
+    pub fn join(self: *DebugRun) ?functions.FailureKind {
+        self.thread.join();
+        const failure = self.failure;
+        const allocator = self.service.allocator;
+        self.release();
+        allocator.destroy(self);
+        return failure;
+    }
+
+    fn release(self: *DebugRun) void {
+        const allocator = self.service.allocator;
+        if (self.manifest) |*manifest| manifest.deinit();
+        if (self.version) |*version| version.deinit(allocator);
+        self.arena.deinit();
+    }
+
+    fn resolve(self: *DebugRun, target: DebugTarget) !void {
+        const service = self.service;
+        const a = self.arena.allocator();
+        var function = target.function;
+        var version = target.version;
+        var event = target.event_json;
+        if (target.invocation_id) |id| {
+            self.tenant.flushRecords(time_mod.milliTimestamp());
+            const record = (try invocations_repo.Repository.init(self.tenant.db).get(a, id)) orelse return error.InvocationNotFound;
+            if (function == null and target.worker == null) function = record.function;
+            if (version == null) version = record.version;
+            if (event == null) event = record.event orelse return error.EventNotCaptured;
+        }
+        if (target.worker) |worker_name| {
+            const worker = (try workers_repo.Repository.init(service.control).get(a, self.tenant.tenant_id, worker_name)) orelse return error.WorkerNotFound;
+            const spec = functions.worker.parse(a, worker.spec) catch return error.WorkerNotFound;
+            function = spec.function;
+            if (event == null) event = switch (spec.source) {
+                .cron => |cron| try cronEvent(a, worker_name, cron),
+                else => return error.NoEvent,
+            };
+        }
+        const name = function orelse return error.NoDebugTarget;
+        if (!functions.manifest.validName(name)) return error.InvalidName;
+        self.event_json = event orelse "null";
+
+        const registry = functions_repo.Repository.init(service.control);
+        const loaded = if (version) |number|
+            try registry.loadVersion(service.allocator, self.tenant.tenant_id, name, number)
+        else
+            try registry.loadActive(service.allocator, self.tenant.tenant_id, name);
+        self.version = loaded orelse return error.FunctionNotFound;
+        self.manifest = try functions.manifest.parse(service.allocator, self.version.?.manifest);
+        self.filename = try std.fmt.allocPrint(a, "{s}.js", .{name});
+        var random: [16]u8 = undefined;
+        std.c.arc4random_buf(&random, random.len);
+        _ = std.fmt.bufPrint(&self.invocation_id, "debug:{s}", .{std.fmt.bytesToHex(random, .lower)}) catch unreachable;
+    }
+
+    /// The batch a cron worker would send for its next firing.
+    fn cronEvent(a: std.mem.Allocator, worker_name: []const u8, cron: functions.worker.Cron) ![]const u8 {
+        const now = time_mod.milliTimestamp();
+        var out: std.Io.Writer.Allocating = .init(a);
+        try out.writer.writeAll("{\"worker\":");
+        try std.json.Stringify.value(worker_name, .{}, &out.writer);
+        try out.writer.writeAll(",\"messages\":[");
+        try runner_mod.encodeMessage(&out.writer, .{ .topic = cron.schedule, .payload = "", .scheduled_at_ms = cron.parsed.next(now) orelse now }, now);
+        try out.writer.writeAll("]}");
+        return out.written();
+    }
+
+    fn main(self: *DebugRun) void {
+        defer self.done.store(true, .release);
+        const service = self.service;
+        const allocator = service.allocator;
+        const version = &self.version.?;
+        const manifest = &self.manifest.?;
+        const trace_id = functions.trace.newTraceId();
+        var capture = invocation_log.Capture.init(allocator, service.logSink(), time_mod.milliTimestamp);
+        defer capture.deinit();
+        const job = service.job(version, manifest, self.tenant, .{
+            .invocation_id = &self.invocation_id,
+            .function_name = version.name,
+            .version = version.version,
+            .tenant = self.tenant.tenant_id,
+            .trigger = "debug",
+            .trace_id = &trace_id,
+        }, self.event_json, self.filename, capture.sink());
+        var outcome = functions.debug.run.run(allocator, self.client, job.request, .{
+            .isolation = service.config.isolation,
+            .sandbox = service.config.sandbox,
+            .database_path = self.tenant.database_path,
+            .snapshot_limit_bytes = service.config.debug_snapshot_limit_bytes,
+        });
+        defer outcome.deinit();
+        self.failure = outcome.failure;
+        logOutcome(&job.request.context, &outcome, 0, null);
+        var host_buffer: [invocation_log.host_calls_bytes]u8 = undefined;
+        const captured = invocation_log.capturedEvent(allocator, manifest.capture_events, self.event_json);
+        defer if (captured) |bytes| allocator.free(bytes);
+        self.tenant.pending.push(invocation_log.recordOf(&job.request.context, &outcome, 0, &capture, time_mod.milliTimestamp(), &host_buffer, captured));
     }
 };
 

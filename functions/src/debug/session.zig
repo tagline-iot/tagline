@@ -58,6 +58,14 @@ pub const Clock = struct {
     interrupted: *const fn (context: ?*anyopaque) bool,
 };
 
+/// Told when the run stops for the debugger (waiting for the client to
+/// start it, or paused) and when it goes on: a sandboxed run tells its
+/// supervisor, whose kill timer stops too.
+pub const Hold = struct {
+    context: ?*anyopaque,
+    changed: *const fn (context: ?*anyopaque, held: bool) void,
+};
+
 pub const PauseOnExceptions = enum { none, uncaught, all };
 
 /// The most properties `Runtime.getProperties` lists for one object.
@@ -119,6 +127,7 @@ pub const Session = struct {
     allocator: std.mem.Allocator,
     channel: Channel,
     clock: ?Clock = null,
+    on_hold: ?Hold = null,
     handler: engine.TraceHandler,
     ctx: ?*qjs.JSContext = null,
 
@@ -221,6 +230,8 @@ pub const Session = struct {
     pub fn waitForStart(self: *Session) error{Disconnected}!void {
         self.waiting = true;
         defer self.waiting = false;
+        self.setHeld(true);
+        defer self.setHeld(false);
         while (self.waiting and !self.disconnected) self.receiveOne();
         if (self.disconnected) return error.Disconnected;
     }
@@ -276,6 +287,8 @@ pub const Session = struct {
         self.step = .none;
         const started = quickjs.monotonicNs();
         if (self.clock) |clock| clock.pause(clock.context);
+        self.setHeld(true);
+        defer self.setHeld(false);
 
         self.paused = .{ .depth = engine.stackDepth(ctx), .line = event.line, .script = script };
         self.collectFrames(ctx, event) catch {};
@@ -296,6 +309,10 @@ pub const Session = struct {
 
     /// The JavaScript frames on the stack, innermost first. The innermost
     /// one is where the event is; the others are at the call they wait on.
+    fn setHeld(self: *Session, held: bool) void {
+        if (self.on_hold) |listener| listener.changed(listener.context, held);
+    }
+
     fn collectFrames(self: *Session, ctx: *qjs.JSContext, event: engine.TraceEvent) !void {
         const paused = &self.paused.?;
         var first = true;

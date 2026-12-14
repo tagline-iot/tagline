@@ -18,12 +18,23 @@ pub const Kind = enum(u8) {
     reply = 2,
     /// Sandbox to supervisor: confinement is in place.
     ready = 3,
+    /// Supervisor to sandbox: a debugger client's message (ADR-0013); the
+    /// body is the message.
+    debug_message = 4,
+    /// Supervisor to sandbox: the debugger client left.
+    debug_close = 5,
     /// Sandbox to supervisor: a host call.
     call = 10,
     /// Sandbox to supervisor: a log line (level, message, fields JSON or empty).
     log = 11,
     /// Sandbox to supervisor: the invocation finished.
     done = 12,
+    /// Sandbox to supervisor: a message for the debugger client; the body
+    /// is the message, relayed unread.
+    debug_out = 13,
+    /// Sandbox to supervisor: the run stopped for the debugger (1) or goes
+    /// on (0), so the kill timer stops while it waits.
+    debug_hold = 14,
 };
 
 pub const Op = enum(u8) {
@@ -58,6 +69,11 @@ pub const Writer = struct {
 
     pub fn deinit(self: *Writer) void {
         self.list.deinit(self.allocator);
+    }
+
+    /// Bytes as they are, as the rest of the body.
+    pub fn raw(self: *Writer, value: []const u8) error{OutOfMemory}!void {
+        try self.list.appendSlice(self.allocator, value);
     }
 
     pub fn byte(self: *Writer, value: u8) error{OutOfMemory}!void {
@@ -233,16 +249,54 @@ pub fn failureFromCode(code: u8) DecodeError!?runtime.FailureKind {
 
 pub const IoError = error{ EndOfStream, Timeout, FrameTooLarge, Io, OutOfMemory };
 
+/// The sandbox's write. On a debug sandbox's non-blocking socket, a full
+/// buffer is waited out with short sleeps: the sandbox may not `poll`.
 pub fn writeAll(fd: linux.fd_t, data: []const u8) IoError!void {
     var written: usize = 0;
+    var waits: u5 = 0;
     while (written < data.len) {
         const rc = linux.write(fd, data[written..].ptr, data.len - written);
         switch (linux.errno(rc)) {
             .SUCCESS => written += rc,
-            .INTR, .AGAIN => continue,
+            .INTR => continue,
+            .AGAIN => backOff(&waits),
             else => return error.Io,
         }
     }
+}
+
+/// Sleep before trying a non-blocking socket again: 0.2 ms at first,
+/// doubling to 5 ms, so a sandbox paused in a debugger stays nearly idle.
+fn backOff(waits: *u5) void {
+    const ns = @min(@as(u64, 200 * std.time.ns_per_us) << @min(waits.*, 5), 5 * std.time.ns_per_ms);
+    if (waits.* < 31) waits.* += 1;
+    var remaining: linux.timespec = .{ .sec = 0, .nsec = @intCast(ns) };
+    _ = linux.nanosleep(&remaining, null);
+}
+
+/// A frame if one has started to arrive on a non-blocking socket, without
+/// waiting otherwise; the sandbox's way to look for debugger messages.
+pub fn tryReadFrame(allocator: std.mem.Allocator, fd: linux.fd_t) IoError!?Frame {
+    var header: [5]u8 = undefined;
+    const rc = linux.read(fd, &header, header.len);
+    switch (linux.errno(rc)) {
+        .SUCCESS => if (rc == 0) return error.EndOfStream,
+        .INTR, .AGAIN => return null,
+        else => return error.Io,
+    }
+    if (rc < header.len) try readExact(fd, header[rc..], null);
+    return try readBody(allocator, fd, header, null);
+}
+
+/// Whether `fd` has something to read within `timeout_ms`. Supervisor only.
+pub fn readable(fd: linux.fd_t, timeout_ms: i32) IoError!bool {
+    var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
+    const rc = linux.poll(&fds, 1, timeout_ms);
+    return switch (linux.errno(rc)) {
+        .SUCCESS => rc > 0,
+        .INTR => false,
+        else => error.Io,
+    };
 }
 
 /// The supervisor's write: the socket is non-blocking, a dead peer is an
@@ -272,6 +326,10 @@ pub const Frame = struct {
 pub fn readFrame(allocator: std.mem.Allocator, fd: linux.fd_t, deadline_ns: ?u64) IoError!Frame {
     var header: [5]u8 = undefined;
     try readExact(fd, &header, deadline_ns);
+    return readBody(allocator, fd, header, deadline_ns);
+}
+
+fn readBody(allocator: std.mem.Allocator, fd: linux.fd_t, header: [5]u8, deadline_ns: ?u64) IoError!Frame {
     const len = std.mem.readInt(u32, header[0..4], .little);
     if (len == 0 or len > max_frame_bytes) return error.FrameTooLarge;
     const body = try allocator.alloc(u8, len - 1);
@@ -282,6 +340,7 @@ pub fn readFrame(allocator: std.mem.Allocator, fd: linux.fd_t, deadline_ns: ?u64
 
 fn readExact(fd: linux.fd_t, buffer: []u8, deadline_ns: ?u64) IoError!void {
     var filled: usize = 0;
+    var waits: u5 = 0;
     while (filled < buffer.len) {
         if (deadline_ns) |deadline| try waitReady(fd, linux.POLL.IN, deadline);
         const rc = linux.read(fd, buffer[filled..].ptr, buffer.len - filled);
@@ -290,7 +349,9 @@ fn readExact(fd: linux.fd_t, buffer: []u8, deadline_ns: ?u64) IoError!void {
                 if (rc == 0) return error.EndOfStream;
                 filled += rc;
             },
-            .INTR, .AGAIN => continue,
+            .INTR => continue,
+            // A debug sandbox's socket is non-blocking.
+            .AGAIN => if (deadline_ns == null) backOff(&waits),
             else => return error.Io,
         }
     }

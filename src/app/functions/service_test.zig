@@ -26,6 +26,7 @@ pub const Fixture = struct {
         worker_sources: ?@import("../workers/source.zig").Factory = null,
         worker_options: @import("../workers/runner.zig").Options = .{},
         relay_max_attempts: i64 = 5,
+        debug_snapshot_limit_bytes: u64 = functions.debug.run.default_snapshot_limit_bytes,
     };
 
     pub fn initWith(fixture: *Fixture, overrides: Overrides) !void {
@@ -49,6 +50,7 @@ pub const Fixture = struct {
             .worker_sources = overrides.worker_sources,
             .worker_options = overrides.worker_options,
             .relay_max_attempts = overrides.relay_max_attempts,
+            .debug_snapshot_limit_bytes = overrides.debug_snapshot_limit_bytes,
         }, null);
         errdefer fixture.service.deinit();
         try fixture.service.start(fixture.loop);
@@ -599,4 +601,130 @@ test "functions mint stream tokens that the hub's signer accepts" {
     try testing.expect(!signer.allows(parsed.value.token, "globex", "board", now));
     try testing.expect(!signer.allows(parsed.value.token, "acme", "board", now + 61_000));
     try testing.expect(!(signer.access(parsed.value.token, "acme", "board", now).?.send));
+}
+
+// --- debug runs (ADR-0013) -------------------------------------------------------
+
+const Script = functions.debug.channel.Script;
+
+/// Start a debug run, wait for it, and return its invocation ID and failure.
+fn debugRun(fixture: *Fixture, script: *Script, target: service_mod.DebugTarget) !struct { id: [38]u8, failure: ?functions.FailureKind } {
+    const run = try fixture.service.startDebug("acme", target, script.channel());
+    var id: [38]u8 = undefined;
+    @memcpy(&id, run.invocationId());
+    const failure = run.join();
+    return .{ .id = id, .failure = failure };
+}
+
+test "a debug run reads real data and keeps none of its writes; its record says debug" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "hello", "{\"grants\":{\"kv\":{\"write\":true},\"publish\":[\"function:hello\"]}}",
+        \\import { kv } from "tagline:data";
+        \\import { publish } from "tagline:events";
+        \\export async function handler(event, context) {
+        \\  const count = await kv.increment("hello-count", 1);
+        \\  if (context.trigger === "debug") await publish("function:hello", "again", {});
+        \\  return { count, trigger: context.trigger };
+        \\}
+    );
+    var real = try fixture.invokeHttp("acme", "hello", "{}");
+    try testing.expectEqualStrings("{\"count\":1,\"trigger\":\"http\"}", real.text());
+
+    var script = Script.init(testing.allocator, &.{.{ .send = "{\"id\":1,\"method\":\"Runtime.runIfWaitingForDebugger\"}" }});
+    defer script.deinit();
+    const result = try debugRun(&fixture, &script, .{ .function = "hello", .event_json = "{}" });
+    try testing.expectEqual(@as(?functions.FailureKind, null), result.failure);
+    try testing.expect(script.find(&.{ "\"Tagline.runFinished\"", "{\"count\":2,\"trigger\":\"debug\"}" }) != null);
+
+    // The real count is unchanged, and the published event never ran.
+    sleepMs(200);
+    try fixture.loop.run(.nowait);
+    const count = (try fixture.kvGet("acme", "hello-count")).?;
+    defer testing.allocator.free(count);
+    try testing.expectEqualStrings("1", count);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const record = (try fixture.service.getInvocation(arena.allocator(), "acme", &result.id)).?;
+    try testing.expectEqualStrings("debug", record.trigger);
+    try testing.expectEqualStrings("hello", record.function);
+    const all = try fixture.service.listInvocations(arena.allocator(), "acme", .{});
+    try testing.expectEqual(@as(usize, 2), all.len);
+}
+
+test "a paused debug run outlives its timeout; a client that leaves aborts it" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "slow", "{\"limits\":{\"timeout_ms\":100}}",
+        \\export function handler(event) {
+        \\  const n = event.n;
+        \\  return n * 2;
+        \\}
+    );
+    var paused = Script.init(testing.allocator, &.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"slow.js\",\"lineNumber\":2}}" },
+        .{ .send = "{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .delay_ms = 300, .send = "{\"id\":3,\"method\":\"Debugger.resume\"}" },
+    });
+    defer paused.deinit();
+    const resumed = try debugRun(&fixture, &paused, .{ .function = "slow", .event_json = "{\"n\":21}" });
+    try testing.expectEqual(@as(?functions.FailureKind, null), resumed.failure);
+    try testing.expect(paused.find(&.{ "\"Tagline.runFinished\"", "\"result\":42" }) != null);
+
+    var leaving = Script.init(testing.allocator, &.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"slow.js\",\"lineNumber\":2}}" },
+        .{ .send = "{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .close = true, .send = "" },
+    });
+    defer leaving.deinit();
+    const aborted = try debugRun(&fixture, &leaving, .{ .function = "slow", .event_json = "{\"n\":1}" });
+    try testing.expectEqual(@as(?functions.FailureKind, .exception), aborted.failure);
+}
+
+test "debug targets: a captured invocation, a cron worker, and refusals" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{ .debug_snapshot_limit_bytes = 1024 * 1024 });
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "echo", "{\"debug\":{\"capture_events\":true}}", "export const handler = (event) => event;");
+    var real = try fixture.invokeHttp("acme", "echo", "{\"name\":\"captured\"}");
+    try testing.expect(std.mem.find(u8, real.text(), "captured") != null);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const records = try fixture.service.listInvocations(arena.allocator(), "acme", .{});
+    try testing.expectEqual(@as(usize, 1), records.len);
+
+    const start = [_]Script.Step{.{ .send = "{\"id\":1,\"method\":\"Runtime.runIfWaitingForDebugger\"}" }};
+    var replayed = Script.init(testing.allocator, &start);
+    defer replayed.deinit();
+    _ = try debugRun(&fixture, &replayed, .{ .invocation_id = records[0].id });
+    try testing.expect(replayed.find(&.{ "\"Tagline.runFinished\"", "\"name\":\"captured\"" }) != null);
+
+    _ = try fixture.service.putWorker("acme", "nightly", "{\"function\":\"echo\",\"source\":{\"type\":\"cron\",\"schedule\":\"0 0 1 1 *\"}}");
+    var cron = Script.init(testing.allocator, &start);
+    defer cron.deinit();
+    _ = try debugRun(&fixture, &cron, .{ .worker = "nightly" });
+    try testing.expect(cron.find(&.{ "\"Tagline.runFinished\"", "\"worker\":\"nightly\"", "\"topic\":\"0 0 1 1 *\"", "\"scheduledAtMs\":" }) != null);
+
+    var unused = Script.init(testing.allocator, &.{});
+    defer unused.deinit();
+    try testing.expectError(error.NoDebugTarget, fixture.service.startDebug("acme", .{}, unused.channel()));
+    try testing.expectError(error.FunctionNotFound, fixture.service.startDebug("acme", .{ .function = "missing" }, unused.channel()));
+    try testing.expectError(error.InvocationNotFound, fixture.service.startDebug("acme", .{ .invocation_id = "nope" }, unused.channel()));
+    try testing.expectError(error.WorkerNotFound, fixture.service.startDebug("acme", .{ .worker = "nope" }, unused.channel()));
+    try testing.expectError(error.TenantNotFound, fixture.service.startDebug("nobody", .{ .function = "echo" }, unused.channel()));
+}
+
+test "a tenant database over the debug snapshot limit is refused" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{ .debug_snapshot_limit_bytes = 4096 });
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "echo", "{}", "export const handler = (event) => event;");
+    var script = Script.init(testing.allocator, &.{});
+    defer script.deinit();
+    const result = try debugRun(&fixture, &script, .{ .function = "echo" });
+    try testing.expectEqual(@as(?functions.FailureKind, .invalid_input), result.failure);
+    try testing.expect(script.find(&.{ "\"Tagline.runFinished\"", "snapshot limit" }) != null);
 }

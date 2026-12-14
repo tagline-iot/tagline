@@ -10,6 +10,8 @@ const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
 const confine = @import("confine.zig");
+const debug = @import("../debug/session.zig");
+const channel_mod = @import("../debug/channel.zig");
 
 const documents = kvstore.documents;
 
@@ -101,12 +103,22 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
         },
     };
     request.limits = try protocol.readStruct(host_mod.Limits, &r);
+    const debugged = try r.boolean();
     try r.end();
 
-    var remote = RemoteHost{ .allocator = allocator };
+    var link = DebugLink{ .allocator = allocator };
+    defer link.deinit();
+    var remote = RemoteHost{ .allocator = allocator, .link = if (debugged) &link else null };
     defer remote.deinit();
     request.host = remote.host();
     request.log = .{ .context = &remote, .write = RemoteHost.writeLog };
+    var session: debug.Session = undefined;
+    if (debugged) {
+        session = debug.Session.init(allocator, link.channel());
+        session.on_hold = .{ .context = &link, .changed = DebugLink.held };
+        request.debug = &session;
+    }
+    defer if (debugged) session.deinit();
     var outcome = runtime.invoke(allocator, request);
     defer outcome.deinit();
     if (remote.broken) return error.HostUnavailable;
@@ -123,9 +135,105 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
     try protocol.writeAll(socket_fd, w.frame());
 }
 
+/// A debugger client reached through the supervisor (ADR-0013). Its
+/// messages can arrive while the sandbox waits for a host call's reply;
+/// they are kept until the session asks. The socket is non-blocking, so
+/// looking for a message costs one `read`.
+const DebugLink = struct {
+    allocator: std.mem.Allocator,
+    inbox: std.ArrayList([]u8) = .empty,
+    closed: bool = false,
+
+    fn deinit(self: *DebugLink) void {
+        for (self.inbox.items) |message| self.allocator.free(message);
+        self.inbox.deinit(self.allocator);
+    }
+
+    fn channel(self: *DebugLink) channel_mod.Channel {
+        return .{ .context = self, .vtable = &vtable };
+    }
+
+    const vtable = channel_mod.Channel.VTable{ .send = send, .receive = receive, .poll = poll };
+
+    fn of(context: ?*anyopaque) *DebugLink {
+        return @ptrCast(@alignCast(context.?));
+    }
+
+    /// Keep a debugger frame; false for any other kind. Takes the body.
+    fn take(self: *DebugLink, frame: protocol.Frame) error{OutOfMemory}!bool {
+        switch (frame.kind) {
+            @backingInt(protocol.Kind.debug_message) => {
+                self.inbox.append(self.allocator, frame.body) catch |err| {
+                    self.allocator.free(frame.body);
+                    return err;
+                };
+                return true;
+            },
+            @backingInt(protocol.Kind.debug_close) => {
+                self.allocator.free(frame.body);
+                self.closed = true;
+                return true;
+            },
+            else => return false,
+        }
+    }
+
+    fn next(self: *DebugLink, allocator: std.mem.Allocator) channel_mod.Error!?[]u8 {
+        if (self.inbox.items.len == 0) return if (self.closed) error.Closed else null;
+        const message = self.inbox.orderedRemove(0);
+        defer self.allocator.free(message);
+        return try allocator.dupe(u8, message);
+    }
+
+    /// Keep `frame` or end the link: nothing else may arrive here.
+    fn accept(self: *DebugLink, frame: protocol.Frame) channel_mod.Error!void {
+        if (!try self.take(frame)) {
+            self.allocator.free(frame.body);
+            self.closed = true;
+            return error.Closed;
+        }
+    }
+
+    fn send(context: ?*anyopaque, message: []const u8) channel_mod.Error!void {
+        const self = of(context);
+        if (self.closed) return error.Closed;
+        var w = try protocol.Writer.init(self.allocator, .debug_out);
+        defer w.deinit();
+        try w.raw(message);
+        protocol.writeAll(socket_fd, w.frame()) catch return error.Closed;
+    }
+
+    fn receive(context: ?*anyopaque, allocator: std.mem.Allocator) channel_mod.Error![]u8 {
+        const self = of(context);
+        while (true) {
+            if (try self.next(allocator)) |message| return message;
+            const frame = protocol.readFrame(self.allocator, socket_fd, null) catch return error.Closed;
+            try self.accept(frame);
+        }
+    }
+
+    fn poll(context: ?*anyopaque, allocator: std.mem.Allocator) channel_mod.Error!?[]u8 {
+        const self = of(context);
+        if (try self.next(allocator)) |message| return message;
+        const frame = (protocol.tryReadFrame(self.allocator, socket_fd) catch return error.Closed) orelse return null;
+        try self.accept(frame);
+        return self.next(allocator);
+    }
+
+    fn held(context: ?*anyopaque, value: bool) void {
+        const self = of(context);
+        var w = protocol.Writer.init(self.allocator, .debug_hold) catch return;
+        defer w.deinit();
+        w.byte(@intFromBool(value)) catch return;
+        protocol.writeAll(socket_fd, w.frame()) catch {};
+    }
+};
+
 /// A `Host` whose every call is answered by the supervisor.
 pub const RemoteHost = struct {
     allocator: std.mem.Allocator,
+    /// Keeps debugger messages that arrive while a reply is awaited.
+    link: ?*DebugLink = null,
     /// The last reply's body; its slices are valid until the next call.
     reply: ?[]u8 = null,
     /// The connection failed; the process exits after this invocation.
@@ -176,7 +284,13 @@ pub const RemoteHost = struct {
         if (self.broken) return error.HostUnavailable;
         self.deinit();
         protocol.writeAll(socket_fd, w.frame()) catch return self.fail();
-        const frame = protocol.readFrame(self.allocator, socket_fd, null) catch return self.fail();
+        const frame = while (true) {
+            const frame = protocol.readFrame(self.allocator, socket_fd, null) catch return self.fail();
+            if (self.link) |link| {
+                if (link.take(frame) catch return self.fail()) continue;
+            }
+            break frame;
+        };
         self.reply = frame.body;
         if (frame.kind != @backingInt(protocol.Kind.reply)) return self.fail();
         var r = protocol.Reader{ .data = frame.body };

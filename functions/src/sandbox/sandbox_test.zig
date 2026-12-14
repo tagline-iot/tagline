@@ -216,3 +216,51 @@ test "logs from the sandbox reach the sink" {
     try expectBody(&outcome, "0");
     try testing.expectEqualStrings("info:hello\nwarn:careful\ninfo:paid {\"a\":1,\"b\":2}\n", capture.lines.items);
 }
+
+const debug_run = @import("../debug/run.zig");
+const debug_channel = @import("../debug/channel.zig");
+
+const debugged_source =
+    \\export function handler(event) {
+    \\  const n = 21;
+    \\  return n * 2;
+    \\}
+;
+
+test "a debug run in the sandbox relays the protocol; waiting stops the kill timer" {
+    var fixture = try Fixture.open();
+    defer fixture.close();
+    var script = debug_channel.Script.init(testing.allocator, &.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"handler.js\",\"lineNumber\":2}}" },
+        .{ .after = "\"id\":1", .send = "{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        // Paused well past the timeout plus the kill grace.
+        .{ .after = "\"Debugger.paused\"", .delay_ms = 1200, .send = "{\"id\":3,\"method\":\"Debugger.evaluateOnCallFrame\",\"params\":{\"callFrameId\":\"0\",\"expression\":\"n + 1\"}}" },
+        .{ .after = "\"id\":3", .send = "{\"id\":4,\"method\":\"Debugger.resume\"}" },
+    });
+    script.polled = true;
+    defer script.deinit();
+    var debugged = request(&fixture.store, debugged_source);
+    debugged.limits.timeout_ns = 200 * std.time.ns_per_ms;
+    var outcome = debug_run.run(testing.allocator, script.channel(), debugged, .{
+        .isolation = .process,
+        .sandbox = config(),
+        .database_path = fixture.path,
+    });
+    try expectBody(&outcome, "42");
+    try testing.expect(script.find(&.{ "\"id\":1", "\"breakpointId\":\"1\"" }) != null);
+    try testing.expect(script.find(&.{ "\"Debugger.paused\"", "\"lineNumber\":2" }) != null);
+    try testing.expect(script.find(&.{ "\"id\":3", "\"value\":22" }) != null);
+    try testing.expect(script.find(&.{ "\"Tagline.runFinished\"", "\"result\":42" }) != null);
+}
+
+test "a debug client that leaves aborts the run in the sandbox" {
+    var script = debug_channel.Script.init(testing.allocator, &.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"handler.js\",\"lineNumber\":2}}" },
+        .{ .after = "\"id\":1", .send = "{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .close = true, .send = "" },
+    });
+    script.polled = true;
+    defer script.deinit();
+    var outcome = debug_run.run(testing.allocator, script.channel(), request(null, debugged_source), .{ .isolation = .process, .sandbox = config() });
+    try expectFailure(&outcome, .exception, "aborted by debugger");
+}

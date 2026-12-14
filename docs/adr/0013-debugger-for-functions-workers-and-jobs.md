@@ -131,6 +131,16 @@ A debug session names what to run:
   mode it runs in its own confined child, and CDP messages travel over the
   child's existing socket as new frame kinds. The supervisor relays them
   without reading them.
+  - The child's storage calls already go to the supervisor, so the
+    snapshot lives in the server process in both modes.
+  - The child may not call `poll`. Its end of the socket is made
+    non-blocking before it starts, so looking for a client message is one
+    `read`; waits back off with `nanosleep`. The policy is unchanged.
+  - The child tells the supervisor when the run waits for the client
+    (`debug_hold`), and the supervisor's kill timer stops meanwhile.
+- **Console and result:** the function's log lines also reach the client as
+  `Runtime.consoleAPICalled`. When the run ends, the client gets
+  `Tagline.runFinished` with the result or the error.
 - **Time limits:** while paused, the run's CPU budget, its wall-clock
   timeout and the supervisor's kill timer stop. Between pauses they count
   as usual.

@@ -280,3 +280,31 @@ test "public scans preserve binary boundaries, cursor ownership, and cleanup bou
     try std.testing.expect(try store.existsAt("live", 199));
     try std.testing.expect(!(try store.existsAt("live", 200)));
 }
+
+test "a snapshot reads the database and its writes stay in memory" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory_path);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "snapshot.db" });
+    defer std.testing.allocator.free(path);
+
+    var store = try kvstore.Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+    try store.putRaw("real", "one");
+
+    var snapshot = try kvstore.Store.openSnapshot(std.testing.allocator, path, 64 * 1024 * 1024);
+    const seen = (try snapshot.getRaw(std.testing.allocator, "real")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(seen);
+    try std.testing.expectEqualStrings("one", seen);
+    try snapshot.putRaw("real", "changed");
+    try snapshot.putRaw("new", "value");
+    snapshot.close();
+
+    const kept = (try store.getRaw(std.testing.allocator, "real")) orelse return error.TestUnexpectedResult;
+    defer std.testing.allocator.free(kept);
+    try std.testing.expectEqualStrings("one", kept);
+    try std.testing.expect(!(try store.exists("new")));
+
+    try std.testing.expectError(error.TooLarge, kvstore.Store.openSnapshot(std.testing.allocator, path, 1024));
+}
