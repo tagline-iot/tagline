@@ -53,7 +53,7 @@ Protocol (CDP).
 ### tagline-fn debug
 
 ```sh
-tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--json] [server options]
+tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--source <file>] [--json] [server options]
 ```
 
 | Form | Runs |
@@ -63,6 +63,7 @@ tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker 
 | `tagline-fn debug acme --invocation <id>` | the invocation's function and version with its captured event |
 | `tagline-fn debug acme --worker nightly` | a cron worker's function with its next batch |
 | `--version <n>` | that version instead of the active one |
+| `--source <file>` | your copy of the function's file: see [Breakpoints in your own file](#breakpoints-in-your-own-file) |
 
 The command prints when the session ends, a DevTools URL, a VS Code attach
 entry and the WebSocket URL:
@@ -91,7 +92,7 @@ WebSocket (any CDP client): ws://127.0.0.1:9080/debug/acme/6986…f84?token=fea3
 
 | Endpoint | Auth | Does |
 |---|---|---|
-| `POST /api/debug/:tenant` | admin | Creates a session. Body: `{function \| worker, version?, event? \| invocationId?}`. Answer (201): `{tenant, session, websocketUrl, devtoolsUrl, expiresAtMs}` |
+| `POST /api/debug/:tenant` | admin | Creates a session. Body: `{function \| worker, version?, event? \| invocationId?, sourceUrl?}`. Answer (201): `{tenant, session, websocketUrl, devtoolsUrl, expiresAtMs}` |
 | `GET /debug/:tenant/:session?token=…` | the token | The session's WebSocket |
 | `DELETE /api/debug/:tenant/:session` | admin | Closes the session and aborts its run (204) |
 
@@ -122,6 +123,26 @@ so breakpoints can be set before any code runs.
   `Runtime.runIfWaitingForDebugger`.
 
 A URL works once. To debug again, create another session.
+
+Only the session's own run is debugged. Requests from a browser or any
+other caller run as usual and never stop at a breakpoint.
+
+### Breakpoints in your own file
+
+Without `--source`, the debugger calls the function's script
+`<function>.js`. An editor does not know that name, so breakpoints set in
+your local file do not apply. Set them in the loaded script instead
+(*Loaded Scripts* in VS Code, *Sources* in DevTools).
+
+With `--source <file>` (`sourceUrl` in the API: a `file://` URL), the
+debugger calls the script by your file's URL. VS Code and DevTools then
+open your file when the run pauses, and breakpoints you set in it apply.
+The file should be the version that was deployed: lines are matched by
+number.
+
+```sh
+tagline-fn debug acme todos --source functions/examples/todo.js
+```
 
 ### What the debugger does
 

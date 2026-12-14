@@ -104,6 +104,7 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
     };
     request.limits = try protocol.readStruct(host_mod.Limits, &r);
     const debugged = try r.boolean();
+    const source_url = try r.optionalBytes();
     try r.end();
 
     var link = DebugLink{ .allocator = allocator };
@@ -116,6 +117,7 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
     if (debugged) {
         session = debug.Session.init(allocator, link.channel());
         session.on_hold = .{ .context = &link, .changed = DebugLink.held };
+        session.source_url = source_url;
         request.debug = &session;
     }
     defer if (debugged) session.deinit();

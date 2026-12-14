@@ -31,6 +31,62 @@ const Patch = struct {
 /// of `return` expressions. OP_source_loc is a pseudo-op: it becomes a line
 /// table entry and adds no instruction, and the peephole optimizer skips it.
 const patches = [_]Patch{
+    // patches/debugger-api.diff: reading, setting and evaluating in a frame
+    // accepted only plain functions. The frame of an async function or a
+    // generator holds a function of another class, which has bytecode all
+    // the same, so its variables were hidden and evaluation failed with "is
+    // not a JS function". Accept every class with bytecode.
+    .{
+        .reason = "declare js_class_has_bytecode before the debugger API uses it",
+        .find =
+        \\static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b);
+        ,
+        .replace =
+        \\static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b);
+        \\static bool js_class_has_bytecode(JSClassID class_id);
+        ,
+    },
+    .{
+        .reason = "frame variables of async functions and generators",
+        .find =
+        \\    JSObject *p = JS_VALUE_GET_OBJ(func);
+        \\    if (p->class_id != JS_CLASS_BYTECODE_FUNCTION)
+        \\        return 0;
+        ,
+        .replace =
+        \\    JSObject *p = JS_VALUE_GET_OBJ(func);
+        \\    if (!js_class_has_bytecode(p->class_id))
+        \\        return 0;
+        ,
+    },
+    .{
+        .reason = "setting a frame variable in async functions and generators",
+        .find =
+        \\    JSObject *p = JS_VALUE_GET_OBJ(func);
+        \\    if (p->class_id != JS_CLASS_BYTECODE_FUNCTION) {
+        \\        JS_FreeValue(ctx, value);
+        \\        return -1;
+        \\    }
+        ,
+        .replace =
+        \\    JSObject *p = JS_VALUE_GET_OBJ(func);
+        \\    if (!js_class_has_bytecode(p->class_id)) {
+        \\        JS_FreeValue(ctx, value);
+        \\        return -1;
+        \\    }
+        ,
+    },
+    .{
+        .reason = "evaluating in the frame of an async function or a generator",
+        .find =
+        \\    JSObject *p = JS_VALUE_GET_OBJ(target->cur_func);
+        \\    if (p->class_id != JS_CLASS_BYTECODE_FUNCTION)
+        ,
+        .replace =
+        \\    JSObject *p = JS_VALUE_GET_OBJ(target->cur_func);
+        \\    if (!js_class_has_bytecode(p->class_id))
+        ,
+    },
     .{
         // patches/debugger-api.diff: JS_EvalInStackFrame starts the scope
         // chain at the first variable of the deepest scope, but a scope's

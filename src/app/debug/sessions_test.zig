@@ -174,6 +174,7 @@ test "creating a session returns its URLs; a second for the tenant, and past the
     try testing.expectEqual(.not_found, try create(&fixture, "acme", "{\"function\":\"missing\"}", null));
     try testing.expectEqual(.not_found, try create(&fixture, "acme", "{\"worker\":\"missing\"}", null));
     try testing.expectEqual(.bad_request, try create(&fixture, "acme", "{}", null));
+    try testing.expectEqual(.bad_request, try create(&fixture, "acme", "{\"function\":\"double\",\"sourceUrl\":\"a\\nb\"}", null));
     try testing.expectEqual(.bad_request, try create(&fixture, "acme", "{\"function\":\"double\",\"event\":1,\"invocationId\":\"x\"}", null));
     try testing.expectEqual(@as(usize, 1), fixture.service.debug_sessions.count(null));
 }
@@ -185,7 +186,7 @@ test "the WebSocket needs the session's token, once; CDP passes both ways and th
     _ = try fixture.service.deploy("acme", "double", "{}", deploy_double);
 
     var session: Session = undefined;
-    try testing.expectEqual(.created, try create(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":21}}", &session));
+    try testing.expectEqual(.created, try create(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":21},\"sourceUrl\":\"file:///work/double.js\"}", &session));
     var wrong = session.token;
     wrong[0] = if (wrong[0] == 'a') 'b' else 'a';
     try testing.expectEqual(.unauthorized, try connect(&fixture, "acme", &session, &wrong, null));
@@ -198,12 +199,15 @@ test "the WebSocket needs the session's token, once; CDP passes both ways and th
     try testing.expectEqual(.conflict, try connect(&fixture, "acme", &session, &session.token, null));
 
     // The run waits for the client, then runs to its end.
+    capture.send("{\"id\":0,\"method\":\"Debugger.enable\"}");
     capture.send("{\"id\":1,\"method\":\"Runtime.enable\"}");
     capture.send("{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}");
     try fixture.runUntil(&fixture, noSessions);
     try testing.expect(capture.has("{\"id\":1,\"result\":{}}"));
     try testing.expect(capture.has("{\"id\":2,\"result\":{}}"));
     try testing.expect(capture.has("\"Tagline.runFinished\""));
+    // The client's own file names the script.
+    try testing.expect(capture.has("\"url\":\"file:///work/double.js\""));
     try testing.expect(capture.has("\"status\":\"succeeded\",\"result\":42"));
     try testing.expect(capture.closedWith(1000));
 }

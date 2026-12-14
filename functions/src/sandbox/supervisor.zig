@@ -68,7 +68,7 @@ pub const Supervisor = struct {
     /// is the tenant store the host calls use; `request.host` is ignored.
     pub fn invoke(self: *Supervisor, request: runtime.Request) runtime.Outcome {
         const started = protocol.monotonicNs();
-        var outcome = self.invokeInner(request, null);
+        var outcome = self.invokeInner(request, null, null);
         outcome.duration_ns = protocol.monotonicNs() -| started;
         return outcome;
     }
@@ -77,16 +77,17 @@ pub const Supervisor = struct {
     /// own, which is ended afterwards. The client's messages are relayed
     /// both ways unread; the kill timer stops while the run waits for the
     /// client. `request.debug` is ignored: the session runs in the process.
-    pub fn invokeDebug(self: *Supervisor, request: runtime.Request, client: channel_mod.Channel) runtime.Outcome {
+    /// `source_url` is `debug.Session.source_url` for that session.
+    pub fn invokeDebug(self: *Supervisor, request: runtime.Request, client: channel_mod.Channel, source_url: ?[]const u8) runtime.Outcome {
         self.stop();
         defer self.stop();
         const started = protocol.monotonicNs();
-        var outcome = self.invokeInner(request, client);
+        var outcome = self.invokeInner(request, client, source_url);
         outcome.duration_ns = protocol.monotonicNs() -| started;
         return outcome;
     }
 
-    fn invokeInner(self: *Supervisor, request: runtime.Request, client: ?channel_mod.Channel) runtime.Outcome {
+    fn invokeInner(self: *Supervisor, request: runtime.Request, client: ?channel_mod.Channel, source_url: ?[]const u8) runtime.Outcome {
         const allocator = self.allocator;
         if (self.process) |process| {
             if (!std.mem.eql(u8, process.tenant, request.context.tenant) or process.invocations >= self.config.max_invocations) self.stop();
@@ -120,7 +121,7 @@ pub const Supervisor = struct {
         defer local.finish();
 
         const deadline = protocol.monotonicNs() +| request.limits.timeout_ns +| self.config.kill_grace_ns;
-        var session = Session{ .allocator = allocator, .request = &request, .host = local.host(), .fd = process.fd, .deadline = deadline, .client = client };
+        var session = Session{ .allocator = allocator, .request = &request, .host = local.host(), .fd = process.fd, .deadline = deadline, .client = client, .source_url = source_url };
         const result = session.run();
         if (result) |outcome| {
             if (outcome.failure) |kind| switch (kind) {
@@ -182,6 +183,8 @@ const Session = struct {
     log_bytes: usize = 0,
     /// The debugger client, for a debug run.
     client: ?channel_mod.Channel = null,
+    /// What the debugger client is told the script is called.
+    source_url: ?[]const u8 = null,
     client_closed: bool = false,
     /// Since when the run waits for the debugger; the deadline moves on by
     /// the time it waited.
@@ -289,6 +292,7 @@ const Session = struct {
         try w.optionalBytes(context.parent_id);
         try protocol.writeStruct(&w, request.limits);
         try w.byte(@intFromBool(self.client != null));
+        try w.optionalBytes(if (self.client != null) self.source_url else null);
         try protocol.sendAll(self.fd, w.frame(), self.deadline);
     }
 

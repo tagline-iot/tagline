@@ -253,14 +253,16 @@ test "a debug run in the sandbox relays the protocol; waiting stops the kill tim
     try testing.expect(script.find(&.{ "\"Tagline.runFinished\"", "\"result\":42" }) != null);
 }
 
-test "a debug client that leaves aborts the run in the sandbox" {
+test "a debug client that leaves aborts the run in the sandbox; the client's file URL reaches the child" {
+    // The breakpoint names the client's own copy of the file.
     var script = debug_channel.Script.init(testing.allocator, &.{
-        .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"handler.js\",\"lineNumber\":2}}" },
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"file:///work/todo.js\",\"lineNumber\":2}}" },
         .{ .after = "\"id\":1", .send = "{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
         .{ .after = "\"Debugger.paused\"", .close = true, .send = "" },
     });
     script.polled = true;
     defer script.deinit();
-    var outcome = debug_run.run(testing.allocator, script.channel(), request(null, debugged_source), .{ .isolation = .process, .sandbox = config() });
+    var outcome = debug_run.run(testing.allocator, script.channel(), request(null, debugged_source), .{ .isolation = .process, .sandbox = config(), .source_url = "file:///work/todo.js" });
     try expectFailure(&outcome, .exception, "aborted by debugger");
+    try testing.expect(script.find(&.{ "\"Debugger.paused\"", "\"url\":\"file:///work/todo.js\"" }) != null);
 }

@@ -563,10 +563,12 @@ invocation. The session is described in
 [The function debugger](../reference/functions-debugger.md).
 
 ```sh
-tagline-fn debug acme --invocation <invocation-id>
+tagline-fn debug acme --invocation <invocation-id> --source functions/examples/orders.js
 ```
 
-It prints a DevTools URL and a VS Code entry. Both work once; run the
+`--source` names your copy of the function's file, so the debugger opens it
+when the run pauses and breakpoints you set there apply. It prints a
+DevTools URL and a VS Code entry. Both work once; run the
 command again for each attempt.
 
 **In Chrome DevTools:**

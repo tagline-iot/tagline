@@ -34,6 +34,9 @@ pub const Options = struct {
     database_path: ?[]const u8 = null,
     /// A larger database is refused.
     snapshot_limit_bytes: u64 = default_snapshot_limit_bytes,
+    /// What the client is told the function's script is called, such as
+    /// the `file://` URL of the developer's copy (`Session.source_url`).
+    source_url: ?[]const u8 = null,
 };
 
 /// Run `request` under the debugger client on `client`. `request.store`,
@@ -71,13 +74,14 @@ fn runDebugged(allocator: std.mem.Allocator, client: Channel, request: runtime.R
         .thread => {
             var session = session_mod.Session.init(allocator, client);
             defer session.deinit();
+            session.source_url = options.source_url;
             debugged.debug = &session;
             return runtime.invoke(allocator, debugged);
         },
         .process => {
             var supervisor = sandbox.Supervisor.init(allocator, options.sandbox);
             defer supervisor.deinit();
-            return supervisor.invokeDebug(debugged, client);
+            return supervisor.invokeDebug(debugged, client, options.source_url);
         },
     }
 }

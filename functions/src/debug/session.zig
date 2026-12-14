@@ -76,7 +76,11 @@ const max_possible_lines = 1000;
 const max_description_bytes = 120;
 
 const Script = struct {
+    /// The engine's name for it; scripts are looked up by this.
     url: []u8,
+    /// The URL the client is shown, when it differs: where the client has
+    /// the file (`Session.source_url`).
+    shown_url: ?[]u8 = null,
     source: []u8,
     /// A `tagline:` module: shown in stacks, never stepped into, and
     /// breakpoints are not set in it.
@@ -128,6 +132,10 @@ pub const Session = struct {
     channel: Channel,
     clock: ?Clock = null,
     on_hold: ?Hold = null,
+    /// What the client is told the function's script is called, such as
+    /// `file:///home/me/app/handler.js`, so that an editor finds its own
+    /// copy and its breakpoints there apply. Borrowed; set before `attach`.
+    source_url: ?[]const u8 = null,
     handler: engine.TraceHandler,
     ctx: ?*qjs.JSContext = null,
 
@@ -171,6 +179,7 @@ pub const Session = struct {
         std.debug.assert(self.ctx == null);
         for (self.scripts.items) |script| {
             self.allocator.free(script.url);
+            if (script.shown_url) |shown| self.allocator.free(shown);
             self.allocator.free(script.source);
         }
         self.scripts.deinit(self.allocator);
@@ -191,7 +200,7 @@ pub const Session = struct {
         self.ctx = ctx;
         self.handler.context = self;
         engine.setTraceHandler(ctx, &self.handler);
-        _ = try self.addScript(url, source, false);
+        _ = try self.addScriptShown(url, self.source_url, source, false);
     }
 
     /// Release what the session holds in the runtime. Call before the
@@ -208,14 +217,20 @@ pub const Session = struct {
     /// Register a script, telling an enabled client about it. Returns its
     /// index.
     pub fn addScript(self: *Session, url: []const u8, source: []const u8, builtin: bool) error{OutOfMemory}!usize {
+        return self.addScriptShown(url, null, source, builtin);
+    }
+
+    fn addScriptShown(self: *Session, url: []const u8, shown_url: ?[]const u8, source: []const u8, builtin: bool) error{OutOfMemory}!usize {
         for (self.scripts.items, 0..) |script, index| {
             if (std.mem.eql(u8, script.url, url)) return index;
         }
         const url_copy = try self.allocator.dupe(u8, url);
         errdefer self.allocator.free(url_copy);
+        const shown_copy = if (shown_url) |shown| try self.allocator.dupe(u8, shown) else null;
+        errdefer if (shown_copy) |shown| self.allocator.free(shown);
         const source_copy = try self.allocator.dupe(u8, source);
         errdefer self.allocator.free(source_copy);
-        try self.scripts.append(self.allocator, .{ .url = url_copy, .source = source_copy, .builtin = builtin });
+        try self.scripts.append(self.allocator, .{ .url = url_copy, .shown_url = shown_copy, .source = source_copy, .builtin = builtin });
         const index = self.scripts.items.len - 1;
         if (!builtin) {
             for (self.breakpoints.items) |*breakpoint| {
@@ -403,6 +418,10 @@ pub const Session = struct {
     fn breakpointApplies(self: *Session, breakpoint: Breakpoint, script_index: usize) bool {
         const script = self.scripts.items[script_index];
         if (script.builtin) return false;
+        if (script.shown_url) |shown| {
+            if (breakpoint.regex and self.regexMatches(breakpoint.pattern, shown)) return true;
+            if (!breakpoint.regex and std.mem.eql(u8, breakpoint.pattern, shown)) return true;
+        }
         if (breakpoint.regex) return self.regexMatches(breakpoint.pattern, script.url);
         if (std.mem.eql(u8, breakpoint.pattern, script.url)) return true;
         // `file:///path/to/handler.js` for a script named `handler.js`.
@@ -1046,7 +1065,7 @@ pub const Session = struct {
             try s.objectField("location");
             try s.print("{{\"scriptId\":\"{d}\",\"lineNumber\":{d},\"columnNumber\":{d}}}", .{ frame.script + 1, @max(frame.line - 1, 0), @max(frame.column - 1, 0) });
             try s.objectField("url");
-            try s.write(script.url);
+            try s.write(script.shown_url orelse script.url);
             try s.objectField("scopeChain");
             try s.beginArray();
             try writeScope(&s, "local", frame.local);
@@ -1087,7 +1106,7 @@ fn writeScriptParsed(s: *std.json.Stringify, index: usize, script: Script) !void
     try s.objectField("scriptId");
     try s.print("\"{d}\"", .{index + 1});
     try s.objectField("url");
-    try s.write(script.url);
+    try s.write(script.shown_url orelse script.url);
     try s.objectField("startLine");
     try s.write(0);
     try s.objectField("startColumn");

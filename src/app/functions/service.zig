@@ -1481,6 +1481,10 @@ pub const DebugTarget = struct {
     version: ?i64 = null,
     event_json: ?[]const u8 = null,
     invocation_id: ?[]const u8 = null,
+    /// What the debugger is told the function's script is called: the
+    /// client's own copy, such as `file:///home/me/app/todo.js`, so its
+    /// breakpoints apply there.
+    source_url: ?[]const u8 = null,
 };
 
 /// One debug run on its own thread. Its writes go to a snapshot of the
@@ -1497,6 +1501,7 @@ pub const DebugRun = struct {
     manifest: ?Manifest = null,
     event_json: []const u8 = "null",
     filename: []const u8 = "",
+    source_url: ?[]const u8 = null,
     invocation_id: [38]u8 = undefined,
     thread: std.Thread = undefined,
     done: std.atomic.Value(bool) = .init(false),
@@ -1577,6 +1582,7 @@ pub const DebugRun = struct {
         if (!functions.manifest.validName(name)) return error.InvalidName;
         // The run outlives the request that named the event.
         self.event_json = if (event) |bytes| try a.dupe(u8, bytes) else "null";
+        if (target.source_url) |url| self.source_url = try a.dupe(u8, url);
 
         const registry = functions_repo.Repository.init(service.control);
         const loaded = if (version) |number|
@@ -1630,6 +1636,7 @@ pub const DebugRun = struct {
             .sandbox = service.config.sandbox,
             .database_path = self.tenant.database_path,
             .snapshot_limit_bytes = service.config.debug_snapshot_limit_bytes,
+            .source_url = self.source_url,
         });
         defer outcome.deinit();
         self.failure = outcome.failure;

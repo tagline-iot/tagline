@@ -36,9 +36,11 @@ const CreateRequest = struct {
     version: ?i64 = null,
     event: ?std.json.Value = null,
     invocationId: ?[]const u8 = null,
+    /// Where the client has the function's file, e.g. `file:///home/me/app/todo.js`.
+    sourceUrl: ?[]const u8 = null,
 };
 
-const usage = "expected {\"function\" or \"worker\": name, \"version\"?: n, \"event\"?: any JSON, \"invocationId\"?: id}";
+const usage = "expected {\"function\" or \"worker\": name, \"version\"?: n, \"event\"?: any JSON, \"invocationId\"?: id, \"sourceUrl\"?: url}";
 
 pub fn create(ctx: *Context) !void {
     const service = ctx.services.functions orelse return unavailable(ctx);
@@ -50,6 +52,10 @@ pub fn create(ctx: *Context) !void {
     const body = std.json.parseFromSliceLeaky(CreateRequest, a, ctx.req.body, .{}) catch return fail(ctx, .bad_request, "invalid_request", usage);
     if (body.function == null and body.worker == null and body.invocationId == null) return fail(ctx, .bad_request, "invalid_request", usage);
     if (body.event != null and body.invocationId != null) return fail(ctx, .bad_request, "invalid_request", "give an event or an invocationId, not both");
+    if (body.sourceUrl) |url| {
+        if (url.len == 0 or url.len > 2048 or !std.unicode.utf8ValidateSlice(url)) return fail(ctx, .bad_request, "invalid_request", "sourceUrl is a URL of at most 2048 bytes");
+        for (url) |byte| if (byte < 0x20 or byte == 0x7f) return fail(ctx, .bad_request, "invalid_request", "sourceUrl is a URL of at most 2048 bytes");
+    }
     const event_json: ?[]const u8 = if (body.event) |event| try std.json.Stringify.valueAlloc(a, event, .{}) else null;
 
     const created = service.debug_sessions.open(tenant, .{
@@ -58,6 +64,7 @@ pub fn create(ctx: *Context) !void {
         .version = body.version,
         .event_json = event_json,
         .invocation_id = body.invocationId,
+        .source_url = body.sourceUrl,
     }) catch |err| return switch (err) {
         error.TooManySessions => fail(ctx, .too_many_requests, "too_many_sessions", "the server has as many debug sessions as it allows; close one or retry later"),
         error.TenantBusy => fail(ctx, .conflict, "session_exists", "the tenant already has a debug session; close it first"),

@@ -28,7 +28,7 @@ pub const usage =
     \\       tagline-fn logs <tenant> [function] [--failed | --status <status>] [--trigger <trigger>] [--trace <trace-id>] [--limit <n>] [--follow] [--json] [server options]
     \\       tagline-fn logs <tenant> --id <invocation-id> [--json] [server options]
     \\       tagline-fn replay <tenant> <invocation-id> [--data <path>] [--secret <name>=<value>]... [server options]
-    \\       tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--json] [server options]
+    \\       tagline-fn debug <tenant> [function] [event-json] [--invocation <id>] [--worker <name>] [--version <n>] [--source <file>] [--json] [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
@@ -105,7 +105,9 @@ pub const usage =
     \\for a cron --worker its next firing. Its writes go to a copy of the tenant
     \\data and are discarded. The URL admits one connection; the session ends
     \\with the run, after 10 minutes without a debugger message, or after 30.
-    \\--json prints the server's answer instead.
+    \\--source names your copy of the function's file: the debugger shows it,
+    \\so breakpoints set there in VS Code or DevTools apply. --json prints the
+    \\server's answer instead.
     \\
     \\server options:
     \\  --url <url>              server base URL (default: $TAGLINE_URL or http://127.0.0.1:8080)
@@ -220,6 +222,8 @@ pub const DebugFlags = struct {
     invocation: ?[]const u8 = null,
     worker: ?[]const u8 = null,
     version: ?u32 = null,
+    /// The local copy of the function's file, as a `file://` URL.
+    source_url: ?[]const u8 = null,
     json: bool = false,
 };
 
@@ -245,6 +249,8 @@ const Options = struct {
     replay_data: ?[]const u8 = null,
     replay_secrets: std.ArrayList([]const u8) = .empty,
     debug: DebugFlags = .{},
+    /// `tagline-fn debug --source`: a path, made a URL before the request.
+    debug_source: ?[]const u8 = null,
 
     fn deinit(self: *Options, allocator: std.mem.Allocator) void {
         self.positional.deinit(allocator);
@@ -438,6 +444,8 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
                 options.debug.worker = value;
             } else if (std.mem.eql(u8, argument, "--version")) {
                 options.debug.version = try positive(value);
+            } else if (std.mem.eql(u8, argument, "--source")) {
+                options.debug_source = value;
             } else return error.UnknownOption;
         } else if (command == .logs) {
             if (std.mem.eql(u8, argument, "--status")) {
@@ -1414,6 +1422,10 @@ pub fn debugRequest(allocator: std.mem.Allocator, function: ?[]const u8, event_j
         try json.objectField("invocationId");
         try json.write(id);
     }
+    if (flags.source_url) |url| {
+        try json.objectField("sourceUrl");
+        try json.write(url);
+    }
     if (event_json) |event| {
         try json.objectField("event");
         try json.beginWriteRaw();
@@ -1422,6 +1434,19 @@ pub fn debugRequest(allocator: std.mem.Allocator, function: ?[]const u8, event_j
     }
     try json.endObject();
     return out.toOwnedSlice();
+}
+
+/// `file://` and an absolute path, percent-encoded as editors write it.
+pub fn fileUrl(allocator: std.mem.Allocator, absolute: []const u8) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    try out.writer.writeAll("file://");
+    try std.Uri.Component.percentEncode(&out.writer, absolute, isPathChar);
+    return out.toOwnedSlice();
+}
+
+fn isPathChar(c: u8) bool {
+    return std.ascii.isAlphanumeric(c) or std.mem.findScalar(u8, "-._~/!$&'()*+,;=:@", c) != null;
 }
 
 pub const DebugSession = struct {
@@ -1464,6 +1489,14 @@ fn debug(init: std.process.Init, options: *Options) !u8 {
     if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
     const function: ?[]const u8 = if (positional.len >= 2) positional[1] else null;
     const event: ?[]const u8 = if (positional.len == 3) positional[2] else null;
+    var source_url: ?[]u8 = null;
+    defer if (source_url) |url| allocator.free(url);
+    if (options.debug_source) |path| {
+        const absolute = std.Io.Dir.cwd().realPathFileAlloc(init.io, path, allocator) catch |err| return fail("--source {s}: {s}", .{ path, @errorName(err) });
+        defer allocator.free(absolute);
+        source_url = try fileUrl(allocator, absolute);
+        options.debug.source_url = source_url;
+    }
     const body = debugRequest(allocator, function, event, options.debug) catch |err| return fail("{s}", .{argumentMessage(err)});
     defer allocator.free(body);
     const target = try std.fmt.allocPrint(allocator, "/api/debug/{s}", .{tenant});
@@ -1763,6 +1796,12 @@ test "debug arguments make a session request" {
     defer allocator.free(replayed);
     try std.testing.expectEqualStrings("{\"worker\":\"nightly\",\"invocationId\":\"debug:\\\"x\"}", replayed);
     try std.testing.expectError(error.InvalidEvent, debugRequest(allocator, "calc", "{n:", .{}));
+    const mapped = try debugRequest(allocator, "calc", null, .{ .source_url = "file:///work/my%20app/calc.js" });
+    defer allocator.free(mapped);
+    try std.testing.expectEqualStrings("{\"function\":\"calc\",\"sourceUrl\":\"file:///work/my%20app/calc.js\"}", mapped);
+    const url = try fileUrl(allocator, "/work/my app/calc.js");
+    defer allocator.free(url);
+    try std.testing.expectEqualStrings("file:///work/my%20app/calc.js", url);
 
     var options = Options{};
     defer options.deinit(allocator);

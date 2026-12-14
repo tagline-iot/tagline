@@ -28,8 +28,14 @@ const Run = struct {
     outcome: runtime.Outcome = undefined,
 
     fn start(self: *Run, steps: []const Step, run_request: runtime.Request) void {
+        self.startShown(steps, run_request, null);
+    }
+
+    /// Like `start`, with the client shown `source_url` for the function.
+    fn startShown(self: *Run, steps: []const Step, run_request: runtime.Request, source_url: ?[]const u8) void {
         self.script = channel.Script.init(testing.allocator, steps);
         self.session = session_mod.Session.init(testing.allocator, self.script.channel());
+        self.session.source_url = source_url;
         var debugged = run_request;
         debugged.debug = &self.session;
         self.outcome = runtime.invoke(testing.allocator, debugged);
@@ -119,6 +125,52 @@ test "a breakpoint pauses with frames and scopes; evaluate and set a variable" {
     try run.expectSent(&.{ "\"id\":10", "\"error\"", "no such variable" });
     try run.expectSent(&.{ "\"id\":11", "{\"name\":\"sum\",\"value\":{\"type\":\"number\",\"value\":100" });
     try run.expectSent(&.{"\"Debugger.resumed\""});
+}
+
+test "a client's own file: shown as the script's URL, and its breakpoints apply" {
+    // VS Code sets breakpoints in a local file with a regex for its file
+    // URL or path; the function was deployed under another name.
+    var run: Run = undefined;
+    run.startShown(&.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.enable\"}" },
+        .{ .send = "{\"id\":2,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"urlRegex\":\"[fF][iI][lL][eE]:\\\\/\\\\/\\\\/home\\\\/me\\\\/app\\\\/todo\\\\.js|\\\\/home\\\\/me\\\\/app\\\\/todo\\\\.js\",\"lineNumber\":8}}" },
+        .{ .send = "{\"id\":3,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .send = "{\"id\":4,\"method\":\"Debugger.resume\"}" },
+    }, request("{\"n\":5}", source), "file:///home/me/app/todo.js");
+    defer run.deinit();
+    try run.expectResult("{\"total\":30}");
+    try run.expectSent(&.{ "\"Debugger.scriptParsed\"", "\"url\":\"file:///home/me/app/todo.js\"" });
+    try run.expectSent(&.{ "\"id\":2", "{\"scriptId\":\"1\",\"lineNumber\":8,\"columnNumber\":0}" });
+    try run.expectSent(&.{ "\"Debugger.paused\"", "\"functionName\":\"add\"", "\"url\":\"file:///home/me/app/todo.js\"" });
+    // Errors keep the engine's name.
+    try testing.expect(std.mem.find(u8, run.script.sent.items, "\"url\":\"handler.js\"") == null);
+}
+
+test "inside async functions: locals are shown, and evaluation and setting a variable work" {
+    // Handlers and route callbacks are usually async; their frames hold an
+    // async function, not a plain one.
+    const async_source =
+        \\export async function handler(event) {
+        \\  const a = await Promise.resolve(2);
+        \\  let b = a + event.n;
+        \\  return b;
+        \\}
+    ;
+    var run: Run = undefined;
+    run.start(&.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.enable\"}" },
+        .{ .send = "{\"id\":2,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"handler.js\",\"lineNumber\":3}}" },
+        .{ .send = "{\"id\":3,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .send = "{\"id\":4,\"method\":\"Runtime.getProperties\",\"params\":{\"objectId\":\"1\",\"ownProperties\":true}}" },
+        .{ .after = "\"id\":4", .send = "{\"id\":5,\"method\":\"Debugger.evaluateOnCallFrame\",\"params\":{\"callFrameId\":\"0\",\"expression\":\"a * 10 + b\"}}" },
+        .{ .after = "\"id\":5", .send = "{\"id\":6,\"method\":\"Debugger.setVariableValue\",\"params\":{\"scopeNumber\":0,\"variableName\":\"b\",\"newValue\":{\"value\":100},\"callFrameId\":\"0\"}}" },
+        .{ .after = "\"id\":6", .send = "{\"id\":7,\"method\":\"Debugger.resume\"}" },
+    }, request("{\"n\":5}", async_source));
+    defer run.deinit();
+    try run.expectResult("100");
+    try run.expectSent(&.{ "\"id\":4", "{\"name\":\"a\",\"value\":{\"type\":\"number\",\"value\":2", "{\"name\":\"b\",\"value\":{\"type\":\"number\",\"value\":7" });
+    try run.expectSent(&.{ "\"id\":5", "\"value\":27" });
+    try run.expectSent(&.{ "\"id\":6", "\"result\":{}" });
 }
 
 test "step into, out and over" {
