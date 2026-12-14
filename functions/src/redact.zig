@@ -5,10 +5,12 @@
 //! - Values of object keys that name a credential header (`authorization`,
 //!   `proxy-authorization`, `cookie`, `set-cookie`), or `cookies`, become
 //!   `"[redacted]"`, whatever their type.
-//! - So do values of keys that contain `password`, `token`, `secret` or
-//!   `apikey`/`api_key`/`api-key`, in any case (`access_token`,
-//!   `clientSecret`).
-//! - `rawQueryString` values have the same parameters replaced.
+//! - So do values of keys that contain `password`, `token`, `secret`, `csrf`
+//!   or `apikey`/`api_key`/`api-key`, in any case (`access_token`,
+//!   `clientSecret`, `_csrf`).
+//! - `rawQueryString` values have the same parameters replaced, and so has
+//!   the `body` of an object whose `headers` give the content type
+//!   `application/x-www-form-urlencoded` (a posted form).
 //! - A string that holds a JSON object or array (a request body) is
 //!   redacted inside and written back as a string.
 
@@ -20,7 +22,7 @@ pub const placeholder = "[redacted]";
 pub fn sensitiveKey(key: []const u8) bool {
     const exact = [_][]const u8{ "authorization", "proxy-authorization", "cookie", "set-cookie", "cookies" };
     for (exact) |name| if (std.ascii.eqlIgnoreCase(key, name)) return true;
-    const parts = [_][]const u8{ "password", "token", "secret", "apikey", "api_key", "api-key" };
+    const parts = [_][]const u8{ "password", "token", "secret", "csrf", "apikey", "api_key", "api-key" };
     for (parts) |part| if (std.ascii.findIgnoreCase(key, part) != null) return true;
     return false;
 }
@@ -42,11 +44,14 @@ pub fn redactJson(allocator: std.mem.Allocator, json: []const u8) error{ OutOfMe
 fn redactValue(a: std.mem.Allocator, value: *std.json.Value) error{OutOfMemory}!void {
     switch (value.*) {
         .object => |*object| {
+            const form = postsForm(object.*);
             var entries = object.iterator();
             while (entries.next()) |entry| {
                 if (sensitiveKey(entry.key_ptr.*)) {
                     entry.value_ptr.* = .{ .string = placeholder };
-                } else if (std.mem.eql(u8, entry.key_ptr.*, "rawQueryString") and entry.value_ptr.* == .string) {
+                } else if (entry.value_ptr.* == .string and (std.mem.eql(u8, entry.key_ptr.*, "rawQueryString") or
+                    (form and std.mem.eql(u8, entry.key_ptr.*, "body"))))
+                {
                     entry.value_ptr.* = .{ .string = try redactQuery(a, entry.value_ptr.string) };
                 } else {
                     try redactValue(a, entry.value_ptr);
@@ -63,6 +68,21 @@ fn redactValue(a: std.mem.Allocator, value: *std.json.Value) error{OutOfMemory}!
         },
         else => {},
     }
+}
+
+/// Whether `object` is a request whose `headers` name a form body
+/// (`Content-Type: application/x-www-form-urlencoded`, in any case).
+fn postsForm(object: std.json.ObjectMap) bool {
+    const headers = object.get("headers") orelse return false;
+    if (headers != .object) return false;
+    var entries = headers.object.iterator();
+    while (entries.next()) |entry| {
+        if (!std.ascii.eqlIgnoreCase(entry.key_ptr.*, "content-type") or entry.value_ptr.* != .string) continue;
+        const media = std.mem.trim(u8, entry.value_ptr.string, " \t");
+        const name = "application/x-www-form-urlencoded";
+        return media.len >= name.len and std.ascii.eqlIgnoreCase(media[0..name.len], name);
+    }
+    return false;
 }
 
 /// `a=1&token=x` becomes `a=1&token=[redacted]`. Names are compared as
@@ -108,4 +128,22 @@ test "credential headers, cookies and named fields are redacted" {
     defer testing.allocator.free(plain);
     try testing.expectEqualStrings("[1,1.50,\"two\",null,12345678901234567890]", plain);
     try testing.expectError(error.InvalidJson, redactJson(testing.allocator, "{"));
+}
+
+test "a posted form's fields are redacted like a query string" {
+    const event =
+        \\{"method":"POST","headers":{"Content-Type":"application/x-www-form-urlencoded; charset=utf-8"},
+        \\ "body":"_csrf=abc&name=alice&password=pw&user%5Bpassword%5D=pw2&note=a%3Db","isBase64Encoded":false}
+    ;
+    const redacted = try redactJson(testing.allocator, event);
+    defer testing.allocator.free(redacted);
+    try testing.expectEqualStrings(
+        "{\"method\":\"POST\",\"headers\":{\"Content-Type\":\"application/x-www-form-urlencoded; charset=utf-8\"}," ++
+            "\"body\":\"_csrf=[redacted]&name=alice&password=[redacted]&user%5Bpassword%5D=[redacted]&note=a%3Db\",\"isBase64Encoded\":false}",
+        redacted,
+    );
+    // The same text in a body of another type is kept.
+    const text = try redactJson(testing.allocator, "{\"headers\":{\"content-type\":\"text/plain\"},\"body\":\"password=pw\"}");
+    defer testing.allocator.free(text);
+    try testing.expectEqualStrings("{\"headers\":{\"content-type\":\"text/plain\"},\"body\":\"password=pw\"}", text);
 }

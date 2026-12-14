@@ -170,11 +170,13 @@ cost almost nothing.
   `"[redacted]"`, at any depth:
   - under the `authorization`, `proxy-authorization`, `cookie` and
     `set-cookie` headers, and under `cookies`;
-  - under keys that contain `password`, `token`, `secret` or `apikey`
-    (`api_key`, `api-key`), in any case;
+  - under keys that contain `password`, `token`, `secret`, `csrf` or
+    `apikey` (`api_key`, `api-key`), in any case;
   - inside a string that holds a JSON object or array, such as a request
     body;
-  - in `rawQueryString` parameters with those names.
+  - in `rawQueryString` parameters with those names, and in the fields
+    with those names of a posted form's `body`
+    (`application/x-www-form-urlencoded`).
 - `GET /api/functions/:tenant/:name/versions/:version` returns a deployed
   version with its manifest and source.
 - `tagline-fn replay <tenant> <invocation-id>` fetches the record and the

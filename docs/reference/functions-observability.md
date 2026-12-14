@@ -242,11 +242,12 @@ Redaction replaces a value with `"[redacted]"`, at any depth, when its key:
 
 - is `authorization`, `proxy-authorization`, `cookie`, `set-cookie` or
   `cookies`;
-- contains `password`, `token`, `secret`, `apikey`, `api_key` or `api-key`,
-  in any case (`access_token`, `clientSecret`).
+- contains `password`, `token`, `secret`, `csrf`, `apikey`, `api_key` or
+  `api-key`, in any case (`access_token`, `clientSecret`, `_csrf`).
 
 It also redacts inside a string that holds a JSON object or array, such as
-a request body, and in `rawQueryString` parameters with those names.
+a request body, and the fields with those names in `rawQueryString` and in
+a posted form's `body` (`content-type: application/x-www-form-urlencoded`).
 Redaction matches names, not values: a secret under any other name is kept.
 
 ### tagline-fn replay
