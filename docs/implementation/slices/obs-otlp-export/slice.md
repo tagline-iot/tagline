@@ -54,7 +54,7 @@ ADR-0012 Export, slice 7
 
 ## State
 
-- Status: `planned`
+- Status: `deferred`: skipped on 2026-12-14 by the owner's decision, until a collector is needed
 - Owner review: `pending`
 - Last workflow result: `none`
 

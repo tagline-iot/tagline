@@ -137,6 +137,8 @@ than 256 MiB, 16 passes or 4 lanes, so a stored hash cannot be used to tie
 up the server. Hashing takes about 30 ms in a release build. That time does
 not count against the function's CPU budget, but it does count against its
 wall-clock timeout.
+Invocation records show the time spent hashing as `passwords` in their
+[host-call timings](functions-observability.md#host-call-timings).
 
 ## JSON Web Tokens
 

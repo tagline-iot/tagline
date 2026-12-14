@@ -14,7 +14,8 @@
 - [6. MQTT worker](#6-mqtt-worker)
 - [7. Cron worker](#7-cron-worker)
 - [8. WebSocket: browser messages to a function](#8-websocket-browser-messages-to-a-function)
-- [9. Reset](#9-reset)
+- [9. Debug a failing function](#9-debug-a-failing-function)
+- [10. Reset](#10-reset)
 - [Troubleshooting](#troubleshooting)
 
 </details>
@@ -37,7 +38,8 @@ that it worked. The examples are in [functions/examples](../../functions/example
 | SSE / WebSocket client | `ws-client.mjs` | — | Prints events, sends what you type |
 
 Each step below says what you should see. Function `log` output appears in the
-server's terminal as JSON lines with `"scope":"function"`.
+server's terminal as JSON lines with `"scope":"function"`, and in each
+invocation's record: `tagline-fn logs acme` lists them (step 9).
 
 ## 1. Prepare
 
@@ -469,7 +471,91 @@ Other refusals arrive as `_error` with a code:
 
 A message over 16 KiB closes the connection with code 1009.
 
-## 9. Reset
+## 9. Debug a failing function
+
+Make `orders` fail, then find out why with its invocation records, its
+trace and a local replay. The commands are described in
+[Function logs, invocation records, traces and replay](../reference/functions-observability.md).
+
+Deploy `orders` again with event capture, so its events can be replayed:
+
+```sh
+tagline-fn deploy acme orders functions/examples/orders.js --http --documents orders=rw --capture-events
+```
+
+Create the same order twice. The second call fails, because `orders/o-1`
+already exists:
+
+```sh
+tagline-fn invoke acme orders '{"id":"o-1","item":"apple","qty":3}'
+tagline-fn invoke acme orders '{"id":"o-1","item":"pear","qty":1}'
+# error: 500 Internal Server Error
+# {"error":"exception","message":"Error: the document already exists\n    at create (native)\n    …\n    at handler (orders.js:11:82)","invocationId":"6d0e…"}
+```
+
+The admin CLI sees the error and the line of the function that failed. A
+caller of a public function would see only
+`{"error":"exception","message":"the function failed","invocationId":"…"}`.
+
+List the function's invocations, then only the failed ones:
+
+```sh
+tagline-fn logs acme orders
+tagline-fn logs acme orders --failed
+# 2026-12-14T06:39:34.182Z  orders@1  http  exception  1ms  6d0e…  Error: the document already exists
+```
+
+Show one invocation with its trace, host calls, stack and log lines. Use the
+ID from the list or from the error:
+
+```sh
+tagline-fn logs acme --id <invocation-id>
+# 6d0e…  orders@1  http  attempt 1
+# started 2026-12-14T06:39:34.182Z, queued 0 ms, ran 1 ms: exception
+# trace c53e…
+# host calls: documents 1 in 0.242 ms
+# Error: the document already exists
+#     at create (native)
+#     at create (<tagline>:3:52)
+#     at handler (orders.js:11:82)
+```
+
+Run the same event again on this machine. Without data the replay starts
+from an empty store, so the create succeeds:
+
+```sh
+tagline-fn replay acme <invocation-id>
+# [replay] 6d0e…  orders@1  http  attempt 1: exception; running locally against an empty store (pass --data)
+# [host] db.create "orders/o-1" 38 bytes -> version 1 (0.450 ms)
+# {"statusCode":201,"body":{"id":"o-1","version":1}}
+```
+
+With a copy of the tenant's data it fails as it did on the server, and the
+trace shows which call failed:
+
+```sh
+sqlite3 output/tagline-host/tenants/acme.db ".backup /tmp/acme-copy.db"
+tagline-fn replay acme <invocation-id> --data /tmp/acme-copy.db
+# [host] db.create "orders/o-1" 38 bytes -> error AlreadyExists (0.257 ms)
+# exception: Error: the document already exists
+```
+
+Replay writes only to the copy, never to the server. To print host calls
+while developing, without a server, use `tagline-fn run <file> --trace`.
+
+A request with a W3C `traceparent` header joins the caller's trace, and the
+response carries one back. List the trace's invocations by its ID. A
+function that a traced function publishes an event to, and that event's
+retries, appear in the same list. The `order-audit` run started by the
+document change does not: document triggers start a trace of their own.
+
+```sh
+curl -u admin:admin -H 'traceparent: 00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' \
+  -X POST "$TAGLINE_URL/fn/acme/orders" -d '{"item":"pear","qty":2}'
+tagline-fn logs acme --trace 0af7651916cd43dd8448eb211c80319c
+```
+
+## 10. Reset
 
 Stop the server with Ctrl-C. Its data is under `output/tagline-host/`; delete
 that folder to start from an empty database. Stop mosquitto with Ctrl-C.
@@ -483,6 +569,6 @@ that folder to start from an empty database. Stop mosquitto with Ctrl-C.
 | `deploy.sh` says "no functions API", or deploy fails with `405 Method Not Allowed` | The server on 9080 is an old build started before functions existed; stop it and run `make tagline-host-run` again |
 | `401` on `/stream/...` | Token expired, for another tenant or channel, or issued before a server restart |
 | Worker `ingest` stays `connecting` with a `lastError` | The broker is not on 1884, or the `--mqtt` URL given to `deploy.sh` is wrong |
-| Nothing in the server log from a triggered function | It may have failed and be waiting for a retry; look for `warn` or `error` lines in the server log |
+| Nothing in the server log from a triggered function | It may have failed and be waiting for a retry: `tagline-fn logs acme --failed` lists failed invocations with their errors |
 | `settings-watch` did not run | Only an update to `settings/global` triggers it; a create or another id does not |
 | No `report` yet | Cron runs at the next whole minute; check `nextRunAtMs` in `worker status` |

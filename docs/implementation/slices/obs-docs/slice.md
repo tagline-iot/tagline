@@ -37,7 +37,13 @@ ADR-0012 Consequences, slice 8
 
 ### Included
 
-- Reference page, guide section, cross-links from the functions references.
+- [Function logs, invocation records, traces and replay](../../../reference/functions-observability.md). It covers `tagline:log`, the server log lines and budget, error responses, records with their limits, API and CLI, traces, host-call timings, event capture, redaction, `replay` and `run --trace`.
+- Step 9 of the [hand-testing guide](../../../guides/test-functions-workers-and-streams.md#9-debug-a-failing-function), "Debug a failing function". It covers `orders` with `--capture-events`, a duplicate create, `logs`, `--failed`, `--id`, `replay` with and without `--data`, and `--trace`. Its outputs come from a run against a local server.
+- Cross-links:
+  - from the router's error rules and local runs;
+  - from password hashing to host-call timings;
+  - a troubleshooting row for failed invocations.
+- An implementation note in ADR-0012. Its status stays Proposed for the owner to accept.
 
 ### Excluded
 
@@ -48,14 +54,14 @@ ADR-0012 Consequences, slice 8
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `dokku check --format json` shows no new issues. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `dokku check --format json` shows no new issues. | Passed: 465 issues, the baseline. The guide's commands were run against a local server; the outputs shown are from that run. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -63,7 +69,8 @@ ADR-0012 Consequences, slice 8
 
 ## Remaining limitations
 
-- None recorded yet.
+- The record limits (1000 rows, 7 days) and the log budget (1 MiB a minute) are not configurable by environment variable yet. The reference page says so.
+- Slice 7, the OTLP export, is deferred.
 
 ## Slice sizing
 

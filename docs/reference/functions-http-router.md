@@ -138,7 +138,9 @@ An error that no handler answers becomes the response:
 - For 5xx statuses, the message is replaced by the status text, so internal
   details do not reach the client.
 - Any other error gives 500 `{"error": "Internal Server Error"}`, and the
-  error and its stack go to the function's log.
+  error and its stack go to the function's log. The log line is kept in the
+  invocation record; the `X-Invocation-Id` response header names it (see
+  [Function logs, invocation records, traces and replay](functions-observability.md)).
 - A JSON body that does not parse gives 400 `{"error": "invalid JSON body"}`.
 - No matching route gives 404 `{"error": "cannot GET /path"}`, and a path
   with routes for other methods gives 405 with an `allow` header.
@@ -322,3 +324,7 @@ tagline-fn run functions/examples/api.js \
   '{"method":"GET","path":"/","rawPath":"/fn/local/api","query":{"name":"Ada"}}' --data /tmp/local.db
 # {"statusCode":200,"headers":{...,"content-type":"application/json"},"body":"{\"hello\":\"Ada\",\"from\":null}"}
 ```
+
+Add `--trace` to print each storage call. To run a request the server
+received again, deploy with `--capture-events` and use `tagline-fn replay`
+([Replay](functions-observability.md#replay)).

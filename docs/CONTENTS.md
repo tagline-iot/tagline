@@ -199,7 +199,8 @@ Path: `docs/guides/test-functions-workers-and-streams.md`
 - [6. MQTT worker](guides/test-functions-workers-and-streams.md#6-mqtt-worker)
 - [7. Cron worker](guides/test-functions-workers-and-streams.md#7-cron-worker)
 - [8. WebSocket: browser messages to a function](guides/test-functions-workers-and-streams.md#8-websocket-browser-messages-to-a-function)
-- [9. Reset](guides/test-functions-workers-and-streams.md#9-reset)
+- [9. Debug a failing function](guides/test-functions-workers-and-streams.md#9-debug-a-failing-function)
+- [10. Reset](guides/test-functions-workers-and-streams.md#10-reset)
 - [Troubleshooting](guides/test-functions-workers-and-streams.md#troubleshooting)
 
 </details>
@@ -4775,6 +4776,22 @@ Path: `docs/reference/functions-mustache-and-marked.md`
 
 - [tagline:mustache](reference/functions-mustache-and-marked.md#taglinemustache)
 - [tagline:marked](reference/functions-mustache-and-marked.md#taglinemarked)
+
+### [Function logs, invocation records, traces and replay](reference/functions-observability.md)
+
+Path: `docs/reference/functions-observability.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Logs](reference/functions-observability.md#logs)
+- [Error responses](reference/functions-observability.md#error-responses)
+- [Invocation records](reference/functions-observability.md#invocation-records)
+- [Traces](reference/functions-observability.md#traces)
+- [Host-call timings](reference/functions-observability.md#host-call-timings)
+- [Replay](reference/functions-observability.md#replay)
+
+</details>
 
 ### [tagline:redux](reference/functions-redux.md)
 

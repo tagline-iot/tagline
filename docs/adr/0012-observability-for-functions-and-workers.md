@@ -215,6 +215,12 @@ in dependency order:
 7. [obs-otlp-export](../implementation/slices/obs-otlp-export/slice.md)
 8. [obs-docs](../implementation/slices/obs-docs/slice.md)
 
+Slices 1–6 and 8 are implemented. Slice 7, the OTLP export, is deferred
+until a collector is needed. The behaviour is documented in
+[Function logs, invocation records, traces and replay](../reference/functions-observability.md),
+and step 9 of the [hand-testing guide](../guides/test-functions-workers-and-streams.md#9-debug-a-failing-function)
+walks through it. The status stays Proposed until the owner accepts it.
+
 ## Consequences
 
 - **Public functions stop leaking internals.** Any client that parsed the
