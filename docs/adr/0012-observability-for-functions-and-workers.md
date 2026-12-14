@@ -195,7 +195,8 @@ the app decides what is exported.
 
 ### Out of scope
 
-- A live debugger, breakpoints or a DevTools bridge.
+- A live debugger, breakpoints or a DevTools bridge: proposed in
+  [ADR-0013](0013-debugger-for-functions-workers-and-jobs.md).
 - Sampling: every invocation is recorded; the limits bound the cost.
 - Metrics dashboards. Counts and percentiles can be computed from the
   records later.

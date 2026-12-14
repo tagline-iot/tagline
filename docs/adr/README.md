@@ -28,4 +28,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0010](0010-htmx-pages-from-functions.md) | Proposed | htmx pages from functions |
 | [ADR-0011](0011-static-assets-per-tenant.md) | Proposed | Static assets per tenant |
 | [ADR-0012](0012-observability-for-functions-and-workers.md) | Proposed | Observability for functions and workers |
+| [ADR-0013](0013-debugger-for-functions-workers-and-jobs.md) | Proposed | Debugger for functions, workers and jobs |
 <!-- adr-index:end -->

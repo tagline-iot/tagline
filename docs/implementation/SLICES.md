@@ -2,6 +2,16 @@
 
 <!-- docs-nav:start -->
 [Docs](../README.md) · [All contents](../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Transactional outbox (ADR-003)](#transactional-outbox-adr-003)
+- [htmx pages (ADR-0010)](#htmx-pages-adr-0010)
+- [Observability (ADR-0012)](#observability-adr-0012)
+- [Debugger (ADR-0013)](#debugger-adr-0013)
+
+</details>
 <!-- docs-nav:end -->
 
 These slices implement [ADR-002](../adr/0002-sqlite-kvstore.md) in dependency
@@ -48,3 +58,12 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - obs-replay: Opt-in event capture with redaction, `tagline-fn replay`, and `tagline-fn run --trace`. [ADR-0012 Replay, slice 6] (after: obs-invocation-records)
 - obs-otlp-export: Optional OTLP/HTTP export of records as spans and log lines as logs. [ADR-0012 Export, slice 7] (after: obs-trace-context)
 - obs-docs: Reference page and guide for logs, records, traces and replay; propose ADR-0012 for acceptance. [ADR-0012 Consequences, slice 8] (after: obs-replay)
+
+## Debugger (ADR-0013)
+
+- dbg-engine-hooks: Carry quickjs-ng PR #1421 as patches on v0.18.0 and expose its trace, stack, variable and frame-eval API to Zig. [ADR-0013 Engine hooks, slice 1]
+- dbg-core: Port QuickJS-Debugger's session and CDP handler to Zig over a channel interface. [ADR-0013 Debugger core in Zig, slice 2] (after: dbg-engine-hooks)
+- dbg-runs: Run a debug target on the server against an in-memory snapshot of the tenant data, on a dedicated thread or confined child, with time limits that stop while paused. [ADR-0013 Debug runs, slice 3] (after: dbg-core)
+- dbg-sessions: Debug sessions per tenant: admin API, one-connection tokens, WebSocket bridge and limits. [ADR-0013 Sessions and access, slice 4] (after: dbg-runs)
+- dbg-cli: `tagline-fn debug` prints the DevTools URL and a VS Code attach entry. [ADR-0013 Sessions and access, slice 5] (after: dbg-sessions)
+- dbg-docs: Reference page and guide step for the debugger; propose ADR-0013 for acceptance. [ADR-0013 Consequences, slice 6] (after: dbg-cli)

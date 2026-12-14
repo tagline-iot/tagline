@@ -158,6 +158,14 @@ Path: `docs/adr/0012-observability-for-functions-and-workers.md`
 - [Decision](adr/0012-observability-for-functions-and-workers.md#decision)
 - [Consequences](adr/0012-observability-for-functions-and-workers.md#consequences)
 
+### [ADR-0013: Debugger for functions, workers and jobs](adr/0013-debugger-for-functions-workers-and-jobs.md)
+
+Path: `docs/adr/0013-debugger-for-functions-workers-and-jobs.md`
+
+- [Context](adr/0013-debugger-for-functions-workers-and-jobs.md#context)
+- [Decision](adr/0013-debugger-for-functions-workers-and-jobs.md#decision)
+- [Consequences](adr/0013-debugger-for-functions-workers-and-jobs.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -211,9 +219,15 @@ Path: `docs/guides/test-functions-workers-and-streams.md`
 
 Path: `docs/implementation/SLICES.md`
 
+<details>
+<summary>Sections</summary>
+
 - [Transactional outbox (ADR-003)](implementation/SLICES.md#transactional-outbox-adr-003)
 - [htmx pages (ADR-0010)](implementation/SLICES.md#htmx-pages-adr-0010)
 - [Observability (ADR-0012)](implementation/SLICES.md#observability-adr-0012)
+- [Debugger (ADR-0013)](implementation/SLICES.md#debugger-adr-0013)
+
+</details>
 
 ## docs/implementation/planning/pigeon-lns-zig-rewrite-adoption
 
@@ -421,6 +435,132 @@ Path: `docs/implementation/slices/app-kv-outbox-atomicity/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/app-kv-outbox-atomicity/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/app-kv-outbox-atomicity/slice.md#remaining-limitations)
 - [Slice sizing](implementation/slices/app-kv-outbox-atomicity/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/dbg-cli
+
+### [Implementation slice: dbg-cli](implementation/slices/dbg-cli/slice.md)
+
+Path: `docs/implementation/slices/dbg-cli/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/dbg-cli/slice.md#objective)
+- [Requirement IDs](implementation/slices/dbg-cli/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/dbg-cli/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/dbg-cli/slice.md#scope)
+- [Acceptance gates](implementation/slices/dbg-cli/slice.md#acceptance-gates)
+- [State](implementation/slices/dbg-cli/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/dbg-cli/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/dbg-cli/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/dbg-cli/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/dbg-core
+
+### [Implementation slice: dbg-core](implementation/slices/dbg-core/slice.md)
+
+Path: `docs/implementation/slices/dbg-core/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/dbg-core/slice.md#objective)
+- [Requirement IDs](implementation/slices/dbg-core/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/dbg-core/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/dbg-core/slice.md#scope)
+- [Acceptance gates](implementation/slices/dbg-core/slice.md#acceptance-gates)
+- [State](implementation/slices/dbg-core/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/dbg-core/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/dbg-core/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/dbg-core/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/dbg-docs
+
+### [Implementation slice: dbg-docs](implementation/slices/dbg-docs/slice.md)
+
+Path: `docs/implementation/slices/dbg-docs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/dbg-docs/slice.md#objective)
+- [Requirement IDs](implementation/slices/dbg-docs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/dbg-docs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/dbg-docs/slice.md#scope)
+- [Acceptance gates](implementation/slices/dbg-docs/slice.md#acceptance-gates)
+- [State](implementation/slices/dbg-docs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/dbg-docs/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/dbg-docs/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/dbg-docs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/dbg-engine-hooks
+
+### [Implementation slice: dbg-engine-hooks](implementation/slices/dbg-engine-hooks/slice.md)
+
+Path: `docs/implementation/slices/dbg-engine-hooks/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/dbg-engine-hooks/slice.md#objective)
+- [Requirement IDs](implementation/slices/dbg-engine-hooks/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/dbg-engine-hooks/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/dbg-engine-hooks/slice.md#scope)
+- [Acceptance gates](implementation/slices/dbg-engine-hooks/slice.md#acceptance-gates)
+- [State](implementation/slices/dbg-engine-hooks/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/dbg-engine-hooks/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/dbg-engine-hooks/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/dbg-engine-hooks/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/dbg-runs
+
+### [Implementation slice: dbg-runs](implementation/slices/dbg-runs/slice.md)
+
+Path: `docs/implementation/slices/dbg-runs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/dbg-runs/slice.md#objective)
+- [Requirement IDs](implementation/slices/dbg-runs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/dbg-runs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/dbg-runs/slice.md#scope)
+- [Acceptance gates](implementation/slices/dbg-runs/slice.md#acceptance-gates)
+- [State](implementation/slices/dbg-runs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/dbg-runs/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/dbg-runs/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/dbg-runs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/dbg-sessions
+
+### [Implementation slice: dbg-sessions](implementation/slices/dbg-sessions/slice.md)
+
+Path: `docs/implementation/slices/dbg-sessions/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/dbg-sessions/slice.md#objective)
+- [Requirement IDs](implementation/slices/dbg-sessions/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/dbg-sessions/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/dbg-sessions/slice.md#scope)
+- [Acceptance gates](implementation/slices/dbg-sessions/slice.md#acceptance-gates)
+- [State](implementation/slices/dbg-sessions/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/dbg-sessions/slice.md#failure-restart-and-resource-cases)
+- [Remaining limitations](implementation/slices/dbg-sessions/slice.md#remaining-limitations)
+- [Slice sizing](implementation/slices/dbg-sessions/slice.md#slice-sizing)
 
 </details>
 
