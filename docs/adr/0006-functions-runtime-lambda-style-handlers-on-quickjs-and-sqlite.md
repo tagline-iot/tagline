@@ -168,6 +168,40 @@ Every operation is checked against the function's grants and the tenant
 bound to the invocation; scripts never choose their tenant or an outbox
 destination directly (the same rule as the existing QuickJS bindings).
 
+
+### Bundles
+
+A function may be split into files: its entry (the file deployed as the
+function) imports the others with relative paths, `import { view } from
+"./lib/view.js"` or `"../shared/auth.js"`. Imports of packages are not
+resolved.
+
+- `tagline-fn deploy` (and `tagline-fn run`) compiles the entry, without
+  running it, and follows its static imports through the files on disk
+  (`functions/src/bundle.zig`). A file that imports nothing local deploys as
+  before. A missing file, a syntax error or a package import fails the
+  deploy, with the file's name.
+- The deploy request then carries `entry` (`./todo.js`) and `modules`, the
+  other files by path relative to the entry's directory (`./lib/view.js`,
+  `../shared/auth.js`). The server stores the files as one bundle: a marker
+  that is never valid JavaScript, then the files as JSON in path order. The
+  bundle is what is content-addressed, limited to 1 MiB, and handed to
+  workers and sandbox processes, so nothing between deploy and runtime
+  changes.
+- The runtime evaluates the entry and compiles each other file as its own
+  ES module when it is first imported. Imports resolve as in a browser,
+  relative to the importing file; one that leaves the bundle fails to load.
+  Each file is evaluated once per invocation, so module state is shared
+  within it, as in a single file.
+- Stack traces name the file (`./lib/view.js:12`). A debug session shows
+  each file at its place next to the client's entry file (`sourceUrl`,
+  ADR-0013), so breakpoints apply in every file.
+- `GET .../versions/:version` returns the entry's `source`, with `entry`
+  and `modules` for a bundle; `tagline-fn replay` rebuilds the bundle from
+  them.
+- At most 256 files of at most 512-byte paths. Dynamic `import()` of a local
+  file works only for files that are also imported statically, since only
+  those are collected.
 ### Limits
 
 - `OwnedRuntime.Limits`: memory (heap), stack, and CPU time per execution
@@ -291,7 +325,7 @@ migration 5. Where the build differs from the decision above:
 | Async host operations through `CompletionQueue` | Storage runs synchronously on the worker thread; `kv` still returns Promises | Removes the cross-thread completion and teardown cases; scripts are unaffected if storage moves off-thread |
 | Deadline enforced by a libuv timer | Wall-clock deadline checked by the QuickJS interrupt handler, with the CPU budget | Without outstanding async I/O, an interrupt is enough to end any invocation |
 | YAML manifest | Strict JSON, unknown fields rejected; `mqtt` triggers are rejected as unsupported | No YAML parser in the tree |
-| Imports from inside the bundle | Single-file ES modules; relative imports are rejected | Resolves the bundle-format open question for now |
+| Imports from inside the bundle | A function is one file, or a bundle of its entry and the local files it imports ([Bundles](#bundles)); packages are not resolved | Splitting a function into files needs no build tool, and each file stays its own module for stack traces and the debugger |
 | `db` in `tagline:data` | `db.get/create/set/update/delete/query`, async like `kv`; inside `transaction()` the tx object has `tx.db` with synchronous calls. Errors carry `.code` (`not-found`, `already-exists`, `conflict`, `permission-denied`, `invalid-argument`, `resource-exhausted`, `failed-precondition`) | Firebase-like ergonomics; one transaction covers KV, documents and `publish` |
 | Process isolation in its own ADR | ADR-0007: `TAGLINE_FUNCTION_ISOLATION=process` runs each worker's invocations in a confined, tenant-bound child process | Thread mode stays the default for trusted code |
 
@@ -399,5 +433,6 @@ signal handling, so shutdown only runs on a normal exit.
 - How many worker actors per core, and how per-tenant concurrency is shared
   between them.
 - Does warm runtime reuse pay off for the target workloads?
-- Bundle format: single files for now (see Implementation status); when do
-  several files with relative imports become worth it?
+- Bundle format: answered by [Bundles](#bundles), local files only. Should
+  `tagline-fn deploy` also resolve packages (`node_modules`), or is
+  bundling them offline enough?

@@ -134,7 +134,7 @@ const Captured = struct {
         return self.done;
     }
 
-    fn text(self: *const Captured) []const u8 {
+    pub fn text(self: *const Captured) []const u8 {
         return self.body[0..self.body_len];
     }
 };

@@ -32,7 +32,9 @@ pub const usage =
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
-    \\trigger options the function gets an HTTP trigger.
+    \\trigger options the function gets an HTTP trigger. The local files that
+    \\<handler.js> imports (./x.js, ../shared/y.js) are deployed with it; packages
+    \\cannot be imported.
     \\
     \\manifest options:
     \\  --manifest <path>        a complete manifest (JSON); excludes the options below
@@ -791,12 +793,28 @@ fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8,
     const allocator = init.gpa;
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
-    const source = cwd.readFileAlloc(io, path, allocator, .limited(max_source_bytes + 1)) catch |err| switch (err) {
-        error.StreamTooLong => return fail("{s} is larger than 1 MiB", .{path}),
-        else => return fail("cannot read {s}: {s}", .{ path, @errorName(err) }),
+    // The file and the local files it imports (ADR-0006 Bundles).
+    var message: ?[]u8 = null;
+    defer if (message) |text| allocator.free(text);
+    var collected = functions.bundle.collect(allocator, io, path, max_source_bytes, &message) catch |err| return switch (err) {
+        error.CannotRead, error.InvalidBundle => fail("{s}", .{message orelse @errorName(err)}),
+        error.TooManyFiles => fail("{s} imports more than {d} files", .{ path, functions.bundle.max_files }),
+        error.InvalidPath => fail("{s}: the file name cannot be used in a function", .{path}),
+        else => |other| other,
     };
-    defer allocator.free(source);
-    if (!std.unicode.utf8ValidateSlice(source)) return fail("{s} is not UTF-8", .{path});
+    defer collected.deinit();
+    var total: usize = 0;
+    for (collected.files) |file| {
+        if (file.source.len > max_source_bytes) return fail("{s} is larger than 1 MiB", .{file.path});
+        if (!std.unicode.utf8ValidateSlice(file.source)) return fail("{s} is not UTF-8", .{file.path});
+        total += file.source.len;
+    }
+    if (total > max_source_bytes) return fail("{s} and the files it imports are larger than 1 MiB together", .{path});
+    if (collected.files.len > 1 and !options.dry_run) {
+        std.debug.print("with {d} imported files:", .{collected.files.len - 1});
+        for (collected.files[1..]) |file| std.debug.print(" {s}", .{file.path});
+        std.debug.print("\n", .{});
+    }
 
     const manifest_json = if (options.manifest_path) |manifest_path|
         cwd.readFileAlloc(io, manifest_path, allocator, .limited(64 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ manifest_path, @errorName(err) })
@@ -818,7 +836,19 @@ fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8,
     try body.writer.writeAll("{\"manifest\":");
     try body.writer.writeAll(manifest_json);
     try body.writer.writeAll(",\"source\":");
-    try std.json.Stringify.value(source, .{}, &body.writer);
+    try std.json.Stringify.value(collected.files[0].source, .{}, &body.writer);
+    if (collected.files.len > 1) {
+        try body.writer.writeAll(",\"entry\":");
+        try std.json.Stringify.value(collected.entry, .{}, &body.writer);
+        try body.writer.writeAll(",\"modules\":{");
+        for (collected.files[1..], 0..) |file, index| {
+            if (index > 0) try body.writer.writeAll(",");
+            try std.json.Stringify.value(file.path, .{}, &body.writer);
+            try body.writer.writeAll(":");
+            try std.json.Stringify.value(file.source, .{}, &body.writer);
+        }
+        try body.writer.writeAll("}");
+    }
     try body.writer.writeAll("}");
 
     if (options.dry_run) {
@@ -1289,12 +1319,25 @@ const Replay = struct {
         self.arena.deinit();
     }
 
-    /// Take the manifest and source from the version's JSON.
+    /// Take the manifest and source from the version's JSON; a function of
+    /// several files becomes a bundle again.
     fn addVersion(self: *Replay, version_body: []const u8) !void {
         const a = self.arena.allocator();
-        const version = try std.json.parseFromSliceLeaky(struct { manifest: std.json.Value, source: []const u8 }, a, version_body, verbatim);
+        const version = try std.json.parseFromSliceLeaky(struct {
+            manifest: std.json.Value,
+            source: []const u8,
+            entry: ?[]const u8 = null,
+            modules: ?std.json.ArrayHashMap([]const u8) = null,
+        }, a, version_body, verbatim);
         self.manifest_json = try std.json.Stringify.valueAlloc(a, version.manifest, .{});
         self.source = version.source;
+        const entry = version.entry orelse return;
+        const modules = version.modules orelse return;
+        var files: std.ArrayList(functions.bundle.File) = .empty;
+        try files.append(a, .{ .path = entry, .source = version.source });
+        var entries = modules.map.iterator();
+        while (entries.next()) |module| try files.append(a, .{ .path = module.key_ptr.*, .source = module.value_ptr.* });
+        self.source = try functions.bundle.encode(a, entry, files.items);
     }
 };
 
@@ -1785,6 +1828,17 @@ test "a replay takes the captured event and the version's manifest and source" {
     var uncaptured = try replayOf(allocator, "{\"function\":\"pay\",\"version\":1}");
     defer uncaptured.deinit();
     try std.testing.expect(uncaptured.event_json == null);
+}
+
+test "replay: a function of several files runs as its bundle" {
+    const allocator = std.testing.allocator;
+    var plan = try replayOf(allocator, "{\"function\":\"todos\",\"version\":3,\"event\":{}}");
+    defer plan.deinit();
+    try plan.addVersion("{\"manifest\":{},\"source\":\"import { v } from './lib/v.js'; export const handler = () => v;\",\"entry\":\"./todo.js\",\"modules\":{\"./lib/v.js\":\"export const v = 1;\"}}");
+    var bundle = try functions.bundle.parse(allocator, plan.source);
+    defer bundle.deinit();
+    try std.testing.expectEqualStrings("./todo.js", bundle.entry);
+    try std.testing.expectEqualStrings("export const v = 1;", bundle.get("./lib/v.js").?);
 }
 
 test "debug arguments make a session request" {

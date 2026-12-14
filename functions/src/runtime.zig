@@ -37,6 +37,7 @@ const envelope = @import("envelope.zig");
 const host_mod = @import("host.zig");
 const crypto_mod = @import("crypto.zig");
 const debug = @import("debug.zig");
+const bundle_mod = @import("bundle.zig");
 const qjs = quickjs.c_api;
 
 const documents = kvstore.documents;
@@ -231,11 +232,20 @@ pub fn invoke(allocator: std.mem.Allocator, request: Request) Outcome {
 fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host_mod.CallTimings) Outcome {
     if (request.source.len > request.limits.max_source_bytes) return Outcome.fail(allocator, .load_failed, "bundle is too large");
     if (request.event_json.len > request.limits.max_event_bytes) return Outcome.fail(allocator, .invalid_input, "event is too large");
+    // A function of several files: its entry runs, the others load when
+    // imported (ADR-0006 Bundles).
+    var bundle: ?bundle_mod.Bundle = if (bundle_mod.isBundle(request.source)) bundle_mod.parse(allocator, request.source) catch |err| return switch (err) {
+        error.OutOfMemory => oom(allocator),
+        else => Outcome.fail(allocator, .load_failed, "the bundle is malformed"),
+    } else null;
+    defer if (bundle) |*parsed| parsed.deinit();
+    const entry_name = if (bundle) |*parsed| parsed.entry else request.filename;
+    const entry_source = if (bundle) |*parsed| parsed.entrySource() else request.source;
     const handler_z = allocator.dupeSentinel(u8, request.handler, 0) catch return oom(allocator);
     defer allocator.free(handler_z);
-    const filename_z = allocator.dupeSentinel(u8, request.filename, 0) catch return oom(allocator);
+    const filename_z = allocator.dupeSentinel(u8, entry_name, 0) catch return oom(allocator);
     defer allocator.free(filename_z);
-    const source_z = allocator.dupeSentinel(u8, request.source, 0) catch return oom(allocator);
+    const source_z = allocator.dupeSentinel(u8, entry_source, 0) catch return oom(allocator);
     defer allocator.free(source_z);
     const event_z = allocator.dupeSentinel(u8, request.event_json, 0) catch return oom(allocator);
     defer allocator.free(event_z);
@@ -269,24 +279,25 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
         .request = &request,
         .owner = &owner,
         .host = host,
+        .bundle = if (bundle) |*parsed| parsed else null,
     };
     defer invocation.finish();
     const ctx = owner.context();
     qjs.JS_SetContextOpaque(ctx, &invocation);
-    qjs.JS_SetModuleLoaderFunc(owner.runtime(), null, &loadModule, &invocation);
+    qjs.JS_SetModuleLoaderFunc(owner.runtime(), &bundle_mod.quickjsNormalize, &loadModule, &invocation);
     if (!installConsole(ctx)) return invocation.failFromException(.internal);
     // Before any code is parsed, so that all of it can stop; released
     // before the runtime.
     defer if (request.debug) |session| session.detach();
     if (request.debug) |session| {
-        session.attach(ctx, request.filename, request.source) catch return oom(allocator);
+        session.attach(ctx, entry_name, entry_source) catch return oom(allocator);
         session.clock = invocation.debugClock();
         session.waitForStart() catch return Outcome.fail(allocator, .cancelled, "the debugger disconnected before the run started");
     }
     invocation.startClock();
 
     // Compile and evaluate the module, then resolve the handler export.
-    const compiled = qjs.JS_Eval(ctx, source_z.ptr, request.source.len, filename_z.ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+    const compiled = qjs.JS_Eval(ctx, source_z.ptr, entry_source.len, filename_z.ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
     if (qjs.JS_IsException(compiled)) return invocation.failFromException(.load_failed);
     const module = quickjs.moduleDef(compiled) orelse {
         qjs.JS_FreeValue(ctx, compiled);
@@ -336,6 +347,8 @@ const Invocation = struct {
     allocator: std.mem.Allocator,
     request: *const Request,
     owner: *quickjs.OwnedRuntime,
+    /// The function's files, when it has several.
+    bundle: ?*const bundle_mod.Bundle = null,
     /// The wall-clock deadline, as `monotonicNs` and as Unix milliseconds
     /// for the context object; set by `startClock`.
     deadline_ns: u64 = std.math.maxInt(u64),
@@ -622,8 +635,33 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         }
         return definition;
     }
-    _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': only tagline: host modules are available", name_ptr);
+    const invocation = invocationOf(context);
+    if (invocation.bundle) |bundle| {
+        if (bundle.get(name)) |source| return bundleModule(context, invocation, name, name_ptr, source);
+    }
+    if (bundle_mod.validPath(name)) {
+        _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': not a file of this function (tagline-fn deploy includes the files a function imports)", name_ptr);
+    } else {
+        _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': only tagline: host modules and the function's own files are available", name_ptr);
+    }
     return null;
+}
+
+/// Compile one of the function's files; what it imports loads in turn.
+fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const u8, name_ptr: [*c]const u8, source: []const u8) ?*qjs.JSModuleDef {
+    // Registered before it is parsed, so that its breakpoints apply.
+    if (invocation.request.debug) |session| _ = session.addModule(name, source) catch {};
+    const source_z = invocation.allocator.dupeSentinel(u8, source, 0) catch {
+        _ = qjs.JS_ThrowOutOfMemory(context);
+        return null;
+    };
+    defer invocation.allocator.free(source_z);
+    const compiled = qjs.JS_Eval(context, source_z.ptr, source.len, name_ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+    if (qjs.JS_IsException(compiled)) return null;
+    const definition = quickjs.moduleDef(compiled);
+    // The context keeps the module; only this reference goes.
+    qjs.JS_FreeValue(context, compiled);
+    return definition;
 }
 
 /// Counts built-in module loads that fell back to compiling source; the
@@ -2350,9 +2388,50 @@ test "load failures: syntax, missing export, and foreign imports" {
     var missing = invoke(testing.allocator, testRequest("export const other = 1;"));
     try expectFailure(&missing, .load_failed, "does not export");
     var foreign = invoke(testing.allocator, testRequest("import fs from 'fs'; export function handler() {}"));
-    try expectFailure(&foreign, .load_failed, "only tagline: host modules");
+    try expectFailure(&foreign, .load_failed, "only tagline: host modules and the function's own files");
     var relative = invoke(testing.allocator, testRequest("import x from './x.js'; export function handler() {}"));
-    try expectFailure(&relative, .load_failed, "only tagline: host modules");
+    try expectFailure(&relative, .load_failed, "cannot import './x.js': not a file of this function");
+}
+
+test "a function of several files: imports between them, shared state, and their failures" {
+    const files = [_]bundle_mod.File{
+        .{ .path = "./main.js", .source =
+        \\import { kv } from "tagline:data";
+        \\import { total, count } from "./lib/sum.js";
+        \\import * as again from "./lib/sum.js";
+        \\export async function handler(event) {
+        \\    return { total: total(event.n), count: count(), same: again.count() };
+        \\}
+        },
+        .{ .path = "./lib/sum.js", .source =
+        \\import { step } from "../../shared/step.js";
+        \\let calls = 0;
+        \\export const total = (n) => { calls += 1; let t = 0; for (let i = 1; i <= n; i++) t += step(i); return t; };
+        \\export const count = () => calls;
+        },
+        .{ .path = "../shared/step.js", .source = "export const step = (i) => i * 2;" },
+    };
+    const blob = try bundle_mod.encode(testing.allocator, "./main.js", &files);
+    defer testing.allocator.free(blob);
+    var request = testRequest(blob);
+    request.event_json = "{\"n\":4}";
+    var ok = invoke(testing.allocator, request);
+    try expectSuccess(&ok, "{\"total\":20,\"count\":1,\"same\":1}");
+
+    // A file that is not in the bundle, and a syntax error in an imported file.
+    const missing = try bundle_mod.encode(testing.allocator, "./main.js", &.{.{ .path = "./main.js", .source = "import './gone.js'; export function handler() {}" }});
+    defer testing.allocator.free(missing);
+    var gone = invoke(testing.allocator, testRequest(missing));
+    try expectFailure(&gone, .load_failed, "cannot import './gone.js': not a file of this function");
+    const broken = try bundle_mod.encode(testing.allocator, "./main.js", &.{
+        .{ .path = "./main.js", .source = "import './bad.js'; export function handler() {}" },
+        .{ .path = "./bad.js", .source = "export const = ;" },
+    });
+    defer testing.allocator.free(broken);
+    var bad = invoke(testing.allocator, testRequest(broken));
+    try expectFailure(&bad, .load_failed, "SyntaxError");
+    var malformed = invoke(testing.allocator, testRequest(bundle_mod.magic ++ "{}"));
+    try expectFailure(&malformed, .load_failed, "the bundle is malformed");
 }
 
 test "invalid event JSON is invalid input" {

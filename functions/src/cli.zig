@@ -76,7 +76,15 @@ pub fn main(init: std.process.Init) !u8 {
     defer options.deinit(allocator);
 
     const cwd = std.Io.Dir.cwd();
-    const source = cwd.readFileAlloc(io, options.path, allocator, .limited(1024 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ options.path, @errorName(err) });
+    // The file and the local files it imports (ADR-0006 Bundles).
+    var message: ?[]u8 = null;
+    defer if (message) |text| allocator.free(text);
+    var collected = functions.bundle.collect(allocator, io, options.path, 1024 * 1024, &message) catch |err| return switch (err) {
+        error.CannotRead, error.InvalidBundle => fail("{s}", .{message orelse @errorName(err)}),
+        else => fail("{s}: {s}", .{ options.path, @errorName(err) }),
+    };
+    defer collected.deinit();
+    const source = collected.source(allocator) catch |err| return fail("{s}: {s}", .{ options.path, @errorName(err) });
     defer allocator.free(source);
     const event_owned: ?[]u8 = if (options.event_file) |path|
         cwd.readFileAlloc(io, path, allocator, .limited(1024 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ path, @errorName(err) })

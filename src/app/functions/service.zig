@@ -305,6 +305,13 @@ pub const Service = struct {
         const canonical = try manifest.canonicalJson(self.allocator);
         defer self.allocator.free(canonical);
         if (!std.unicode.utf8ValidateSlice(source)) return error.InvalidBundle;
+        if (functions.bundle.isBundle(source)) {
+            var checked = functions.bundle.parse(self.allocator, source) catch |err| return switch (err) {
+                error.OutOfMemory => err,
+                else => error.InvalidBundle,
+            };
+            checked.deinit();
+        }
         try self.ensureTenant(tenant_id);
         const deployed = try functions_repo.Repository.init(self.control).deploy(tenant_id, name, canonical, source, time_mod.milliTimestamp());
         self.schedules_dirty = true;

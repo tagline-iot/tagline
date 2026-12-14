@@ -2,6 +2,7 @@
 //! through `runtime.invoke` with `Request.debug`.
 
 const std = @import("std");
+const bundle_mod = @import("../bundle.zig");
 const runtime = @import("../runtime.zig");
 const session_mod = @import("session.zig");
 const channel = @import("channel.zig");
@@ -144,6 +145,37 @@ test "a client's own file: shown as the script's URL, and its breakpoints apply"
     try run.expectSent(&.{ "\"Debugger.paused\"", "\"functionName\":\"add\"", "\"url\":\"file:///home/me/app/todo.js\"" });
     // Errors keep the engine's name.
     try testing.expect(std.mem.find(u8, run.script.sent.items, "\"url\":\"handler.js\"") == null);
+}
+
+test "a function of several files: each is shown as its own file, and breakpoints in an imported one apply" {
+    const files = [_]bundle_mod.File{
+        .{ .path = "./todo.js", .source =
+        \\import { add } from "./lib/math.js";
+        \\export function handler(event) {
+        \\  return { total: add(event.n, 1) };
+        \\}
+        },
+        .{ .path = "./lib/math.js", .source =
+        \\export function add(a, b) {
+        \\  const sum = a + b;
+        \\  return sum;
+        \\}
+        },
+    };
+    const blob = try bundle_mod.encode(testing.allocator, "./todo.js", &files);
+    defer testing.allocator.free(blob);
+    var run: Run = undefined;
+    run.startShown(&.{
+        .{ .send = "{\"id\":1,\"method\":\"Debugger.enable\"}" },
+        .{ .send = "{\"id\":2,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"urlRegex\":\"^file:\\\\/\\\\/\\\\/home\\\\/me\\\\/app\\\\/lib\\\\/math\\\\.js($|\\\\?)\",\"lineNumber\":2}}" },
+        .{ .send = "{\"id\":3,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
+        .{ .after = "\"Debugger.paused\"", .send = "{\"id\":4,\"method\":\"Debugger.resume\"}" },
+    }, request("{\"n\":5}", blob), "file:///home/me/app/todo.js");
+    defer run.deinit();
+    try run.expectResult("{\"total\":6}");
+    try run.expectSent(&.{ "\"Debugger.scriptParsed\"", "\"url\":\"file:///home/me/app/todo.js\"" });
+    try run.expectSent(&.{ "\"Debugger.scriptParsed\"", "\"url\":\"file:///home/me/app/lib/math.js\"" });
+    try run.expectSent(&.{ "\"Debugger.paused\"", "\"functionName\":\"add\"", "\"url\":\"file:///home/me/app/lib/math.js\"", "\"lineNumber\":2", "\"functionName\":\"handler\"", "\"url\":\"file:///home/me/app/todo.js\"" });
 }
 
 test "inside async functions: locals are shown, and evaluation and setting a variable work" {

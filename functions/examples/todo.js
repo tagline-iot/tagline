@@ -24,175 +24,19 @@
 //   POST /todos/:id/toggle               tick or untick    (write)
 //   DELETE /todos/:id                    remove            (write)
 //   POST /todos/clear-done               remove the done   (write)
+//
+// The routes are here; the rest is in todo/: state.js (the list), auth.js
+// (users and sessions) and views.js (the HTML). tagline-fn deploy includes
+// the files todo.js imports (ADR-0006 Bundles).
 import { Router, HttpError, requireRole } from "tagline:http";
-import { html, page, hx } from "tagline:html";
-import { htmx, render, csrf, csrfField } from "tagline:htmx";
-import { createSlice, createEntityStore } from "tagline:redux";
-import { jwt, verifyPassword, randomUUID } from "tagline:crypto";
+import { html } from "tagline:html";
+import { htmx, render, csrf } from "tagline:htmx";
+import { jwt, verifyPassword } from "tagline:crypto";
 import { secrets } from "tagline:secrets";
 import _ from "tagline:underscore";
-
-// --- State -----------------------------------------------------------------
-
-const todos = createSlice({
-    name: "todos",
-    initialState: { items: [] },
-    reducers: {
-        added: {
-            reducer(state, { payload }) {
-                state.items.push(payload);
-            },
-            prepare: (text, by) => ({ payload: { id: randomUUID(), text, done: false, by, createdAt: Date.now() } }),
-        },
-        toggled(state, { payload: id }) {
-            const item = state.items.find((todo) => todo.id === id);
-            if (item) item.done = !item.done;
-        },
-        removed(state, { payload: id }) {
-            state.items = state.items.filter((todo) => todo.id !== id);
-        },
-        doneCleared(state) {
-            state.items = state.items.filter((todo) => !todo.done);
-        },
-    },
-});
-
-const { added, toggled, removed, doneCleared } = todos.actions;
-const lists = createEntityStore({ reducer: todos.reducer, collection: "todo_lists" });
-const LIST = "shared";
-const MAX_TODOS = 500;
-
-const FILTERS = { all: () => true, active: (todo) => !todo.done, done: (todo) => todo.done };
-
-/** The filter a request asks for; anything unknown is "all". */
-const filterOf = (req) => {
-    const filter = req.body?.filter ?? req.query.filter;
-    return _.has(FILTERS, filter) ? filter : "all";
-};
-
-/** What the page shows: the todos that pass the filter, oldest first, and the counts. */
-function view(state, filter) {
-    return {
-        filter,
-        todos: _.chain(state.items).filter(FILTERS[filter]).sortBy("createdAt").value(),
-        counts: _.defaults(_.countBy(state.items, (todo) => (todo.done ? "done" : "active")), { active: 0, done: 0 }),
-    };
-}
-
-// --- Users and sessions ------------------------------------------------------
-
-const COOKIE = "todo_session";
-const SESSION_SECONDS = 8 * 3600;
-// Verified against when the user does not exist, so a wrong name takes as
-// long as a wrong password.
-const DUMMY_HASH = "$argon2id$v=19$m=19456,t=2,p=1$8PiSdh59unjePgM3ECQRaA+oHCxv1n1kHVusoIr6Ah4$lqxSNZxINnHfognuiMVljYt7b51TxkY8Q1uIYTq58Gc";
-
-async function users() {
-    const parsed = JSON.parse(await secrets.require("todo-users"));
-    if (!_.isObject(parsed) || _.isArray(parsed)) throw new Error("todo-users must be a JSON object");
-    return parsed;
-}
-
-const sessionKey = () => secrets.require("todo-session-key");
-const secure = (req) => req.get("x-forwarded-proto") === "https";
-const cookieOptions = (req) => ({ path: req.prefix || "/", httpOnly: true, sameSite: "lax", secure: secure(req) });
-
-/** Sets req.user = {name, roles} from a valid session cookie; otherwise leaves it unset. */
-async function session(req, res, next) {
-    const token = req.cookies[COOKIE];
-    if (token) {
-        const secret = await sessionKey();
-        let claims = null;
-        try {
-            claims = await jwt.verify(token, { secret, algorithms: ["HS256"], audience: "todo" });
-        } catch {
-            // Expired or tampered with: signed out.
-        }
-        const account = claims && (await users())[claims.sub];
-        if (account) req.user = { name: claims.sub, roles: [].concat(account.roles ?? []) };
-    }
-    return next();
-}
-
-/** Sends signed-out visitors to the sign-in page; htmx requests load it as a whole page. */
-function signedIn(req, res, next) {
-    if (req.user) return next();
-    const login = req.url("/login");
-    if (req.htmx.request) {
-        res.hx.redirect(login);
-        return "";
-    }
-    return res.redirect(login);
-}
-
-const canWrite = (req) => req.user.roles.includes("write");
-
-// --- Views ---------------------------------------------------------------------
-
-const Layout = (req, title, body) => page({
-    title,
-    htmx: true,
-    csrf: req.csrfToken,
-    styles: [req.asset("todo/todo.css")],
-}, body);
-
-const Login = (req, { name = "", error } = {}) => Layout(req, "Sign in · Todos", html`
-    <main class="login">
-        <h1>Todos</h1>
-        <form method="post" action="${req.url("/login")}">
-            ${csrfField(req)}
-            <label>Name <input name="name" value="${name}" autocomplete="username" required autofocus></label>
-            <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-            ${error && html`<p class="error">${error}</p>`}
-            <button>Sign in</button>
-        </form>
-    </main>`);
-
-const Todo = (req, todo, filter) => {
-    const writable = canWrite(req);
-    return html`<li class="${todo.done ? "done" : ""}">
-        <input type="checkbox" aria-label="Done" ${todo.done ? html`checked` : ""} ${writable
-            ? hx({ post: req.url(`/todos/${todo.id}/toggle`), vals: { filter }, target: "#todos", swap: "outerHTML" })
-            : html`disabled`}>
-        <span class="text">${todo.text}</span>
-        <small>${todo.by}</small>
-        ${writable && html`<button class="remove" aria-label="Remove" ${hx({
-            delete: req.url(`/todos/${todo.id}`), vals: { filter }, target: "#todos", swap: "outerHTML", confirm: "Remove this todo?",
-        })}>×</button>`}
-    </li>`;
-};
-
-const FilterLink = (req, name, label, current) => html`<a href="${req.url(`/?filter=${name}`)}"
-    class="${name === current ? "current" : ""}"
-    ${hx({ get: req.url(`/?filter=${name}`), target: "#todos", swap: "outerHTML", pushUrl: true })}>${label}</a>`;
-
-/** The list with its form and footer: every change answers with this, swapped whole. */
-const Todos = (req, { filter, todos: visible, counts }, { text = "", error } = {}) => html`<section id="todos">
-    ${canWrite(req) && html`<form class="add" ${hx({ post: req.url("/todos"), vals: { filter }, target: "#todos", swap: "outerHTML" })}>
-        <input name="text" value="${text}" placeholder="What needs doing?" maxlength="200" aria-label="New todo" autofocus>
-        <button>Add</button>
-        ${error && html`<p class="error">${error}</p>`}
-    </form>`}
-    ${visible.length
-        ? html`<ul class="todos">${visible.map((todo) => Todo(req, todo, filter))}</ul>`
-        : html`<p class="empty">${filter === "all" ? "Nothing to do." : `No ${filter} todos.`}</p>`}
-    <footer>
-        <span>${counts.active} left · ${counts.done} done</span>
-        <nav>${FilterLink(req, "all", "All", filter)} ${FilterLink(req, "active", "Active", filter)} ${FilterLink(req, "done", "Done", filter)}</nav>
-        ${canWrite(req) && counts.done > 0 && html`<button ${hx({
-            post: req.url("/todos/clear-done"), vals: { filter }, target: "#todos", swap: "outerHTML", confirm: "Remove every done todo?",
-        })}>Clear done</button>`}
-    </footer>
-</section>`;
-
-const Home = (req, model) => Layout(req, "Todos", html`
-    <header>
-        <h1>Todos</h1>
-        <span>${req.user.name} <small>(${req.user.roles.join(", ")})</small></span>
-        <form method="post" action="${req.url("/logout")}">${csrfField(req)}<button>Sign out</button></form>
-    </header>
-    ${!canWrite(req) && html`<p class="notice">You can read this list but not change it.</p>`}
-    <main>${Todos(req, model)}</main>`);
+import { added, toggled, removed, doneCleared, lists, LIST, MAX_TODOS, filterOf, view } from "./todo/state.js";
+import { COOKIE, SESSION_SECONDS, DUMMY_HASH, users, sessionKey, cookieOptions, session, signedIn } from "./todo/auth.js";
+import { Layout, Login, Todos, Home } from "./todo/views.js";
 
 // --- Routes --------------------------------------------------------------------
 

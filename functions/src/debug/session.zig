@@ -220,6 +220,16 @@ pub const Session = struct {
         return self.addScriptShown(url, null, source, builtin);
     }
 
+    /// Register one of the run's files besides its entry (ADR-0006
+    /// Bundles). When the client named the entry's file (`source_url`), the
+    /// file is shown at its place next to it, so breakpoints set in it
+    /// apply.
+    pub fn addModule(self: *Session, name: []const u8, source: []const u8) error{OutOfMemory}!usize {
+        const shown = if (self.source_url) |url| try moduleUrl(self.allocator, url, name) else null;
+        defer if (shown) |text| self.allocator.free(text);
+        return self.addScriptShown(name, shown, source, false);
+    }
+
     fn addScriptShown(self: *Session, url: []const u8, shown_url: ?[]const u8, source: []const u8, builtin: bool) error{OutOfMemory}!usize {
         for (self.scripts.items, 0..) |script, index| {
             if (std.mem.eql(u8, script.url, url)) return index;
@@ -1099,6 +1109,47 @@ fn writeScope(s: *std.json.Stringify, kind: []const u8, object_id: u32) !void {
     try s.objectField("object");
     try s.print("{{\"type\":\"object\",\"className\":\"Object\",\"description\":\"Object\",\"objectId\":\"{d}\"}}", .{object_id});
     try s.endObject();
+}
+
+/// The URL of the bundle file `name` (`./lib/view.js`, `../shared/a.js`)
+/// when the entry is at `entry_url` (`file:///app/todo.js`). Owned by the
+/// caller.
+pub fn moduleUrl(allocator: std.mem.Allocator, entry_url: []const u8, name: []const u8) error{OutOfMemory}![]u8 {
+    const root_end = if (std.mem.find(u8, entry_url, "://")) |at| at + 3 else 0;
+    var directory = entry_url[0 .. std.mem.findScalarLast(u8, entry_url, '/') orelse return allocator.dupe(u8, name)];
+    var rest = name;
+    if (std.mem.startsWith(u8, rest, "./")) rest = rest[2..];
+    // Above the root stays at the root, as in a browser.
+    while (std.mem.startsWith(u8, rest, "../")) : (rest = rest[3..]) {
+        const slash = std.mem.findScalarLast(u8, directory, '/') orelse continue;
+        if (slash >= root_end) directory = directory[0..slash];
+    }
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.appendSlice(allocator, directory);
+    try out.append(allocator, '/');
+    for (rest) |byte| {
+        if (std.ascii.isAlphanumeric(byte) or std.mem.findScalar(u8, "-._~!$&'()*+,;=:@/", byte) != null) {
+            try out.append(allocator, byte);
+        } else {
+            try out.print(allocator, "%{X:0>2}", .{byte});
+        }
+    }
+    return out.toOwnedSlice(allocator);
+}
+
+test "a bundle file's URL is next to the entry's" {
+    const cases = [_][3][]const u8{
+        .{ "file:///home/me/app/todo.js", "./lib/view.js", "file:///home/me/app/lib/view.js" },
+        .{ "file:///home/me/app/todo.js", "../shared/a b.js", "file:///home/me/shared/a%20b.js" },
+        .{ "file:///app.js", "../../x.js", "file:///x.js" },
+        .{ "todo.js", "./x.js", "./x.js" },
+    };
+    for (cases) |case| {
+        const url = try moduleUrl(std.testing.allocator, case[0], case[1]);
+        defer std.testing.allocator.free(url);
+        try std.testing.expectEqualStrings(case[2], url);
+    }
 }
 
 fn writeScriptParsed(s: *std.json.Stringify, index: usize, script: Script) !void {

@@ -14,6 +14,7 @@
 //! - `htmx_assets` holds the htmx files the server serves to pages.
 //! - `trace` links invocations into traces (W3C `traceparent`).
 //! - `debug` debugs one run over the DevTools protocol (ADR-0013).
+//! - `bundle` holds a function made of several files (ADR-0006 Bundles).
 
 pub const runtime = @import("runtime.zig");
 pub const pool = @import("pool.zig");
@@ -30,6 +31,7 @@ pub const trace = @import("trace.zig");
 pub const redact = @import("redact.zig");
 pub const trace_host = @import("trace_host.zig");
 pub const debug = @import("debug.zig");
+pub const bundle = @import("bundle.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -54,4 +56,5 @@ test {
     _ = redact;
     _ = trace_host;
     _ = debug;
+    _ = bundle;
 }
