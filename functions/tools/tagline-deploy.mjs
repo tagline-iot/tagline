@@ -23,11 +23,7 @@ if (!existsSync(tool)) fail(`${tool} is missing: build it with (cd functions && 
 
 const { file, hash } = readSource(process.argv[2]);
 const { fn, entryFile, same } = await findFunction(file, hash);
-const capturing = fn.manifest?.debug?.capture_events === true;
-if (same && capturing) {
-    console.log(`${tenant}/${fn.name}@${fn.version} is ${basename(entryFile)} already, and records its requests.`);
-    process.exit(0);
-}
+if (same) console.log(`${basename(entryFile)} has not changed since ${tenant}/${fn.name}@${fn.version}; deploying it again as a new version.`);
 
 const manifest = { ...fn.manifest, debug: { ...fn.manifest?.debug, capture_events: true } };
 const work = mkdtempSync(join(tmpdir(), "tagline-deploy-"));

@@ -4,7 +4,7 @@
 // Environment: TAGLINE_URL (http://127.0.0.1:9080), TAGLINE_ADMIN_USER and
 // TAGLINE_ADMIN_PASS (admin/admin), TAGLINE_TENANT (acme).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -55,6 +55,45 @@ function readLinks() {
         return {};
     }
 }
+function forget(file) {
+    const links = readLinks();
+    if (!(linkKey(file) in links)) return;
+    delete links[linkKey(file)];
+    writeFileSync(linksFile, JSON.stringify(links, null, 2) + "\n");
+}
+
+/** Whether `source` exports `name`, as a function's entry exports its handler. */
+const exportsName = (source, name) =>
+    new RegExp(`export\\s+(async\\s+)?(function\\*?|const|let|var|class)\\s+${name}\\b|export\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`).test(source);
+
+/**
+ * The file next to `file`, or one directory up, that imports it and exports
+ * `handler`: the entry of the function `file` belongs to.
+ */
+function importerOf(file, handler) {
+    for (const directory of [dirname(file), dirname(dirname(file))]) {
+        for (const name of readdirSync(directory)) {
+            const candidate = join(directory, name);
+            if (candidate === file || !/\.m?js$/.test(name) || name.endsWith(".debug.mjs")) continue;
+            const source = readFileSync(candidate, "utf8");
+            if (!exportsName(source, handler)) continue;
+            const imports = [...source.matchAll(/\b(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)].map((match) => match[1]);
+            if (imports.some((specifier) => resolve(directory, specifier) === file)) return candidate;
+        }
+    }
+    return null;
+}
+
+/** The file a function was last deployed or debugged from, other than `file`. */
+function linkedEntry(name, file) {
+    const prefix = linkKey("");
+    for (const [key, linked] of Object.entries(readLinks())) {
+        const entry = key.slice(prefix.length);
+        if (key.startsWith(prefix) && linked === name && entry !== file && existsSync(entry)) return entry;
+    }
+    return null;
+}
+
 export function remember(file, name) {
     const links = readLinks();
     if (links[linkKey(file)] === name) return;
@@ -112,6 +151,14 @@ export async function findFunction(file, hash) {
                 break;
             }
         }
+        // Not one of the deployed files (the function was one file, or this
+        // file is new): the function's entry is still the file it was last
+        // deployed or debugged from, when there is one.
+        if (entryFile === file && version.source !== readFileSync(file, "utf8")) entryFile = linkedEntry(fn.name, file) ?? file;
+        // An entry exports the handler; a file that does not is imported by it.
+        const handler = fn.manifest?.handler ?? "handler";
+        if (!exportsName(readFileSync(entryFile, "utf8"), handler)) entryFile = importerOf(file, handler) ?? entryFile;
+        if (entryFile !== file) forget(file);
         remember(entryFile, fn.name);
         return { fn, entryFile, same: sameFiles(entryFile, version) };
     };
