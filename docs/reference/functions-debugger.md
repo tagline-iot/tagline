@@ -203,7 +203,10 @@ is debugged file by file: with `--source` (or F5), each imported file is
 shown at its place next to the entry file, and breakpoints set in any of
 them apply. Pressing F5 in an imported file debugs the function it belongs
 to, starting from its entry; *Tagline: deploy current file* deploys that
-entry with its files. The todos example is split this way: `todo.js` and
+entry with its files. *Tagline: check current file* (`tagline-fn check
+<file>`) compiles the function's files as a deploy would, without deploying,
+and lists syntax errors and imports that cannot be resolved in *Problems*.
+The todos example is split this way: `todo.js` and
 `todo/state.js`, `todo/auth.js`, `todo/views.js`.
 
 ### What the debugger does

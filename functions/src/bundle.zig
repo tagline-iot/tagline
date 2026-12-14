@@ -17,6 +17,7 @@
 
 const std = @import("std");
 const qjs = @import("quickjs").c_api;
+const runtime_mod = @import("runtime.zig");
 
 pub const magic = "\x00tagline-bundle/1\n";
 /// Files in one bundle, the entry included.
@@ -211,20 +212,55 @@ pub const Collected = struct {
     }
 };
 
+/// Why collecting failed, and where, when known.
+pub const Report = struct {
+    message: ?[]u8 = null,
+    /// The file the problem is in, on disk, and its 1-based position.
+    file: ?[]u8 = null,
+    line: u32 = 0,
+    column: u32 = 0,
+
+    pub fn deinit(self: *Report, allocator: std.mem.Allocator) void {
+        if (self.message) |text| allocator.free(text);
+        if (self.file) |text| allocator.free(text);
+        self.* = .{};
+    }
+};
+
+const Request = struct { name: []const u8, importer: []const u8, specifier: []const u8 };
+
 const Collector = struct {
     arena: std.mem.Allocator,
     io: std.Io,
     directory: []const u8,
     files: std.ArrayList(File) = .empty,
     max_file_bytes: usize,
+    /// Every import seen, to say where a failing one is.
+    requests: std.ArrayList(Request) = .empty,
+    /// The import that failed to load, when one did.
+    failed: ?[]const u8 = null,
+
+    /// Where the file `name` (`./lib/x.js`) is on disk.
+    fn diskPath(self: *Collector, name: []const u8) ![]u8 {
+        return std.fs.path.resolve(self.arena, &.{ self.directory, name });
+    }
+
+    fn source(self: *Collector, name: []const u8) ?[]const u8 {
+        for (self.files.items) |file| {
+            if (std.mem.eql(u8, file.path, name)) return file.source;
+        }
+        return null;
+    }
 };
 
 /// The file at `entry_path` and every local file it imports, directly or
 /// not, with static `import` and `export ... from`. Each file is compiled,
-/// not run. On error.InvalidBundle, `message` says why (a syntax error, a
-/// missing file, a package import); it is owned by the caller.
-pub fn collect(allocator: std.mem.Allocator, io: std.Io, entry_path: []const u8, max_file_bytes: usize, message: *?[]u8) (Error || error{CannotRead})!Collected {
-    message.* = null;
+/// not run, and `tagline:` imports must name modules the runtime has. On
+/// error.InvalidBundle or error.CannotRead, `report` says why (a syntax
+/// error, a missing file, a package or unknown module) and where; it is
+/// owned by the caller.
+pub fn collect(allocator: std.mem.Allocator, io: std.Io, entry_path: []const u8, max_file_bytes: usize, report: *Report) (Error || error{CannotRead})!Collected {
+    report.* = .{};
     var arena = std.heap.ArenaAllocator.init(allocator);
     errdefer arena.deinit();
     const a = arena.allocator();
@@ -239,17 +275,17 @@ pub fn collect(allocator: std.mem.Allocator, io: std.Io, entry_path: []const u8,
 
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     defer qjs.JS_FreeRuntime(runtime);
-    qjs.JS_SetModuleLoaderFunc(runtime, &quickjsNormalize, &collectModule, &collector);
+    qjs.JS_SetModuleLoaderFunc(runtime, &collectNormalize, &collectModule, &collector);
     const context = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
     defer qjs.JS_FreeContext(context);
 
     const entry_source = std.Io.Dir.cwd().readFileAlloc(io, entry_path, a, .limited(max_file_bytes + 1)) catch |err| {
-        message.* = try std.fmt.allocPrint(allocator, "cannot read {s}: {s}", .{ entry_path, @errorName(err) });
+        report.message = try std.fmt.allocPrint(allocator, "cannot read {s}: {s}", .{ entry_path, @errorName(err) });
         return error.CannotRead;
     };
     try collector.files.append(a, .{ .path = entry, .source = entry_source });
     if (!compile(context, entry, entry_source)) {
-        message.* = try exceptionMessage(allocator, context);
+        try describeFailure(allocator, context, &collector, report);
         return error.InvalidBundle;
     }
     if (collector.files.items.len > max_files) return error.TooManyFiles;
@@ -269,12 +305,33 @@ fn compile(context: *qjs.JSContext, name: []const u8, source: []const u8) bool {
     return true;
 }
 
+/// `quickjsNormalize`, remembering which file asked for what.
+fn collectNormalize(context: ?*qjs.JSContext, base_ptr: [*c]const u8, name_ptr: [*c]const u8, opaque_ptr: ?*anyopaque) callconv(.c) [*c]u8 {
+    const normalized = quickjsNormalize(context, base_ptr, name_ptr, null);
+    if (normalized == null) return normalized;
+    const collector: *Collector = @ptrCast(@alignCast(opaque_ptr.?));
+    const a = collector.arena;
+    const request = Request{
+        .name = a.dupe(u8, std.mem.span(normalized)) catch return normalized,
+        .importer = a.dupe(u8, std.mem.span(@as([*:0]const u8, @ptrCast(base_ptr)))) catch return normalized,
+        .specifier = a.dupe(u8, std.mem.span(@as([*:0]const u8, @ptrCast(name_ptr)))) catch return normalized,
+    };
+    collector.requests.append(a, request) catch {};
+    return normalized;
+}
+
 fn collectModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, opaque_ptr: ?*anyopaque) callconv(.c) ?*qjs.JSModuleDef {
     const context = maybe_context.?;
     const collector: *Collector = @ptrCast(@alignCast(opaque_ptr.?));
     const name = std.mem.span(@as([*:0]const u8, @ptrCast(name_ptr)));
-    if (std.mem.startsWith(u8, name, "tagline:")) return qjs.JS_NewCModule(context, name_ptr, &emptyInit);
+    if (std.mem.startsWith(u8, name, "tagline:")) {
+        if (runtime_mod.isHostModule(name)) return qjs.JS_NewCModule(context, name_ptr, &emptyInit);
+        collector.failed = name;
+        _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': there is no such tagline: module", name_ptr);
+        return null;
+    }
     if (!validPath(name)) {
+        collector.failed = name;
         if (std.mem.startsWith(u8, name, ".")) {
             _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': not a path to a file", name_ptr);
         } else {
@@ -282,14 +339,17 @@ fn collectModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, opaque_
         }
         return null;
     }
-    const path = std.fs.path.join(collector.arena, &.{ collector.directory, name }) catch return null;
+    const path = collector.diskPath(name) catch return null;
     const source = std.Io.Dir.cwd().readFileAlloc(collector.io, path, collector.arena, .limited(collector.max_file_bytes + 1)) catch |err| {
-        const text = std.fmt.allocPrintSentinel(collector.arena, "cannot import '{s}': cannot read {s} ({s})", .{ name, path, @errorName(err) }, 0) catch return null;
+        collector.failed = name;
+        const reason = if (err == error.FileNotFound) "no such file" else @errorName(err);
+        const text = std.fmt.allocPrintSentinel(collector.arena, "cannot import '{s}': {s}: {s}", .{ name, reason, path }, 0) catch return null;
         _ = qjs.JS_ThrowReferenceError(context, "%s", text.ptr);
         return null;
     };
     if (source.len > collector.max_file_bytes) {
-        _ = qjs.JS_ThrowRangeError(context, "%s is too large", path.ptr);
+        collector.failed = name;
+        _ = qjs.JS_ThrowRangeError(context, "cannot import '%s': the file is larger than 1 MiB", name_ptr);
         return null;
     }
     const owned_name = collector.arena.dupe(u8, name) catch return null;
@@ -297,8 +357,7 @@ fn collectModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, opaque_
     const source_z = collector.arena.dupeSentinel(u8, source, 0) catch return null;
     const compiled = qjs.JS_Eval(context, source_z.ptr, source.len, name_ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
     if (qjs.JS_IsException(compiled)) return null;
-    const quickjs = @import("quickjs");
-    const definition = quickjs.moduleDef(compiled);
+    const definition = @import("quickjs").moduleDef(compiled);
     // The module stays alive in the context; only this reference goes.
     qjs.JS_FreeValue(context, compiled);
     return definition;
@@ -308,22 +367,82 @@ fn emptyInit(_: ?*qjs.JSContext, _: ?*qjs.JSModuleDef) callconv(.c) c_int {
     return 0;
 }
 
-/// The pending exception, as text: "SyntaxError: ... at ./x.js:3".
-fn exceptionMessage(allocator: std.mem.Allocator, context: *qjs.JSContext) error{OutOfMemory}![]u8 {
+/// Fill `report` from the pending exception: the message, and the file and
+/// position from a failed import (the line that imports it) or from the
+/// stack (`at ./lib/x.js:5:2`, a syntax error).
+fn describeFailure(allocator: std.mem.Allocator, context: *qjs.JSContext, collector: *Collector, report: *Report) error{OutOfMemory}!void {
     const exception = qjs.JS_GetException(context);
     defer qjs.JS_FreeValue(context, exception);
     const text = qjs.JS_ToCString(context, exception);
     defer if (text != null) qjs.JS_FreeCString(context, text);
-    const message: []const u8 = if (text != null) std.mem.span(text) else "the function could not be compiled";
+    report.message = try allocator.dupe(u8, if (text != null) std.mem.span(text) else "the function could not be compiled");
+
+    if (collector.failed) |failed| {
+        for (collector.requests.items) |request| {
+            if (!std.mem.eql(u8, request.name, failed)) continue;
+            const importer_source = collector.source(request.importer) orelse break;
+            report.file = try allocator.dupe(u8, collector.diskPath(request.importer) catch break);
+            const at = specifierOffset(importer_source, request.specifier) orelse 0;
+            setPosition(report, importer_source, at);
+            return;
+        }
+        return;
+    }
     const stack = qjs.JS_GetPropertyStr(context, exception, "stack");
     defer qjs.JS_FreeValue(context, stack);
-    const stack_text = if (qjs.JS_IsString(stack)) qjs.JS_ToCString(context, stack) else null;
+    if (!qjs.JS_IsString(stack)) return;
+    const stack_text = qjs.JS_ToCString(context, stack);
     defer if (stack_text != null) qjs.JS_FreeCString(context, stack_text);
-    if (stack_text != null) {
-        const trimmed = std.mem.trim(u8, std.mem.span(stack_text), " \n");
-        if (trimmed.len > 0) return std.fmt.allocPrint(allocator, "{s}\n{s}", .{ message, trimmed });
+    if (stack_text == null) return;
+    var lines = std.mem.splitScalar(u8, std.mem.span(stack_text), '\n');
+    while (lines.next()) |raw| {
+        const line = std.mem.trim(u8, raw, " \t");
+        if (!std.mem.startsWith(u8, line, "at ")) continue;
+        const location = std.mem.trim(u8, line[3..], "()");
+        // name:line:column, or name:line
+        var parts = std.mem.splitBackwardsScalar(u8, location, ':');
+        const last = parts.next() orelse continue;
+        const middle = parts.next() orelse continue;
+        const name_end = parts.index orelse continue;
+        var name = location[0..name_end];
+        var line_number = std.fmt.parseInt(u32, middle, 10) catch 0;
+        var column = std.fmt.parseInt(u32, last, 10) catch 0;
+        if (line_number == 0) {
+            name = location[0 .. location.len - last.len - 1];
+            line_number = column;
+            column = 1;
+        }
+        if (collector.source(name) == null) continue;
+        report.file = try allocator.dupe(u8, collector.diskPath(name) catch return);
+        report.line = line_number;
+        report.column = column;
+        return;
     }
-    return allocator.dupe(u8, message);
+}
+
+/// Where `specifier` is quoted in `source`.
+fn specifierOffset(source: []const u8, specifier: []const u8) ?usize {
+    for ([_]u8{ '"', '\'' }) |quote| {
+        var at: usize = 0;
+        while (std.mem.findScalarPos(u8, source, at, quote)) |open| : (at = open + 1) {
+            const rest = source[open + 1 ..];
+            if (std.mem.startsWith(u8, rest, specifier) and rest.len > specifier.len and rest[specifier.len] == quote) return open + 1;
+        }
+    }
+    return null;
+}
+
+fn setPosition(report: *Report, source: []const u8, offset: usize) void {
+    var line: u32 = 1;
+    var line_start: usize = 0;
+    for (source[0..@min(offset, source.len)], 0..) |byte, index| {
+        if (byte == '\n') {
+            line += 1;
+            line_start = index + 1;
+        }
+    }
+    report.line = line;
+    report.column = @intCast(offset - line_start + 1);
 }
 
 const testing = std.testing;
@@ -395,13 +514,15 @@ test "collect follows static imports through the files on disk" {
     try tmp.dir.writeFile(io, .{ .sub_path = "app/package.js", .data = "import _ from \"lodash\";\nexport const handler = () => 1;" });
     try tmp.dir.writeFile(io, .{ .sub_path = "app/broken.js", .data = "import \"./lib/bad.js\";\nexport const handler = () => 1;" });
     try tmp.dir.writeFile(io, .{ .sub_path = "app/lib/bad.js", .data = "export const = ;" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/typo.js", .data = "// a typo\nimport { kv } from \"tagline:dta\";\nexport const handler = () => 1;" });
     const root = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(root);
 
-    var message: ?[]u8 = null;
+    var report: Report = .{};
+    defer report.deinit(testing.allocator);
     const main_path = try std.fs.path.join(testing.allocator, &.{ root, "app/main.js" });
     defer testing.allocator.free(main_path);
-    var collected = try collect(testing.allocator, io, main_path, 1 << 20, &message);
+    var collected = try collect(testing.allocator, io, main_path, 1 << 20, &report);
     defer collected.deinit();
     try testing.expectEqualStrings("./main.js", collected.entry);
     try testing.expectEqual(@as(usize, 3), collected.files.len);
@@ -414,25 +535,30 @@ test "collect follows static imports through the files on disk" {
 
     const alone_path = try std.fs.path.join(testing.allocator, &.{ root, "app/alone.js" });
     defer testing.allocator.free(alone_path);
-    var alone = try collect(testing.allocator, io, alone_path, 1 << 20, &message);
+    var alone = try collect(testing.allocator, io, alone_path, 1 << 20, &report);
     defer alone.deinit();
     const plain = try alone.source(testing.allocator);
     defer testing.allocator.free(plain);
     try testing.expectEqualStrings("export const handler = () => 1;", plain);
 
-    const failures = [_]struct { file: []const u8, expected: []const u8 }{
-        .{ .file = "app/missing.js", .expected = "cannot import './nope.js': cannot read" },
-        .{ .file = "app/package.js", .expected = "cannot import 'lodash': a function imports tagline: modules and its own files" },
-        .{ .file = "app/broken.js", .expected = "SyntaxError" },
+    const failures = [_]struct { file: []const u8, expected: []const u8, at: []const u8, line: u32, column: u32 }{
+        .{ .file = "app/missing.js", .expected = "cannot import './nope.js': no such file", .at = "app/missing.js", .line = 1, .column = 9 },
+        .{ .file = "app/package.js", .expected = "cannot import 'lodash': a function imports tagline: modules and its own files", .at = "app/package.js", .line = 1, .column = 16 },
+        .{ .file = "app/broken.js", .expected = "SyntaxError", .at = "app/lib/bad.js", .line = 1, .column = 14 },
+        .{ .file = "app/typo.js", .expected = "cannot import 'tagline:dta': there is no such tagline: module", .at = "app/typo.js", .line = 2, .column = 21 },
     };
     for (failures) |failure| {
         const path = try std.fs.path.join(testing.allocator, &.{ root, failure.file });
         defer testing.allocator.free(path);
-        try testing.expectError(error.InvalidBundle, collect(testing.allocator, io, path, 1 << 20, &message));
-        defer testing.allocator.free(message.?);
-        if (std.mem.find(u8, message.?, failure.expected) == null) {
-            std.debug.print("message: {s}\n", .{message.?});
+        try testing.expectError(error.InvalidBundle, collect(testing.allocator, io, path, 1 << 20, &report));
+        const at = try std.fs.path.join(testing.allocator, &.{ root, failure.at });
+        defer testing.allocator.free(at);
+        if (std.mem.find(u8, report.message.?, failure.expected) == null or !std.mem.eql(u8, report.file orelse "", at) or
+            report.line != failure.line or report.column != failure.column)
+        {
+            std.debug.print("got {s}:{d}:{d}: {s}\n", .{ report.file orelse "-", report.line, report.column, report.message.? });
             return error.TestUnexpectedResult;
         }
+        report.deinit(testing.allocator);
     }
 }

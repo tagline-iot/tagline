@@ -794,10 +794,10 @@ fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8,
     const io = init.io;
     const cwd = std.Io.Dir.cwd();
     // The file and the local files it imports (ADR-0006 Bundles).
-    var message: ?[]u8 = null;
-    defer if (message) |text| allocator.free(text);
-    var collected = functions.bundle.collect(allocator, io, path, max_source_bytes, &message) catch |err| return switch (err) {
-        error.CannotRead, error.InvalidBundle => fail("{s}", .{message orelse @errorName(err)}),
+    var report: functions.bundle.Report = .{};
+    defer report.deinit(allocator);
+    var collected = functions.bundle.collect(allocator, io, path, max_source_bytes, &report) catch |err| return switch (err) {
+        error.CannotRead, error.InvalidBundle => printReport(&report),
         error.TooManyFiles => fail("{s} imports more than {d} files", .{ path, functions.bundle.max_files }),
         error.InvalidPath => fail("{s}: the file name cannot be used in a function", .{path}),
         else => |other| other,
@@ -858,6 +858,15 @@ fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8,
     const target = try std.fmt.allocPrint(allocator, "/api/functions/{s}/{s}", .{ tenant, name });
     defer allocator.free(target);
     return send(init, options.server, .PUT, target, body.written());
+}
+
+/// A failed collection, as `file:line:column: error: message`; exits 1.
+pub fn printReport(report: *const functions.bundle.Report) u8 {
+    const message = report.message orelse "the function could not be compiled";
+    if (report.file) |file| {
+        std.debug.print("{s}:{d}:{d}: error: {s}\n", .{ file, @max(report.line, 1), @max(report.column, 1), message });
+    } else std.debug.print("error: {s}\n", .{message});
+    return 1;
 }
 
 fn list(init: std.process.Init, options: *Options) !u8 {

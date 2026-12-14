@@ -111,6 +111,33 @@
       "problemMatcher": []
     },
     {
+      // Problems show in the Problems view and in the files.
+      "label": "Tagline: check current file",
+      "detail": "Compile the open file and the files it imports, as deploy would, without deploying",
+      "type": "shell",
+      "command": "zig build && zig-out/bin/tagline-fn check \"${file}\"",
+      "options": {
+        "cwd": "${workspaceFolder}/functions"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": {
+        "owner": "tagline-check",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(/.+):(\\d+):(\\d+): error: (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4,
+          "severity": 1
+        }
+      }
+    },
+    {
       "label": "Tagline: deploy current file",
       "detail": "Deploy the open file again as its function, recording requests for the debugger (--capture-events)",
       "type": "shell",
@@ -128,7 +155,18 @@
         "panel": "dedicated",
         "clear": true
       },
-      "problemMatcher": []
+      "problemMatcher": {
+        "owner": "tagline-check",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(/.+):(\\d+):(\\d+): error: (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4,
+          "severity": 1
+        }
+      }
     },
     {
       "label": "Tagline: test",

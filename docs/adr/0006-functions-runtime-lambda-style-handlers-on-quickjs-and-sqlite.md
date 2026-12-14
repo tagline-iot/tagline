@@ -179,8 +179,9 @@ resolved.
 - `tagline-fn deploy` (and `tagline-fn run`) compiles the entry, without
   running it, and follows its static imports through the files on disk
   (`functions/src/bundle.zig`). A file that imports nothing local deploys as
-  before. A missing file, a syntax error or a package import fails the
-  deploy, with the file's name.
+  before. A missing file, a syntax error, a package import or an unknown
+  `tagline:` module fails the deploy, as `file:line:column: error: ...`.
+  `tagline-fn check <file>` does only this, without deploying.
 - The deploy request then carries `entry` (`./todo.js`) and `modules`, the
   other files by path relative to the entry's directory (`./lib/view.js`,
   `../shared/auth.js`). The server stores the files as one bundle: a marker

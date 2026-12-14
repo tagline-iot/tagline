@@ -619,6 +619,7 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
         .{ .name = "tagline:crypto/core", .init = &initCryptoCoreModule, .exports = &.{"core"} },
     };
+    comptime for (modules, native_module_names) |module, known| std.debug.assert(std.mem.eql(u8, module.name, known));
     // Modules written in JavaScript, precompiled to bytecode by the build
     // (functions/build.zig); the source is the fallback.
     for (builtin_modules.modules) |module| {
@@ -662,6 +663,22 @@ fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const 
     // The context keeps the module; only this reference goes.
     qjs.JS_FreeValue(context, compiled);
     return definition;
+}
+
+/// The modules written in Zig; `loadModule` defines them.
+const native_module_names = [_][]const u8{ "tagline:data", "tagline:events", "tagline:log", "tagline:secrets", "tagline:crypto/core" };
+
+/// Whether a function can import `name`: a module the runtime provides.
+pub fn isHostModule(name: []const u8) bool {
+    for (native_module_names) |known| if (std.mem.eql(u8, name, known)) return true;
+    for (builtin_modules.modules) |module| if (std.mem.eql(u8, name, module.name)) return true;
+    return false;
+}
+
+test "the runtime's own modules are known by name" {
+    for ([_][]const u8{ "tagline:data", "tagline:log", "tagline:http", "tagline:crypto", "tagline:underscore" }) |name| try testing.expect(isHostModule(name));
+    try testing.expect(!isHostModule("tagline:dta"));
+    try testing.expect(!isHostModule("./x.js"));
 }
 
 /// Counts built-in module loads that fell back to compiling source; the

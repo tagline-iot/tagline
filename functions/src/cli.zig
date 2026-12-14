@@ -7,6 +7,7 @@
 //!     tagline-fn run handler.js --isolate      (in a confined child process)
 //!     tagline-fn run handler.js --trace        (print each host call)
 //!     tagline-fn sandbox-check                 (verify the sandbox policy)
+//!     tagline-fn check handler.js              (compile it and its imports, as deploy would)
 //!
 //!     tagline-fn deploy acme hello handler.js --kv rw   (register a function)
 //!     tagline-fn list acme
@@ -28,6 +29,8 @@ const Options = local.Options;
 const usage =
     \\usage: tagline-fn run <handler.js> [event-json] [options]
     \\       tagline-fn sandbox-check
+    \\       tagline-fn check <handler.js>      compile it and the files it imports, as deploy
+    \\                                          would, without running or deploying anything
     \\       tagline-fn deploy | list | invoke | worker | stream | secret | asset | logs | replay | debug ...   (see tagline-fn deploy --help)
     \\
     \\options:
@@ -60,6 +63,9 @@ pub fn main(init: std.process.Init) !u8 {
         std.debug.print("ok: file and socket calls are refused, other system calls are fatal\n", .{});
         return 0;
     }
+    if (init.minimal.args.vector.len == 3 and std.mem.eql(u8, std.mem.span(init.minimal.args.vector[1]), "check")) {
+        return check(init, std.mem.span(init.minimal.args.vector[2]));
+    }
     var arguments = std.process.Args.Iterator.init(init.minimal.args);
     _ = arguments.next();
     if (init.minimal.args.vector.len >= 2) {
@@ -77,10 +83,10 @@ pub fn main(init: std.process.Init) !u8 {
 
     const cwd = std.Io.Dir.cwd();
     // The file and the local files it imports (ADR-0006 Bundles).
-    var message: ?[]u8 = null;
-    defer if (message) |text| allocator.free(text);
-    var collected = functions.bundle.collect(allocator, io, options.path, 1024 * 1024, &message) catch |err| return switch (err) {
-        error.CannotRead, error.InvalidBundle => fail("{s}", .{message orelse @errorName(err)}),
+    var report: functions.bundle.Report = .{};
+    defer report.deinit(allocator);
+    var collected = functions.bundle.collect(allocator, io, options.path, 1024 * 1024, &report) catch |err| return switch (err) {
+        error.CannotRead, error.InvalidBundle => remote.printReport(&report),
         else => fail("{s}: {s}", .{ options.path, @errorName(err) }),
     };
     defer collected.deinit();
@@ -105,6 +111,39 @@ pub fn main(init: std.process.Init) !u8 {
         .manifest_json = manifest_json,
         .manifest_name = options.manifest orelse "",
     });
+}
+
+/// `tagline-fn check <handler.js>`: what `deploy` collects and compiles,
+/// without running or sending anything. Problems print as
+/// `file:line:column: error: message`, with the file's absolute path.
+fn check(init: std.process.Init, argument: []const u8) !u8 {
+    const allocator = init.gpa;
+    const io = init.io;
+    const path = std.Io.Dir.cwd().realPathFileAlloc(io, argument, allocator) catch |err| return fail("cannot read {s}: {s}", .{ argument, @errorName(err) });
+    defer allocator.free(path);
+    var report: functions.bundle.Report = .{};
+    defer report.deinit(allocator);
+    var collected = functions.bundle.collect(allocator, io, path, remote.max_source_bytes, &report) catch |err| return switch (err) {
+        error.CannotRead, error.InvalidBundle => remote.printReport(&report),
+        error.TooManyFiles => fail("{s} imports more than {d} files", .{ path, functions.bundle.max_files }),
+        error.InvalidPath => fail("{s}: the file name cannot be used in a function", .{path}),
+        else => |other| other,
+    };
+    defer collected.deinit();
+    for (collected.files) |file| {
+        if (!std.unicode.utf8ValidateSlice(file.source)) return fail("{s} is not UTF-8", .{file.path});
+    }
+    const deployed = try collected.source(allocator);
+    defer allocator.free(deployed);
+    const kib = (deployed.len + 1023) / 1024;
+    if (deployed.len > remote.max_source_bytes) return fail("{s} and the files it imports are {d} KiB together; a function is at most 1 MiB", .{ std.fs.path.basename(path), kib });
+    std.debug.print("ok: {s} compiles", .{std.fs.path.basename(path)});
+    if (collected.files.len > 1) {
+        std.debug.print(", with {d} imported file{s}:", .{ collected.files.len - 1, if (collected.files.len == 2) "" else "s" });
+        for (collected.files[1..]) |file| std.debug.print(" {s}", .{file.path});
+    }
+    std.debug.print(" ({d} KiB of 1 MiB). It can be deployed.\n", .{kib});
+    return 0;
 }
 
 fn fail(comptime format: []const u8, args: anytype) u8 {
