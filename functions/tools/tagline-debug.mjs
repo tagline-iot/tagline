@@ -5,9 +5,10 @@
 //
 //   node functions/tools/tagline-debug.mjs <file.js> [event]
 //
-// The function: the deployed function whose source has the file's SHA-256.
-// Without one, the function named like the file, with a warning that
-// breakpoint lines may be off.
+// The function: the deployed function whose source is the file; otherwise
+// the one the file was deployed or debugged as before, the one named like
+// the file, or the one you choose (deployed.mjs). When the file differs from
+// it, a warning says breakpoint lines may be off.
 //
 // The events offered, in this order:
 //   - the last 3 requests to this version, newest first, when it captures
@@ -33,59 +34,25 @@
 // VS Code entry "Tagline: debug current file" attaches there. It exits when
 // the debugger disconnects, and closes the session when it is stopped.
 //
-// Environment: TAGLINE_URL (http://127.0.0.1:9080), TAGLINE_ADMIN_USER and
-// TAGLINE_ADMIN_PASS (admin/admin), TAGLINE_TENANT (acme).
+// Environment: see deployed.mjs, and TAGLINE_DEBUG_PORT (9229).
 import net from "node:net";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
+import { admin, api, ask, base, fail, findFunction, readSource, tenant } from "./deployed.mjs";
 
-const base = (process.env.TAGLINE_URL || "http://127.0.0.1:9080").replace(/\/$/, "");
-const admin = "Basic " + Buffer.from(`${process.env.TAGLINE_ADMIN_USER || "admin"}:${process.env.TAGLINE_ADMIN_PASS || "admin"}`).toString("base64");
-const tenant = process.env.TAGLINE_TENANT || "acme";
 const relayPort = Number(process.env.TAGLINE_DEBUG_PORT || 9229);
-
-const fail = (message) => {
-    console.error(`error: ${message}`);
-    process.exit(1);
-};
-
-async function api(method, path, body) {
-    const response = await fetch(`${base}${path}`, {
-        method,
-        headers: { authorization: admin, "content-type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-    }).catch((err) => fail(`cannot reach ${base}: ${err.cause?.code || err.message}. Is the server running?`));
-    const text = await response.text();
-    let json = null;
-    try {
-        json = JSON.parse(text);
-    } catch {}
-    return { status: response.status, json, text };
-}
 
 // --- which function -------------------------------------------------------------
 
 const [fileArgument, eventArgument] = process.argv.slice(2);
-if (!fileArgument) fail("usage: tagline-debug.mjs <file.js> [event]");
-if (!existsSync(fileArgument)) fail(`no such file: ${fileArgument}`);
-const file = realpathSync(fileArgument);
+const { file: openFile, hash } = readSource(fileArgument);
+// For a file the function imports, the session starts from the function's
+// entry; breakpoints apply in each of its files.
+const { fn, entryFile: file, same } = await findFunction(openFile, hash);
 const stem = basename(file, extname(file));
-const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
-
-const listed = await api("GET", `/api/functions/${tenant}`);
-if (listed.status !== 200) fail(`listing ${tenant}'s functions: ${listed.status} ${listed.text}`);
-const deployed = listed.json.functions;
-let fn = deployed.find((item) => item.sha256 === hash);
-if (!fn) {
-    fn = deployed.find((item) => item.name === stem);
-    if (!fn) {
-        fail(`${basename(file)} is not deployed in tenant ${tenant}: no function has its content or its name (deployed: ${deployed.map((item) => item.name).join(", ") || "none"})`);
-    }
-    console.log(`warning: ${basename(file)} differs from ${fn.name}@${fn.version} as deployed; breakpoint lines may be off. Deploy it again to debug this version.`);
-}
+if (file !== openFile) console.log(`${basename(openFile)} is part of ${fn.name}, deployed from ${basename(file)}.`);
+if (!same) console.log(`warning: the files differ from ${fn.name}@${fn.version} as deployed; breakpoint lines may be off. Deploy again ("Tagline: deploy current file") to debug this version.`);
 
 // --- which event ----------------------------------------------------------------
 
@@ -118,7 +85,7 @@ if (capturing) {
     }
     if (found === 0) console.log(`No requests to ${fn.name}@${fn.version} recorded yet: make one (in a browser, with curl, ...), then debug again.`);
 } else {
-    console.log(`${fn.name} does not record its requests. To debug real ones, deploy it with --capture-events, make a request, then debug again.`);
+    console.log(`${fn.name} does not record its requests. To debug real ones, deploy it with "Tagline: deploy current file" (or --capture-events), make a request, then debug again.`);
 }
 for (const [name, make] of Object.entries(events)) choices.push({ name, label: `${name} (${basename(module)})`, make: () => make(context) });
 choices.push({ name: "empty", label: "empty event {}", make: async () => ({}) });
@@ -132,9 +99,7 @@ async function choose() {
     if (choices.length === 1 || !process.stdin.isTTY) return choices[0];
     console.log(`Debug ${tenant}/${fn.name}@${fn.version} with which event?`);
     choices.forEach((choice, index) => console.log(`  ${index + 1}) ${choice.label}`));
-    const prompt = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = (await prompt.question(`Event [1]: `)).trim();
-    prompt.close();
+    const answer = await ask("Event [1]: ");
     if (answer === "") return choices[0];
     return choices.find((choice) => choice.name === answer) ?? choices[Number(answer) - 1] ?? fail(`no event ${answer}`);
 }

@@ -150,7 +150,9 @@ In this repository, VS Code (or VSCodium) can debug the function in the open
 file against a request you just made:
 
 1. Deploy the function with `--capture-events`, so the server records its
-   requests.
+   requests. The task *Tagline: deploy current file* does this for the open
+   file: it deploys it as its function again, with the function's current
+   triggers and grants and capture turned on.
 2. Make the request: in a browser, with curl, or wait for its trigger.
 3. Open the function's file, choose *Tagline: debug current file* in *Run
    and Debug*, set breakpoints, and press F5.
@@ -158,9 +160,13 @@ file against a request you just made:
    for the latest. The run replays it and stops at your breakpoints.
 
 The entry runs `functions/tools/tagline-debug.mjs <file>`, which you can
-also run from a terminal. It finds the deployed function whose source has
-the file's SHA-256; if none does, it takes the function named like the file
-and warns that lines may be off. Only requests to that version are listed,
+also run from a terminal (`functions/tools/tagline-deploy.mjs <file>` is
+the deploy task). Both find the function the file is: the deployed function
+whose source has the file's SHA-256; otherwise the one the file was
+deployed or debugged as before, the one named like the file, or the one you
+choose in the terminal. The choice is kept in
+`~/.cache/tagline-debug/links.json`. When the file differs from the
+deployed version, debugging warns that lines may be off. Only requests to that version are listed,
 so redeploying starts the list again. It creates the session with the file
 as `sourceUrl` and relays it to `ws://127.0.0.1:9229/`, where the editor
 attaches. Stopping the debugger closes the session.
@@ -188,6 +194,17 @@ To choose without the prompt, give the request's number or ID (or a
 prepared event's name) as the second argument or in `TAGLINE_DEBUG_EVENT`.
 The script reads `TAGLINE_URL`, `TAGLINE_ADMIN_USER`, `TAGLINE_ADMIN_PASS`,
 `TAGLINE_TENANT` (`acme`) and `TAGLINE_DEBUG_PORT` (`9229`).
+
+### Functions of several files
+
+A function deployed with the files it imports ([ADR-0006
+Bundles](../adr/0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md#bundles))
+is debugged file by file: with `--source` (or F5), each imported file is
+shown at its place next to the entry file, and breakpoints set in any of
+them apply. Pressing F5 in an imported file debugs the function it belongs
+to, starting from its entry; *Tagline: deploy current file* deploys that
+entry with its files. The todos example is split this way: `todo.js` and
+`todo/state.js`, `todo/auth.js`, `todo/views.js`.
 
 ### What the debugger does
 

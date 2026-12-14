@@ -101,12 +101,32 @@
     },
     {
       "label": "Tagline: stop debug session",
-      "detail": "End the debug session task (run after debugging stops)",
+      "detail": "End the debug session task (run after debugging stops); it closes the session on the server",
       "type": "shell",
-      "command": "echo ${input:stopDebugSession}",
+      "command": "pkill -TERM -f 'functions/tools/[t]agline-debug[.]mjs'; true",
       "presentation": {
         "reveal": "never",
         "close": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: deploy current file",
+      "detail": "Deploy the open file again as its function, recording requests for the debugger (--capture-events)",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "functions/tools/tagline-deploy.mjs",
+        "${file}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "clear": true
       },
       "problemMatcher": []
     },
@@ -185,14 +205,6 @@
         "clear": true
       },
       "problemMatcher": []
-    }
-  ],
-  "inputs": [
-    {
-      "id": "stopDebugSession",
-      "type": "command",
-      "command": "workbench.action.tasks.terminate",
-      "args": "Tagline: debug session for current file"
     }
   ]
 }
