@@ -33,6 +33,79 @@
         "panel": "dedicated",
         "clear": true
       },
+      // Tells tasks that depend on this one when the server is up.
+      "problemMatcher": {
+        "owner": "tagline-run",
+        "pattern": { "regexp": "^__never__ (.*): (.*)$", "file": 1, "message": 2 },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "==> DB:",
+          "endsPattern": "http listener started"
+        }
+      }
+    },
+    {
+      "label": "Tagline: deploy todos",
+      "detail": "Deploy the todos example to tenant acme on the running server (alice/alice, bob/bob)",
+      "type": "shell",
+      "command": "zig build && TODO_ALICE_PASSWORD=alice TODO_BOB_PASSWORD=bob examples/deploy.sh todo",
+      "options": {
+        "cwd": "${workspaceFolder}/functions"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: run with todos",
+      "detail": "Start the server, then deploy the todos example; open http://127.0.0.1:9080/fn/acme/todos/",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "Tagline: run",
+        "Tagline: deploy todos"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline: todos debug session",
+      "detail": "Create a debug session for the todos function and relay it to ws://127.0.0.1:9229/",
+      "type": "shell",
+      "command": "node",
+      "args": [
+        "functions/examples/todo-debug.mjs",
+        "${input:todoScenario}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      // Ready once the relay listens; the task ends when the debugger leaves.
+      "problemMatcher": {
+        "owner": "tagline-debug",
+        "pattern": { "regexp": "^__never__ (.*): (.*)$", "file": 1, "message": 2 },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "^__never__$",
+          "endsPattern": "^(Debug session ready|error: )"
+        }
+      }
+    },
+    {
+      "label": "Tagline: stop todos debug session",
+      "detail": "End the todos debug session task (run after debugging stops)",
+      "type": "shell",
+      "command": "echo ${input:stopTodoDebugSession}",
+      "presentation": {
+        "reveal": "never",
+        "close": true
+      },
       "problemMatcher": []
     },
     {
@@ -110,6 +183,26 @@
         "clear": true
       },
       "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "todoScenario",
+      "type": "pickString",
+      "description": "Which todos request to debug",
+      "options": [
+        { "label": "page: GET / as alice (the list)", "value": "page" },
+        { "label": "add: POST /todos as alice (adds a todo, discarded)", "value": "add" },
+        { "label": "login: POST /login as alice (password check)", "value": "login" },
+        { "label": "signed-out: GET / without a session (redirect)", "value": "signed-out" }
+      ],
+      "default": "page"
+    },
+    {
+      "id": "stopTodoDebugSession",
+      "type": "command",
+      "command": "workbench.action.tasks.terminate",
+      "args": "Tagline: todos debug session"
     }
   ]
 }

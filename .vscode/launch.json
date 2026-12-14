@@ -15,6 +15,17 @@
       },
       "preLaunchTask": "Tagline: build",
       "stopOnEntry": false
+    },
+    {
+      // Debugs one request of the todos function on the running server
+      // (ADR-0013). Start "Tagline: run with todos" first.
+      "name": "Tagline: debug todos",
+      "type": "node",
+      "request": "attach",
+      "websocketAddress": "ws://127.0.0.1:9229/",
+      "continueOnAttach": true,
+      "preLaunchTask": "Tagline: todos debug session",
+      "postDebugTask": "Tagline: stop todos debug session"
     }
   ]
 }
