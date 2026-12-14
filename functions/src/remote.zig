@@ -8,6 +8,7 @@
 const std = @import("std");
 const functions = @import("functions");
 const invocation_format = @import("invocation_format.zig");
+const local_run = @import("local.zig");
 
 pub const usage =
     \\usage: tagline-fn deploy <tenant> <name> <handler.js> [manifest options] [server options]
@@ -26,6 +27,7 @@ pub const usage =
     \\       tagline-fn asset delete <tenant> <path> [server options]
     \\       tagline-fn logs <tenant> [function] [--failed | --status <status>] [--trigger <trigger>] [--trace <trace-id>] [--limit <n>] [--follow] [--json] [server options]
     \\       tagline-fn logs <tenant> --id <invocation-id> [--json] [server options]
+    \\       tagline-fn replay <tenant> <invocation-id> [--data <path>] [--secret <name>=<value>]... [server options]
     \\
     \\deploy registers <handler.js> as the next version of function <name> for
     \\<tenant> and makes it active; the first deploy creates the tenant. With no
@@ -53,6 +55,8 @@ pub const usage =
     \\                           http on localhost); repeatable
     \\  --timeout-ms <n>  --cpu-ms <n>  --memory-mb <n>  --concurrency <n>
     \\  --log-level <level>      debug, info (default), warn or error: lower lines are dropped
+    \\  --capture-events         keep a redacted copy of each event for 24 hours, for
+    \\                           tagline-fn replay
     \\  --dry-run                print the request body instead of sending it
     \\
     \\worker deploy creates or replaces worker <name>, which feeds messages from
@@ -103,7 +107,7 @@ pub const usage =
 
 pub const max_source_bytes = 1024 * 1024;
 
-pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset, logs };
+pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset, logs, replay };
 
 pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
 
@@ -166,6 +170,7 @@ pub const ManifestFlags = struct {
     memory_mb: ?u32 = null,
     concurrency: ?u32 = null,
     log_level: ?functions.runtime.LogLevel = null,
+    capture_events: bool = false,
     /// Without trigger flags, write `"triggers": []` instead of leaving the
     /// server's default HTTP trigger.
     no_default_trigger: bool = false,
@@ -185,7 +190,7 @@ pub const ManifestFlags = struct {
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
             self.secrets.items.len != 0 or self.jwks.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null or
-            self.log_level != null;
+            self.log_level != null or self.capture_events;
     }
 };
 
@@ -219,9 +224,13 @@ const Options = struct {
     spec_path: ?[]const u8 = null,
     worker: WorkerFlags = .{},
     logs: LogsFlags = .{},
+    /// `tagline-fn replay`: the local data file and secrets.
+    replay_data: ?[]const u8 = null,
+    replay_secrets: std.ArrayList([]const u8) = .empty,
 
     fn deinit(self: *Options, allocator: std.mem.Allocator) void {
         self.positional.deinit(allocator);
+        self.replay_secrets.deinit(allocator);
         self.flags.deinit(allocator);
         self.worker.deinit(allocator);
     }
@@ -300,6 +309,7 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
         .secret => secret(init, &options),
         .asset => asset(init, &options),
         .logs => logs(init, &options),
+        .replay => replay(init, &options),
     } catch |err| fail("{s}", .{@errorName(err)});
 }
 
@@ -346,6 +356,10 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             if (!options.deploys(command)) return error.NotForThisCommand;
             options.dry_run = true;
             continue;
+        } else if (std.mem.eql(u8, argument, "--capture-events")) {
+            if (!options.deploys(command)) return error.NotForThisCommand;
+            flags.capture_events = true;
+            continue;
         } else if (std.mem.eql(u8, argument, "--clean-session")) {
             if (command != .worker or !options.deploys(command)) return error.NotForThisCommand;
             options.worker.clean_session = true;
@@ -383,6 +397,12 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         } else if (std.mem.eql(u8, argument, "--from-file")) {
             if (options.secret_action != .set) return error.NotForThisCommand;
             options.from_file = value;
+        } else if (command == .replay) {
+            if (std.mem.eql(u8, argument, "--data")) {
+                options.replay_data = value;
+            } else if (std.mem.eql(u8, argument, "--secret")) {
+                try options.replay_secrets.append(allocator, value);
+            } else return error.UnknownOption;
         } else if (command == .logs) {
             if (std.mem.eql(u8, argument, "--status")) {
                 options.logs.status = try queryWord(value);
@@ -459,6 +479,7 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             .list => count == 1,
         },
         .logs => if (options.logs.id != null) count == 1 else count == 1 or count == 2,
+        .replay => count == 2,
     };
     if (!valid_count) return error.WrongArgumentCount;
     if (command == .logs) {
@@ -593,6 +614,13 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
     if (flags.log_level) |level| {
         try json.objectField("log_level");
         try json.write(@tagName(level));
+    }
+    if (flags.capture_events) {
+        try json.objectField("debug");
+        try json.beginObject();
+        try json.objectField("capture_events");
+        try json.write(true);
+        try json.endObject();
     }
     const http = flags.http or flags.http_request or flags.public;
     if (http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0 or flags.no_default_trigger) {
@@ -1197,6 +1225,120 @@ fn logs(init: std.process.Init, options: *Options) !u8 {
     }
 }
 
+/// What `replay` runs, from an invocation record and the version it ran.
+const Replay = struct {
+    arena: std.heap.ArenaAllocator,
+    function: []const u8,
+    version: i64,
+    trigger: []const u8,
+    attempt: i64,
+    status: []const u8,
+    trace_id: ?[]const u8,
+    /// Null when the record has no captured event.
+    event_json: ?[]const u8,
+    manifest_json: []const u8,
+    source: []const u8,
+
+    fn deinit(self: *Replay) void {
+        self.arena.deinit();
+    }
+
+    /// Take the manifest and source from the version's JSON.
+    fn addVersion(self: *Replay, version_body: []const u8) !void {
+        const a = self.arena.allocator();
+        const version = try std.json.parseFromSliceLeaky(struct { manifest: std.json.Value, source: []const u8 }, a, version_body, verbatim);
+        self.manifest_json = try std.json.Stringify.valueAlloc(a, version.manifest, .{});
+        self.source = version.source;
+    }
+};
+
+/// Numbers stay as written, so the event runs as it was captured.
+const verbatim: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .allocate = .alloc_always, .parse_numbers = false };
+
+/// The record's part of a replay; the version is fetched with `addVersion`.
+fn replayOf(allocator: std.mem.Allocator, record_body: []const u8) !Replay {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    errdefer arena.deinit();
+    const a = arena.allocator();
+    const record = try std.json.parseFromSliceLeaky(struct {
+        function: []const u8,
+        version: i64,
+        trigger: []const u8 = "cli",
+        attempt: i64 = 1,
+        status: []const u8 = "",
+        traceId: ?[]const u8 = null,
+        event: ?std.json.Value = null,
+    }, a, record_body, verbatim);
+    return .{
+        .arena = arena,
+        .function = record.function,
+        .version = record.version,
+        .trigger = record.trigger,
+        .attempt = record.attempt,
+        .status = record.status,
+        .trace_id = record.traceId,
+        .event_json = if (record.event) |event| try std.json.Stringify.valueAlloc(a, event, .{}) else null,
+        .manifest_json = "",
+        .source = "",
+    };
+}
+
+/// `tagline-fn replay`: run a captured event against the version that
+/// handled it, on this machine with `--trace` (ADR-0012 Replay). Storage
+/// calls go to `--data` (an empty in-memory store without it), never to the
+/// server.
+fn replay(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const tenant = options.positional.items[0];
+    const id = options.positional.items[1];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+
+    const record_target = try std.fmt.allocPrint(allocator, "/api/invocations/{s}/{f}", .{ tenant, std.fmt.alt(std.Uri.Component{ .raw = id }, .formatEscaped) });
+    defer allocator.free(record_target);
+    var record_reply = call(init, options.server, .GET, record_target, null, "application/json") catch |err| return failCall(options.server, err);
+    defer record_reply.deinit(allocator);
+    if (!record_reply.ok()) {
+        record_reply.printError();
+        return 1;
+    }
+    var plan = replayOf(allocator, record_reply.body) catch return fail("unexpected reply: {s}", .{record_reply.body});
+    defer plan.deinit();
+    const event_json = plan.event_json orelse return fail(
+        "invocation {s} has no captured event: deploy {s} with --capture-events, and replay within 24 hours",
+        .{ id, plan.function },
+    );
+
+    const version_target = try std.fmt.allocPrint(allocator, "/api/functions/{s}/{s}/versions/{d}", .{ tenant, plan.function, plan.version });
+    defer allocator.free(version_target);
+    var version_reply = call(init, options.server, .GET, version_target, null, "application/json") catch |err| return failCall(options.server, err);
+    defer version_reply.deinit(allocator);
+    if (!version_reply.ok()) {
+        version_reply.printError();
+        return 1;
+    }
+    plan.addVersion(version_reply.body) catch return fail("unexpected reply: {s}", .{version_reply.body});
+
+    std.debug.print("[replay] {s}  {s}@{d}  {s}  attempt {d}: {s}; running locally{s}\n", .{
+        id,                                                                               plan.function, plan.version, plan.trigger, plan.attempt, plan.status,
+        if (options.replay_data == null) " against an empty store (pass --data)" else "",
+    });
+    const filename = try std.fmt.allocPrint(allocator, "{s}.js", .{plan.function});
+    defer allocator.free(filename);
+    // Without --data, an empty in-memory store, so storage calls work.
+    var run_options = local_run.Options{ .path = filename, .tenant = tenant, .data = options.replay_data orelse ":memory:", .trace = true, .secrets = options.replay_secrets };
+    return local_run.run(allocator, init.io, &run_options, .{
+        .source = plan.source,
+        .filename = filename,
+        .function_name = plan.function,
+        .event_json = event_json,
+        .manifest_json = plan.manifest_json,
+        .manifest_name = version_target,
+        .trigger = plan.trigger,
+        .version = plan.version,
+        .trace_id = plan.trace_id,
+    });
+}
+
 /// Send one request; print the response body on stdout for 2xx (exit 0),
 /// on stderr with the status otherwise (exit 1).
 fn send(init: std.process.Init, server: Server, method: std.http.Method, target: []const u8, body: ?[]const u8) !u8 {
@@ -1443,4 +1585,22 @@ test "basic authorization header" {
     const header = try basicAuthorization(std.testing.allocator, "admin", "secret");
     defer std.testing.allocator.free(header);
     try std.testing.expectEqualStrings("Basic YWRtaW46c2VjcmV0", header);
+}
+
+test "a replay takes the captured event and the version's manifest and source" {
+    const allocator = std.testing.allocator;
+    var plan = try replayOf(allocator,
+        \\{"seq":3,"id":"abc","function":"pay","version":2,"trigger":"http","attempt":1,"status":"exception",
+        \\ "traceId":"4bf92f3577b34da6a3ce929d0e0e4736","event":{"n":12345678901234567890,"password":"[redacted]"},"logs":[]}
+    );
+    defer plan.deinit();
+    try std.testing.expectEqualStrings("{\"n\":12345678901234567890,\"password\":\"[redacted]\"}", plan.event_json.?);
+    try plan.addVersion("{\"tenant\":\"acme\",\"name\":\"pay\",\"version\":2,\"manifest\":{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000}},\"source\":\"export const main = () => 1;\"}");
+    try std.testing.expectEqualStrings("{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000}}", plan.manifest_json);
+    try std.testing.expectEqualStrings("export const main = () => 1;", plan.source);
+    try std.testing.expectEqualStrings("4bf92f3577b34da6a3ce929d0e0e4736", plan.trace_id.?);
+
+    var uncaptured = try replayOf(allocator, "{\"function\":\"pay\",\"version\":1}");
+    defer uncaptured.deinit();
+    try std.testing.expect(uncaptured.event_json == null);
 }

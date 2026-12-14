@@ -2,6 +2,8 @@
 //!
 //!     PUT  /api/functions/:tenant/:name   deploy {"manifest": {...}, "source": "..."}
 //!     GET  /api/functions/:tenant         list active versions
+//!     GET  /api/functions/:tenant/:name/versions/:version
+//!                                         one version with its source
 //!     POST /fn/:tenant/:name              invoke synchronously (HTTP trigger)
 //!     POST /fn/:tenant/:name/async        enqueue an asynchronous invocation
 //!     *    /fn/:tenant/:name[/path...]    any method and sub-path, for an HTTP
@@ -94,6 +96,28 @@ pub fn list(ctx: *Context) !void {
     try ctx.res.setJson(.{ .tenant = tenant, .functions = items });
 }
 
+/// `{tenant, name, version, sha256, manifest, source}`: what `tagline-fn
+/// replay` runs (ADR-0012 Replay).
+pub fn getVersion(ctx: *Context) !void {
+    const functions = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const number = std.fmt.parseInt(i64, ctx.param("version") orelse return error.BadRequest, 10) catch
+        return fail(ctx, .bad_request, "invalid_version", "the version must be a number");
+    var version = (try functions.getVersion(ctx.allocator, target.tenant, target.name, number)) orelse
+        return fail(ctx, .not_found, "not_found", "no such function version");
+    defer version.deinit(ctx.allocator);
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    try ctx.res.setJson(.{
+        .tenant = version.tenant_id,
+        .name = version.name,
+        .version = version.version,
+        .sha256 = version.sha256,
+        .manifest = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), version.manifest, .{}) catch .null,
+        .source = version.source,
+    });
+}
+
 /// The request body is the event; an empty body is `{}`.
 fn eventJson(ctx: *Context) ?[]const u8 {
     const body = std.mem.trim(u8, ctx.req.body, " \t\r\n");
@@ -179,4 +203,31 @@ fn invocationError(ctx: *Context, err: anyerror) !void {
         error.NotStarted => unavailable(ctx),
         else => err,
     };
+}
+
+test "a deployed version is returned with its manifest and source" {
+    const testing = std.testing;
+    const service_test = @import("../../functions/service_test.zig");
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "pay", "{\"debug\":{\"capture_events\":true}}", "export const handler = () => 1;");
+    _ = try fixture.service.deploy("acme", "pay", "{}", "export const handler = () => 2;");
+
+    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    services.functions = fixture.service;
+    const Request = @import("../../../lib/http/request.zig").Request;
+    var ctx = Context.init(testing.allocator, services, Request.init(.GET, "/", "/", "", &.{}));
+    defer ctx.deinit();
+    try ctx.setParams(&.{ .{ .name = "tenant", .value = "acme" }, .{ .name = "name", .value = "pay" }, .{ .name = "version", .value = "1" } });
+    try getVersion(&ctx);
+    try testing.expectEqual(.ok, ctx.res.status);
+    try testing.expect(std.mem.find(u8, ctx.res.body, "\"source\":\"export const handler = () => 1;\"") != null);
+    try testing.expect(std.mem.find(u8, ctx.res.body, "\"capture_events\":true") != null);
+
+    var missing = Context.init(testing.allocator, services, Request.init(.GET, "/", "/", "", &.{}));
+    defer missing.deinit();
+    try missing.setParams(&.{ .{ .name = "tenant", .value = "acme" }, .{ .name = "name", .value = "pay" }, .{ .name = "version", .value = "9" } });
+    try getVersion(&missing);
+    try testing.expectEqual(.not_found, missing.res.status);
 }

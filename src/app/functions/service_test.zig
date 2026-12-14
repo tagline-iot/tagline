@@ -302,6 +302,38 @@ test "every invocation leaves a record with its error and log lines" {
     try testing.expectError(error.TenantNotFound, service.listInvocations(a, "nobody", .{}));
 }
 
+test "a function that captures events keeps them redacted in its records" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const service = fixture.service;
+
+    _ = try service.deploy("acme", "login", "{\"debug\":{\"capture_events\":true}}",
+        \\export function handler(event) { return event.user; }
+    );
+    _ = try service.deploy("acme", "plain", "{}",
+        \\export function handler(event) { return event.user; }
+    );
+    _ = try service.deploy("acme", "later", "{\"triggers\":[],\"debug\":{\"capture_events\":true}}",
+        \\export function handler() {}
+    );
+    _ = try fixture.invokeHttp("acme", "login", "{\"user\":\"ada\",\"password\":\"pw\"}");
+    _ = try fixture.invokeHttp("acme", "plain", "{\"user\":\"ada\",\"password\":\"pw\"}");
+    _ = try service.enqueue("acme", "later", "event", "{\"token\":\"t\",\"n\":1}", null);
+    var delivered = RecordCount{ .fixture = &fixture, .filter = .{ .function = "later" }, .expected = 1 };
+    try fixture.runUntil(&delivered, RecordCount.done);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const login = (try service.listInvocations(a, "acme", .{ .function = "login" }))[0];
+    try testing.expectEqualStrings("{\"user\":\"ada\",\"password\":\"[redacted]\"}", (try service.getInvocation(a, "acme", login.id)).?.event.?);
+    const plain = (try service.listInvocations(a, "acme", .{ .function = "plain" }))[0];
+    try testing.expect((try service.getInvocation(a, "acme", plain.id)).?.event == null);
+    const later = (try service.listInvocations(a, "acme", .{ .function = "later" }))[0];
+    try testing.expectEqualStrings("{\"token\":\"[redacted]\",\"n\":1}", (try service.getInvocation(a, "acme", later.id)).?.event.?);
+}
+
 test "a trace follows an HTTP request through the functions it starts" {
     var fixture: Fixture = undefined;
     try fixture.init();

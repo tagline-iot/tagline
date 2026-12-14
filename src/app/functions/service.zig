@@ -309,6 +309,11 @@ pub const Service = struct {
         try repo.create(.{ .tenant_id = tenant_id, .display_name = tenant_id, .database_path = path, .created_at_ms = now, .updated_at_ms = now });
     }
 
+    /// One deployed version with its source, or null.
+    pub fn getVersion(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8, version: i64) !?functions_repo.Version {
+        return functions_repo.Repository.init(self.control).loadVersion(allocator, tenant_id, name, version);
+    }
+
     pub fn list(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]functions_repo.Version {
         return functions_repo.Repository.init(self.control).listActive(allocator, tenant_id);
     }
@@ -1405,7 +1410,9 @@ const TenantRuntime = struct {
         self.relay.wake();
         logOutcome(&job.request.context, &outcome, job.queue_ns, null);
         var host_buffer: [invocation_log.host_calls_bytes]u8 = undefined;
-        self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp(), &host_buffer));
+        const captured = invocation_log.capturedEvent(allocator, manifest.capture_events, invocation.event_json);
+        defer if (captured) |bytes| allocator.free(bytes);
+        self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp(), &host_buffer, captured));
         const kind = outcome.failure orelse return .acknowledged;
         return if (kind.retryable()) .retryable else .permanent;
     }
@@ -1497,7 +1504,9 @@ pub const HttpInvocation = struct {
         logOutcome(&self.job.request.context, &outcome, self.job.queue_ns, self.request_id);
         if (self.service.tenants.get(self.version.tenant_id)) |tenant| {
             var host_buffer: [invocation_log.host_calls_bytes]u8 = undefined;
-            tenant.pending.push(invocation_log.recordOf(&self.job.request.context, &outcome, self.job.queue_ns, &self.capture, time_mod.milliTimestamp(), &host_buffer));
+            const captured = invocation_log.capturedEvent(self.service.allocator, self.manifest.capture_events, self.event_json);
+            defer if (captured) |bytes| self.service.allocator.free(bytes);
+            tenant.pending.push(invocation_log.recordOf(&self.job.request.context, &outcome, self.job.queue_ns, &self.capture, time_mod.milliTimestamp(), &host_buffer, captured));
             // Deliver what the function published without waiting for a scan.
             tenant.relay.wake();
         }

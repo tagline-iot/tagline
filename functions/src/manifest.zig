@@ -164,6 +164,9 @@ pub const Manifest = struct {
     key_sets: []const []const u8 = &.{},
     /// Lines below this level are dropped in the runtime (ADR-0012).
     log_level: runtime.LogLevel = .info,
+    /// Keep a redacted copy of each event with its invocation record, for
+    /// `tagline-fn replay` (ADR-0012 Replay).
+    capture_events: bool = false,
 
     pub fn deinit(self: *Manifest) void {
         self.arena.deinit();
@@ -219,6 +222,7 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
     });
     // Only when set, so manifests deployed before it keep their form.
     if (self.log_level != .info) try w.print(",\"log_level\":\"{s}\"", .{@tagName(self.log_level)});
+    if (self.capture_events) try w.writeAll(",\"debug\":{\"capture_events\":true}");
     try w.writeAll(",\"triggers\":[");
     for (self.triggers, 0..) |trigger, index| {
         if (index != 0) try w.writeByte(',');
@@ -314,10 +318,15 @@ const RawGrants = struct {
     jwks: []const []const u8 = &.{},
 };
 
+const RawDebug = struct {
+    capture_events: bool = false,
+};
+
 const Raw = struct {
     handler: []const u8 = "handler",
     limits: Limits = .{},
     log_level: runtime.LogLevel = .info,
+    debug: RawDebug = .{},
     /// Omitted means an HTTP trigger only.
     triggers: ?[]const RawTrigger = null,
     grants: RawGrants = .{},
@@ -413,6 +422,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         .secrets = secrets,
         .key_sets = key_sets,
         .log_level = raw.log_level,
+        .capture_events = raw.debug.capture_events,
     };
 }
 
@@ -828,4 +838,24 @@ test "log_level sets the runtime's minimum level and appears in the canonical fo
     defer a.free(plain);
     try std.testing.expect(std.mem.find(u8, plain, "log_level") == null);
     try std.testing.expectError(error.InvalidManifest, parse(a, "{\"log_level\":\"loud\"}"));
+}
+
+test "debug.capture_events is off by default and kept in the canonical form when set" {
+    const a = std.testing.allocator;
+    var plain = try parse(a, "{}");
+    defer plain.deinit();
+    try std.testing.expect(!plain.capture_events);
+    const plain_json = try plain.canonicalJson(a);
+    defer a.free(plain_json);
+    try std.testing.expect(std.mem.find(u8, plain_json, "debug") == null);
+
+    var capturing = try parse(a, "{\"debug\":{\"capture_events\":true}}");
+    defer capturing.deinit();
+    try std.testing.expect(capturing.capture_events);
+    const canonical = try capturing.canonicalJson(a);
+    defer a.free(canonical);
+    var reparsed = try parse(a, canonical);
+    defer reparsed.deinit();
+    try std.testing.expect(reparsed.capture_events);
+    try std.testing.expectError(error.InvalidManifest, parse(a, "{\"debug\":{\"capture\":true}}"));
 }

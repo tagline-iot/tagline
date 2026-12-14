@@ -26,6 +26,8 @@ pub const crypto = @import("crypto.zig");
 pub const key_sets = @import("key_sets.zig");
 pub const htmx_assets = @import("htmx_assets.zig");
 pub const trace = @import("trace.zig");
+pub const redact = @import("redact.zig");
+pub const trace_host = @import("trace_host.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -47,4 +49,6 @@ test {
     _ = key_sets;
     _ = htmx_assets;
     _ = trace;
+    _ = redact;
+    _ = trace_host;
 }

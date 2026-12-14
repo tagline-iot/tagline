@@ -16,7 +16,7 @@ pub const schema =
     "started_at_ms INTEGER NOT NULL, queue_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL, " ++
     "status TEXT NOT NULL, error_name TEXT, error_message TEXT, error_stack TEXT, " ++
     "logs TEXT NOT NULL DEFAULT '', logs_dropped INTEGER NOT NULL DEFAULT 0, " ++
-    "trace_id TEXT, parent_id TEXT, host_calls TEXT);" ++
+    "trace_id TEXT, parent_id TEXT, host_calls TEXT, event TEXT);" ++
     "CREATE INDEX IF NOT EXISTS invocations_by_id ON invocations(id);" ++
     "CREATE INDEX IF NOT EXISTS invocations_by_started ON invocations(started_at_ms);";
 
@@ -25,6 +25,7 @@ pub fn ensureSchema(db: *Db) !void {
     try db.exec(schema);
     if (!hasColumn(db, "trace_id")) try db.exec("ALTER TABLE invocations ADD COLUMN trace_id TEXT; ALTER TABLE invocations ADD COLUMN parent_id TEXT;");
     if (!hasColumn(db, "host_calls")) try db.exec("ALTER TABLE invocations ADD COLUMN host_calls TEXT;");
+    if (!hasColumn(db, "event")) try db.exec("ALTER TABLE invocations ADD COLUMN event TEXT;");
     try db.exec("CREATE INDEX IF NOT EXISTS invocations_by_trace ON invocations(trace_id) WHERE trace_id IS NOT NULL;");
 }
 
@@ -68,6 +69,9 @@ pub const Record = struct {
     /// Host calls by kind, as a JSON object `{kind: {calls, ms}}`, or null
     /// when the invocation made none. Null in list results.
     host_calls: ?[]const u8 = null,
+    /// The redacted event, when the function captures events (ADR-0012
+    /// Replay). Null in list results and after `max_event_age_ms`.
+    event: ?[]const u8 = null,
 };
 
 pub const Status = union(enum) {
@@ -98,10 +102,12 @@ pub const Filter = struct {
 pub const Retention = struct {
     max_rows: usize = 1000,
     max_age_ms: i64 = 7 * 24 * 60 * 60_000,
+    /// Captured events are cleared sooner than their records.
+    max_event_age_ms: i64 = 24 * 60 * 60_000,
 };
 
 const summary_columns = "seq, id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, trace_id, parent_id";
-const full_columns = summary_columns ++ ", error_stack, logs, logs_dropped, host_calls";
+const full_columns = summary_columns ++ ", error_stack, logs, logs_dropped, host_calls, event";
 
 pub const Repository = struct {
     db: *Db,
@@ -116,8 +122,8 @@ pub const Repository = struct {
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
-            "INSERT INTO invocations(id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, error_stack, logs, logs_dropped, trace_id, parent_id, host_calls) " ++
-                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17);",
+            "INSERT INTO invocations(id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, error_stack, logs, logs_dropped, trace_id, parent_id, host_calls, event) " ++
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18);",
         );
         defer stmt.deinit();
         for (records) |record| {
@@ -139,6 +145,7 @@ pub const Repository = struct {
             try stmt.bindOptionalText(15, record.trace_id);
             try stmt.bindOptionalText(16, record.parent_id);
             try stmt.bindOptionalText(17, record.host_calls);
+            try stmt.bindOptionalText(18, record.event);
             try stmt.expectDone();
         }
         _ = try pruneLocked(tx, retention, now_ms);
@@ -219,6 +226,13 @@ fn pruneLocked(db: *Db, retention: Retention, now_ms: i64) !usize {
         try stmt.expectDone();
         deleted += @intCast(db.changes());
     }
+    {
+        // The rows stay; only their captured events go.
+        const stmt = try db.prepare("UPDATE invocations SET event = NULL WHERE event IS NOT NULL AND started_at_ms < ?;");
+        defer stmt.deinit();
+        try stmt.bindInt64(1, now_ms - retention.max_event_age_ms);
+        try stmt.expectDone();
+    }
     return deleted;
 }
 
@@ -244,6 +258,7 @@ fn readRecord(allocator: std.mem.Allocator, stmt: db_mod.Statement, full: bool) 
         record.logs = try allocator.dupe(u8, stmt.readText(15) orelse "");
         record.logs_dropped = stmt.readInt64(16);
         record.host_calls = try optionalText(allocator, stmt, 17);
+        record.event = try optionalText(allocator, stmt, 18);
     }
     return record;
 }
@@ -348,6 +363,7 @@ test "a table from an earlier build gains the new columns" {
         "error_stack TEXT, logs TEXT NOT NULL DEFAULT '', logs_dropped INTEGER NOT NULL DEFAULT 0);");
     try ensureSchema(db);
     try ensureSchema(db);
+    try testing.expect(hasColumn(db, "event"));
 
     var record = sample("i-1", "pay", "ok", 1_000);
     record.trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -359,4 +375,26 @@ test "a table from an earlier build gains the new columns" {
     const read = (try repo.get(arena.allocator(), "i-1")).?;
     try testing.expectEqualStrings("4bf92f3577b34da6a3ce929d0e0e4736", read.trace_id.?);
     try testing.expectEqualStrings("{}", read.host_calls.?);
+}
+
+test "captured events are cleared before their records" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const db = try openTestDb(&tmp);
+    defer db.destroy();
+    const repo = Repository.init(db);
+    var old = sample("i-old", "pay", "ok", 1_000);
+    old.event = "{\"n\":1}";
+    var recent = sample("i-new", "pay", "ok", 5_000);
+    recent.event = "{\"n\":2}";
+    const retention = Retention{ .max_event_age_ms = 3_000 };
+    try repo.insertAll(&.{ old, recent }, retention, 5_000);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const kept = (try repo.get(a, "i-old")).?;
+    try testing.expect(kept.event == null);
+    try testing.expectEqualStrings("{\"n\":2}", (try repo.get(a, "i-new")).?.event.?);
+    try testing.expect((try repo.list(a, .{}))[0].event == null);
 }

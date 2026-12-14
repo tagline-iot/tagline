@@ -73,6 +73,7 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.secret_delete, secrets_mod.delete, &authenticated),
     api_mod.route(api_mod.invocation_list, invocations_mod.list, &authenticated),
     api_mod.route(api_mod.invocation_get, invocations_mod.get, &authenticated),
+    api_mod.route(api_mod.function_version_get, functions_mod.getVersion, &authenticated),
     // Subscribing authenticates itself: browsers pass a stream token.
     api_mod.route(api_mod.stream_subscribe, streams_mod.subscribe, &.{}),
     api_mod.route(api_mod.stream_token, streams_mod.issueToken, &authenticated),

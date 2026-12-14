@@ -167,6 +167,7 @@ fn copyRecord(allocator: std.mem.Allocator, record: Record) !Record {
     copy.trace_id = if (record.trace_id) |text| try allocator.dupe(u8, text) else null;
     copy.parent_id = if (record.parent_id) |text| try allocator.dupe(u8, text) else null;
     copy.host_calls = if (record.host_calls) |text| try allocator.dupe(u8, text) else null;
+    copy.event = if (record.event) |text| try allocator.dupe(u8, text) else null;
     return copy;
 }
 
@@ -204,10 +205,26 @@ fn writeMs(writer: *std.Io.Writer, ns: u64) !void {
     try writer.print(".{d:0>[1]}", .{ fraction, digits });
 }
 
+/// The largest captured event; a larger one is not kept.
+pub const max_captured_event_bytes = 1024 * 1024;
+
+/// The redacted event for a function that captures events (ADR-0012
+/// Replay), owned by the caller; null when it does not, or when the event
+/// cannot be captured.
+pub fn capturedEvent(allocator: std.mem.Allocator, capture_events: bool, event_json: []const u8) ?[]u8 {
+    if (!capture_events) return null;
+    const redacted = functions.redact.redactJson(allocator, event_json) catch return null;
+    if (redacted.len > max_captured_event_bytes) {
+        allocator.free(redacted);
+        return null;
+    }
+    return redacted;
+}
+
 /// The record of a finished invocation. `finished_at_ms` is now; the start
 /// is derived from the run time. Slices are borrowed from the arguments,
-/// and the host calls from `host_buffer`.
-pub fn recordOf(context: *const functions.runtime.Context, outcome: *const functions.Outcome, queue_ns: u64, capture: *const Capture, finished_at_ms: i64, host_buffer: *[host_calls_bytes]u8) Record {
+/// and the host calls from `host_buffer`. `event` is a captured event.
+pub fn recordOf(context: *const functions.runtime.Context, outcome: *const functions.Outcome, queue_ns: u64, capture: *const Capture, finished_at_ms: i64, host_buffer: *[host_calls_bytes]u8, event: ?[]const u8) Record {
     const duration_ms: i64 = @intCast(outcome.duration_ns / std.time.ns_per_ms);
     var record = Record{
         .id = context.invocation_id,
@@ -224,6 +241,7 @@ pub fn recordOf(context: *const functions.runtime.Context, outcome: *const funct
         .trace_id = context.trace_id,
         .parent_id = context.parent_id,
         .host_calls = formatHostCalls(outcome.host_calls, host_buffer),
+        .event = event,
     };
     if (outcome.failure != null) {
         const parts = functions.runtime.splitError(outcome.body);

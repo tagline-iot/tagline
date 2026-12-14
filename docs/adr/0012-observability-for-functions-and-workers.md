@@ -162,15 +162,30 @@ cost almost nothing.
 
 ### Replay
 
-- A function opts in with `"debug": {"captureEvents": true}` in its
-  manifest. Its events are then stored with its records, for at most 24
-  hours.
-- `Authorization` and `Cookie` headers, and values of fields named
-  `password`, `token` or `secret`, are replaced with `"[redacted]"`.
-- `tagline-fn replay <tenant> <invocation-id>` fetches a captured event and
-  runs the deployed version locally with `tagline-fn run --trace`. It runs
-  against an empty local data file unless `--data` is given. `--trace`
-  prints each host call with its arguments and result size.
+- A function opts in with `"debug": {"capture_events": true}` in its
+  manifest, or `tagline-fn deploy --capture-events`. Each event is then
+  redacted and stored with its record. It is cleared after 24 hours; the
+  record stays. A redacted event larger than 1 MiB is not kept.
+- Redaction (`functions/src/redact.zig`) replaces values with
+  `"[redacted]"`, at any depth:
+  - under the `authorization`, `proxy-authorization`, `cookie` and
+    `set-cookie` headers, and under `cookies`;
+  - under keys that contain `password`, `token`, `secret` or `apikey`
+    (`api_key`, `api-key`), in any case;
+  - inside a string that holds a JSON object or array, such as a request
+    body;
+  - in `rawQueryString` parameters with those names.
+- `GET /api/functions/:tenant/:name/versions/:version` returns a deployed
+  version with its manifest and source.
+- `tagline-fn replay <tenant> <invocation-id>` fetches the record and the
+  version that handled it. It runs that version on this machine, with the
+  record's trigger, version and trace, and with `--trace` on. Storage calls
+  go to `--data <path>`, or to an empty in-memory store; never to the
+  server. Secrets come from `--secret <name>=<value>`.
+- `tagline-fn run --trace` prints each host call to stderr, then the totals:
+  `[host] kv.get "user/al" -> null (0.130 ms)`. It shows key names and
+  sizes, not values. It runs in the CLI's own process, so it cannot be
+  combined with `--isolate`.
 
 ### Export (optional)
 
