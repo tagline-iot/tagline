@@ -182,10 +182,15 @@ const Session = struct {
                     const failure = try protocol.failureFromCode(try r.byte());
                     const body = try r.bytes();
                     _ = try r.int();
+                    var host_calls: host_mod.CallTimings = .{};
+                    for (&host_calls.calls, &host_calls.ns) |*calls, *ns| {
+                        calls.* = std.math.cast(u32, try r.int()) orelse return error.Malformed;
+                        ns.* = std.math.cast(u64, try r.int()) orelse return error.Malformed;
+                    }
                     try r.end();
                     const limit = if (failure == null) self.request.limits.max_result_bytes else 4096;
                     if (body.len > limit) return error.Malformed;
-                    return .{ .allocator = self.allocator, .failure = failure, .body = try self.allocator.dupe(u8, body) };
+                    return .{ .allocator = self.allocator, .failure = failure, .body = try self.allocator.dupe(u8, body), .host_calls = host_calls };
                 },
                 else => return error.UnexpectedFrame,
             }

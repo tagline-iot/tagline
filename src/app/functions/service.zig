@@ -1404,7 +1404,8 @@ const TenantRuntime = struct {
         // Events the function published are ready now; scan again at once.
         self.relay.wake();
         logOutcome(&job.request.context, &outcome, job.queue_ns, null);
-        self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp()));
+        var host_buffer: [invocation_log.host_calls_bytes]u8 = undefined;
+        self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp(), &host_buffer));
         const kind = outcome.failure orelse return .acknowledged;
         return if (kind.retryable()) .retryable else .permanent;
     }
@@ -1426,6 +1427,8 @@ fn logOutcome(context: *const functions.runtime.Context, outcome: *const functio
         .request_id = request_id,
         .duration_ms = outcome.duration_ns / std.time.ns_per_ms,
         .queue_ms = queue_ns / std.time.ns_per_ms,
+        .host_calls = outcome.host_calls.totalCalls(),
+        .host_ms = outcome.host_calls.totalNs() / std.time.ns_per_ms,
         .result = if (outcome.failure) |kind| @tagName(kind) else "ok",
     };
     if (outcome.failure) |_| {
@@ -1440,6 +1443,8 @@ fn logOutcome(context: *const functions.runtime.Context, outcome: *const functio
             .request_id = fields.request_id,
             .duration_ms = fields.duration_ms,
             .queue_ms = fields.queue_ms,
+            .host_calls = fields.host_calls,
+            .host_ms = fields.host_ms,
             .result = fields.result,
             .error_name = parts.name,
         });
@@ -1491,7 +1496,8 @@ pub const HttpInvocation = struct {
         defer outcome.deinit();
         logOutcome(&self.job.request.context, &outcome, self.job.queue_ns, self.request_id);
         if (self.service.tenants.get(self.version.tenant_id)) |tenant| {
-            tenant.pending.push(invocation_log.recordOf(&self.job.request.context, &outcome, self.job.queue_ns, &self.capture, time_mod.milliTimestamp()));
+            var host_buffer: [invocation_log.host_calls_bytes]u8 = undefined;
+            tenant.pending.push(invocation_log.recordOf(&self.job.request.context, &outcome, self.job.queue_ns, &self.capture, time_mod.milliTimestamp(), &host_buffer));
             // Deliver what the function published without waiting for a scan.
             tenant.relay.wake();
         }

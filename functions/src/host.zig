@@ -221,9 +221,62 @@ pub const Payload = struct {
     raw: ?[]const u8 = null,
 };
 
+/// What a host call is counted as (ADR-0012 Host-call timings).
+pub const CallKind = enum { kv, transactions, documents, publish, secrets, keys, streams, passwords };
+
+/// Host calls counted and timed by kind. Calls that fail are counted too.
+pub const CallTimings = struct {
+    calls: [kinds]u32 = @splat(0),
+    ns: [kinds]u64 = @splat(0),
+
+    pub const kinds = std.enums.values(CallKind).len;
+
+    pub fn add(self: *CallTimings, kind: CallKind, ns: u64) void {
+        const i = @backingInt(kind);
+        self.calls[i] +|= 1;
+        self.ns[i] +|= ns;
+    }
+
+    pub fn totalCalls(self: CallTimings) u64 {
+        var total: u64 = 0;
+        for (self.calls) |calls| total += calls;
+        return total;
+    }
+
+    pub fn totalNs(self: CallTimings) u64 {
+        var total: u64 = 0;
+        for (self.ns) |ns| total +|= ns;
+        return total;
+    }
+
+    /// Starts timing one call; `end` adds it. With no timings, does nothing.
+    pub fn start(self: ?*CallTimings, kind: CallKind) Call {
+        return .{ .timings = self, .kind = kind, .started = if (self != null) monotonicNs() else 0 };
+    }
+
+    pub const Call = struct {
+        timings: ?*CallTimings,
+        kind: CallKind,
+        started: u64,
+
+        pub fn end(self: Call) void {
+            const timings = self.timings orelse return;
+            timings.add(self.kind, monotonicNs() -| self.started);
+        }
+    };
+};
+
+fn monotonicNs() u64 {
+    var ts: std.os.linux.timespec = undefined;
+    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
 pub const Host = struct {
     ptr: *anyopaque,
     vtable: *const VTable,
+    /// Where calls are counted and timed, when set.
+    timings: ?*CallTimings = null,
 
     pub const VTable = struct {
         kv_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
@@ -245,59 +298,89 @@ pub const Host = struct {
 
     /// The tagged value under `key`, owned by the caller.
     pub fn kvGet(self: Host, allocator: std.mem.Allocator, key: []const u8) Error!?[]u8 {
+        const call = CallTimings.start(self.timings, .kv);
+        defer call.end();
         return self.vtable.kv_get(self.ptr, allocator, key);
     }
     pub fn kvPut(self: Host, key: []const u8, value: []const u8) Error!void {
+        const call = CallTimings.start(self.timings, .kv);
+        defer call.end();
         return self.vtable.kv_put(self.ptr, key, value);
     }
     pub fn kvDelete(self: Host, key: []const u8) Error!bool {
+        const call = CallTimings.start(self.timings, .kv);
+        defer call.end();
         return self.vtable.kv_delete(self.ptr, key);
     }
     /// Add `by` to the JSON integer under `key` (0 when missing).
     pub fn kvIncrement(self: Host, key: []const u8, by: i64) Error!i64 {
+        const call = CallTimings.start(self.timings, .kv);
+        defer call.end();
         return self.vtable.kv_increment(self.ptr, key, by);
     }
     /// Entries whose key starts with `prefix`; free with `freeScan`.
     pub fn kvScan(self: Host, allocator: std.mem.Allocator, prefix: []const u8, limit: usize) Error![]ScanEntry {
+        const call = CallTimings.start(self.timings, .kv);
+        defer call.end();
         return self.vtable.kv_scan(self.ptr, allocator, prefix, limit);
     }
     /// Enqueue an outbox event; returns its event ID.
     pub fn publish(self: Host, destination: []const u8, event_type: []const u8, payload: Payload) Error![32]u8 {
+        const call = CallTimings.start(self.timings, .publish);
+        defer call.end();
         return self.vtable.publish(self.ptr, destination, event_type, payload);
     }
     /// Start a write transaction: calls until `commit` or `rollback` join it.
     pub fn begin(self: Host) Error!void {
+        const call = CallTimings.start(self.timings, .transactions);
+        defer call.end();
         return self.vtable.begin(self.ptr);
     }
     pub fn commit(self: Host) Error!void {
+        const call = CallTimings.start(self.timings, .transactions);
+        defer call.end();
         return self.vtable.commit(self.ptr);
     }
     pub fn rollback(self: Host) void {
+        const call = CallTimings.start(self.timings, .transactions);
+        defer call.end();
         self.vtable.rollback(self.ptr);
     }
     /// `{"id","data","version","createdAtMs","updatedAtMs"}` as JSON.
     pub fn docGet(self: Host, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) Error!?[]u8 {
+        const call = CallTimings.start(self.timings, .documents);
+        defer call.end();
         return self.vtable.doc_get(self.ptr, allocator, collection, id);
     }
     pub fn docWrite(self: Host, op: documents.WriteOp) Error!?documents.Write {
+        const call = CallTimings.start(self.timings, .documents);
+        defer call.end();
         return self.vtable.doc_write(self.ptr, op);
     }
     /// Run a JSON query spec; returns `{"docs":[...],"cursor":...}` as JSON.
     pub fn docQuery(self: Host, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {
+        const call = CallTimings.start(self.timings, .documents);
+        defer call.end();
         return self.vtable.doc_query(self.ptr, allocator, collection, spec_json);
     }
     /// A granted tenant secret, owned by the caller; null when not set.
     pub fn secretGet(self: Host, allocator: std.mem.Allocator, name: []const u8) Error!?[]u8 {
+        const call = CallTimings.start(self.timings, .secrets);
+        defer call.end();
         return self.vtable.secret_get(self.ptr, allocator, name);
     }
     /// A granted JSON Web Key Set, owned by the caller.
     pub fn keySet(self: Host, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) Error![]u8 {
+        const call = CallTimings.start(self.timings, .keys);
+        defer call.end();
         return self.vtable.key_set(self.ptr, allocator, uri, refresh);
     }
     /// A stream token for the comma-separated `channels` of the invoking
     /// tenant, owned by the caller. Each channel needs a `stream:<channel>`
     /// publish grant.
     pub fn streamToken(self: Host, allocator: std.mem.Allocator, channels: []const u8, ttl_ms: i64, send: bool) Error![]u8 {
+        const call = CallTimings.start(self.timings, .streams);
+        defer call.end();
         return self.vtable.stream_token(self.ptr, allocator, channels, ttl_ms, send);
     }
 };

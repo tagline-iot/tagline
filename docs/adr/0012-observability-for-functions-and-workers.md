@@ -144,10 +144,21 @@ exposing details to public callers and without an external service.
 
 ### Host-call timings
 
-The runtime counts and times host calls by kind: KV, documents, publish,
-secrets, fetch and JWKS, password hashing. Each record gets
-`{kind: {calls, ms}}`, and `invocation_completed` gets the totals. These
-are counters, not spans, so they cost almost nothing.
+The runtime counts and times host calls by kind: `kv`, `transactions`
+(begin, commit, rollback), `documents`, `publish`, `secrets`, `keys` (JWKS
+fetches), `streams` (stream tokens) and `passwords` (hashing and
+verifying). Failed calls count too. These are counters, not spans, so they
+cost almost nothing.
+
+- Each record gets `hostCalls: {kind: {calls, ms}}` with the kinds that
+  were called; `ms` keeps microseconds. It is in the full record, not in
+  lists.
+- `invocation_completed` and `invocation_failed` get `host_calls` and
+  `host_ms`, the totals.
+- With process isolation the child counts the calls, so the time includes
+  the round trip to the supervisor, and sends the counts with the outcome.
+- `tagline-fn logs --id` prints them as
+  `host calls: kv 2 in 1.047 ms, passwords 1 in 139.394 ms`.
 
 ### Replay
 

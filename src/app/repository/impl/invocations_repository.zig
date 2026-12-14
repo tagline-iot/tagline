@@ -16,20 +16,15 @@ pub const schema =
     "started_at_ms INTEGER NOT NULL, queue_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL, " ++
     "status TEXT NOT NULL, error_name TEXT, error_message TEXT, error_stack TEXT, " ++
     "logs TEXT NOT NULL DEFAULT '', logs_dropped INTEGER NOT NULL DEFAULT 0, " ++
-    "trace_id TEXT, parent_id TEXT);" ++
+    "trace_id TEXT, parent_id TEXT, host_calls TEXT);" ++
     "CREATE INDEX IF NOT EXISTS invocations_by_id ON invocations(id);" ++
     "CREATE INDEX IF NOT EXISTS invocations_by_started ON invocations(started_at_ms);";
 
 /// Create the table, adding columns a table from an earlier build lacks.
 pub fn ensureSchema(db: *Db) !void {
     try db.exec(schema);
-    db.lock();
-    const has_trace = if (db.prepare("SELECT trace_id FROM invocations LIMIT 0;")) |stmt| blk: {
-        stmt.deinit();
-        break :blk true;
-    } else |_| false;
-    db.unlock();
-    if (!has_trace) try db.exec("ALTER TABLE invocations ADD COLUMN trace_id TEXT; ALTER TABLE invocations ADD COLUMN parent_id TEXT;");
+    if (!hasColumn(db, "trace_id")) try db.exec("ALTER TABLE invocations ADD COLUMN trace_id TEXT; ALTER TABLE invocations ADD COLUMN parent_id TEXT;");
+    if (!hasColumn(db, "host_calls")) try db.exec("ALTER TABLE invocations ADD COLUMN host_calls TEXT;");
     try db.exec("CREATE INDEX IF NOT EXISTS invocations_by_trace ON invocations(trace_id) WHERE trace_id IS NOT NULL;");
 }
 
@@ -37,6 +32,14 @@ pub fn ensureSchema(db: *Db) !void {
 pub const max_log_bytes = 16 * 1024;
 pub const default_page_size = 50;
 pub const max_page_size = 200;
+
+fn hasColumn(db: *Db, comptime column: []const u8) bool {
+    db.lock();
+    defer db.unlock();
+    const stmt = db.prepare("SELECT " ++ column ++ " FROM invocations LIMIT 0;") catch return false;
+    stmt.deinit();
+    return true;
+}
 
 /// One record. Slices are borrowed when inserting and allocated with the
 /// reader's allocator (an arena is the intended one) when read.
@@ -62,6 +65,9 @@ pub const Record = struct {
     trace_id: ?[]const u8 = null,
     /// The invocation that started this one.
     parent_id: ?[]const u8 = null,
+    /// Host calls by kind, as a JSON object `{kind: {calls, ms}}`, or null
+    /// when the invocation made none. Null in list results.
+    host_calls: ?[]const u8 = null,
 };
 
 pub const Status = union(enum) {
@@ -95,7 +101,7 @@ pub const Retention = struct {
 };
 
 const summary_columns = "seq, id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, trace_id, parent_id";
-const full_columns = summary_columns ++ ", error_stack, logs, logs_dropped";
+const full_columns = summary_columns ++ ", error_stack, logs, logs_dropped, host_calls";
 
 pub const Repository = struct {
     db: *Db,
@@ -110,8 +116,8 @@ pub const Repository = struct {
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
-            "INSERT INTO invocations(id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, error_stack, logs, logs_dropped, trace_id, parent_id) " ++
-                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16);",
+            "INSERT INTO invocations(id, function, version, trigger, attempt, started_at_ms, queue_ms, duration_ms, status, error_name, error_message, error_stack, logs, logs_dropped, trace_id, parent_id, host_calls) " ++
+                "VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17);",
         );
         defer stmt.deinit();
         for (records) |record| {
@@ -132,6 +138,7 @@ pub const Repository = struct {
             try stmt.bindInt64(14, record.logs_dropped);
             try stmt.bindOptionalText(15, record.trace_id);
             try stmt.bindOptionalText(16, record.parent_id);
+            try stmt.bindOptionalText(17, record.host_calls);
             try stmt.expectDone();
         }
         _ = try pruneLocked(tx, retention, now_ms);
@@ -236,6 +243,7 @@ fn readRecord(allocator: std.mem.Allocator, stmt: db_mod.Statement, full: bool) 
         record.error_stack = try optionalText(allocator, stmt, 14);
         record.logs = try allocator.dupe(u8, stmt.readText(15) orelse "");
         record.logs_dropped = stmt.readInt64(16);
+        record.host_calls = try optionalText(allocator, stmt, 17);
     }
     return record;
 }
@@ -279,6 +287,7 @@ test "invocation records filter, page, follow and prune" {
     failed.error_stack = "    at handler (pay.js:1:2)";
     failed.logs = "{\"atMs\":1,\"level\":\"info\",\"message\":\"start\"}";
     failed.logs_dropped = 2;
+    failed.host_calls = "{\"kv\":{\"calls\":2,\"ms\":0.125}}";
     try repo.insertAll(&.{ sample("i-1", "pay", "ok", 1_000), failed, sample("i-3", "ship", "timeout", 1_000) }, .{}, 1_000);
 
     const newest = try repo.list(a, .{});
@@ -304,6 +313,8 @@ test "invocation records filter, page, follow and prune" {
     const record = (try repo.get(a, "i-2")).?;
     try testing.expectEqualStrings("    at handler (pay.js:1:2)", record.error_stack.?);
     try testing.expectEqual(@as(i64, 2), record.logs_dropped);
+    try testing.expectEqualStrings("{\"kv\":{\"calls\":2,\"ms\":0.125}}", record.host_calls.?);
+    try testing.expect(newest[1].host_calls == null);
     try testing.expect(std.mem.indexOf(u8, record.logs, "start") != null);
     try testing.expect((try repo.get(a, "missing")) == null);
 
@@ -319,4 +330,33 @@ test "invocation records filter, page, follow and prune" {
     const left = try repo.list(a, .{});
     try testing.expectEqual(@as(usize, 1), left.len);
     try testing.expectEqual(@as(i64, 2), left[0].attempt);
+}
+
+test "a table from an earlier build gains the new columns" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(directory);
+    const path = try std.fs.path.join(testing.allocator, &.{ directory, "tenant.db" });
+    defer testing.allocator.free(path);
+    const db = try sqlite.create(testing.allocator, path);
+    defer db.destroy();
+    // The table as the first invocation-records build created it.
+    try db.exec("CREATE TABLE invocations (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, function TEXT NOT NULL, " ++
+        "version INTEGER NOT NULL, trigger TEXT NOT NULL, attempt INTEGER NOT NULL, started_at_ms INTEGER NOT NULL, " ++
+        "queue_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL, status TEXT NOT NULL, error_name TEXT, error_message TEXT, " ++
+        "error_stack TEXT, logs TEXT NOT NULL DEFAULT '', logs_dropped INTEGER NOT NULL DEFAULT 0);");
+    try ensureSchema(db);
+    try ensureSchema(db);
+
+    var record = sample("i-1", "pay", "ok", 1_000);
+    record.trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    record.host_calls = "{}";
+    const repo = Repository.init(db);
+    try repo.insertAll(&.{record}, .{}, 1_000);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const read = (try repo.get(arena.allocator(), "i-1")).?;
+    try testing.expectEqualStrings("4bf92f3577b34da6a3ce929d0e0e4736", read.trace_id.?);
+    try testing.expectEqualStrings("{}", read.host_calls.?);
 }

@@ -146,6 +146,8 @@ pub const Outcome = struct {
     /// The JSON result on success; a diagnostic message on failure.
     body: []u8,
     duration_ns: u64 = 0,
+    /// Host calls by kind, with the time spent in them (ADR-0012).
+    host_calls: host_mod.CallTimings = .{},
 
     pub fn deinit(self: *Outcome) void {
         self.allocator.free(self.body);
@@ -211,12 +213,14 @@ test "splitError separates name, message and stack" {
 /// Run one invocation to completion on the calling thread.
 pub fn invoke(allocator: std.mem.Allocator, request: Request) Outcome {
     const started = quickjs.monotonicNs();
-    var outcome = invokeInner(allocator, request);
+    var host_calls: host_mod.CallTimings = .{};
+    var outcome = invokeInner(allocator, request, &host_calls);
     outcome.duration_ns = quickjs.monotonicNs() -| started;
+    outcome.host_calls = host_calls;
     return outcome;
 }
 
-fn invokeInner(allocator: std.mem.Allocator, request: Request) Outcome {
+fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host_mod.CallTimings) Outcome {
     if (request.source.len > request.limits.max_source_bytes) return Outcome.fail(allocator, .load_failed, "bundle is too large");
     if (request.event_json.len > request.limits.max_event_bytes) return Outcome.fail(allocator, .invalid_input, "event is too large");
     const handler_z = allocator.dupeSentinel(u8, request.handler, 0) catch return oom(allocator);
@@ -252,11 +256,13 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request) Outcome {
         .stream_tokens = request.stream_tokens,
     };
     defer local.finish();
+    var host = request.host orelse local.host();
+    host.timings = host_calls;
     var invocation = Invocation{
         .allocator = allocator,
         .request = &request,
         .owner = &owner,
-        .host = request.host orelse local.host(),
+        .host = host,
         .deadline_unix_ms = unixMs() +| @as(i64, @intCast(request.limits.timeout_ns / std.time.ns_per_ms)),
     };
     defer invocation.finish();
@@ -1124,6 +1130,8 @@ fn cryptoPassword(self: *Invocation, args: []const qjs.JSValue, check: bool) qjs
     // rather than the script's CPU budget.
     const started = quickjs.threadCpuNs();
     defer self.owner.excludeCpu(quickjs.threadCpuNs() -| started);
+    const call = host_mod.CallTimings.start(self.host.timings, .passwords);
+    defer call.end();
     if (check) {
         const hash = stringArgument(self, args[1]) catch return throwType(self.ctx(), "the hash must be a string");
         defer self.allocator.free(hash);
@@ -2441,6 +2449,31 @@ test "kv: put, get, increment, delete, scan" {
         \\export async function handler() { return kv.increment("hits"); }
     ));
     try expectSuccess(&second, "43");
+}
+
+test "host calls are counted and timed by kind" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var outcome = invoke(testing.allocator, dataRequest(&fixture.store,
+        \\import { kv } from "tagline:data";
+        \\import { hashPassword } from "tagline:crypto";
+        \\export async function handler() {
+        \\  await kv.put("a", 1);
+        \\  await kv.get("missing-is-still-a-call");
+        \\  hashPassword("pw");
+        \\  return 1;
+        \\}
+    ));
+    const calls = outcome.host_calls;
+    const duration_ns = outcome.duration_ns;
+    try expectSuccess(&outcome, "1");
+    try testing.expectEqual(@as(u32, 2), calls.calls[@backingInt(host_mod.CallKind.kv)]);
+    try testing.expectEqual(@as(u32, 1), calls.calls[@backingInt(host_mod.CallKind.passwords)]);
+    try testing.expectEqual(@as(u32, 0), calls.calls[@backingInt(host_mod.CallKind.documents)]);
+    try testing.expectEqual(@as(u64, 3), calls.totalCalls());
+    // Argon2 takes milliseconds, so the password time is not zero.
+    try testing.expect(calls.ns[@backingInt(host_mod.CallKind.passwords)] > 0);
+    try testing.expect(calls.totalNs() <= duration_ns);
 }
 
 test "kv: errors reject the Promise and grants are enforced" {

@@ -116,6 +116,10 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
     try w.byte(protocol.failureCode(outcome.failure));
     try w.bytes(outcome.body);
     try w.int(@intCast(outcome.duration_ns));
+    for (outcome.host_calls.calls, outcome.host_calls.ns) |calls, ns| {
+        try w.int(calls);
+        try w.int(@intCast(ns));
+    }
     try protocol.writeAll(socket_fd, w.frame());
 }
 

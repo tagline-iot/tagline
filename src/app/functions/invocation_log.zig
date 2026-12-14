@@ -166,12 +166,48 @@ fn copyRecord(allocator: std.mem.Allocator, record: Record) !Record {
     copy.logs = try allocator.dupe(u8, record.logs);
     copy.trace_id = if (record.trace_id) |text| try allocator.dupe(u8, text) else null;
     copy.parent_id = if (record.parent_id) |text| try allocator.dupe(u8, text) else null;
+    copy.host_calls = if (record.host_calls) |text| try allocator.dupe(u8, text) else null;
     return copy;
 }
 
+/// Enough for every kind at its largest counts.
+pub const host_calls_bytes = 768;
+
+/// Host calls as `{kind: {calls, ms}}`, kinds with no calls left out, or
+/// null when there were none. `ms` keeps microseconds.
+pub fn formatHostCalls(timings: functions.host.CallTimings, buffer: *[host_calls_bytes]u8) ?[]const u8 {
+    if (timings.totalCalls() == 0) return null;
+    var writer = std.Io.Writer.fixed(buffer);
+    writer.writeByte('{') catch unreachable;
+    var first = true;
+    for (std.enums.values(functions.host.CallKind)) |kind| {
+        const calls = timings.calls[@backingInt(kind)];
+        if (calls == 0) continue;
+        if (!first) writer.writeByte(',') catch unreachable;
+        first = false;
+        writer.print("\"{s}\":{{\"calls\":{d},\"ms\":", .{ @tagName(kind), calls }) catch unreachable;
+        writeMs(&writer, timings.ns[@backingInt(kind)]) catch unreachable;
+        writer.writeByte('}') catch unreachable;
+    }
+    writer.writeByte('}') catch unreachable;
+    return writer.buffered();
+}
+
+/// Milliseconds with up to three decimals, without trailing zeros.
+fn writeMs(writer: *std.Io.Writer, ns: u64) !void {
+    const us = ns / std.time.ns_per_us;
+    try writer.print("{d}", .{us / 1000});
+    var fraction = us % 1000;
+    if (fraction == 0) return;
+    var digits: usize = 3;
+    while (fraction % 10 == 0) : (digits -= 1) fraction /= 10;
+    try writer.print(".{d:0>[1]}", .{ fraction, digits });
+}
+
 /// The record of a finished invocation. `finished_at_ms` is now; the start
-/// is derived from the run time. Slices are borrowed from the arguments.
-pub fn recordOf(context: *const functions.runtime.Context, outcome: *const functions.Outcome, queue_ns: u64, capture: *const Capture, finished_at_ms: i64) Record {
+/// is derived from the run time. Slices are borrowed from the arguments,
+/// and the host calls from `host_buffer`.
+pub fn recordOf(context: *const functions.runtime.Context, outcome: *const functions.Outcome, queue_ns: u64, capture: *const Capture, finished_at_ms: i64, host_buffer: *[host_calls_bytes]u8) Record {
     const duration_ms: i64 = @intCast(outcome.duration_ns / std.time.ns_per_ms);
     var record = Record{
         .id = context.invocation_id,
@@ -187,6 +223,7 @@ pub fn recordOf(context: *const functions.runtime.Context, outcome: *const funct
         .logs_dropped = capture.dropped,
         .trace_id = context.trace_id,
         .parent_id = context.parent_id,
+        .host_calls = formatHostCalls(outcome.host_calls, host_buffer),
     };
     if (outcome.failure != null) {
         const parts = functions.runtime.splitError(outcome.body);
@@ -245,4 +282,25 @@ test "pending records are written in one flush and the queue is bounded" {
     try testing.expectEqual(@as(u64, 3), flushed.dropped);
     const again = try pending.flush(db, .{}, 10);
     try testing.expectEqual(@as(usize, 0), again.written);
+}
+
+test "host calls are written per kind with microsecond milliseconds" {
+    var buffer: [host_calls_bytes]u8 = undefined;
+    try testing.expect(formatHostCalls(.{}, &buffer) == null);
+    var timings: functions.host.CallTimings = .{};
+    timings.add(.kv, 125_400);
+    timings.add(.kv, 0);
+    timings.add(.passwords, 42_000_000);
+    timings.add(.publish, 1_050_000);
+    try testing.expectEqualStrings(
+        "{\"kv\":{\"calls\":2,\"ms\":0.125},\"publish\":{\"calls\":1,\"ms\":1.05},\"passwords\":{\"calls\":1,\"ms\":42}}",
+        formatHostCalls(timings, &buffer).?,
+    );
+    // The largest values fit.
+    var full: functions.host.CallTimings = .{};
+    for (&full.calls, &full.ns) |*calls, *ns| {
+        calls.* = std.math.maxInt(u32);
+        ns.* = std.math.maxInt(u64) - 1;
+    }
+    try testing.expect(formatHostCalls(full, &buffer) != null);
 }

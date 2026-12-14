@@ -5,6 +5,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const kvstore = @import("kvstore");
 const options = @import("sandbox_options");
+const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const supervisor_mod = @import("supervisor.zig");
 
@@ -97,6 +98,12 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
         \\  return { a: await kv.get("a"), n, docs: page.docs.map(d => d.data), idLength: id.length, denied };
         \\}
     ));
+    // The child counts its host calls and sends them with the outcome.
+    const calls = outcome.host_calls;
+    try testing.expectEqual(@as(u32, 1), calls.calls[@backingInt(host_mod.CallKind.publish)]);
+    try testing.expect(calls.calls[@backingInt(host_mod.CallKind.kv)] >= 3);
+    try testing.expect(calls.calls[@backingInt(host_mod.CallKind.documents)] >= 3);
+    try testing.expect(calls.calls[@backingInt(host_mod.CallKind.transactions)] >= 2);
     try expectBody(&outcome, "{\"a\":{\"n\":1},\"n\":5,\"docs\":[{\"total\":7,\"status\":\"paid\"}],\"idLength\":32,\"denied\":\"permission-denied\"}");
 
     // The writes went to the store the supervisor holds.

@@ -339,6 +339,12 @@ test "a trace follows an HTTP request through the functions it starts" {
     try testing.expectEqualStrings(records[0].id, records[1].parent_id.?);
     try testing.expectEqualStrings("third", records[2].function);
     try testing.expectEqualStrings(records[1].id, records[2].parent_id.?);
+    // Host calls are kept with the full record, not in lists.
+    try testing.expect(records[2].host_calls == null);
+    const third = (try service.getInvocation(arena.allocator(), "acme", records[2].id)).?;
+    try testing.expect(std.mem.startsWith(u8, third.host_calls.?, "{\"kv\":{\"calls\":1,\"ms\":"));
+    const second = (try service.getInvocation(arena.allocator(), "acme", records[1].id)).?;
+    try testing.expect(std.mem.find(u8, second.host_calls.?, "\"transactions\":{\"calls\":2,") != null);
     // The response's span is the first invocation.
     try testing.expectEqualStrings(records[0].id[0..16], first.traceparent[36..52]);
 

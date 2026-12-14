@@ -37,26 +37,29 @@ ADR-0012 Host-call timings, slice 5
 
 ### Included
 
-- Counters in the invocation, filled around each host call.
-- A `host` object in the record and in the completion log line.
+- `CallKind` and `CallTimings` in `functions/src/host.zig`. `Host` times every call through its vtable when it has timings. The runtime also times password hashing and verifying. `Outcome.host_calls` returns the counts.
+- The sandboxed child sends the counts with its outcome. The supervisor checks them.
+- Records get a `host_calls` column, added to a table from an earlier build if it is missing. It appears as `hostCalls` in `GET /api/invocations/:tenant/:id`, and as a `host calls:` line in `tagline-fn logs --id`.
+- `host_calls` and `host_ms` totals in `invocation_completed` and `invocation_failed`.
 
 ### Excluded
 
 - Spans per call.
+- Host calls in list results; they are only in the full record.
 
 ## Acceptance gates
 
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Not run. |
-| Documentation | always | `dokku check --format json` | Not run. |
+| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Passed: functions 94 tests, host CI exit 0. Tests:<br>- a handler that makes two KV calls and hashes a password reports those counts, and the password time is above zero;<br>- the sandbox returns the child's counts;<br>- records format with microsecond milliseconds, and the largest values fit;<br>- a slice 3 table gains the new columns;<br>- a published chain records `kv` and `transactions` counts.<br><br>Live, with process isolation, on the slice 4 database: a sign-up showed `kv 2 in 1.047 ms, passwords 1 in 139.394 ms`; the log line had `host_calls` and `host_ms`; older records printed without host calls. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 
@@ -64,7 +67,8 @@ ADR-0012 Host-call timings, slice 5
 
 ## Remaining limitations
 
-- None recorded yet.
+- With process isolation, KV and document times include the round trip to the supervisor. They are what the function waited for, not the database time alone.
+- `host_ms` in the log line is whole milliseconds, like `duration_ms`. The record keeps microseconds.
 
 ## Slice sizing
 

@@ -97,8 +97,8 @@ fn number(ctx: *Context, name: []const u8) !?i64 {
 }
 
 /// `{seq, id, function, version, trigger, attempt, startedAtMs, queueMs,
-/// durationMs, status, error?}`, and with `full` the error stack, `logs` and
-/// `logsDropped`.
+/// durationMs, status, traceId?, parentId?, error?}`, and with `full` the
+/// error stack, `logs`, `logsDropped` and `hostCalls` (`{kind: {calls, ms}}`).
 fn writeRecord(json: *std.json.Stringify, record: Record, full: bool) !void {
     try json.beginObject();
     inline for (.{
@@ -149,6 +149,13 @@ fn writeRecord(json: *std.json.Stringify, record: Record, full: bool) !void {
         try json.endArray();
         try json.objectField("logsDropped");
         try json.write(record.logs_dropped);
+        // A JSON object the service wrote.
+        if (record.host_calls) |host_calls| {
+            try json.objectField("hostCalls");
+            try json.beginWriteRaw();
+            try json.writer.writeAll(host_calls);
+            json.endWriteRaw();
+        }
     }
     try json.endObject();
 }

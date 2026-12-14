@@ -32,6 +32,13 @@ pub const Record = struct {
     logsDropped: i64 = 0,
     traceId: ?[]const u8 = null,
     parentId: ?[]const u8 = null,
+    hostCalls: ?std.json.ArrayHashMap(HostCalls) = null,
+};
+
+/// Calls of one kind and the time spent in them.
+pub const HostCalls = struct {
+    calls: u64 = 0,
+    ms: f64 = 0,
 };
 
 pub const Page = struct {
@@ -90,6 +97,13 @@ pub fn writeDetail(w: *std.Io.Writer, record: Record) !void {
         if (record.parentId) |parent| try w.print(", started by {s}", .{parent});
         try w.writeAll("\n");
     }
+    if (record.hostCalls) |host_calls| if (host_calls.map.count() > 0) {
+        try w.writeAll("host calls");
+        for (host_calls.map.keys(), host_calls.map.values(), 0..) |kind, calls, i| {
+            try w.print("{s} {s} {d} in {d} ms", .{ if (i == 0) ":" else ",", kind, calls.calls, calls.ms });
+        }
+        try w.writeAll("\n");
+    };
     if (record.@"error") |info| {
         if (info.name) |name| try w.print("{s}: ", .{name});
         try w.print("{s}\n", .{info.message});
@@ -116,7 +130,8 @@ test "records print as one summary line, or in detail with logs" {
         \\ "queueMs":1,"durationMs":12,"status":"exception",
         \\ "error":{"name":"TypeError","message":"x is undefined\nsecond line","stack":"    at handler (pay.js:5:3)"},
         \\ "logs":[{"atMs":1765618867125,"level":"info","message":"paying","attrs":{"order":"o-1"}},{"atMs":1765618867126,"level":"warn","message":"late"}],
-        \\ "logsDropped":4,"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","parentId":"p-1"}
+        \\ "logsDropped":4,"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","parentId":"p-1",
+        \\ "hostCalls":{"kv":{"calls":2,"ms":0.125},"passwords":{"calls":1,"ms":42}}}
     ;
     const parsed = try std.json.parseFromSlice(Record, testing.allocator, body, parse_options);
     defer parsed.deinit();
@@ -130,6 +145,7 @@ test "records print as one summary line, or in detail with logs" {
         \\abc  pay@3  http  attempt 2
         \\started 2025-12-13T09:41:07.123Z, queued 1 ms, ran 12 ms: exception
         \\trace 4bf92f3577b34da6a3ce929d0e0e4736, started by p-1
+        \\host calls: kv 2 in 0.125 ms, passwords 1 in 42 ms
         \\TypeError: x is undefined
         \\second line
         \\    at handler (pay.js:5:3)
