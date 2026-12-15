@@ -38,6 +38,10 @@ pub const function_destination_prefix = "function:";
 pub const stream_destination_prefix = "stream:";
 /// Steps of workflow runs (ADR-0016). Reserved: only the server queues them.
 pub const workflow_destination_prefix = "workflow:";
+/// The nullify and cascade work a delete leaves (ADR-0015,
+/// `kvstore.documents.link_actions_destination`). Reserved: an event there
+/// changes documents with no grant check, so only the store queues them.
+pub const links_destination_prefix = "links:";
 pub const max_stream_event_bytes = 64 * 1024;
 
 pub const Error = error{
@@ -550,6 +554,7 @@ pub fn validDestination(destination: []const u8) bool {
     if (destination.len == 0 or destination.len > max_destination_bytes) return false;
     for (destination) |byte| if (byte <= ' ' or byte >= 0x7f) return false;
     if (std.mem.startsWith(u8, destination, workflow_destination_prefix)) return false;
+    if (std.mem.startsWith(u8, destination, links_destination_prefix)) return false;
     if (functionTarget(destination)) |target| return validName(target);
     if (streamTarget(destination)) |target| {
         if (target.connection) |connection| if (!validConnectionId(connection)) return false;
@@ -702,6 +707,10 @@ test "invalid manifests are rejected with the failing part" {
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"function:Bad\"]}}"));
     // Workflow steps are queued by the server only.
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"workflow:orders\"]}}"));
+    // So are the link actions a delete queues.
+    try std.testing.expect(std.mem.startsWith(u8, kvstore.documents.link_actions_destination, links_destination_prefix));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"links:on-delete\"]}}"));
+    try std.testing.expect(!validDestination(kvstore.documents.link_actions_destination));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"secrets\":[\"-x\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"secrets\":[\"k\",\"k\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"jwks\":[\"http://idp.example/jwks\"]}}"));

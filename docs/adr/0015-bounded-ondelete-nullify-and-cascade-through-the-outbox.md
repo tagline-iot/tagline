@@ -74,6 +74,9 @@ outbox event that the delete enqueues in its own transaction.
     unique and stable;
   - aggregate id `<collection>/<id>`; payload
     `{"collection", "id", "seq"}`.
+  - the `links:` prefix is reserved: a function cannot be granted publish
+    to it, and a stored grant is refused when it publishes, since the
+    handler changes documents without checking the publisher's grants.
 - The delete itself returns as before. References to the deleted document
   dangle until the batches have run; `include` already treats a missing
   document as absent.

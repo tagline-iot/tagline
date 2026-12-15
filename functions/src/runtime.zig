@@ -1137,7 +1137,7 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.KeyTooLarge => throwRange(context, "key is too large"),
         error.ValueTooLarge => throwRange(context, "value is too large"),
         error.PayloadTooLarge => throwRange(context, "payload is too large"),
-        error.InvalidDestination => throwType(context, "destination must be a non-empty string"),
+        error.InvalidDestination => throwType(context, "destination is not valid, or is reserved (workflow:, links:)"),
         error.InvalidEventType => throwType(context, "event type must be a non-empty string of at most 128 bytes; for stream: destinations, 1-64 of A-Z a-z 0-9 - _ . not starting with _"),
         error.InvalidPayload => throwType(context, "stream events must be JSON or UTF-8 text"),
         error.TooManyEvents => throwRange(context, "too many events published by this invocation"),
@@ -2900,6 +2900,26 @@ test "stream events are checked when they are published" {
     var outcome = invoke(testing.allocator, request);
     try expectSuccess(&outcome, "[\"TypeError\",\"TypeError\",\"TypeError\",\"RangeError\",\"TypeError\"]");
     try testing.expectEqual(@as(i64, 2), try fixture.outboxCount());
+}
+
+test "reserved destinations are refused even with a grant" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var request = dataRequest(&fixture.store,
+        \\import { publish } from "tagline:events";
+        \\export function handler() {
+        \\  const errors = [];
+        \\  for (const d of ["links:on-delete", "workflow:orders"]) {
+        \\    try { publish(d, "on-delete", { collection: "users", id: "u1", seq: 1, part: 1 }); } catch (e) { errors.push(e.name + ": " + e.message); }
+        \\  }
+        \\  return errors;
+        \\}
+    );
+    // A grant stored before the prefixes were reserved.
+    request.grants.publish = &.{ "links:on-delete", "workflow:orders" };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[\"TypeError: destination is not valid, or is reserved (workflow:, links:)\",\"TypeError: destination is not valid, or is reserved (workflow:, links:)\"]");
+    try testing.expectEqual(@as(i64, 0), try fixture.outboxCount());
 }
 
 fn documentRequest(store: *kvstore.Store, source: []const u8) Request {
