@@ -13,3 +13,4 @@ dl/
 .worktrees/
 tmp/
 .vscode/task-history.ndjson
+data/
