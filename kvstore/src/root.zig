@@ -164,6 +164,9 @@ pub const Store = struct {
     transaction_active: bool = false,
     access: ?Access = null,
     access_held: bool = false,
+    /// The thread that uses the store, in builds with runtime safety: the
+    /// first to use it, until `disown`. 0 when none has.
+    owner_thread: std.atomic.Value(std.Thread.Id) = .init(0),
     /// The outbox tenant for the events of `onDelete: nullify | cascade`
     /// links (ADR-0015), borrowed. Without one, a delete that would need
     /// such an event fails with `error.LinkActionsUnavailable`.
@@ -820,7 +823,29 @@ pub const Store = struct {
         self.releaseAccess(true);
     }
 
+    /// A store is used by one thread at a time. Its bookkeeping, such as
+    /// `access_held` and `transaction_active`, is not shared state: a second
+    /// thread would skip the lock or step into the first one's transaction.
+    /// With runtime safety, the first thread to use the store owns it, and
+    /// any other thread panics until the owner calls `disown`. Open a store
+    /// per thread, as the function pool does, or hand one over with
+    /// `disown` at a point where its owner no longer uses it.
+    fn checkThread(self: *Store) void {
+        if (!std.debug.runtime_safety) return;
+        const me = std.Thread.getCurrentId();
+        const owner = self.owner_thread.cmpxchgStrong(0, me, .acq_rel, .acquire) orelse return;
+        if (owner != me) std.debug.panic("kvstore.Store used on thread {d} while thread {d} owns it; a store belongs to one thread (see Store.disown)", .{ me, owner });
+    }
+
+    /// Release the calling thread's claim, so that another thread may use
+    /// the store next. Call it when this thread is done with the store, for
+    /// example before handing it to a thread that is about to start.
+    pub fn disown(self: *Store) void {
+        self.owner_thread.store(0, .release);
+    }
+
     fn acquireAccess(self: *Store) bool {
+        self.checkThread();
         if (self.access) |access| {
             if (!self.access_held) {
                 access.lock(access.context);
@@ -1001,6 +1026,7 @@ pub const Store = struct {
     /// The store's connection, for lib-level adapters and tests that need
     /// SQL the Store API does not offer.
     pub fn connection(self: *Store) Error!sqlite.Connection {
+        self.checkThread();
         const opaque_state = self.state orelse return error.Sqlite;
         const state: *StoreState = @ptrCast(@alignCast(opaque_state));
         return state.conn orelse error.Sqlite;
@@ -1590,6 +1616,7 @@ test "transaction rollback, constraint failure, and commit fault are terminal an
 
 fn incrementWorker(store: *Store, count: usize) void {
     for (0..count) |_| _ = store.increment("shared", 1) catch unreachable;
+    store.disown();
 }
 
 test "two stores serialize concurrent increments without lost updates" {
@@ -1603,6 +1630,9 @@ test "two stores serialize concurrent increments without lost updates" {
     var second = try Store.open(std.testing.allocator, path, &.{});
     defer second.close();
     const count = 40;
+    // Each store is handed to its thread and back.
+    first.disown();
+    second.disown();
     var thread_one = try std.Thread.spawn(.{}, incrementWorker, .{ &first, count });
     var thread_two = try std.Thread.spawn(.{}, incrementWorker, .{ &second, count });
     thread_one.join();
@@ -1840,4 +1870,33 @@ fn expectOutboxEvent(
     try std.testing.expectEqualStrings(event_type, statement.readText(2) orelse return error.TestUnexpectedResult);
     try std.testing.expectEqualStrings(aggregate_id, statement.readText(3) orelse return error.TestUnexpectedResult);
     try std.testing.expectEqualSlices(u8, payload, statement.readBlob(4) orelse return error.TestUnexpectedResult);
+}
+
+test "a store belongs to the first thread that uses it, until disown" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp, "owner.db");
+    defer std.testing.allocator.free(path);
+    var store = try Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+    if (!std.debug.runtime_safety) return error.SkipZigTest;
+    // Opening used it.
+    try std.testing.expectEqual(std.Thread.getCurrentId(), store.owner_thread.load(.acquire));
+    store.disown();
+    try std.testing.expectEqual(@as(std.Thread.Id, 0), store.owner_thread.load(.acquire));
+    const Other = struct {
+        fn run(shared: *Store, seen: *std.Thread.Id) void {
+            shared.putRaw("k", "v") catch unreachable;
+            seen.* = shared.owner_thread.load(.acquire);
+            shared.disown();
+        }
+    };
+    var seen: std.Thread.Id = 0;
+    var thread = try std.Thread.spawn(.{}, Other.run, .{ &store, &seen });
+    thread.join();
+    try std.testing.expect(seen != 0 and seen != std.Thread.getCurrentId());
+    // Handed back: this thread claims it again.
+    const value = (try store.getRaw(std.testing.allocator, "k")).?;
+    defer std.testing.allocator.free(value);
+    try std.testing.expectEqual(std.Thread.getCurrentId(), store.owner_thread.load(.acquire));
 }
