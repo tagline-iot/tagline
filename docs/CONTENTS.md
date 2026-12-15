@@ -181,6 +181,20 @@ Path: `docs/adr/0014-document-references-between-collections.md`
 
 </details>
 
+### [ADR-0015: Bounded onDelete nullify and cascade through the outbox](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md)
+
+Path: `docs/adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Context](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#context)
+- [Decision](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#decision)
+- [Consequences](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#consequences)
+- [Slices](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#slices)
+
+</details>
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -242,6 +256,7 @@ Path: `docs/implementation/SLICES.md`
 - [Observability (ADR-0012)](implementation/SLICES.md#observability-adr-0012)
 - [Debugger (ADR-0013)](implementation/SLICES.md#debugger-adr-0013)
 - [Document references (ADR-0014)](implementation/SLICES.md#document-references-adr-0014)
+- [Link actions (ADR-0015)](implementation/SLICES.md#link-actions-adr-0015)
 
 </details>
 
@@ -2222,6 +2237,66 @@ Path: `docs/implementation/slices/kvstore-sqlite-lifecycle/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/kvstore-sqlite-lifecycle/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/kvstore-sqlite-lifecycle/slice.md#remaining-limitations)
 - [Slice sizing](implementation/slices/kvstore-sqlite-lifecycle/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/link-actions-docs
+
+### [Implementation slice: link-actions-docs](implementation/slices/link-actions-docs/slice.md)
+
+Path: `docs/implementation/slices/link-actions-docs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/link-actions-docs/slice.md#objective)
+- [Requirement IDs](implementation/slices/link-actions-docs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/link-actions-docs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/link-actions-docs/slice.md#scope)
+- [Acceptance gates](implementation/slices/link-actions-docs/slice.md#acceptance-gates)
+- [State](implementation/slices/link-actions-docs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/link-actions-docs/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/link-actions-docs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/link-actions-relay
+
+### [Implementation slice: link-actions-relay](implementation/slices/link-actions-relay/slice.md)
+
+Path: `docs/implementation/slices/link-actions-relay/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/link-actions-relay/slice.md#objective)
+- [Requirement IDs](implementation/slices/link-actions-relay/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/link-actions-relay/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/link-actions-relay/slice.md#scope)
+- [Acceptance gates](implementation/slices/link-actions-relay/slice.md#acceptance-gates)
+- [State](implementation/slices/link-actions-relay/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/link-actions-relay/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/link-actions-relay/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/link-actions-store
+
+### [Implementation slice: link-actions-store](implementation/slices/link-actions-store/slice.md)
+
+Path: `docs/implementation/slices/link-actions-store/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/link-actions-store/slice.md#objective)
+- [Requirement IDs](implementation/slices/link-actions-store/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/link-actions-store/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/link-actions-store/slice.md#scope)
+- [Acceptance gates](implementation/slices/link-actions-store/slice.md#acceptance-gates)
+- [State](implementation/slices/link-actions-store/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/link-actions-store/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/link-actions-store/slice.md#slice-sizing)
 
 </details>
 

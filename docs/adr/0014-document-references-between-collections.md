@@ -188,6 +188,8 @@ documents in bounded batches through the change feed.
 - Nested includes, and includes inside included documents.
 - `onDelete` rules that write: `nullify` and `cascade`. Each delete would
   start an unbounded number of writes and change rows in one transaction.
+  [ADR-0015](0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md)
+  adds them, run after the delete in bounded batches from the outbox.
 - Generated columns on `documents`. Declared expression indexes already
   index JSON fields per collection, without altering the shared table.
 - Checking on write that a reference exists.

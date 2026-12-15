@@ -11,6 +11,7 @@
 - [Observability (ADR-0012)](#observability-adr-0012)
 - [Debugger (ADR-0013)](#debugger-adr-0013)
 - [Document references (ADR-0014)](#document-references-adr-0014)
+- [Link actions (ADR-0015)](#link-actions-adr-0015)
 
 </details>
 <!-- docs-nav:end -->
@@ -75,3 +76,9 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - doc-refs-include: `include` on `get` and `query` returns referenced documents beside the page, in one host call and one snapshot, with grant checks per collection. [ADR-0014 Include, slice 2] (after: doc-refs-get-many)
 - doc-refs-links: Declared links between collections and `onDelete: restrict`, enforced in the store's write path. [ADR-0014 Declared links and delete protection, slice 3] (after: doc-refs-include)
 - doc-refs-docs: Reference page, example with related collections, and the extended-reference trigger pattern; propose ADR-0014 for acceptance. [ADR-0014 Consequences, slice 4] (after: doc-refs-links)
+
+## Link actions (ADR-0015)
+
+- link-actions-store: The `nullify` and `cascade` rules in kvstore: schema migration, the conflict check against `restrict`, the outbox event a delete enqueues, and one bounded batch. [ADR-0015 Declaring, On delete and The batches, slice 1] (after: doc-refs-docs)
+- link-actions-relay: The tenant runtime runs the batches from the outbox; HTTP and functions accept the rules. [ADR-0015 The batches, slice 2] (after: link-actions-store)
+- link-actions-docs: Reference page and example for the delete rules; propose ADR-0015 for acceptance. [ADR-0015 Consequences, slice 3] (after: link-actions-relay)
