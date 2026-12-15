@@ -1,8 +1,0 @@
-{"id":"1797082967136364","taskName":"Tagline: watch","taskSource":"Workspace","scope":"tagline","definitionType":"shell","startTime":1797082967136,"status":"Terminated","endTime":1797083138547,"duration":171411}
-{"id":"1797083083004231","taskName":"tagline-host-run","taskSource":"makefile","scope":"2","definitionType":"shell","startTime":1797083083004,"status":"Terminated","endTime":1797169666386,"duration":86583382}
-{"id":"1797169666519759","taskName":"tagline-host-run","taskSource":"makefile","scope":"tagline","definitionType":"shell","startTime":1797169666519,"status":"Success","endTime":1797169667114,"exitCode":0,"duration":595}
-{"id":"1797169973010550","taskName":"tagline-host-run","taskSource":"makefile","scope":"tagline","definitionType":"shell","startTime":1797169973010,"status":"Success","endTime":1797169973429,"exitCode":0,"duration":419}
-{"id":"1797170018173028","taskName":"Tagline: build","taskSource":"Workspace","scope":"tagline","definitionType":"shell","startTime":1797170018173,"status":"Success","endTime":1797170018667,"exitCode":0,"duration":494}
-{"id":"1797170023898428","taskName":"Tagline: run","taskSource":"Workspace","scope":"tagline","definitionType":"shell","startTime":1797170023898,"status":"Success","endTime":1797170024389,"exitCode":0,"duration":491}
-{"id":"1797170040424163","taskName":"Tagline: run","taskSource":"Workspace","scope":"tagline","definitionType":"shell","startTime":1797170040424,"status":"Success","endTime":1797170040918,"exitCode":0,"duration":494}
-{"id":"1797170052357098","taskName":"tagline-host-run","taskSource":"makefile","scope":"2","definitionType":"shell","startTime":1797170052357,"status":"Success","endTime":1797170052838,"exitCode":0,"duration":481}

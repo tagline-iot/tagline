@@ -12,3 +12,4 @@ dl/
 .swarmforge/
 .worktrees/
 tmp/
+.vscode/task-history.ndjson
