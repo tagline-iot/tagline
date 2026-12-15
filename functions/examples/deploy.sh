@@ -35,7 +35,7 @@ cases=(
     "todo|todos|htmx todo list on redux and underscore, sign-in, read/write roles; open /fn/<tenant>/todos/"
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
-    "references|blog blog-authors|Posts, users and tags: includes, links, restrict, a copied name kept current"
+    "references|blog blog-authors|Posts, users, tags and comments: includes, links (restrict, nullify, cascade), a copied name kept current"
     "schedule|heartbeat|Schedule trigger every 5 s"
     "mqtt|ingest|MQTT worker on sensors/+/telemetry"
     "cron|report|Cron worker every minute"
@@ -144,11 +144,12 @@ deploy_one() {
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \
             --on orders:create,update,delete --documents audit=w --publish stream:orders ;;
     blog)
-        step "Related collections (ADR-0014): links posts.authorId -> users (restrict), posts.tagIds -> tags"
+        step "Related collections (ADR-0014, ADR-0015): links posts.authorId -> users (restrict), posts.tagIds -> tags (nullify), comments.postId -> posts (cascade)"
         link posts authorId users restrict
-        link posts tagIds tags ignore
+        link posts tagIds tags nullify
+        link comments postId posts cascade
         "$fn" deploy "$tenant" blog "$here/blog.js" --http \
-            --documents posts=rw --documents users=rw --documents tags=rw ;;
+            --documents posts=rw --documents users=rw --documents tags=rw --documents comments=rw ;;
     blog-authors)
         step "Document trigger on users updates, copies the name into posts: blog-authors"
         "$fn" deploy "$tenant" blog-authors "$here/blog-authors.js" \

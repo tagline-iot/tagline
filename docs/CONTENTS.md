@@ -191,6 +191,7 @@ Path: `docs/adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md`
 - [Context](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#context)
 - [Decision](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#decision)
 - [Consequences](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#consequences)
+- [Implementation notes](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#implementation-notes)
 - [Slices](adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md#slices)
 
 </details>

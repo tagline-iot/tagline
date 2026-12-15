@@ -9,12 +9,13 @@
 - [Context](#context)
 - [Decision](#decision)
 - [Consequences](#consequences)
+- [Implementation notes](#implementation-notes)
 - [Slices](#slices)
 
 </details>
 <!-- docs-nav:end -->
 
-**Status:** Proposed  
+**Status:** Accepted  
 **Date:** 2026-12-15  
 ## Context
 
@@ -139,6 +140,20 @@ outbox event that the delete enqueues in its own transaction.
   small fan-outs (a synchronous path below a bound), if the static
   `restrict` check refuses useful link graphs, or if the batch size needs
   to be per link.
+
+## Implementation notes
+
+All three slices are implemented. Function authors start from the
+[reference page](../reference/functions-document-references.md#delete-rules)
+and the example in `functions/examples/` (`blog.js`, where a deleted tag
+leaves the posts and a deleted post takes its comments; deployed with
+`deploy.sh references` and checked with `blog-smoke.sh`).
+
+- Not tested: a failing batch retried, since no fault can be injected
+  into the relay's store. The retry is the relay's, as for other outbox
+  events.
+- Readers can see part of a cascade or nullify done, and references that
+  dangle until it has run; the reference page says so.
 
 ## Slices
 

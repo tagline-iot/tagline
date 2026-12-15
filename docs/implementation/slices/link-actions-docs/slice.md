@@ -49,14 +49,14 @@ ADR-0015 Consequences, slice 3
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: no runtime code changed in this slice; host CI exit 0. On a running server, on a tenant deployed by the previous version of the example (its `tagIds` link was `ignore`), `deploy.sh references` changed the links and deployed `blog` and `blog-authors`, and `blog-smoke.sh` passed twice in a row: the earlier checks, a deleted tag leaving the posts' `tagIds`, a deleted post taking its two comments while another post keeps its comment. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 - Starts after: `link-actions-relay`.
 
 ## Failure, restart, and resource cases

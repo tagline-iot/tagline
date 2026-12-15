@@ -18,7 +18,9 @@
 How documents in one collection refer to documents in another, and how a
 function or an HTTP client reads them together. The decision and its
 reasons are in
-[ADR-0014](../adr/0014-document-references-between-collections.md). The
+[ADR-0014](../adr/0014-document-references-between-collections.md), and
+for the `nullify` and `cascade` delete rules in
+[ADR-0015](../adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md). The
 example is [`functions/examples/blog.js`](../../functions/examples/blog.js),
 with the trigger
 [`blog-authors.js`](../../functions/examples/blog-authors.js) and the
@@ -143,19 +145,53 @@ curl -u admin:admin -X PUT http://127.0.0.1:9080/api/links/acme/posts/authorId \
 | Request | Does |
 | --- | --- |
 | `GET /api/links/:tenant/:collection` | the collection's links: `{"collection", "links": [{"field", "target", "onDelete"}]}` |
-| `PUT /api/links/:tenant/:collection/:field` | declares or changes a link: `{"target", "onDelete": "ignore" \| "restrict"}`; `onDelete` defaults to `ignore` |
+| `PUT /api/links/:tenant/:collection/:field` | declares or changes a link: `{"target", "onDelete": "ignore" \| "restrict" \| "nullify" \| "cascade"}`; `onDelete` defaults to `ignore`. 409 `link_conflict`: see [Delete rules](#delete-rules) |
 | `DELETE /api/links/:tenant/:collection/:field` | removes the link; the field's index stays. 404 when there is none |
 
 - Declaring a link also declares the index on the field.
-- `onDelete: "ignore"` records the link: includes can leave out `from`.
-- `onDelete: "restrict"`: deleting a target document fails while a
-  document refers to it, through a string field holding its id or an array
-  holding it. A document that refers to itself does not block its own
-  delete. The check holds for functions, HTTP and triggers.
-- The array check reads the referring collection's documents whose field
-  is an array, within the query step budget. On a collection too large for
-  it the delete fails with `resource-exhausted`; string fields are an index
-  lookup.
+- With any rule, includes can leave out `from` for the field.
+- A document refers to a target through a string field holding its id or
+  an array holding it. A document that refers to itself is not affected by
+  its own delete.
+
+### Delete rules
+
+| `onDelete` | When a target document is deleted | When |
+| --- | --- | --- |
+| `ignore` | nothing; the references dangle | — |
+| `restrict` | the delete fails while a document refers to it | in the delete |
+| `nullify` | a string field holding the id becomes `null`; the id is removed from an array field, which keeps its other values | after the delete, in batches |
+| `cascade` | the referring documents are deleted, with their own collection's rules | after the delete, in batches |
+
+- The rules hold for deletes through functions, HTTP and triggers.
+- `restrict` on an array field reads the referring collection's documents
+  whose field is an array, within the query step budget. On a collection
+  too large for it the delete fails with `resource-exhausted`; string
+  fields are an index lookup. `nullify` and `cascade` find the documents
+  the same way.
+- `nullify` and `cascade`
+  ([ADR-0015](../adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md)):
+  - The delete commits at once and queues the work in the tenant's outbox,
+    in the same transaction. Until the work has run, the referring
+    documents still name the deleted id; an `include` shows it as absent.
+  - The server runs the work in batches of up to 100 writes, each in its
+    own transaction, until no document refers to the id. Readers can see a
+    part of the work done.
+  - Each write is a new version in the change feed: document triggers see
+    the updates and deletes.
+  - A cascaded delete applies its own collection's rules, so cascades
+    chain: deleting a post deletes its comments, and their replies.
+  - If a document with the deleted id is created before the work runs,
+    the work is dropped: the references are valid again.
+  - A failed batch is retried, then left as a dead outbox event; the
+    server log has each batch as `link_actions` and each failure as
+    `link_actions_failed`.
+- A link is refused (409 `link_conflict`) when a cascade could delete from
+  a collection that a `restrict` link protects: no `restrict` link may
+  target the source collection of a `cascade` link. The check is on the
+  declared links, so a batch never meets a refusal.
+- `nullify` and `cascade` need the server. Under `tagline-fn run --data`
+  such a delete fails with `failed-precondition`.
 
 ## Copied fields
 
@@ -196,3 +232,5 @@ export async function handler(event) {
 | No read grant on a `from` collection | `permission-denied` | (admin API: not applicable) |
 | More than 1,000 referenced ids, or more than 100 ids in `getMany` | `resource-exhausted` | 400 `too_many_ids` |
 | A delete refused by a `restrict` link | `failed-precondition`; a transaction it was in goes on | 409 `referenced`, with the referring `collection`, `id` and `field` |
+| A delete that needs `nullify` or `cascade` work where nothing can run it (`tagline-fn run --data`) | `failed-precondition` | 409 `link_actions_unavailable` |
+| A link that lets a cascade reach a `restrict` target | (admin API only) | 409 `link_conflict` |

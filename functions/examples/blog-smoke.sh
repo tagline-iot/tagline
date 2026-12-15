@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Checks the references example (blog.js, blog-authors.js; ADR-0014) on a
-# running server with curl: a page of posts with authors and tags in one
-# call, a reverse lookup by the indexed field, a restricted delete refused,
-# and the document trigger updating the copied author names. Deploy it first:
+# Checks the references example (blog.js, blog-authors.js; ADR-0014,
+# ADR-0015) on a running server with curl: a page of posts with authors and
+# tags in one call, a reverse lookup by the indexed field, a restricted
+# delete refused, a deleted tag leaving the posts (nullify), a deleted post
+# taking its comments (cascade), and the document trigger updating the
+# copied author names. Deploy it first:
 #
 #   functions/examples/deploy.sh references
 #   functions/examples/blog-smoke.sh [--tenant <t>]
@@ -34,6 +36,16 @@ blog() {
 }
 # expect <description> <jq expression that must be true of $body>
 expect() { jq -e "$2" <<<"$body" >/dev/null || fail "$1: $body"; pass "$1"; }
+# eventually <description> <event-json> <jq expression>: nullify and cascade
+# run after the delete, from the outbox, so poll for a few seconds.
+eventually() {
+    for _ in $(seq 50); do
+        blog "$2"
+        jq -e "$3" <<<"$body" >/dev/null && break
+        sleep 0.1
+    done
+    expect "$1" "$3"
+}
 
 blog '{"op":"seed"}'
 [[ $status == 201 ]] || fail "seed: status $status: $body"
@@ -50,25 +62,27 @@ blog '{"op":"byAuthor","authorId":"u1"}'
 expect "byAuthor: the reverse direction by the indexed authorId" '[.[].id] == ["p2","p1"]'
 
 links=$(curl -fsS -u "$auth" "$base/api/links/$tenant/posts")
-jq -e '[.links[] | [.field, .target, .onDelete]] == [["authorId","users","restrict"],["tagIds","tags","ignore"]]' <<<"$links" >/dev/null ||
+jq -e '[.links[] | [.field, .target, .onDelete]] == [["authorId","users","restrict"],["tagIds","tags","nullify"]]' <<<"$links" >/dev/null ||
     fail "links: $links"
-pass "links declared: authorId -> users (restrict), tagIds -> tags (ignore)"
+pass "links declared: authorId -> users (restrict), tagIds -> tags (nullify)"
 
 blog '{"op":"removeUser","id":"u2"}'
 [[ $status == 409 ]] || fail "removeUser u2: status $status, expected 409: $body"
 expect "removeUser: refused while the user has posts" '.detail | test("onDelete restrict")'
 
-status=$(curl -sS -o /dev/null -w '%{http_code}' -u "$auth" -X DELETE "$base/api/data/$tenant/tags/t3")
-[[ $status == 204 ]] || fail "delete tag t3: status $status"
-blog '{"op":"post","id":"p3"}'
-expect "a deleted tag (ignore link) shows as null" '.tags == ["zig", null]'
+blog '{"op":"removeTag","id":"t3"}'
+[[ $status == 200 ]] || fail "removeTag t3: status $status: $body"
+eventually "removeTag: the tag leaves the posts' tagIds (nullify)" '{"op":"post","id":"p3"}' '.tags == ["zig"]'
+
+blog '{"op":"comments","postId":"p3"}'
+expect "comments: p3 has two" 'length == 2'
+blog '{"op":"removePost","id":"p3"}'
+[[ $status == 200 ]] || fail "removePost p3: status $status: $body"
+eventually "removePost: its comments follow (cascade)" '{"op":"comments","postId":"p3"}' 'length == 0'
+blog '{"op":"comments","postId":"p1"}'
+expect "other posts keep their comments" '[.[].id] == ["c1"]'
 
 blog '{"op":"rename","id":"u1","name":"Annette"}'
 [[ $status == 200 ]] || fail "rename: status $status: $body"
 # The trigger runs after the commit, so wait for it.
-for _ in $(seq 50); do
-    blog '{"op":"byAuthor","authorId":"u1"}'
-    jq -e 'all(.[]; .authorName == "Annette")' <<<"$body" >/dev/null && break
-    sleep 0.1
-done
-expect "blog-authors: the trigger updated the copied name in every post" 'all(.[]; .authorName == "Annette")'
+eventually "blog-authors: the trigger updated the copied name in every post" '{"op":"byAuthor","authorId":"u1"}' 'all(.[]; .authorName == "Annette")'
