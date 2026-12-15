@@ -402,7 +402,9 @@ Behavior worth knowing:
   `GET /api/indexes/:tenant/:collection` with
   `PUT/DELETE /api/indexes/:tenant/:collection/:field`, and
   `GET /api/links/:tenant/:collection` with
-  `PUT/DELETE /api/links/:tenant/:collection/:field` (ADR-0014). Writes create a
+  `PUT/DELETE /api/links/:tenant/:collection/:field` (ADR-0014), and
+  `GET /api/link-actions/:tenant` with
+  `POST /api/link-actions/:tenant/requeue` (ADR-0015). Writes create a
   missing tenant; a change feed position older than retention gives 410.
   Documents written over HTTP are limited to 256 KiB, the same as from
   functions, so every change fits in an event.

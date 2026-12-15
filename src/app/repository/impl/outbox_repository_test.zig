@@ -387,6 +387,51 @@ test "outbox retention is bounded and replay is explicit" {
     try std.testing.expectEqualStrings("dead", replayed_exhausted.events[1].event_id);
 }
 
+test "outbox dead events of one destination are listed and replayed alone" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    try fixture.db.exec(
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, attempts, state, available_at_ms, created_at_ms, delivered_at_ms, last_error) VALUES " ++
+            "('tenant-a', 'l1', 'links:on-delete', 'on-delete', 'posts/p1', X'7B7D', 5, 'dead', 0, 1, NULL, 'busy')," ++
+            "('tenant-a', 'l2', 'links:on-delete', 'on-delete', 'posts/p2', X'7B7D', 5, 'dead', 0, 2, NULL, NULL)," ++
+            "('tenant-a', 'l3', 'links:on-delete', 'on-delete', 'posts/p3', X'7B7D', 0, 'pending', 0, 3, NULL, NULL)," ++
+            "('tenant-a', 'f1', 'function:audit', 'http', 'audit', X'01', 5, 'dead', 0, 0, NULL, 'boom')," ++
+            "('tenant-b', 'l9', 'links:on-delete', 'on-delete', 'posts/p9', X'7B7D', 5, 'dead', 0, 0, NULL, 'busy');",
+    );
+    const repository = Repository.init(fixture.db);
+    const allocator = std.testing.allocator;
+    const dead = try repository.listDeadFor(allocator, "tenant-a", "links:on-delete", 100);
+    defer {
+        for (dead) |*event| event.deinit(allocator);
+        allocator.free(dead);
+    }
+    try std.testing.expectEqual(@as(usize, 2), dead.len);
+    try std.testing.expectEqualStrings("l1", dead[0].event_id);
+    try std.testing.expectEqualStrings("posts/p1", dead[0].aggregate_id);
+    try std.testing.expectEqualStrings("{}", dead[0].payload);
+    try std.testing.expectEqual(@as(i64, 5), dead[0].attempts);
+    try std.testing.expectEqualStrings("busy", dead[0].last_error.?);
+    try std.testing.expect(dead[1].last_error == null);
+
+    // By id: a pending event, another destination's and another tenant's
+    // are not touched.
+    try std.testing.expectEqual(@as(usize, 1), try repository.replayDeadFor("tenant-a", "links:on-delete", &.{ "l1", "l3", "f1", "l9", "nothing" }, 30, 100));
+    var replayed = try state(fixture.db, "l1");
+    defer replayed.deinit();
+    try std.testing.expectEqualStrings("pending", replayed.state);
+    try std.testing.expectEqual(@as(i64, 0), replayed.attempts);
+    // All of the destination's: only l2 is left.
+    try std.testing.expectEqual(@as(usize, 1), try repository.replayDeadFor("tenant-a", "links:on-delete", null, 30, 100));
+    try std.testing.expectEqual(@as(usize, 0), try repository.replayDeadFor("tenant-a", "links:on-delete", null, 30, 100));
+    var function_event = try state(fixture.db, "f1");
+    defer function_event.deinit();
+    try std.testing.expectEqualStrings("dead", function_event.state);
+    try std.testing.expectError(error.InvalidReplayLimit, repository.replayDeadFor("tenant-a", "links:on-delete", &.{ "a", "b" }, 30, 1));
+    try std.testing.expectError(error.InvalidBatchLimit, repository.listDeadFor(allocator, "tenant-a", "links:on-delete", 0));
+}
+
 test "outbox queue depth counts only active delivery rows" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

@@ -22,6 +22,8 @@
 //!     GET    /api/links/:tenant/:collection        declared links
 //!     PUT    /api/links/:tenant/:collection/:field {target, onDelete}
 //!     DELETE /api/links/:tenant/:collection/:field
+//!     GET    /api/link-actions/:tenant         dead nullify/cascade batches
+//!     POST   /api/link-actions/:tenant/requeue {eventIds?}: queue them again
 //!
 //! Writes take an optional `If-Match: <version>`; `If-Match: 0` on PUT
 //! means "only if it does not exist". Writes provision a missing tenant;
@@ -371,6 +373,51 @@ pub fn dropLink(ctx: *Context) !void {
     ctx.res.setText(.no_content, "");
 }
 
+/// Dead nullify and cascade batches (ADR-0015): the work of a delete that
+/// failed `max_attempts` times. Their references are still in place.
+pub fn listDeadLinkActions(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const dead = try t.service.deadLinkActions(ctx.allocator, t.tenant);
+    defer {
+        for (dead) |*event| event.deinit(ctx.allocator);
+        ctx.allocator.free(dead);
+    }
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const Item = struct { eventId: []const u8, collection: ?[]const u8, id: ?[]const u8, part: ?u32, attempts: i64, createdAtMs: i64, lastError: ?[]const u8 };
+    const items = try arena.allocator().alloc(Item, dead.len);
+    for (dead, items) |event, *item| {
+        // A payload that does not parse is listed too: it is why the batch
+        // died, and requeueing it fails again.
+        const parsed: ?documents.LinkEvent = documents.LinkEvent.parse(arena.allocator(), event.payload) catch null;
+        item.* = .{
+            .eventId = event.event_id,
+            .collection = if (parsed) |p| p.collection else null,
+            .id = if (parsed) |p| p.id else null,
+            .part = if (parsed) |p| p.part else null,
+            .attempts = event.attempts,
+            .createdAtMs = event.created_at_ms,
+            .lastError = event.last_error,
+        };
+    }
+    try ctx.res.setJson(.{ .dead = items });
+}
+
+/// Body: `{"eventIds": [...]}` for those events, or empty for the oldest
+/// 100. Answers `{"requeued": n}`.
+pub fn requeueLinkActions(ctx: *Context) !void {
+    const usage = "expected an empty body or {\"eventIds\": [event id, ...]} with at most 100 ids";
+    const t = (try target(ctx, false)) orelse return;
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const Body = struct { eventIds: ?[]const []const u8 = null };
+    const body: Body = if (std.mem.trim(u8, ctx.req.body, " \t\r\n").len == 0) .{} else std.json.parseFromSliceLeaky(Body, arena.allocator(), ctx.req.body, .{}) catch
+        return fail(ctx, .bad_request, "invalid_body", usage);
+    if (body.eventIds) |ids| if (ids.len == 0 or ids.len > 100) return fail(ctx, .bad_request, "invalid_body", usage);
+    const count = try t.service.requeueLinkActions(t.tenant, body.eventIds);
+    try ctx.res.setJson(.{ .requeued = count });
+}
+
 test "batch-get reads documents by id in order, null for a missing one" {
     const testing = std.testing;
     const service_test = @import("../../functions/service_test.zig");
@@ -506,4 +553,54 @@ test "links: declared over HTTP, a restricted delete is 409 naming the referring
             return err;
         };
     }
+}
+
+test "link actions over HTTP: dead batches listed, queued again by id or all" {
+    const testing = std.testing;
+    const service_test = @import("../../functions/service_test.zig");
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    const store = try fixture.service.documentStore("acme", true);
+    {
+        var locked = try store.lockConnection();
+        defer locked.release();
+        // Dead batches for documents that are not referenced: queued again,
+        // they finish at once.
+        try locked.conn.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, attempts, state, available_at_ms, created_at_ms, last_error) VALUES " ++
+            "('acme', 'on-delete:1', 'links:on-delete', 'on-delete', 'posts/p1', CAST('{\"collection\":\"posts\",\"id\":\"p1\",\"seq\":1,\"part\":2}' AS BLOB), 5, 'dead', 0, 0, 'database is locked')," ++
+            "('acme', 'on-delete:2', 'links:on-delete', 'on-delete', 'posts/p2', CAST('not json' AS BLOB), 1, 'dead', 0, 1, NULL);");
+    }
+    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    services.functions = fixture.service;
+    const Request = @import("../../../lib/http/request.zig").Request;
+    const Case = struct { handler: *const fn (*Context) anyerror!void, body: []const u8 = "", status: response_mod.Status, contains: []const u8 };
+    const cases = [_]Case{
+        .{ .handler = listDeadLinkActions, .status = .ok, .contains = "{\"dead\":[{\"eventId\":\"on-delete:1\",\"collection\":\"posts\",\"id\":\"p1\",\"part\":2,\"attempts\":5,\"createdAtMs\":0,\"lastError\":\"database is locked\"},{\"eventId\":\"on-delete:2\",\"collection\":null,\"id\":null,\"part\":null,\"attempts\":1,\"createdAtMs\":1,\"lastError\":null}]}" },
+        .{ .handler = requeueLinkActions, .body = "{\"eventIds\":[]}", .status = .bad_request, .contains = "invalid_body" },
+        .{ .handler = requeueLinkActions, .body = "{\"eventIds\":\"x\"}", .status = .bad_request, .contains = "invalid_body" },
+        .{ .handler = requeueLinkActions, .body = "{\"eventIds\":[\"on-delete:1\",\"unknown\"]}", .status = .ok, .contains = "{\"requeued\":1}" },
+        // The other one. Its payload does not parse, so the relay will
+        // dead-letter it again; the count right after that would race.
+        .{ .handler = requeueLinkActions, .body = "", .status = .ok, .contains = "{\"requeued\":1}" },
+    };
+    for (cases) |case| {
+        var ctx = Context.init(testing.allocator, services, Request.init(.POST, "/x", "/x", case.body, &.{}));
+        defer ctx.deinit();
+        try ctx.setParams(&.{.{ .name = "tenant", .value = "acme" }});
+        try case.handler(&ctx);
+        testing.expectEqual(case.status, ctx.res.status) catch |err| {
+            std.debug.print("{s}\n", .{ctx.res.body});
+            return err;
+        };
+        testing.expect(std.mem.find(u8, ctx.res.body, case.contains) != null) catch |err| {
+            std.debug.print("{s}\n", .{ctx.res.body});
+            return err;
+        };
+    }
+    var ctx = Context.init(testing.allocator, services, Request.init(.GET, "/x", "/x", "", &.{}));
+    defer ctx.deinit();
+    try ctx.setParams(&.{.{ .name = "tenant", .value = "nobody" }});
+    try listDeadLinkActions(&ctx);
+    try testing.expectEqual(response_mod.Status.not_found, ctx.res.status);
 }

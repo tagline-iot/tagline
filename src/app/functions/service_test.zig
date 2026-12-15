@@ -628,6 +628,44 @@ test "link actions: a function's delete queues the work; it runs from the outbox
     try fixture.runUntil(&gone, Gone.done);
 }
 
+test "link actions: a dead batch is listed and, queued again, runs" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const documents = @import("../../lib/db/kv.zig").documents;
+    const store = try fixture.service.documentStore("acme", true);
+    var tx = try store.beginTransaction();
+    try documents.ensureLink(&tx, "comments", "postId", "posts", .cascade, .{});
+    try tx.commit();
+    _ = try documents.write(store, .{ .create = .{ .collection = "comments", .id = "c1", .data = "{\"postId\":\"p1\"}" } }, .{});
+    {
+        // The batch of p1's delete, dead after its attempts.
+        var locked = try store.lockConnection();
+        defer locked.release();
+        try locked.conn.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, attempts, state, available_at_ms, created_at_ms, last_error) " ++
+            "VALUES ('acme', 'on-delete:1', 'links:on-delete', 'on-delete', 'posts/p1', CAST('{\"collection\":\"posts\",\"id\":\"p1\",\"seq\":1,\"part\":0}' AS BLOB), 5, 'dead', 0, 0, 'database is locked');");
+    }
+    const dead = try fixture.service.deadLinkActions(testing.allocator, "acme");
+    defer {
+        for (dead) |*event| event.deinit(testing.allocator);
+        testing.allocator.free(dead);
+    }
+    try testing.expectEqual(@as(usize, 1), dead.len);
+    try testing.expectEqualStrings("on-delete:1", dead[0].event_id);
+    try testing.expectEqual(@as(usize, 1), try fixture.service.requeueLinkActions("acme", null));
+    const Gone = struct {
+        store: *@import("../../lib/db/kv.zig").Store,
+        fn done(self: *@This()) bool {
+            var document = (documents.get(self.store, testing.allocator, "comments", "c1", .{}) catch return false) orelse return true;
+            document.deinit();
+            return false;
+        }
+    };
+    var gone = Gone{ .store = store };
+    try fixture.runUntil(&gone, Gone.done);
+    try testing.expectEqual(@as(usize, 0), try fixture.service.requeueLinkActions("acme", null));
+}
+
 test "document triggers can watch one document or an id prefix" {
     var fixture: Fixture = undefined;
     try fixture.init();

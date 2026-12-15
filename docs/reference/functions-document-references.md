@@ -185,7 +185,13 @@ curl -u admin:admin -X PUT http://127.0.0.1:9080/api/links/acme/posts/authorId \
     the work is dropped: the references are valid again.
   - A failed batch is retried, then left as a dead outbox event; the
     server log has each batch as `link_actions` and each failure as
-    `link_actions_failed`.
+    `link_actions_failed`. Until it is queued again, the references it
+    was to change stay in place:
+
+    | Request | Does |
+    | --- | --- |
+    | `GET /api/link-actions/:tenant` | the dead batches, oldest first, at most 100: `{"dead": [{"eventId", "collection", "id", "part", "attempts", "createdAtMs", "lastError"}]}`; `collection`, `id` and `part` are null when the payload does not parse |
+    | `POST /api/link-actions/:tenant/requeue` | queues them again with a fresh attempt count: `{"eventIds": [...]}` (1 to 100) or an empty body for the oldest 100. Answers `{"requeued": n}`; unknown ids are skipped |
 - A link is refused (409 `link_conflict`) when a cascade could delete from
   a collection that a `restrict` link protects: no `restrict` link may
   target the source collection of a `cascade` link. The check is on the

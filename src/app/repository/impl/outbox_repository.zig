@@ -332,6 +332,102 @@ pub const Repository = struct {
         return count;
     }
 
+    /// A dead event, for an operator to inspect before replaying it.
+    pub const DeadEvent = struct {
+        event_id: []u8,
+        aggregate_id: []u8,
+        payload: []u8,
+        attempts: i64,
+        created_at_ms: i64,
+        last_error: ?[]u8,
+
+        pub fn deinit(self: *DeadEvent, allocator: std.mem.Allocator) void {
+            allocator.free(self.event_id);
+            allocator.free(self.aggregate_id);
+            allocator.free(self.payload);
+            if (self.last_error) |text| allocator.free(text);
+        }
+    };
+
+    /// The oldest dead events of one destination, at most `limit`. Free
+    /// each and the slice.
+    pub fn listDeadFor(self: Repository, allocator: std.mem.Allocator, tenant_id: []const u8, destination: []const u8, limit: usize) ![]DeadEvent {
+        try validateTenant(tenant_id);
+        if (limit == 0 or limit > max_batch_size) return error.InvalidBatchLimit;
+        self.db.lock();
+        defer self.db.unlock();
+        const stmt = try self.db.prepare("SELECT event_id, aggregate_id, payload, attempts, created_at_ms, last_error FROM outbox " ++
+            "WHERE tenant_id = ? AND destination = ? AND state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?;");
+        defer stmt.deinit();
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindText(2, destination);
+        try stmt.bindInt64(3, @as(i64, @intCast(limit)));
+        var events: std.ArrayList(DeadEvent) = .empty;
+        errdefer {
+            for (events.items) |*event| event.deinit(allocator);
+            events.deinit(allocator);
+        }
+        while (try stmt.next()) {
+            const event_id = try allocator.dupe(u8, stmt.readText(0) orelse "");
+            errdefer allocator.free(event_id);
+            const aggregate_id = try allocator.dupe(u8, stmt.readText(1) orelse "");
+            errdefer allocator.free(aggregate_id);
+            const payload = try allocator.dupe(u8, stmt.readBlob(2) orelse "");
+            errdefer allocator.free(payload);
+            const last_error = if (stmt.readText(5)) |text| try allocator.dupe(u8, text) else null;
+            errdefer if (last_error) |text| allocator.free(text);
+            try events.append(allocator, .{
+                .event_id = event_id,
+                .aggregate_id = aggregate_id,
+                .payload = payload,
+                .attempts = stmt.readInt64(3),
+                .created_at_ms = stmt.readInt64(4),
+                .last_error = last_error,
+            });
+        }
+        return events.toOwnedSlice(allocator);
+    }
+
+    /// As `replayDead`, for one destination only, and when `event_ids` is
+    /// not null only those events. Ids that are not dead events of the
+    /// destination are ignored.
+    pub fn replayDeadFor(self: Repository, tenant_id: []const u8, destination: []const u8, event_ids: ?[]const []const u8, now_ms: i64, limit: usize) !usize {
+        try validateTenant(tenant_id);
+        try validateTimestamp(now_ms);
+        if (limit == 0 or limit > max_batch_size) return error.InvalidReplayLimit;
+        if (event_ids) |ids| if (ids.len > limit) return error.InvalidReplayLimit;
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const replay = "UPDATE outbox SET state = 'pending', attempts = 0, available_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL, delivered_at_ms = NULL, last_error = NULL ";
+        var count: usize = 0;
+        if (event_ids) |ids| {
+            const stmt = try tx.prepare(replay ++ "WHERE tenant_id = ? AND event_id = ? AND destination = ? AND state = 'dead';");
+            defer stmt.deinit();
+            for (ids) |id| {
+                try stmt.reset();
+                try stmt.bindInt64(1, now_ms);
+                try stmt.bindText(2, tenant_id);
+                try stmt.bindText(3, id);
+                try stmt.bindText(4, destination);
+                try stmt.expectDone();
+                count += @intCast(tx.changes());
+            }
+        } else {
+            const stmt = try tx.prepare(replay ++ "WHERE tenant_id = ? AND rowid IN (SELECT rowid FROM outbox WHERE tenant_id = ? AND destination = ? AND state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?);");
+            defer stmt.deinit();
+            try stmt.bindInt64(1, now_ms);
+            try stmt.bindText(2, tenant_id);
+            try stmt.bindText(3, tenant_id);
+            try stmt.bindText(4, destination);
+            try stmt.bindInt64(5, @as(i64, @intCast(limit)));
+            try stmt.expectDone();
+            count = @intCast(tx.changes());
+        }
+        try transaction.commit();
+        return count;
+    }
+
     /// Count rows that still consume relay capacity. This is intentionally a
     /// single SQLite statement so the relay never bases backpressure on a
     /// partially observed set of rows.

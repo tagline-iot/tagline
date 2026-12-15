@@ -113,6 +113,12 @@ outbox event that the delete enqueues in its own transaction.
   outbox events are. The handler logs each batch as `link_actions` with
   `nullified`, `deleted`, `more` and `recreated`, and a failure as
   `link_actions_failed`.
+- Dead batches are listed with `GET /api/link-actions/:tenant` (event id,
+  collection, id, part, attempts and last error, oldest 100) and queued
+  again with `POST /api/link-actions/:tenant/requeue`, for the events in
+  `{"eventIds": [...]}` or, with an empty body, the oldest 100. A queued
+  batch starts with a fresh attempt count. Only `links:on-delete` events
+  are touched; the relay runs them at once.
 - After a delete, the data API wakes the relay, so the first batch runs at
   once rather than at the next scan.
 - A document that refers to itself is handled by the same rule: once it is
@@ -135,7 +141,7 @@ outbox event that the delete enqueues in its own transaction.
   references dangle until the batches run, and a large cascade takes many
   relay passes. Link declarations can be refused for combinations of rules
   that might conflict, even when the data would not. Dead-lettered batches
-  leave references to fix by hand.
+  leave references in place until an operator queues them again.
 - **Revisit** if apps need the cascade to be atomic with the delete for
   small fan-outs (a synchronous path below a bound), if the static
   `restrict` check refuses useful link graphs, or if the batch size needs

@@ -67,6 +67,8 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.link_list, data_mod.listLinks, &authenticated),
     api_mod.route(api_mod.link_ensure, data_mod.ensureLink, &authenticated),
     api_mod.route(api_mod.link_drop, data_mod.dropLink, &authenticated),
+    api_mod.route(api_mod.link_actions_dead, data_mod.listDeadLinkActions, &authenticated),
+    api_mod.route(api_mod.link_actions_requeue, data_mod.requeueLinkActions, &authenticated),
     api_mod.route(api_mod.worker_list, workers_mod.list, &authenticated),
     api_mod.route(api_mod.worker_get, workers_mod.get, &authenticated),
     api_mod.route(api_mod.worker_put, workers_mod.put, &authenticated),

@@ -613,6 +613,26 @@ pub const Service = struct {
         tenant.relay.wake();
     }
 
+    /// The tenant's oldest dead link action batches (ADR-0015), at most
+    /// 100. Free each and the slice.
+    pub fn deadLinkActions(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]outbox.Repository.DeadEvent {
+        const tenant = try self.tenantRuntime(tenant_id);
+        return outbox.Repository.init(tenant.db).listDeadFor(allocator, tenant.tenant_id, documents.link_actions_destination, outbox.max_batch_size);
+    }
+
+    /// Queue dead link action batches again: the oldest 100, or the events
+    /// named. Each starts with a fresh attempt count; the relay runs them
+    /// at once. Returns how many were queued.
+    pub fn requeueLinkActions(self: *Service, tenant_id: []const u8, event_ids: ?[]const []const u8) !usize {
+        const tenant = try self.tenantRuntime(tenant_id);
+        const count = try outbox.Repository.init(tenant.db).replayDeadFor(tenant.tenant_id, documents.link_actions_destination, event_ids, time_mod.milliTimestamp(), outbox.max_batch_size);
+        if (count > 0) {
+            logger_mod.info("documents", "link_actions_requeued", "dead link action batches queued again", .{ .tenant_id = tenant.tenant_id, .count = count });
+            tenant.relay.wake();
+        }
+        return count;
+    }
+
     pub fn documentLimits(self: *const Service) documents.Limits {
         return self.config.document_limits;
     }
