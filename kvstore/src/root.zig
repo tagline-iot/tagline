@@ -164,6 +164,10 @@ pub const Store = struct {
     transaction_active: bool = false,
     access: ?Access = null,
     access_held: bool = false,
+    /// The outbox tenant for the events of `onDelete: nullify | cascade`
+    /// links (ADR-0015), borrowed. Without one, a delete that would need
+    /// such an event fails with `error.LinkActionsUnavailable`.
+    link_outbox_tenant: ?[]const u8 = null,
 
     pub fn open(allocator: std.mem.Allocator, path: []const u8, migrations: []const Migration) Error!Store {
         return openWithFaultHook(allocator, path, migrations, null, null);
@@ -694,6 +698,10 @@ pub const Store = struct {
         if (!(try self.hasInternalMigration(3))) {
             try self.exec(documents.links_schema_sql);
             try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (3);");
+        }
+        if (!(try self.hasInternalMigration(4))) {
+            try self.exec(documents.links_rules_schema_sql);
+            try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (4);");
         }
         try self.exec("COMMIT;");
         self.transaction_active = false;

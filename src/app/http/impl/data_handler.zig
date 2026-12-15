@@ -474,7 +474,7 @@ test "links: declared over HTTP, a restricted delete is 409 naming the referring
     const Case = struct { handler: *const fn (*Context) anyerror!void, method: @import("../../../lib/http/request.zig").Method = .GET, collection: []const u8, field_or_id: []const u8, target: []const u8 = "/x", body: []const u8 = "", status: response_mod.Status, contains: []const u8 };
     const cases = [_]Case{
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "authorId", .body = "{\"target\":\"users\",\"onDelete\":\"restrict\"}", .status = .ok, .contains = "\"onDelete\":\"restrict\"" },
-        .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"users\",\"onDelete\":\"cascade\"}", .status = .bad_request, .contains = "invalid_body" },
+        .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"users\",\"onDelete\":\"setDefault\"}", .status = .bad_request, .contains = "invalid_body" },
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"bad name\"}", .status = .bad_request, .contains = "invalid_collection" },
         .{ .handler = listLinks, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"links\":[{\"field\":\"authorId\",\"target\":\"users\",\"onDelete\":\"restrict\"}]" },
         .{ .handler = listIndexes, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"fields\":[\"authorId\"]" },

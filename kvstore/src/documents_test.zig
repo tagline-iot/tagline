@@ -534,13 +534,215 @@ test "links: a database from before links is migrated" {
         // As the previous schema version left it.
         var locked = try f.store.lockConnection();
         defer locked.release();
-        try locked.conn.exec("DROP TABLE document_links; DELETE FROM kvstore_internal_schema WHERE version = 3;");
+        try locked.conn.exec("DROP TABLE document_links; DELETE FROM kvstore_internal_schema WHERE version IN (3, 4);");
     }
     f.store.close();
     f.store = try kv.Store.open(testing.allocator, f.path, &.{});
     var tx = try f.store.beginTransaction();
     try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, limits);
+    try docs.ensureLink(&tx, "posts", "tagIds", "tags", .nullify, limits);
     try tx.commit();
+    const links = try docs.listLinks(&f.store, testing.allocator, "posts");
+    defer docs.freeLinks(testing.allocator, links);
+    try testing.expectEqual(docs.OnDelete.restrict, links[0].on_delete);
+    try testing.expectEqual(docs.OnDelete.nullify, links[1].on_delete);
+}
+
+test "links: schema version 4 keeps the links declared under version 3" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    {
+        // Version 3's table, with a link in it.
+        var locked = try f.store.lockConnection();
+        defer locked.release();
+        try locked.conn.exec("DROP TABLE document_links; DELETE FROM kvstore_internal_schema WHERE version = 4;");
+        try locked.conn.exec(docs.links_schema_sql);
+        try locked.conn.exec("INSERT INTO document_links VALUES ('posts', 'authorId', 'users', 'restrict');");
+    }
+    f.store.close();
+    f.store = try kv.Store.open(testing.allocator, f.path, &.{});
+    const links = try docs.listLinks(&f.store, testing.allocator, "posts");
+    defer docs.freeLinks(testing.allocator, links);
+    try testing.expectEqual(@as(usize, 1), links.len);
+    try testing.expectEqual(docs.OnDelete.restrict, links[0].on_delete);
+    var tx = try f.store.beginTransaction();
+    try docs.ensureLink(&tx, "comments", "postId", "posts", .cascade, limits);
+    try tx.commit();
+}
+
+fn declare(f: *Fixture, collection: []const u8, field: []const u8, target: []const u8, on_delete: docs.OnDelete) !void {
+    var tx = try f.store.beginTransaction();
+    errdefer tx.rollback() catch {};
+    try docs.ensureLink(&tx, collection, field, target, on_delete, limits);
+    try tx.commit();
+}
+
+/// The outbox's event ids, in order, joined by spaces.
+fn outboxIds(f: *Fixture) ![]u8 {
+    var locked = try f.store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT event_id FROM outbox ORDER BY rowid;");
+    defer statement.deinit();
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(testing.allocator);
+    while (try statement.next()) {
+        if (out.items.len != 0) try out.append(testing.allocator, ' ');
+        try out.appendSlice(testing.allocator, statement.readText(0) orelse "");
+    }
+    return out.toOwnedSlice(testing.allocator);
+}
+
+/// The link event the outbox holds under `event_id`.
+fn outboxEvent(f: *Fixture, arena: std.mem.Allocator, event_id: []const u8) !docs.LinkEvent {
+    const record = (try f.store.getOutboxEvent(arena, event_id)) orelse return error.TestExpectedEvent;
+    try testing.expectEqualStrings(docs.link_actions_destination, record.destination);
+    try testing.expectEqualStrings(docs.link_actions_event_type, record.event_type);
+    const event = try docs.LinkEvent.parse(arena, record.payload);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(arena, "{s}/{s}", .{ event.collection, event.id }), record.aggregate_id);
+    return event;
+}
+
+fn exists(f: *Fixture, collection: []const u8, id: []const u8) !bool {
+    var document = (try docs.get(&f.store, testing.allocator, collection, id, limits)) orelse return false;
+    document.deinit();
+    return true;
+}
+
+fn runBatch(f: *Fixture, event: docs.LinkEvent, max_writes: usize) !docs.LinkBatch {
+    var tx = try f.store.beginTransaction();
+    errdefer tx.rollback() catch {};
+    const batch = try docs.applyLinkActions(&tx, event, max_writes, limits);
+    try tx.commit();
+    return batch;
+}
+
+test "link actions: a cascade may not reach a collection a restrict link protects" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try declare(&f, "comments", "postId", "posts", .cascade);
+    try declare(&f, "posts", "tagIds", "tags", .nullify);
+    // Deleting a post deletes comments; comments may not be protected.
+    try testing.expectError(error.LinkConflict, declare(&f, "likes", "commentId", "comments", .restrict));
+    // The other order, and through a chain: users -> posts -> comments.
+    try declare(&f, "likes", "postId", "posts", .restrict);
+    try testing.expectError(error.LinkConflict, declare(&f, "posts", "authorId", "users", .cascade));
+    // A refused declaration changes nothing.
+    const links = try docs.listLinks(&f.store, testing.allocator, "posts");
+    defer docs.freeLinks(testing.allocator, links);
+    try testing.expectEqual(@as(usize, 1), links.len);
+    try testing.expectEqualStrings("tagIds", links[0].field);
+    // nullify does not delete, so it may meet restrict.
+    try declare(&f, "posts", "editorId", "users", .nullify);
+    try declare(&f, "audit", "userId", "users", .restrict);
+}
+
+test "link actions: a delete enqueues its event; batches nullify and cascade, bounded, and continue" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const rows = [_][3][]const u8{
+        .{ "users", "u1", "{}" },
+        .{ "tags", "t1", "{}" },
+        .{ "tags", "t2", "{}" },
+        .{ "posts", "p1", "{\"tagIds\":[\"t1\",\"t2\"],\"meta\":{\"editorId\":\"u1\"}}" },
+        .{ "posts", "p2", "{\"tagIds\":[\"t2\",7,true,null,{\"a\":[1]},\"t2x\",\"t2\"]}" },
+        .{ "posts", "p3", "{\"tagIds\":\"t2\"}" },
+        .{ "comments", "c1", "{\"postId\":\"p1\"}" },
+        .{ "comments", "c2", "{\"postId\":\"p1\"}" },
+        .{ "comments", "c3", "{\"postId\":\"p2\"}" },
+        .{ "replies", "r1", "{\"commentId\":\"c1\"}" },
+    };
+    for (rows) |row| _ = try f.write(.{ .create = .{ .collection = row[0], .id = row[1], .data = row[2] } });
+    try declare(&f, "posts", "tagIds", "tags", .nullify);
+    try declare(&f, "posts", "meta.editorId", "users", .nullify);
+    try declare(&f, "comments", "postId", "posts", .cascade);
+    try declare(&f, "replies", "commentId", "comments", .cascade);
+
+    // Without an outbox tenant the work could not be queued: refused.
+    try testing.expectError(error.LinkActionsUnavailable, f.write(.{ .delete = .{ .collection = "tags", .id = "t2" } }));
+    try testing.expect(try exists(&f, "tags", "t2"));
+    f.store.link_outbox_tenant = "acme";
+
+    // A rolled-back delete leaves no event; a collection without such
+    // links gets none.
+    {
+        var tx = try f.store.beginTransaction();
+        _ = try docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, limits);
+        try tx.rollback();
+    }
+    _ = try f.write(.{ .delete = .{ .collection = "replies", .id = "nothing" } });
+    {
+        const ids = try outboxIds(&f);
+        defer testing.allocator.free(ids);
+        try testing.expectEqualStrings("", ids);
+    }
+
+    const deleted = (try f.write(.{ .delete = .{ .collection = "tags", .id = "t2" } })).?;
+    var buffer: [64]u8 = undefined;
+    const first_id = try (docs.LinkEvent{ .collection = "tags", .id = "t2", .seq = deleted.seq }).eventId(&buffer);
+    const event = try outboxEvent(&f, arena, first_id);
+    try testing.expectEqualStrings("tags", event.collection);
+    try testing.expectEqualStrings("t2", event.id);
+    try testing.expectEqual(deleted.seq, event.seq);
+    try testing.expectEqual(@as(u32, 0), event.part);
+
+    // Three posts refer to t2; two per batch.
+    const head = try docs.headSeq(&f.store);
+    const first = try runBatch(&f, event, 2);
+    try testing.expectEqual(@as(usize, 2), first.nullified);
+    try testing.expect(first.more);
+    const next = try outboxEvent(&f, arena, try (docs.LinkEvent{ .collection = "tags", .id = "t2", .seq = deleted.seq, .part = 1 }).eventId(&buffer));
+    try testing.expectEqual(@as(u32, 1), next.part);
+    const second = try runBatch(&f, next, 2);
+    try testing.expectEqual(@as(usize, 1), second.nullified);
+    try testing.expect(!second.more);
+    // The array loses every t2 and keeps its other values and their types;
+    // the string becomes null. Each is a versioned update in the feed.
+    try f.expectData("posts", "p1", "{\"tagIds\":[\"t1\"],\"meta\":{\"editorId\":\"u1\"}}", 2);
+    try f.expectData("posts", "p2", "{\"tagIds\":[7,true,null,{\"a\":[1]},\"t2x\"]}", 2);
+    try f.expectData("posts", "p3", "{\"tagIds\":null}", 2);
+    try testing.expectEqual(head + 3, try docs.headSeq(&f.store));
+    // Run again: nothing more to do.
+    const again = try runBatch(&f, event, 10);
+    try testing.expectEqual(@as(usize, 0), again.nullified);
+    try testing.expect(!again.more);
+
+    // A dotted field.
+    const user = (try f.write(.{ .delete = .{ .collection = "users", .id = "u1" } })).?;
+    _ = try runBatch(&f, .{ .collection = "users", .id = "u1", .seq = user.seq }, 10);
+    try f.expectData("posts", "p1", "{\"tagIds\":[\"t1\"],\"meta\":{\"editorId\":null}}", 3);
+
+    // Cascade: p1's comments go, and c1's delete queues its own event,
+    // whose batch removes r1.
+    const post = (try f.write(.{ .delete = .{ .collection = "posts", .id = "p1" } })).?;
+    const cascade = try runBatch(&f, .{ .collection = "posts", .id = "p1", .seq = post.seq }, 10);
+    try testing.expectEqual(@as(usize, 2), cascade.deleted);
+    try testing.expect(!cascade.more);
+    try testing.expect(!try exists(&f, "comments", "c1"));
+    try testing.expect(try exists(&f, "comments", "c3"));
+    try testing.expect(try exists(&f, "replies", "r1"));
+    const ids = try outboxIds(&f);
+    defer testing.allocator.free(ids);
+    // The events of c1 and c2, deleted by the cascade.
+    var chained: ?docs.LinkEvent = null;
+    var it = std.mem.splitScalar(u8, ids, ' ');
+    while (it.next()) |id| {
+        const candidate = try outboxEvent(&f, arena, id);
+        if (std.mem.eql(u8, candidate.collection, "comments") and std.mem.eql(u8, candidate.id, "c1")) chained = candidate;
+    }
+    const tail = try runBatch(&f, chained.?, 10);
+    try testing.expectEqual(@as(usize, 1), tail.deleted);
+    try testing.expect(!try exists(&f, "replies", "r1"));
+
+    // A target created again before its batch: the references are valid
+    // again and nothing is done.
+    const tag = (try f.write(.{ .delete = .{ .collection = "tags", .id = "t1" } })).?;
+    _ = try f.write(.{ .create = .{ .collection = "tags", .id = "t1", .data = "{}" } });
+    const recreated = try runBatch(&f, .{ .collection = "tags", .id = "t1", .seq = tag.seq }, 10);
+    try testing.expect(recreated.recreated);
+    try f.expectData("posts", "p2", "{\"tagIds\":[7,true,null,{\"a\":[1]},\"t2x\"]}", 2);
 }
 
 test "queries: keyset pagination returns every row once in order" {

@@ -47,6 +47,12 @@ pub const Error = root.Error || error{
     Referenced,
     /// An include without `from` on a field that has no declared link.
     UnknownLink,
+    /// A link declaration that would let a cascade delete from a
+    /// collection that a `restrict` link protects (ADR-0015).
+    LinkConflict,
+    /// A delete that needs a `nullify` or `cascade` event on a store
+    /// without an outbox tenant (ADR-0015).
+    LinkActionsUnavailable,
 };
 
 /// Table definitions, applied by the store as internal schema version 2.
@@ -63,6 +69,19 @@ pub const schema_sql =
 pub const links_schema_sql =
     "CREATE TABLE IF NOT EXISTS document_links (collection TEXT NOT NULL, field TEXT NOT NULL, target TEXT NOT NULL, on_delete TEXT NOT NULL CHECK (on_delete IN ('ignore', 'restrict')), PRIMARY KEY (collection, field)) WITHOUT ROWID;" ++
     "CREATE INDEX IF NOT EXISTS document_links_by_target ON document_links(target, on_delete);";
+
+/// ADR-0015: the rules `nullify` and `cascade`, internal schema version 4.
+/// SQLite cannot change a CHECK constraint, so the table is rebuilt.
+pub const links_rules_schema_sql =
+    "CREATE TABLE document_links_v4 (collection TEXT NOT NULL, field TEXT NOT NULL, target TEXT NOT NULL, on_delete TEXT NOT NULL CHECK (on_delete IN ('ignore', 'restrict', 'nullify', 'cascade')), PRIMARY KEY (collection, field)) WITHOUT ROWID;" ++
+    "INSERT INTO document_links_v4(collection, field, target, on_delete) SELECT collection, field, target, on_delete FROM document_links;" ++
+    "DROP TABLE document_links;" ++
+    "ALTER TABLE document_links_v4 RENAME TO document_links;" ++
+    "CREATE INDEX document_links_by_target ON document_links(target, on_delete);";
+
+/// The outbox destination and event type of link actions (ADR-0015).
+pub const link_actions_destination = "links:on-delete";
+pub const link_actions_event_type = "on-delete";
 
 pub const Limits = struct {
     max_collection_bytes: usize = 64,
@@ -214,16 +233,17 @@ pub fn writeIn(tx: *Transaction, op: WriteOp, limits: Limits) Error!?Write {
     if (!validCollection(op.collection(), limits)) return error.InvalidCollection;
     if (!validId(op.id(), limits)) return error.InvalidDocumentId;
     const conn = try tx.sqlConnection();
-    return applyWrite(conn, op, limits) catch |err| {
+    return applyWrite(conn, op, limits, tx.store.link_outbox_tenant) catch |err| {
         switch (err) {
-            error.DuplicateKey, error.Conflict, error.NotFound, error.InvalidDocument, error.DocumentTooLarge, error.Referenced => {},
+            error.DuplicateKey, error.Conflict, error.NotFound, error.InvalidDocument, error.DocumentTooLarge, error.Referenced, error.LinkActionsUnavailable => {},
             else => tx.abort(),
         }
         return err;
     };
 }
 
-fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits) Error!?Write {
+/// `tenant` is the outbox tenant for link action events.
+fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits, tenant: ?[]const u8) Error!?Write {
     const now = nowMs();
     switch (op) {
         .create => |create| {
@@ -275,12 +295,16 @@ fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits) Error!?Write
                 found.deinit(reference_allocator);
                 return error.Referenced;
             }
+            const actions = try hasLinkActions(conn, delete.collection);
+            if (actions and tenant == null) return error.LinkActionsUnavailable;
             const statement = try conn.prepare("DELETE FROM documents WHERE collection = ?1 AND id = ?2;");
             defer statement.deinit();
             try statement.bindText(1, delete.collection);
             try statement.bindText(2, delete.id);
             try statement.run();
-            return try recordChange(conn, delete.collection, delete.id, .delete, current + 1, now);
+            const written = try recordChange(conn, delete.collection, delete.id, .delete, current + 1, now);
+            if (actions) try enqueueLinkActions(conn, tenant.?, .{ .collection = delete.collection, .id = delete.id, .seq = written.seq }, now);
+            return written;
         },
     }
 }
@@ -1194,6 +1218,12 @@ pub const OnDelete = enum {
     /// Deleting a target that is still referenced fails with
     /// `error.Referenced`.
     restrict,
+    /// After the delete, in batches from the outbox (ADR-0015): a string
+    /// field is set to null; the id is removed from an array field.
+    nullify,
+    /// After the delete, in batches from the outbox (ADR-0015): the
+    /// referring documents are deleted, with their own link rules.
+    cascade,
 };
 
 /// A field of `collection` that holds ids of documents in `target`.
@@ -1233,6 +1263,24 @@ fn ensureLinkIn(conn: sqlite.Connection, collection: []const u8, field: []const 
     try statement.bindText(3, target);
     try statement.bindText(4, @tagName(on_delete));
     try statement.run();
+    if (try cascadeMeetsRestrict(conn)) return error.LinkConflict;
+}
+
+/// ADR-0015: a cascade deletes from the source collections of `cascade`
+/// links, whatever the chain that led there; none of them may be the
+/// target of a `restrict` link, or a batch could meet a refusal.
+fn cascadeMeetsRestrict(conn: sqlite.Connection) Error!bool {
+    const statement = try conn.prepare("SELECT 1 FROM document_links AS r WHERE r.on_delete = 'restrict' AND r.target IN " ++
+        "(SELECT c.collection FROM document_links AS c WHERE c.on_delete = 'cascade') LIMIT 1;");
+    defer statement.deinit();
+    return statement.next();
+}
+
+fn hasLinkActions(conn: sqlite.Connection, collection: []const u8) Error!bool {
+    const statement = try conn.prepare("SELECT 1 FROM document_links WHERE target = ?1 AND on_delete IN ('nullify', 'cascade') LIMIT 1;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    return statement.next();
 }
 
 /// Remove a declared link; its index stays. Returns false when there was
@@ -1334,25 +1382,8 @@ fn findReference(conn: sqlite.Connection, allocator: std.mem.Allocator, collecti
         const from = links.readText(0) orelse continue;
         const field = links.readText(1) orelse continue;
         var fixed = std.heap.FixedBufferAllocator.init(&buffer);
-        const scratch = fixed.allocator();
-        // The literal collection and the shared field expression, so the
-        // partial index on the field matches.
-        var sql: std.ArrayList(u8) = .empty;
-        try sql.appendSlice(scratch, "SELECT id FROM documents WHERE collection = ");
-        try writeCollectionLiteral(&sql, scratch, from);
-        try sql.appendSlice(scratch, " AND ");
-        try writeFieldExpression(&sql, scratch, field);
-        try sql.appendSlice(scratch, " = ?1 AND NOT (collection = ?2 AND id = ?1) " ++
-            "UNION ALL SELECT d.id FROM documents AS d, json_each(d.data, ?3) AS e WHERE d.collection = ");
-        try writeCollectionLiteral(&sql, scratch, from);
-        try sql.appendSlice(scratch, " AND json_type(d.data, ?3) = 'array' AND e.value = ?1 AND NOT (d.collection = ?2 AND d.id = ?1) LIMIT 1;");
-        const path = try std.fmt.allocPrint(scratch, "$.{s}", .{field});
-
-        const statement = try conn.prepare(sql.items);
+        const statement = try prepareReferrers(conn, fixed.allocator(), from, field, collection, id, 1);
         defer statement.deinit();
-        try statement.bindText(1, id);
-        try statement.bindText(2, collection);
-        try statement.bindText(3, path);
         var budget = Budget{ .remaining = limits.max_query_steps };
         c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
         defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
@@ -1368,6 +1399,208 @@ fn findReference(conn: sqlite.Connection, allocator: std.mem.Allocator, collecti
         return .{ .collection = owned_from, .field = try allocator.dupe(u8, field), .id = referring };
     }
     return null;
+}
+
+/// The ids of documents of `from` whose `field` refers to `collection`/`id`,
+/// at most `limit`: a string field holding the id (an index search) or an
+/// array holding it. A document does not refer to itself.
+fn prepareReferrers(conn: sqlite.Connection, scratch: std.mem.Allocator, from: []const u8, field: []const u8, collection: []const u8, id: []const u8, limit: usize) Error!sqlite.Statement {
+    // The literal collection and the shared field expression, so the
+    // partial index on the field matches.
+    var sql: std.ArrayList(u8) = .empty;
+    try sql.appendSlice(scratch, "SELECT id FROM documents WHERE collection = ");
+    try writeCollectionLiteral(&sql, scratch, from);
+    try sql.appendSlice(scratch, " AND ");
+    try writeFieldExpression(&sql, scratch, field);
+    try sql.appendSlice(scratch, " = ?1 AND NOT (collection = ?2 AND id = ?1) " ++
+        "UNION ALL SELECT d.id FROM documents AS d, json_each(d.data, ?3) AS e WHERE d.collection = ");
+    try writeCollectionLiteral(&sql, scratch, from);
+    try sql.appendSlice(scratch, " AND json_type(d.data, ?3) = 'array' AND e.value = ?1 AND NOT (d.collection = ?2 AND d.id = ?1) LIMIT ?4;");
+    const path = try std.fmt.allocPrint(scratch, "$.{s}", .{field});
+    const statement = try conn.prepare(sql.items);
+    errdefer statement.deinit();
+    try statement.bindText(1, id);
+    try statement.bindText(2, collection);
+    try statement.bindText(3, path);
+    try statement.bindInt64(4, @as(i64, @intCast(limit)));
+    return statement;
+}
+
+// --- link actions (ADR-0015) -------------------------------------------------------------
+
+/// The work a delete left for `nullify` and `cascade` links: the outbox
+/// payload `{"collection","id","seq","part"}`.
+pub const LinkEvent = struct {
+    collection: []const u8,
+    id: []const u8,
+    /// The change row of the delete.
+    seq: i64,
+    /// 0 for the event the delete enqueued, then 1, 2, ... for the
+    /// continuations.
+    part: u32 = 0,
+
+    /// `on-delete:<seq>`, then `on-delete:<seq>:<part>`.
+    pub fn eventId(self: LinkEvent, buffer: []u8) Error![]const u8 {
+        if (self.part == 0) return std.fmt.bufPrint(buffer, "on-delete:{d}", .{self.seq}) catch error.OutOfMemory;
+        return std.fmt.bufPrint(buffer, "on-delete:{d}:{d}", .{ self.seq, self.part }) catch error.OutOfMemory;
+    }
+
+    /// Parse an outbox payload; the strings borrow from `arena`.
+    pub fn parse(arena: std.mem.Allocator, payload: []const u8) Error!LinkEvent {
+        const Shape = struct { collection: []const u8, id: []const u8, seq: i64, part: u32 = 0 };
+        const shape = std.json.parseFromSliceLeaky(Shape, arena, payload, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.InvalidDocument,
+        };
+        return .{ .collection = shape.collection, .id = shape.id, .seq = shape.seq, .part = shape.part };
+    }
+};
+
+fn enqueueLinkActions(conn: sqlite.Connection, tenant: []const u8, event: LinkEvent, now: i64) Error!void {
+    var buffer: [1024]u8 = undefined;
+    var memory = std.heap.BufferFirstAllocator.init(&buffer, std.heap.page_allocator);
+    const allocator = memory.allocator();
+    const payload = try std.json.Stringify.valueAlloc(allocator, .{ .collection = event.collection, .id = event.id, .seq = event.seq, .part = event.part }, .{});
+    defer allocator.free(payload);
+    const aggregate = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ event.collection, event.id });
+    defer allocator.free(aggregate);
+    var id_buffer: [64]u8 = undefined;
+    const statement = try conn.prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7);");
+    defer statement.deinit();
+    try statement.bindText(1, tenant);
+    try statement.bindText(2, try event.eventId(&id_buffer));
+    try statement.bindText(3, link_actions_destination);
+    try statement.bindText(4, link_actions_event_type);
+    try statement.bindText(5, aggregate);
+    try statement.bindBlob(6, payload);
+    try statement.bindInt64(7, now);
+    try statement.run();
+}
+
+/// What one batch did.
+pub const LinkBatch = struct {
+    nullified: usize = 0,
+    deleted: usize = 0,
+    /// Referring documents remain; the batch enqueued the next part.
+    more: bool = false,
+    /// A document with the deleted id exists again; nothing was done.
+    recreated: bool = false,
+};
+
+/// One batch of the work a delete left (ADR-0015), inside `tx`: up to
+/// `max_writes` referring documents over all `nullify` and `cascade` links
+/// into the collection. When some remain, it enqueues the next part of
+/// `event` in the same transaction. A batch run again writes nothing more:
+/// the documents it changed no longer refer to the id.
+pub fn applyLinkActions(tx: *Transaction, event: LinkEvent, max_writes: usize, limits: Limits) Error!LinkBatch {
+    const conn = try tx.sqlConnection();
+    return applyLinkActionsIn(conn, tx.store.link_outbox_tenant, event, max_writes, limits) catch |err| {
+        tx.abort();
+        return err;
+    };
+}
+
+fn applyLinkActionsIn(conn: sqlite.Connection, tenant: ?[]const u8, event: LinkEvent, max_writes: usize, limits: Limits) Error!LinkBatch {
+    var batch: LinkBatch = .{};
+    if (try currentVersion(conn, event.collection, event.id) != null) {
+        batch.recreated = true;
+        return batch;
+    }
+    const outbox_tenant = tenant orelse return error.LinkActionsUnavailable;
+    const now = nowMs();
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const Rule = struct { from: []const u8, field: []const u8, on_delete: OnDelete };
+    var rules: std.ArrayList(Rule) = .empty;
+    {
+        const links = try conn.prepare("SELECT collection, field, on_delete FROM document_links WHERE target = ?1 AND on_delete IN ('nullify', 'cascade') ORDER BY collection, field;");
+        defer links.deinit();
+        try links.bindText(1, event.collection);
+        while (try links.next()) try rules.append(arena, .{
+            .from = try arena.dupe(u8, links.readText(0) orelse ""),
+            .field = try arena.dupe(u8, links.readText(1) orelse ""),
+            .on_delete = std.meta.stringToEnum(OnDelete, links.readText(2) orelse "") orelse .nullify,
+        });
+    }
+
+    var remaining = max_writes;
+    for (rules.items) |rule| {
+        if (remaining == 0) break;
+        const ids = try referrerIds(conn, arena, rule.from, rule.field, event, remaining, limits);
+        for (ids) |id| {
+            switch (rule.on_delete) {
+                .cascade => if (try applyWrite(conn, .{ .delete = .{ .collection = rule.from, .id = id } }, limits, outbox_tenant) != null) {
+                    batch.deleted += 1;
+                },
+                else => {
+                    try nullifyReference(conn, rule.from, id, rule.field, event.id, now);
+                    batch.nullified += 1;
+                },
+            }
+        }
+        remaining -= ids.len;
+    }
+    for (rules.items) |rule| {
+        if ((try referrerIds(conn, arena, rule.from, rule.field, event, 1, limits)).len != 0) {
+            batch.more = true;
+            break;
+        }
+    }
+    if (batch.more) {
+        var next = event;
+        next.part += 1;
+        try enqueueLinkActions(conn, outbox_tenant, next, now);
+    }
+    return batch;
+}
+
+fn referrerIds(conn: sqlite.Connection, arena: std.mem.Allocator, from: []const u8, field: []const u8, event: LinkEvent, limit: usize, limits: Limits) Error![]const []const u8 {
+    const statement = try prepareReferrers(conn, arena, from, field, event.collection, event.id, limit);
+    defer statement.deinit();
+    var budget = Budget{ .remaining = limits.max_query_steps };
+    c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
+    defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
+    var ids: std.ArrayList([]const u8) = .empty;
+    while (statement.next() catch |err| {
+        if (budget.exceeded) return error.QueryTooExpensive;
+        return err;
+    }) {
+        const id = try arena.dupe(u8, statement.readText(0) orelse continue);
+        // A document refers once, through a string or an array.
+        for (ids.items) |seen| {
+            if (std.mem.eql(u8, seen, id)) break;
+        } else try ids.append(arena, id);
+    }
+    return ids.items;
+}
+
+/// Set `field` to null when it holds `target_id`, or remove `target_id`
+/// from it when it is an array, as a versioned update with a change row.
+fn nullifyReference(conn: sqlite.Connection, collection: []const u8, id: []const u8, field: []const u8, target_id: []const u8, now: i64) Error!void {
+    const current = (try currentVersion(conn, collection, id)) orelse return;
+    var path_buffer: [512]u8 = undefined;
+    const path = std.fmt.bufPrint(&path_buffer, "$.{s}", .{field}) catch return error.InvalidField;
+    // Array elements keep their JSON types; only text equal to the id goes.
+    const statement = try conn.prepare(
+        "UPDATE documents SET data = CASE json_type(data, ?3) " ++
+            "WHEN 'array' THEN jsonb_set(data, ?3, json((SELECT json_group_array(CASE " ++
+            "WHEN e.type IN ('object', 'array') THEN json(e.value) WHEN e.type = 'true' THEN json('true') " ++
+            "WHEN e.type = 'false' THEN json('false') WHEN e.type = 'null' THEN json('null') ELSE e.value END) " ++
+            "FROM json_each(documents.data, ?3) AS e WHERE NOT (e.type = 'text' AND e.value = ?4)))) " ++
+            "ELSE jsonb_set(data, ?3, json('null')) END, " ++
+            "version = ?5, updated_at_ms = ?6 WHERE collection = ?1 AND id = ?2;",
+    );
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, id);
+    try statement.bindText(3, path);
+    try statement.bindText(4, target_id);
+    try statement.bindInt64(5, current + 1);
+    try statement.bindInt64(6, now);
+    try statement.run();
+    _ = try recordChange(conn, collection, id, .update, current + 1, now);
 }
 
 /// Fill in `from` of includes that leave it empty, from the declared link
