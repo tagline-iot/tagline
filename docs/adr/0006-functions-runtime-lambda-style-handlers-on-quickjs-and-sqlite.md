@@ -400,7 +400,9 @@ Behavior worth knowing:
   `?include=field:collection,...` on `GET` (ADR-0014),
   `GET /api/changes/:tenant?after=&limit=`, and
   `GET /api/indexes/:tenant/:collection` with
-  `PUT/DELETE /api/indexes/:tenant/:collection/:field`. Writes create a
+  `PUT/DELETE /api/indexes/:tenant/:collection/:field`, and
+  `GET /api/links/:tenant/:collection` with
+  `PUT/DELETE /api/links/:tenant/:collection/:field` (ADR-0014). Writes create a
   missing tenant; a change feed position older than retention gives 410.
   Documents written over HTTP are limited to 256 KiB, the same as from
   functions, so every change fits in an event.

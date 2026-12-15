@@ -52,14 +52,14 @@ ADR-0014 Declared links and delete protection, slice 3
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: kvstore 30 tests, functions 114 and 14 CLI tests, host CI exit 0. Checked:<br>- the store: links listed by field, declaring one declares the index, a delete refused through a string field and through an array field, an `ignore` link not blocking, `referencedBy` naming the referring document; inside a transaction the refusal keeps the transaction, and removing the references lets the delete through; a document referring to itself can be deleted; the string check's plan uses the index; dropping a link and changing its rule; a bad target refused; an include without `from` filled from the link, `UnknownLink` without one; a database without the links table migrated when opened;<br>- functions: `failed-precondition` for a refused delete, also inside `transaction()`, which goes on; an include without `from`; `invalid-argument` for an unknown link;<br>- HTTP: declare, list, change and remove links, 400 for a bad rule or target, 409 `referenced` naming the referring document, `?include=field` through a link, 400 `unknown_link`; on a running server whose database was created before links, the same, and a deployed function's refused delete. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 - Starts after: `doc-refs-include`.
 
 ## Failure, restart, and resource cases

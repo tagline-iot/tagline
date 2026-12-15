@@ -1122,6 +1122,8 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.QueryTooExpensive => throwCoded(context, "resource-exhausted", "the query scanned too much data; add an index"),
         error.IndexRequired => throwCoded(context, "failed-precondition", "the query needs an index on every queried field"),
         error.TooManyIds => throwCoded(context, "resource-exhausted", "too many document ids in one call"),
+        error.Referenced => throwCoded(context, "failed-precondition", "the document is still referenced through a link with onDelete restrict"),
+        error.UnknownLink => throwCoded(context, "invalid-argument", "an include without from needs a declared link on the field"),
         error.Busy => qjs.JS_ThrowInternalError(context, "%s", "storage is busy"),
         error.Storage => qjs.JS_ThrowInternalError(context, "%s", "storage failure"),
         error.HostUnavailable => qjs.JS_ThrowInternalError(context, "%s", "the host is unavailable"),
@@ -2956,6 +2958,39 @@ test "db include: references beside the result, one host call, the read grant on
     // query, get, get, four refused calls that reach the host, and the one
     // in the transaction: each one host call.
     try testing.expectEqual(@as(u32, 8), document_calls);
+}
+
+test "db links: a restricted delete fails with failed-precondition; an include without from follows the link" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "audit", .id = "a1", .data = "{}" } }, .{});
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "devices", .id = "d1", .data = "{\"auditId\":\"a1\",\"ownerId\":\"d2\"}" } }, .{});
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "devices", .id = "d2", .data = "{}" } }, .{});
+    {
+        var tx = try fixture.store.beginTransaction();
+        try documents.ensureLink(&tx, "devices", "auditId", "audit", .ignore, .{});
+        try documents.ensureLink(&tx, "devices", "ownerId", "devices", .restrict, .{});
+        try tx.commit();
+    }
+    var outcome = invoke(testing.allocator, documentRequest(&fixture.store,
+        \\import { db, transaction } from "tagline:data";
+        \\export async function handler() {
+        \\  let refused;
+        \\  try { await db.delete("devices", "d2"); } catch (e) { refused = e.code; }
+        \\  const linked = await db.get("devices", "d1", { include: [{ field: "auditId" }] });
+        \\  let unknown;
+        \\  try { await db.query("devices", { include: [{ field: "nothing" }] }); } catch (e) { unknown = e.code; }
+        \\  // Refused inside a transaction, which goes on.
+        \\  const inTx = transaction((tx) => {
+        \\    let code;
+        \\    try { tx.db.delete("devices", "d2"); } catch (e) { code = e.code; }
+        \\    tx.db.update("devices", "d1", { ownerId: null });
+        \\    return [code, tx.db.delete("devices", "d2")];
+        \\  });
+        \\  return { refused, included: Object.keys(linked.included.audit), unknown, inTx };
+        \\}
+    ));
+    try expectSuccess(&outcome, "{\"refused\":\"failed-precondition\",\"included\":[\"a1\"],\"unknown\":\"invalid-argument\",\"inTx\":[\"failed-precondition\",true]}");
 }
 
 test "db: collection grants, transactions with tx.db, and the change feed" {

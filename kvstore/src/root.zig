@@ -691,6 +691,10 @@ pub const Store = struct {
             try self.exec(documents.schema_sql);
             try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (2);");
         }
+        if (!(try self.hasInternalMigration(3))) {
+            try self.exec(documents.links_schema_sql);
+            try self.exec("INSERT INTO kvstore_internal_schema(version) VALUES (3);");
+        }
         try self.exec("COMMIT;");
         self.transaction_active = false;
         self.releaseAccess(true);

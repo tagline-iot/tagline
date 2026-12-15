@@ -144,16 +144,30 @@ PUT /api/links/:tenant/posts/authorId  {"target": "users", "onDelete": "restrict
 ```
 
 - Links are listed with `GET /api/links/:tenant/:collection` and removed
-  with `DELETE`, as indexes are under `/api/indexes`. They are stored in a
-  new kvstore table, `document_links`, as a schema migration. Declaring one also declares the index on the field, so the
-  check below and reverse lookups use it.
+  with `DELETE`, as indexes are under `/api/indexes`. Declaring a link
+  again changes its target or rule. Removing one keeps the field's index.
+  They are stored in a new kvstore table, `document_links` (internal
+  schema version 3, added to existing databases when they open).
+  Declaring one also declares the index on the field, so the check below
+  and reverse lookups use it.
 - `onDelete: "restrict"`: deleting a target document that is still
-  referenced fails with `failed-precondition`, and the error names the
-  referencing collection and field. The check runs inside the write
-  transaction, in `writeIn`, so it holds for functions, HTTP and triggers
-  alike.
-- `onDelete: "ignore"` (the default) records the link only: `include` can
-  name the field without `from`, and the docs list the relation.
+  referenced fails with `error.Referenced`. The check runs inside the
+  write, in `writeIn`, so it holds for functions, HTTP and triggers alike.
+  In a function the error has code `failed-precondition`, and the
+  transaction it was in goes on. Over HTTP it is 409 `referenced`, and the
+  answer names the referring collection, document and field
+  (`referencedBy`).
+- A field holding the id refers to it, and so does an array holding it. A
+  document that refers to itself does not block its own delete. The
+  string case is a search of the field's index. The array case reads the
+  referring collection's documents whose field is an array, within the
+  query step budget: a collection too large for it fails the delete with
+  `resource-exhausted`. Store ids as strings for large collections.
+- `onDelete: "ignore"` (the default) records the link only.
+- With a link declared, an include can leave out `from`
+  (`{field: "authorId"}`, or `?include=authorId` over HTTP) and the link's
+  target is used. Without one, that is `invalid-argument` (HTTP 400
+  `unknown_link`).
 - The store does not check on create or update that a reference exists.
   Ids may be written before their documents.
 

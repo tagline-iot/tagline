@@ -176,6 +176,10 @@ pub const Error = error{
     IndexRequired,
     /// More ids than one `docGetMany` reads.
     TooManyIds,
+    /// A delete of a document a `restrict` link still refers to.
+    Referenced,
+    /// An include without `from` on a field with no declared link.
+    UnknownLink,
     Busy,
     Storage,
     /// The connection to the supervisor failed (sandbox only).
@@ -654,7 +658,8 @@ pub const LocalHost = struct {
         }
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const include = try parseInclude(arena.allocator(), include_json, self.limits.documents);
+        const parsed = try parseInclude(arena.allocator(), include_json, self.limits.documents);
+        const include = documents.linkedIncludes(store, arena.allocator(), collection, parsed) catch |err| return documentError(err);
         try self.checkIncludes(include);
         var resolved = (documents.getIncluding(store, self.allocator, collection, id, include, self.limits.documents) catch |err| return documentError(err)) orelse return null;
         defer resolved.deinit();
@@ -722,7 +727,8 @@ pub const LocalHost = struct {
         _ = try self.activeTx();
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
-        const spec = documents.parseQuery(arena.allocator(), spec_json, self.limits.documents) catch |err| return documentError(err);
+        var spec = documents.parseQuery(arena.allocator(), spec_json, self.limits.documents) catch |err| return documentError(err);
+        spec.include = documents.linkedIncludes(store, arena.allocator(), collection, spec.include) catch |err| return documentError(err);
         try self.checkIncludes(spec.include);
         var page = documents.query(store, self.allocator, collection, spec, self.limits.documents) catch |err| return documentError(err);
         defer page.deinit();
@@ -878,6 +884,8 @@ fn documentError(err: documents.Error) Error {
         error.QueryTooExpensive => error.QueryTooExpensive,
         error.IndexRequired => error.IndexRequired,
         error.TooManyIds => error.TooManyIds,
+        error.Referenced => error.Referenced,
+        error.UnknownLink => error.UnknownLink,
         else => storageError(err),
     };
 }

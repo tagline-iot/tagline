@@ -10,11 +10,16 @@
 //!     POST   /api/batch-get/:tenant/:collection    {ids, include}: documents by id, in order
 //!
 //! `include` resolves references (ADR-0014): the answer gets
-//! `"included": {collection: {id: document}}` beside the documents.
+//! `"included": {collection: {id: document}}` beside the documents. An
+//! include without a collection follows the field's declared link. A
+//! delete that a link with `onDelete: restrict` forbids is 409.
 //!     GET    /api/changes/:tenant?after=&limit=    the change feed
 //!     GET    /api/indexes/:tenant/:collection      declared indexes
 //!     PUT    /api/indexes/:tenant/:collection/:field
 //!     DELETE /api/indexes/:tenant/:collection/:field
+//!     GET    /api/links/:tenant/:collection        declared links
+//!     PUT    /api/links/:tenant/:collection/:field {target, onDelete}
+//!     DELETE /api/links/:tenant/:collection/:field
 //!
 //! Writes take an optional `If-Match: <version>`; `If-Match: 0` on PUT
 //! means "only if it does not exist". Writes provision a missing tenant;
@@ -82,6 +87,7 @@ fn documentError(ctx: *Context, err: anyerror) !void {
         error.QueryTooExpensive => fail(ctx, .unprocessable_entity, "query_too_expensive", "the query scanned too much; declare an index on the filtered or ordered field"),
         error.IndexRequired => fail(ctx, .unprocessable_entity, "index_required", "declare an index on the filtered or ordered field"),
         error.ChangeFeedTruncated => fail(ctx, .gone, "change_feed_truncated", "changes after this position were pruned; resume from the head"),
+        error.UnknownLink => fail(ctx, .bad_request, "unknown_link", "an include without a collection needs a declared link on the field (/api/links)"),
         error.TooManyIds => fail(ctx, .bad_request, "too_many_ids", "too many ids: at most 100 in one batch, and 1000 referenced ids in one read"),
         error.Busy => {
             try ctx.res.setHeader("Retry-After", "1");
@@ -133,7 +139,8 @@ pub fn get(ctx: *Context) !void {
     var arena = std.heap.ArenaAllocator.init(ctx.allocator);
     defer arena.deinit();
     if (try ctx.req.queryParamAlloc(arena.allocator(), "include")) |param| {
-        const include = documents.parseIncludeParam(arena.allocator(), param, limits) catch |err| return documentError(ctx, err);
+        const parsed = documents.parseIncludeParam(arena.allocator(), param, limits) catch |err| return documentError(ctx, err);
+        const include = documents.linkedIncludes(t.store, arena.allocator(), collection, parsed) catch |err| return documentError(ctx, err);
         var resolved = (documents.getIncluding(t.store, ctx.allocator, collection, id, include, limits) catch |err| return documentError(ctx, err)) orelse
             return fail(ctx, .not_found, "not_found", "no such document");
         defer resolved.deinit();
@@ -176,9 +183,24 @@ pub fn delete(ctx: *Context) !void {
     const t = (try target(ctx, false)) orelse return;
     const collection = ctx.param("collection") orelse return error.BadRequest;
     const id = ctx.param("id") orelse return error.BadRequest;
-    const result = documents.write(t.store, .{ .delete = .{ .collection = collection, .id = id, .expected_version = expected } }, t.service.documentLimits()) catch |err| return documentError(ctx, err);
+    const limits = t.service.documentLimits();
+    const result = documents.write(t.store, .{ .delete = .{ .collection = collection, .id = id, .expected_version = expected } }, limits) catch |err| {
+        if (err != error.Referenced) return documentError(ctx, err);
+        return referenced(ctx, t, collection, id, limits);
+    };
     if (result == null) return fail(ctx, .not_found, "not_found", "no such document");
     try writeResult(ctx, t, id, result, .ok);
+}
+
+/// 409 naming a document that still refers to the one being deleted.
+fn referenced(ctx: *Context, t: Target, collection: []const u8, id: []const u8, limits: documents.Limits) !void {
+    const generic = "the document is still referenced through a link with onDelete restrict";
+    const reference = (documents.referencedBy(t.store, ctx.allocator, collection, id, limits) catch null) orelse
+        return fail(ctx, .conflict, "referenced", generic);
+    defer reference.deinit(ctx.allocator);
+    const message = try std.fmt.allocPrint(ctx.allocator, "{s} {s} refers to it in {s} (onDelete restrict)", .{ reference.collection, reference.id, reference.field });
+    defer ctx.allocator.free(message);
+    try ctx.res.setJsonStatus(.conflict, .{ .@"error" = "referenced", .message = message, .collection = reference.collection, .id = reference.id, .field = reference.field });
 }
 
 pub fn create(ctx: *Context) !void {
@@ -198,7 +220,8 @@ pub fn query(ctx: *Context) !void {
     var arena = std.heap.ArenaAllocator.init(ctx.allocator);
     defer arena.deinit();
     const body = std.mem.trim(u8, ctx.req.body, " \t\r\n");
-    const spec = documents.parseQuery(arena.allocator(), if (body.len == 0) "{}" else body, limits) catch |err| return documentError(ctx, err);
+    var spec = documents.parseQuery(arena.allocator(), if (body.len == 0) "{}" else body, limits) catch |err| return documentError(ctx, err);
+    spec.include = documents.linkedIncludes(t.store, arena.allocator(), collection, spec.include) catch |err| return documentError(ctx, err);
     var page = documents.query(t.store, ctx.allocator, collection, spec, limits) catch |err| return documentError(ctx, err);
     defer page.deinit();
     var out: std.ArrayList(u8) = .empty;
@@ -223,7 +246,8 @@ pub fn batchGet(ctx: *Context) !void {
     };
     const ids_value = object.get("ids") orelse return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}");
     const ids = functions.host.idsOf(arena.allocator(), ids_value, limits) catch |err| return documentError(ctx, err);
-    const include = documents.parseIncludeValue(arena.allocator(), object.get("include") orelse .null, limits) catch |err| return documentError(ctx, err);
+    const parsed = documents.parseIncludeValue(arena.allocator(), object.get("include") orelse .null, limits) catch |err| return documentError(ctx, err);
+    const include = documents.linkedIncludes(t.store, arena.allocator(), collection, parsed) catch |err| return documentError(ctx, err);
     var resolved = documents.getManyIncluding(t.store, ctx.allocator, collection, ids, include, limits) catch |err| return documentError(ctx, err);
     defer resolved.deinit();
     const allocator = ctx.res.allocator;
@@ -296,6 +320,53 @@ pub fn dropIndex(ctx: *Context) !void {
     ctx.res.setText(.no_content, "");
 }
 
+pub fn listLinks(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const links = documents.listLinks(t.store, ctx.allocator, collection) catch |err| return documentError(ctx, err);
+    defer documents.freeLinks(ctx.allocator, links);
+    const Item = struct { field: []const u8, target: []const u8, onDelete: []const u8 };
+    const items = try ctx.allocator.alloc(Item, links.len);
+    defer ctx.allocator.free(items);
+    for (links, items) |link, *item| item.* = .{ .field = link.field, .target = link.target, .onDelete = @tagName(link.on_delete) };
+    try ctx.res.setJson(.{ .collection = collection, .links = items });
+}
+
+/// `{"target": collection, "onDelete": "ignore" | "restrict"}`; onDelete
+/// defaults to ignore.
+pub fn ensureLink(ctx: *Context) !void {
+    const usage = "expected {\"target\": collection, \"onDelete\": \"ignore\" | \"restrict\"}";
+    const t = (try target(ctx, true)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const field = ctx.param("field") orelse return error.BadRequest;
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const Body = struct { target: []const u8, onDelete: []const u8 = "ignore" };
+    const body = std.json.parseFromSliceLeaky(Body, arena.allocator(), ctx.req.body, .{}) catch return fail(ctx, .bad_request, "invalid_body", usage);
+    const on_delete = std.meta.stringToEnum(documents.OnDelete, body.onDelete) orelse return fail(ctx, .bad_request, "invalid_body", usage);
+    var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
+    documents.ensureLink(&transaction, collection, field, body.target, on_delete, t.service.documentLimits()) catch |err| {
+        transaction.rollback() catch {};
+        return documentError(ctx, err);
+    };
+    transaction.commit() catch |err| return documentError(ctx, err);
+    try ctx.res.setJson(.{ .collection = collection, .field = field, .target = body.target, .onDelete = @tagName(on_delete) });
+}
+
+pub fn dropLink(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const field = ctx.param("field") orelse return error.BadRequest;
+    var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
+    const dropped = documents.dropLink(&transaction, collection, field, t.service.documentLimits()) catch |err| {
+        transaction.rollback() catch {};
+        return documentError(ctx, err);
+    };
+    transaction.commit() catch |err| return documentError(ctx, err);
+    if (!dropped) return fail(ctx, .not_found, "not_found", "no such link");
+    ctx.res.setText(.no_content, "");
+}
+
 test "batch-get reads documents by id in order, null for a missing one" {
     const testing = std.testing;
     const service_test = @import("../../functions/service_test.zig");
@@ -365,7 +436,7 @@ test "include: get, query and batch-get answer the referenced documents beside t
     const cases = [_]Case{
         .{ .handler = get, .target = "/x?include=authorId%3Ausers", .body = "", .status = .ok, .contains = "\"included\":{\"users\":{\"u1\":{\"id\":\"u1\",\"data\":{\"name\":\"ann\"}" },
         .{ .handler = get, .target = "/x", .body = "", .status = .ok, .contains = "{\"id\":\"p1\",\"data\":{\"authorId\":\"u1\"}" },
-        .{ .handler = get, .target = "/x?include=authorId", .body = "", .status = .bad_request, .contains = "invalid_query" },
+        .{ .handler = get, .target = "/x?include=authorId", .body = "", .status = .bad_request, .contains = "unknown_link" },
         .{ .handler = query, .target = "/x", .body = "{\"include\":[{\"field\":\"authorId\",\"from\":\"users\"}]}", .status = .ok, .contains = "\"cursor\":null,\"included\":{\"users\":{\"u1\":" },
         .{ .handler = query, .target = "/x", .body = "{}", .status = .ok, .contains = "\"cursor\":null}" },
         .{ .handler = batchGet, .target = "/x", .body = "{\"ids\":[\"p1\"],\"include\":[{\"field\":\"authorId\",\"from\":\"users\"}]}", .status = .ok, .contains = "\"included\":{\"users\":{\"u1\":" },
@@ -382,6 +453,49 @@ test "include: get, query and batch-get answer the referenced documents beside t
         };
         testing.expect(std.mem.find(u8, ctx.res.body, case.contains) != null) catch |err| {
             std.debug.print("{s} {s}: {s}\n", .{ case.target, case.body, ctx.res.body });
+            return err;
+        };
+    }
+}
+
+test "links: declared over HTTP, a restricted delete is 409 naming the referring document" {
+    const testing = std.testing;
+    const service_test = @import("../../functions/service_test.zig");
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    const store = try fixture.service.documentStore("acme", true);
+    _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "posts", .id = "p1", .data = "{\"authorId\":\"u1\"}" } }, .{});
+
+    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    services.functions = fixture.service;
+    const Request = @import("../../../lib/http/request.zig").Request;
+    const Case = struct { handler: *const fn (*Context) anyerror!void, method: @import("../../../lib/http/request.zig").Method = .GET, collection: []const u8, field_or_id: []const u8, target: []const u8 = "/x", body: []const u8 = "", status: response_mod.Status, contains: []const u8 };
+    const cases = [_]Case{
+        .{ .handler = ensureLink, .collection = "posts", .field_or_id = "authorId", .body = "{\"target\":\"users\",\"onDelete\":\"restrict\"}", .status = .ok, .contains = "\"onDelete\":\"restrict\"" },
+        .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"users\",\"onDelete\":\"cascade\"}", .status = .bad_request, .contains = "invalid_body" },
+        .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"bad name\"}", .status = .bad_request, .contains = "invalid_collection" },
+        .{ .handler = listLinks, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"links\":[{\"field\":\"authorId\",\"target\":\"users\",\"onDelete\":\"restrict\"}]" },
+        .{ .handler = listIndexes, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"fields\":[\"authorId\"]" },
+        .{ .handler = delete, .collection = "users", .field_or_id = "u1", .status = .conflict, .contains = "\"error\":\"referenced\",\"message\":\"posts p1 refers to it in authorId (onDelete restrict)\"" },
+        .{ .handler = get, .collection = "posts", .field_or_id = "p1", .target = "/x?include=authorId", .status = .ok, .contains = "\"included\":{\"users\":{\"u1\":" },
+        .{ .handler = query, .collection = "posts", .field_or_id = "", .body = "{\"include\":[{\"field\":\"nothing\"}]}", .status = .bad_request, .contains = "unknown_link" },
+        .{ .handler = dropLink, .collection = "posts", .field_or_id = "authorId", .status = .no_content, .contains = "" },
+        .{ .handler = dropLink, .collection = "posts", .field_or_id = "authorId", .status = .not_found, .contains = "no such link" },
+        .{ .handler = delete, .collection = "users", .field_or_id = "u1", .status = .no_content, .contains = "" },
+    };
+    for (cases) |case| {
+        var ctx = Context.init(testing.allocator, services, Request.init(case.method, case.target, "/x", case.body, &.{}));
+        defer ctx.deinit();
+        try ctx.setParams(&.{ .{ .name = "tenant", .value = "acme" }, .{ .name = "collection", .value = case.collection }, .{ .name = "field", .value = case.field_or_id }, .{ .name = "id", .value = case.field_or_id } });
+        try case.handler(&ctx);
+        testing.expectEqual(case.status, ctx.res.status) catch |err| {
+            std.debug.print("{s}/{s}: {s}\n", .{ case.collection, case.field_or_id, ctx.res.body });
+            return err;
+        };
+        testing.expect(std.mem.find(u8, ctx.res.body, case.contains) != null) catch |err| {
+            std.debug.print("{s}/{s}: {s}\n", .{ case.collection, case.field_or_id, ctx.res.body });
             return err;
         };
     }

@@ -384,7 +384,6 @@ test "include: bounds and validation" {
     const a = arena.allocator();
     for ([_][]const u8{
         "{\"include\":{}}",
-        "{\"include\":[{\"field\":\"authorId\"}]}",
         "{\"include\":[{\"field\":\"authorId\",\"from\":\"users\",\"as\":\"x\"}]}",
         "{\"include\":[1,2,3,4,5]}",
     }) |json| try testing.expectError(error.InvalidQuery, docs.parseQuery(a, json, limits));
@@ -394,7 +393,15 @@ test "include: bounds and validation" {
     const param = try docs.parseIncludeParam(a, "authorId:users,tagIds:tags", limits);
     try testing.expectEqual(@as(usize, 2), param.len);
     try testing.expectEqualStrings("tags", param[1].from);
-    try testing.expectError(error.InvalidQuery, docs.parseIncludeParam(a, "authorId", limits));
+    // Without a collection: the declared link's target, filled in later.
+    const bare = try docs.parseIncludeParam(a, "authorId", limits);
+    try testing.expectEqualStrings("", bare[0].from);
+    try testing.expectError(error.InvalidCollection, docs.parseIncludeParam(a, "authorId:", limits));
+    const no_from = try docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\"}]}", limits);
+    try testing.expectEqualStrings("", no_from.include[0].from);
+    try testing.expectError(error.InvalidCollection, docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\",\"from\":\"\"}]}", limits));
+    // An unresolved include is not read.
+    try testing.expectError(error.InvalidCollection, docs.query(&f.store, testing.allocator, "posts", no_from, limits));
 
     // More distinct ids than allowed fail; ids read in several batches when
     // there are more than one batch holds.
@@ -406,6 +413,134 @@ test "include: bounds and validation" {
     const tags = try includedIds(page.included, "tags");
     defer testing.allocator.free(tags);
     try testing.expectEqualStrings("t1,t2", tags);
+}
+
+test "links: restrict refuses to delete a referenced document, by string or array field" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedPosts(&f);
+    {
+        var tx = try f.store.beginTransaction();
+        try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, limits);
+        try docs.ensureLink(&tx, "posts", "tagIds", "tags", .restrict, limits);
+        try docs.ensureLink(&tx, "posts", "meta.editorId", "users", .ignore, limits);
+        try tx.commit();
+    }
+    const links = try docs.listLinks(&f.store, testing.allocator, "posts");
+    defer docs.freeLinks(testing.allocator, links);
+    try testing.expectEqual(@as(usize, 3), links.len);
+    try testing.expectEqualStrings("authorId", links[0].field);
+    try testing.expectEqual(docs.OnDelete.restrict, links[0].on_delete);
+    try testing.expectEqualStrings("meta.editorId", links[1].field);
+    // Declaring a link declares the field's index.
+    const indexes = try docs.listIndexes(&f.store, testing.allocator, "posts");
+    defer docs.freeStrings(testing.allocator, indexes);
+    try testing.expectEqual(@as(usize, 3), indexes.len);
+
+    // u1 is the author of p1 and p2; t2 is in the tagIds arrays of p1 and
+    // p2.
+    try testing.expectError(error.Referenced, f.write(.{ .delete = .{ .collection = "users", .id = "u1" } }));
+    var reference = (try docs.referencedBy(&f.store, testing.allocator, "users", "u1", limits)).?;
+    defer reference.deinit(testing.allocator);
+    try testing.expectEqualStrings("posts", reference.collection);
+    try testing.expectEqualStrings("authorId", reference.field);
+    try testing.expectEqualStrings("p1", reference.id);
+    try testing.expectError(error.Referenced, f.write(.{ .delete = .{ .collection = "tags", .id = "t2" } }));
+    // u2 is only an editor, through an `ignore` link.
+    _ = (try f.write(.{ .delete = .{ .collection = "users", .id = "u2" } })).?;
+
+    // In a transaction the refusal leaves the transaction usable; writes
+    // that remove the reference let the delete through.
+    {
+        var tx = try f.store.beginTransaction();
+        try testing.expectError(error.Referenced, docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, limits));
+        _ = try docs.writeIn(&tx, .{ .update = .{ .collection = "posts", .id = "p1", .patch = "{\"tagIds\":[\"t1\"]}" } }, limits);
+        _ = try docs.writeIn(&tx, .{ .update = .{ .collection = "posts", .id = "p2", .patch = "{\"tagIds\":[]}" } }, limits);
+        _ = (try docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, limits)).?;
+        try tx.commit();
+    }
+    try testing.expect(try docs.get(&f.store, testing.allocator, "tags", "t2", limits) == null);
+
+    // A document that refers to itself can be deleted.
+    {
+        var tx = try f.store.beginTransaction();
+        try docs.ensureLink(&tx, "posts", "parentId", "posts", .restrict, limits);
+        try tx.commit();
+    }
+    _ = try f.write(.{ .create = .{ .collection = "posts", .id = "p9", .data = "{\"parentId\":\"p9\"}" } });
+    _ = (try f.write(.{ .delete = .{ .collection = "posts", .id = "p9" } })).?;
+
+    // The string check is an index search.
+    const plan = try queryPlan(&f, "SELECT id FROM documents WHERE collection = 'posts' AND json_extract(data, '$.authorId') = 'u1'");
+    defer testing.allocator.free(plan);
+    testing.expect(std.mem.find(u8, plan, "docidx:posts:authorId") != null) catch |err| {
+        std.debug.print("plan:\n{s}", .{plan});
+        return err;
+    };
+
+    // Dropping the link lifts the rule; the index stays.
+    {
+        var tx = try f.store.beginTransaction();
+        try testing.expect(try docs.dropLink(&tx, "posts", "authorId", limits));
+        try testing.expect(!try docs.dropLink(&tx, "posts", "authorId", limits));
+        try tx.commit();
+    }
+    _ = (try f.write(.{ .delete = .{ .collection = "users", .id = "u1" } })).?;
+
+    // Changing the rule replaces it.
+    {
+        var tx = try f.store.beginTransaction();
+        try docs.ensureLink(&tx, "posts", "tagIds", "tags", .ignore, limits);
+        try tx.commit();
+    }
+    _ = (try f.write(.{ .delete = .{ .collection = "tags", .id = "t1" } })).?;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    try testing.expectError(error.InvalidCollection, blk: {
+        var tx = try f.store.beginTransaction();
+        defer tx.rollback() catch {};
+        break :blk docs.ensureLink(&tx, "posts", "x", "bad name", .restrict, limits);
+    });
+}
+
+test "links: an include without from uses the declared link's target" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedPosts(&f);
+    {
+        var tx = try f.store.beginTransaction();
+        try docs.ensureLink(&tx, "posts", "authorId", "users", .ignore, limits);
+        try tx.commit();
+    }
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const filled = try docs.linkedIncludes(&f.store, a, "posts", &.{ .{ .field = "authorId", .from = "" }, .{ .field = "tagIds", .from = "tags" } });
+    try testing.expectEqualStrings("users", filled[0].from);
+    try testing.expectEqualStrings("tags", filled[1].from);
+    try testing.expectError(error.UnknownLink, docs.linkedIncludes(&f.store, a, "posts", &.{.{ .field = "tagIds", .from = "" }}));
+    var page = try docs.query(&f.store, testing.allocator, "posts", .{ .include = filled[0..1] }, limits);
+    defer page.deinit();
+    const users = try includedIds(page.included, "users");
+    defer testing.allocator.free(users);
+    try testing.expectEqualStrings("u1", users);
+}
+
+test "links: a database from before links is migrated" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    {
+        // As the previous schema version left it.
+        var locked = try f.store.lockConnection();
+        defer locked.release();
+        try locked.conn.exec("DROP TABLE document_links; DELETE FROM kvstore_internal_schema WHERE version = 3;");
+    }
+    f.store.close();
+    f.store = try kv.Store.open(testing.allocator, f.path, &.{});
+    var tx = try f.store.beginTransaction();
+    try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, limits);
+    try tx.commit();
 }
 
 test "queries: keyset pagination returns every row once in order" {

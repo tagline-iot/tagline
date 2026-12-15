@@ -42,6 +42,11 @@ pub const Error = root.Error || error{
     ChangeFeedTruncated,
     /// More ids than `Limits.max_batch_ids` in one `getMany`.
     TooManyIds,
+    /// A delete of a document that a declared link with `onDelete:
+    /// restrict` still refers to; `referencedBy` says which.
+    Referenced,
+    /// An include without `from` on a field that has no declared link.
+    UnknownLink,
 };
 
 /// Table definitions, applied by the store as internal schema version 2.
@@ -52,6 +57,12 @@ pub const schema_sql =
     "CREATE TABLE IF NOT EXISTS change_feed_state (id INTEGER PRIMARY KEY CHECK (id = 1), pruned_through INTEGER NOT NULL);" ++
     "INSERT OR IGNORE INTO change_feed_state(id, pruned_through) VALUES (1, 0);" ++
     "CREATE TABLE IF NOT EXISTS document_indexes (collection TEXT NOT NULL, field TEXT NOT NULL, PRIMARY KEY (collection, field)) WITHOUT ROWID;";
+
+/// Declared links (ADR-0014), applied by the store as internal schema
+/// version 3.
+pub const links_schema_sql =
+    "CREATE TABLE IF NOT EXISTS document_links (collection TEXT NOT NULL, field TEXT NOT NULL, target TEXT NOT NULL, on_delete TEXT NOT NULL CHECK (on_delete IN ('ignore', 'restrict')), PRIMARY KEY (collection, field)) WITHOUT ROWID;" ++
+    "CREATE INDEX IF NOT EXISTS document_links_by_target ON document_links(target, on_delete);";
 
 pub const Limits = struct {
     max_collection_bytes: usize = 64,
@@ -205,7 +216,7 @@ pub fn writeIn(tx: *Transaction, op: WriteOp, limits: Limits) Error!?Write {
     const conn = try tx.sqlConnection();
     return applyWrite(conn, op, limits) catch |err| {
         switch (err) {
-            error.DuplicateKey, error.Conflict, error.NotFound, error.InvalidDocument, error.DocumentTooLarge => {},
+            error.DuplicateKey, error.Conflict, error.NotFound, error.InvalidDocument, error.DocumentTooLarge, error.Referenced => {},
             else => tx.abort(),
         }
         return err;
@@ -257,6 +268,13 @@ fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits) Error!?Write
                 return null;
             };
             if (delete.expected_version) |expected| if (current != expected) return error.Conflict;
+            var reference_buffer: [1024]u8 = undefined;
+            var reference_memory = std.heap.BufferFirstAllocator.init(&reference_buffer, std.heap.page_allocator);
+            const reference_allocator = reference_memory.allocator();
+            if (try findReference(conn, reference_allocator, delete.collection, delete.id, limits)) |found| {
+                found.deinit(reference_allocator);
+                return error.Referenced;
+            }
             const statement = try conn.prepare("DELETE FROM documents WHERE collection = ?1 AND id = ?2;");
             defer statement.deinit();
             try statement.bindText(1, delete.collection);
@@ -404,10 +422,17 @@ pub fn freeIncluded(allocator: std.mem.Allocator, included: []Included) void {
 }
 
 fn validateIncludes(include: []const Include, limits: Limits) Error!void {
+    try validateIncludesShape(include, limits);
+    for (include) |entry| if (!validCollection(entry.from, limits)) return error.InvalidCollection;
+}
+
+/// As `validateIncludes`, but `from` may still be empty, to be filled from
+/// a declared link.
+fn validateIncludesShape(include: []const Include, limits: Limits) Error!void {
     if (include.len > limits.max_includes) return error.InvalidQuery;
     for (include) |entry| {
         if (!validField(entry.field, limits)) return error.InvalidField;
-        if (!validCollection(entry.from, limits)) return error.InvalidCollection;
+        if (entry.from.len != 0 and !validCollection(entry.from, limits)) return error.InvalidCollection;
     }
 }
 
@@ -1029,19 +1054,21 @@ pub fn parseIncludeValue(arena: std.mem.Allocator, value: std.json.Value, limits
             .object => |object| object,
             else => return error.InvalidQuery,
         };
-        if (object.count() != 2) return error.InvalidQuery;
+        const from = object.get("from");
+        if (object.count() != @as(usize, if (from == null) 1 else 2)) return error.InvalidQuery;
         entry.* = .{
             .field = switch (object.get("field") orelse return error.InvalidQuery) {
                 .string => |text| text,
                 else => return error.InvalidQuery,
             },
-            .from = switch (object.get("from") orelse return error.InvalidQuery) {
-                .string => |text| text,
+            // Empty: the declared link's target (`linkedIncludes`).
+            .from = if (from) |given| switch (given) {
+                .string => |text| if (text.len == 0) return error.InvalidCollection else text,
                 else => return error.InvalidQuery,
-            },
+            } else "",
         };
     }
-    try validateIncludes(include, limits);
+    try validateIncludesShape(include, limits);
     return include;
 }
 
@@ -1051,10 +1078,14 @@ pub fn parseIncludeParam(arena: std.mem.Allocator, text: []const u8, limits: Lim
     var parts = std.mem.splitScalar(u8, text, ',');
     while (parts.next()) |part| {
         if (list.items.len == limits.max_includes) return error.InvalidQuery;
-        const colon = std.mem.findScalar(u8, part, ':') orelse return error.InvalidQuery;
-        try list.append(arena, .{ .field = part[0..colon], .from = part[colon + 1 ..] });
+        if (std.mem.findScalar(u8, part, ':')) |colon| {
+            if (colon + 1 == part.len) return error.InvalidCollection;
+            try list.append(arena, .{ .field = part[0..colon], .from = part[colon + 1 ..] });
+        } else {
+            try list.append(arena, .{ .field = part, .from = "" });
+        }
     }
-    try validateIncludes(list.items, limits);
+    try validateIncludesShape(list.items, limits);
     return list.items;
 }
 
@@ -1153,6 +1184,213 @@ fn dropIndexIn(conn: sqlite.Connection, collection: []const u8, field: []const u
     try statement.bindText(2, field);
     try statement.run();
     return true;
+}
+
+// --- links (ADR-0014) ---------------------------------------------------------------------
+
+pub const OnDelete = enum {
+    /// The link is recorded only.
+    ignore,
+    /// Deleting a target that is still referenced fails with
+    /// `error.Referenced`.
+    restrict,
+};
+
+/// A field of `collection` that holds ids of documents in `target`.
+pub const Link = struct {
+    collection: []u8,
+    field: []u8,
+    target: []u8,
+    on_delete: OnDelete,
+
+    pub fn deinit(self: Link, allocator: std.mem.Allocator) void {
+        allocator.free(self.collection);
+        allocator.free(self.field);
+        allocator.free(self.target);
+    }
+};
+
+/// Declare that `field` of `collection` names documents of `target`, or
+/// change its rule. Also declares the index on the field, which the delete
+/// check and reverse lookups use.
+pub fn ensureLink(tx: *Transaction, collection: []const u8, field: []const u8, target: []const u8, on_delete: OnDelete, limits: Limits) Error!void {
+    if (!validCollection(collection, limits) or !validCollection(target, limits)) return error.InvalidCollection;
+    if (!validField(field, limits)) return error.InvalidField;
+    const conn = try tx.sqlConnection();
+    ensureLinkIn(conn, collection, field, target, on_delete) catch |err| {
+        tx.abort();
+        return err;
+    };
+}
+
+fn ensureLinkIn(conn: sqlite.Connection, collection: []const u8, field: []const u8, target: []const u8, on_delete: OnDelete) Error!void {
+    try ensureIndexIn(conn, collection, field);
+    const statement = try conn.prepare("INSERT INTO document_links(collection, field, target, on_delete) VALUES (?1, ?2, ?3, ?4) " ++
+        "ON CONFLICT(collection, field) DO UPDATE SET target = excluded.target, on_delete = excluded.on_delete;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    try statement.bindText(2, field);
+    try statement.bindText(3, target);
+    try statement.bindText(4, @tagName(on_delete));
+    try statement.run();
+}
+
+/// Remove a declared link; its index stays. Returns false when there was
+/// none.
+pub fn dropLink(tx: *Transaction, collection: []const u8, field: []const u8, limits: Limits) Error!bool {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (!validField(field, limits)) return error.InvalidField;
+    const conn = try tx.sqlConnection();
+    const statement = conn.prepare("DELETE FROM document_links WHERE collection = ?1 AND field = ?2;") catch |err| {
+        tx.abort();
+        return err;
+    };
+    defer statement.deinit();
+    statement.bindText(1, collection) catch |err| return abortWith(tx, err);
+    statement.bindText(2, field) catch |err| return abortWith(tx, err);
+    statement.run() catch |err| return abortWith(tx, err);
+    return conn.changes() > 0;
+}
+
+fn abortWith(tx: *Transaction, err: Error) Error {
+    tx.abort();
+    return err;
+}
+
+/// The links declared on a collection's fields, by field. Free each and
+/// the slice.
+pub fn listLinks(store: *Store, allocator: std.mem.Allocator, collection: []const u8) Error![]Link {
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT collection, field, target, on_delete FROM document_links WHERE collection = ?1 ORDER BY field;");
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    var links: std.ArrayList(Link) = .empty;
+    errdefer {
+        for (links.items) |link| link.deinit(allocator);
+        links.deinit(allocator);
+    }
+    while (try statement.next()) {
+        const link = try readLink(allocator, statement);
+        errdefer link.deinit(allocator);
+        try links.append(allocator, link);
+    }
+    return links.toOwnedSlice(allocator);
+}
+
+pub fn freeLinks(allocator: std.mem.Allocator, links: []Link) void {
+    for (links) |link| link.deinit(allocator);
+    allocator.free(links);
+}
+
+fn readLink(allocator: std.mem.Allocator, statement: sqlite.Statement) Error!Link {
+    const collection = try allocator.dupe(u8, statement.readText(0) orelse "");
+    errdefer allocator.free(collection);
+    const field = try allocator.dupe(u8, statement.readText(1) orelse "");
+    errdefer allocator.free(field);
+    const target = try allocator.dupe(u8, statement.readText(2) orelse "");
+    return .{
+        .collection = collection,
+        .field = field,
+        .target = target,
+        .on_delete = std.meta.stringToEnum(OnDelete, statement.readText(3) orelse "") orelse .ignore,
+    };
+}
+
+/// A document that refers to another through a declared link.
+pub const Reference = struct {
+    collection: []u8,
+    field: []u8,
+    id: []u8,
+
+    pub fn deinit(self: Reference, allocator: std.mem.Allocator) void {
+        allocator.free(self.collection);
+        allocator.free(self.field);
+        allocator.free(self.id);
+    }
+};
+
+/// A document that still refers to `collection`/`id` through a link with
+/// `onDelete: restrict`, or null: what makes its delete fail with
+/// `error.Referenced`.
+pub fn referencedBy(store: *Store, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, limits: Limits) Error!?Reference {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (!validId(id, limits)) return error.InvalidDocumentId;
+    var locked = try store.lockConnection();
+    defer locked.release();
+    return findReference(locked.conn, allocator, collection, id, limits);
+}
+
+/// A field holding the id refers to it; so does an array holding it. A
+/// document that refers to itself does not count. The string case is an
+/// index lookup; the array case reads the referring collection's documents
+/// whose field is an array, within the query step budget.
+fn findReference(conn: sqlite.Connection, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, limits: Limits) Error!?Reference {
+    const links = try conn.prepare("SELECT collection, field FROM document_links WHERE target = ?1 AND on_delete = 'restrict' ORDER BY collection, field;");
+    defer links.deinit();
+    try links.bindText(1, collection);
+    var buffer: [2048]u8 = undefined;
+    while (try links.next()) {
+        const from = links.readText(0) orelse continue;
+        const field = links.readText(1) orelse continue;
+        var fixed = std.heap.FixedBufferAllocator.init(&buffer);
+        const scratch = fixed.allocator();
+        // The literal collection and the shared field expression, so the
+        // partial index on the field matches.
+        var sql: std.ArrayList(u8) = .empty;
+        try sql.appendSlice(scratch, "SELECT id FROM documents WHERE collection = ");
+        try writeCollectionLiteral(&sql, scratch, from);
+        try sql.appendSlice(scratch, " AND ");
+        try writeFieldExpression(&sql, scratch, field);
+        try sql.appendSlice(scratch, " = ?1 AND NOT (collection = ?2 AND id = ?1) " ++
+            "UNION ALL SELECT d.id FROM documents AS d, json_each(d.data, ?3) AS e WHERE d.collection = ");
+        try writeCollectionLiteral(&sql, scratch, from);
+        try sql.appendSlice(scratch, " AND json_type(d.data, ?3) = 'array' AND e.value = ?1 AND NOT (d.collection = ?2 AND d.id = ?1) LIMIT 1;");
+        const path = try std.fmt.allocPrint(scratch, "$.{s}", .{field});
+
+        const statement = try conn.prepare(sql.items);
+        defer statement.deinit();
+        try statement.bindText(1, id);
+        try statement.bindText(2, collection);
+        try statement.bindText(3, path);
+        var budget = Budget{ .remaining = limits.max_query_steps };
+        c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
+        defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
+        const found = statement.next() catch |err| {
+            if (budget.exceeded) return error.QueryTooExpensive;
+            return err;
+        };
+        if (!found) continue;
+        const referring = try allocator.dupe(u8, statement.readText(0) orelse "");
+        errdefer allocator.free(referring);
+        const owned_from = try allocator.dupe(u8, from);
+        errdefer allocator.free(owned_from);
+        return .{ .collection = owned_from, .field = try allocator.dupe(u8, field), .id = referring };
+    }
+    return null;
+}
+
+/// Fill in `from` of includes that leave it empty, from the declared link
+/// on the field of `collection`. Fails with `error.UnknownLink` when there
+/// is none.
+pub fn linkedIncludes(store: *Store, arena: std.mem.Allocator, collection: []const u8, include: []const Include) Error![]const Include {
+    var missing = false;
+    for (include) |entry| missing = missing or entry.from.len == 0;
+    if (!missing) return include;
+    const filled = try arena.dupe(Include, include);
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT target FROM document_links WHERE collection = ?1 AND field = ?2;");
+    defer statement.deinit();
+    for (filled) |*entry| {
+        if (entry.from.len != 0) continue;
+        try statement.reset();
+        try statement.bindText(1, collection);
+        try statement.bindText(2, entry.field);
+        if (!try statement.next()) return error.UnknownLink;
+        entry.from = try arena.dupe(u8, statement.readText(0) orelse "");
+    }
+    return filled;
 }
 
 /// The indexed fields of a collection, sorted. Free with `freeStrings`.
