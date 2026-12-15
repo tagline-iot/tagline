@@ -32,6 +32,7 @@ import { Router, HttpError, requireRole } from "tagline:http";
 import { html } from "tagline:html";
 import { htmx, render, csrf } from "tagline:htmx";
 import { jwt, verifyPassword } from "tagline:crypto";
+import { log } from "tagline:log";
 import { secrets } from "tagline:secrets";
 import _ from "tagline:underscore";
 import { added, toggled, removed, doneCleared, lists, LIST, MAX_TODOS, filterOf, view } from "./todo/state.js";
