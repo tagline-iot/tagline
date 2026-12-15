@@ -5,6 +5,9 @@
 //!     GET    /api/workflows/:tenant/:name                    the current version and the list of versions
 //!     GET    /api/workflows/:tenant/:name/versions/:version  one version
 //!     DELETE /api/workflows/:tenant/:name                    remove the workflow and its versions
+//!     POST   /api/workflows/:tenant/:name/runs               start a run: {"input"?, "runId"?}
+//!     GET    /api/workflows/:tenant/:name/runs               list runs: ?status=&before=&limit=
+//!     GET    /api/workflows/:tenant/:name/runs/:runId        one run with its history
 
 const std = @import("std");
 
@@ -13,6 +16,7 @@ const response_mod = @import("../../../lib/http/response.zig");
 const service_mod = @import("../../functions/service.zig");
 const definition_mod = @import("../../workflows/definition.zig");
 const workflows_repo = @import("../../repository/impl/workflows_repository.zig");
+const runs_repo = @import("../../repository/impl/workflow_runs_repository.zig");
 
 const Context = context_mod.Context;
 
@@ -108,12 +112,172 @@ fn describe(ctx: *Context, version: ?i64) !void {
 pub fn delete(ctx: *Context) !void {
     const workflows = service(ctx) orelse return unavailable(ctx);
     const target = params(ctx) orelse return error.BadRequest;
-    workflows.deleteWorkflow(target.tenant, target.name) catch |err| return notFound(ctx, err);
+    workflows.deleteWorkflow(target.tenant, target.name) catch |err| return switch (err) {
+        error.WorkflowRunning => fail(ctx, .conflict, "workflow_running", "a run of the workflow has not ended"),
+        else => notFound(ctx, err),
+    };
     ctx.res.setText(.no_content, "");
+}
+
+const StartBody = struct {
+    input: ?std.json.Value = null,
+    runId: ?[]const u8 = null,
+};
+
+/// 202 with the run's ID; `created` is false when a run with the given
+/// `runId` already existed, which makes the start idempotent.
+pub fn startRun(ctx: *Context) !void {
+    const workflows = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const body = if (ctx.req.body.len == 0) StartBody{} else std.json.parseFromSliceLeaky(StartBody, a, ctx.req.body, .{}) catch
+        return fail(ctx, .bad_request, "invalid_body", "expected {\"input\"?, \"runId\"?}");
+    const input = if (body.input) |value| try std.json.Stringify.valueAlloc(a, value, .{}) else "{}";
+    var diagnostic: definition_mod.Diagnostic = .{};
+    const started = workflows.startWorkflowRun(a, target.tenant, target.name, input, body.runId, &diagnostic) catch |err| return switch (err) {
+        error.InvalidName => fail(ctx, .bad_request, "invalid_name", "tenant and workflow names use lowercase letters, digits, '-' and '_' (at most 64)"),
+        error.InvalidRunId => fail(ctx, .bad_request, "invalid_run_id", "runId is 1-64 letters, digits, '-', '_' or '.'"),
+        error.InvalidInput => fail(ctx, .bad_request, "invalid_input", "the input is larger than 256 KiB"),
+        error.FunctionNotFound => fail(ctx, .bad_request, "function_not_found", diagnostic.message()),
+        error.InvalidDefinition => fail(ctx, .internal_server_error, "invalid_definition", diagnostic.message()),
+        error.RunIdConflict => fail(ctx, .conflict, "run_id_conflict", "a run of another workflow has this runId"),
+        else => notFound(ctx, err),
+    };
+    try ctx.res.setJsonStatus(.accepted, .{ .tenant = target.tenant, .name = target.name, .runId = started.run_id, .created = started.created });
+}
+
+const max_runs_page = 100;
+
+pub fn listRuns(ctx: *Context) !void {
+    const workflows = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const status: ?runs_repo.Status = if (ctx.req.queryParam("status")) |raw|
+        std.meta.stringToEnum(runs_repo.Status, raw) orelse return fail(ctx, .bad_request, "invalid_status", "status is running, succeeded, failed or cancelled")
+    else
+        null;
+    const before: ?i64 = if (ctx.req.queryParam("before")) |raw| std.fmt.parseInt(i64, raw, 10) catch return fail(ctx, .bad_request, "invalid_before", "before is a cursor from a previous page") else null;
+    const limit: usize = if (ctx.req.queryParam("limit")) |raw| blk: {
+        const n = std.fmt.parseInt(usize, raw, 10) catch 0;
+        if (n < 1 or n > max_runs_page) return fail(ctx, .bad_request, "invalid_limit", "limit is 1 to 100");
+        break :blk n;
+    } else 50;
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const runs = workflows.listWorkflowRuns(a, target.tenant, target.name, status, before, limit) catch |err| return notFound(ctx, err);
+    const items = try a.alloc(RunJson, runs.len);
+    for (runs, items) |run, *item| item.* = try runJson(a, run);
+    try ctx.res.setJson(.{
+        .tenant = target.tenant,
+        .name = target.name,
+        .runs = items,
+        .next = if (runs.len == limit) runs[runs.len - 1].seq else null,
+    });
+}
+
+pub fn getRun(ctx: *Context) !void {
+    const workflows = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const run_id = ctx.param("runId") orelse return error.BadRequest;
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const view = workflows.getWorkflowRun(a, target.tenant, target.name, run_id) catch |err| return notFound(ctx, err);
+    const history = try a.alloc(HistoryJson, view.history.len);
+    for (view.history, history) |entry, *out| out.* = .{
+        .transition = entry.transition,
+        .state = entry.state,
+        .type = entry.type,
+        .attempt = entry.attempt,
+        .status = if (entry.succeeded) "succeeded" else "failed",
+        .output = parsed(a, entry.output),
+        .@"error" = entry.@"error",
+        .cause = entry.cause,
+        .startedAtMs = entry.started_at_ms,
+        .endedAtMs = entry.ended_at_ms,
+    };
+    const run = try runJson(a, view.run);
+    try ctx.res.setJson(.{
+        .runId = run.runId,
+        .workflow = run.workflow,
+        .version = run.version,
+        .status = run.status,
+        .state = run.state,
+        .transition = run.transition,
+        .input = parsed(a, view.run.input),
+        .output = run.output,
+        .@"error" = run.@"error",
+        .cause = run.cause,
+        .traceId = run.traceId,
+        .startedAtMs = run.startedAtMs,
+        .updatedAtMs = run.updatedAtMs,
+        .endedAtMs = run.endedAtMs,
+        .history = history,
+    });
+}
+
+const RunJson = struct {
+    runId: []const u8,
+    workflow: []const u8,
+    version: i64,
+    status: []const u8,
+    state: ?[]const u8,
+    transition: i64,
+    output: std.json.Value,
+    @"error": ?[]const u8,
+    cause: ?[]const u8,
+    traceId: []const u8,
+    startedAtMs: i64,
+    updatedAtMs: i64,
+    endedAtMs: ?i64,
+    cursor: i64,
+};
+
+const HistoryJson = struct {
+    transition: i64,
+    state: []const u8,
+    type: []const u8,
+    attempt: i64,
+    status: []const u8,
+    output: std.json.Value,
+    @"error": ?[]const u8,
+    cause: ?[]const u8,
+    startedAtMs: i64,
+    endedAtMs: i64,
+};
+
+fn runJson(arena: std.mem.Allocator, run: runs_repo.Run) !RunJson {
+    return .{
+        .runId = run.run_id,
+        .workflow = run.workflow,
+        .version = run.version,
+        .status = @tagName(run.status),
+        .state = run.state,
+        .transition = run.transition,
+        .output = parsed(arena, run.output),
+        .@"error" = run.@"error",
+        .cause = run.cause,
+        .traceId = run.trace_id,
+        .startedAtMs = run.started_at_ms,
+        .updatedAtMs = run.updated_at_ms,
+        .endedAtMs = run.ended_at_ms,
+        .cursor = run.seq,
+    };
+}
+
+/// Stored JSON as a value to embed; null when absent.
+fn parsed(arena: std.mem.Allocator, json: ?[]const u8) std.json.Value {
+    const text = json orelse return .null;
+    return std.json.parseFromSliceLeaky(std.json.Value, arena, text, .{}) catch .null;
 }
 
 fn notFound(ctx: *Context, err: anyerror) !void {
     return switch (err) {
+        error.RunNotFound => fail(ctx, .not_found, "run_not_found", "no such run of the workflow"),
+        error.TenantNotFound => fail(ctx, .not_found, "tenant_not_found", "no such tenant"),
+        error.NotStarted => unavailable(ctx),
         error.WorkflowNotFound => fail(ctx, .not_found, "workflow_not_found", "no such workflow"),
         error.WorkflowVersionNotFound => fail(ctx, .not_found, "version_not_found", "no such version of the workflow"),
         else => err,
@@ -177,4 +341,62 @@ test "workflows: put, get, list, versions and delete with their errors" {
             return err;
         };
     }
+}
+
+test "runs: start, idempotent start, list and read over HTTP" {
+    const testing = std.testing;
+    const service_test = @import("../../functions/service_test.zig");
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "double", "{}", "export function handler(e) { return e.n * 2; }");
+    var diagnostic: definition_mod.Diagnostic = .{};
+    _ = try fixture.service.putWorkflow("acme", "calc", "{\"start\":\"d\",\"states\":{\"d\":{\"type\":\"task\",\"function\":\"double\",\"resultPath\":\"$.twice\",\"end\":true}}}", &diagnostic);
+    _ = try fixture.service.putWorkflow("acme", "other", "{\"start\":\"s\",\"states\":{\"s\":{\"type\":\"succeed\"}}}", &diagnostic);
+
+    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    services.functions = fixture.service;
+    const request_mod = @import("../../../lib/http/request.zig");
+    const Call = struct {
+        fn run(svc: @import("../../../lib/http/services.zig").Services, handler: *const fn (*Context) anyerror!void, name: []const u8, run_id: []const u8, target: []const u8, body: []const u8, status: response_mod.Status, contains: []const u8) !void {
+            var ctx = Context.init(testing.allocator, svc, request_mod.Request.init(.GET, target, "/x", body, &.{}));
+            defer ctx.deinit();
+            const route_params = [_]context_mod.RouteParam{ .{ .name = "tenant", .value = "acme" }, .{ .name = "name", .value = name }, .{ .name = "runId", .value = run_id } };
+            try ctx.setParams(&route_params);
+            try handler(&ctx);
+            testing.expectEqual(status, ctx.res.status) catch |err| {
+                std.debug.print("{s} {s}: {s}\n", .{ target, body, ctx.res.body });
+                return err;
+            };
+            testing.expect(std.mem.find(u8, ctx.res.body, contains) != null) catch |err| {
+                std.debug.print("{s} {s}: {s}\n", .{ target, body, ctx.res.body });
+                return err;
+            };
+        }
+    };
+    try Call.run(services, startRun, "calc", "", "/x", "{\"input\":{\"n\":21},\"runId\":\"h1\"}", .accepted, "\"runId\":\"h1\",\"created\":true");
+    try Call.run(services, startRun, "calc", "", "/x", "{\"input\":{\"n\":1},\"runId\":\"h1\"}", .accepted, "\"runId\":\"h1\",\"created\":false");
+    try Call.run(services, startRun, "other", "", "/x", "{\"runId\":\"h1\"}", .conflict, "run_id_conflict");
+    try Call.run(services, startRun, "calc", "", "/x", "{\"input\":", .bad_request, "invalid_body");
+    try Call.run(services, startRun, "nope", "", "/x", "", .not_found, "workflow_not_found");
+    try Call.run(services, startRun, "other", "", "/x", "", .accepted, "\"created\":true");
+
+    const Ended = struct {
+        fixture: *service_test.Fixture,
+        fn done(self: @This()) bool {
+            var arena = std.heap.ArenaAllocator.init(testing.allocator);
+            defer arena.deinit();
+            const view = self.fixture.service.getWorkflowRun(arena.allocator(), "acme", "calc", "h1") catch return false;
+            return view.run.status != .running;
+        }
+    };
+    try fixture.runUntil(Ended{ .fixture = &fixture }, Ended.done);
+    try Call.run(services, getRun, "calc", "h1", "/x", "", .ok, "\"runId\":\"h1\",\"workflow\":\"calc\",\"version\":1,\"status\":\"succeeded\",\"state\":null,\"transition\":1,\"input\":{\"n\":21},\"output\":{\"n\":21,\"twice\":42}");
+    try Call.run(services, getRun, "calc", "h1", "/x", "", .ok, "\"history\":[{\"transition\":1,\"state\":\"d\",\"type\":\"task\",\"attempt\":1,\"status\":\"succeeded\",\"output\":{\"n\":21,\"twice\":42}");
+    try Call.run(services, getRun, "other", "h1", "/x", "", .not_found, "run_not_found");
+    try Call.run(services, listRuns, "calc", "", "/x?status=succeeded", "", .ok, "\"runs\":[{\"runId\":\"h1\"");
+    try Call.run(services, listRuns, "calc", "", "/x?status=running", "", .ok, "\"runs\":[],\"next\":null");
+    try Call.run(services, listRuns, "calc", "", "/x?limit=1", "", .ok, "\"next\":");
+    try Call.run(services, listRuns, "calc", "", "/x?status=paused", "", .bad_request, "invalid_status");
+    try Call.run(services, listRuns, "calc", "", "/x?limit=0", "", .bad_request, "invalid_limit");
 }

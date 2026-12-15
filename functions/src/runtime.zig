@@ -71,6 +71,9 @@ pub const Context = struct {
     /// started it (ADR-0012 Traces).
     trace_id: ?[]const u8 = null,
     parent_id: ?[]const u8 = null,
+    /// For a workflow task (ADR-0016): `{"name","runId","state","attempt"}`
+    /// as JSON, which the handler sees as `context.workflow`.
+    workflow_json: ?[]const u8 = null,
 };
 
 pub const LogLevel = enum { debug, info, warn, @"error" };
@@ -154,9 +157,14 @@ pub const Outcome = struct {
     duration_ns: u64 = 0,
     /// Host calls by kind, with the time spent in them (ADR-0012).
     host_calls: host_mod.CallTimings = .{},
+    /// On an exception, the thrown value's `code` when it is a short string
+    /// (`throw Object.assign(new Error("..."), {code: "out-of-stock"})`).
+    /// Owned.
+    error_code: ?[]u8 = null,
 
     pub fn deinit(self: *Outcome) void {
         self.allocator.free(self.body);
+        if (self.error_code) |code| self.allocator.free(code);
         self.* = undefined;
     }
 
@@ -491,7 +499,8 @@ const Invocation = struct {
         defer qjs.JS_FreeValue(self.ctx(), reason);
         const message = describe(self.allocator, self.ctx(), reason) catch return oom(self.allocator);
         const actual: FailureKind = if (std.mem.find(u8, message, "out of memory") != null) .out_of_memory else kind;
-        return .{ .allocator = self.allocator, .failure = actual, .body = message };
+        const code = if (actual == .exception) errorCode(self.allocator, self.ctx(), reason) else null;
+        return .{ .allocator = self.allocator, .failure = actual, .body = message, .error_code = code };
     }
 
     fn serializeResult(self: *Invocation, result: qjs.JSValue) Outcome {
@@ -526,12 +535,19 @@ const Invocation = struct {
             qjs.JS_SetPropertyStr(context, object, "deadlineMs", qjs.JS_NewInt64(context, self.deadline_unix_ms)) >= 0 and
             setOptionalString(context, object, "traceId", info.trace_id) and
             setOptionalString(context, object, "parentInvocationId", info.parent_id) and
-            (if (info.identity) |identity| setString(context, object, "identity", identity) else qjs.JS_SetPropertyStr(context, object, "identity", quickjs.nullValue()) >= 0);
+            (if (info.identity) |identity| setString(context, object, "identity", identity) else qjs.JS_SetPropertyStr(context, object, "identity", quickjs.nullValue()) >= 0) and
+            (if (info.workflow_json) |json| self.setParsed(object, "workflow", json) else true);
         if (!ok) {
             qjs.JS_FreeValue(context, object);
             return null;
         }
         return object;
+    }
+
+    fn setParsed(self: *Invocation, object: qjs.JSValue, name: [*:0]const u8, json: []const u8) bool {
+        const value = parseJson(self, json, name);
+        if (qjs.JS_IsException(value)) return false;
+        return qjs.JS_SetPropertyStr(self.ctx(), object, name, value) >= 0;
     }
 
     fn logEnabled(self: *const Invocation, level: LogLevel) bool {
@@ -561,6 +577,30 @@ const Invocation = struct {
         }, message, fields);
     }
 };
+
+/// The longest `e.code` kept from a thrown value.
+pub const max_error_code_bytes = 128;
+
+/// `value.code` when `value` is an object whose `code` is a string of 1 to
+/// `max_error_code_bytes` bytes; anything else gives null.
+fn errorCode(allocator: std.mem.Allocator, context: *qjs.JSContext, value: qjs.JSValue) ?[]u8 {
+    if (!qjs.JS_IsObject(value)) return null;
+    const code = qjs.JS_GetPropertyStr(context, value, "code");
+    defer qjs.JS_FreeValue(context, code);
+    if (qjs.JS_IsException(code)) {
+        clearException(context);
+        return null;
+    }
+    if (!qjs.JS_IsString(code)) return null;
+    var len: usize = 0;
+    const text = qjs.JS_ToCStringLen2(context, &len, code, false) orelse {
+        clearException(context);
+        return null;
+    };
+    defer qjs.JS_FreeCString(context, text);
+    if (len == 0 or len > max_error_code_bytes) return null;
+    return allocator.dupe(u8, text[0..len]) catch null;
+}
 
 fn setOptionalString(context: *qjs.JSContext, object: qjs.JSValue, name: [*:0]const u8, value: ?[]const u8) bool {
     if (value) |text| return setString(context, object, name, text);
@@ -1888,6 +1928,31 @@ test "calls an async handler with the event and context and returns JSON" {
         \\}
     ));
     try expectSuccess(&outcome, "{\"message\":\"Hello World\",\"id\":\"inv-1\",\"tenant\":\"acme\",\"attempt\":1}");
+}
+
+test "context.workflow for a workflow task; e.code kept from a thrown error" {
+    var request = testRequest("export const handler = (e, ctx) => [ctx.workflow ?? null, ctx.trigger];");
+    var plain = invoke(testing.allocator, request);
+    try expectSuccess(&plain, "[null,\"cli\"]");
+    request.context.workflow_json = "{\"name\":\"orders\",\"runId\":\"r1\",\"state\":\"price\",\"attempt\":1}";
+    var workflow = invoke(testing.allocator, request);
+    try expectSuccess(&workflow, "[{\"name\":\"orders\",\"runId\":\"r1\",\"state\":\"price\",\"attempt\":1},\"cli\"]");
+
+    const Case = struct { source: []const u8, code: ?[]const u8 };
+    const long_code: [129]u8 = @splat('x');
+    for ([_]Case{
+        .{ .source = "export function handler() { throw Object.assign(new Error('none left'), { code: 'out-of-stock' }); }", .code = "out-of-stock" },
+        .{ .source = "export async function handler() { await null; throw { code: 'plain-object' }; }", .code = "plain-object" },
+        .{ .source = "export function handler() { throw new Error('no code'); }", .code = null },
+        .{ .source = "export function handler() { throw Object.assign(new Error('n'), { code: 42 }); }", .code = null },
+        .{ .source = "export function handler() { throw Object.assign(new Error('n'), { code: '" ++ &long_code ++ "' }); }", .code = null },
+        .{ .source = "export function handler() { throw 'text'; }", .code = null },
+    }) |case| {
+        var outcome = invoke(testing.allocator, testRequest(case.source));
+        defer outcome.deinit();
+        try testing.expectEqual(FailureKind.exception, outcome.failure.?);
+        if (case.code) |code| try testing.expectEqualStrings(code, outcome.error_code.?) else try testing.expect(outcome.error_code == null);
+    }
 }
 
 test "a synchronous handler and an undefined result" {

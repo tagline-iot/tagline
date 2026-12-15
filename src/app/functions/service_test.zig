@@ -17,6 +17,7 @@ pub const Fixture = struct {
     app: app_mod.App,
     loop: uv_mod.Loop,
     service: *service_mod.Service,
+    overrides: Overrides = .{},
 
     fn init(fixture: *Fixture) !void {
         return fixture.initWith(.{});
@@ -43,6 +44,21 @@ pub const Fixture = struct {
         fixture.app = try app_mod.App.init(testing.allocator, path);
         errdefer fixture.app.deinit();
         fixture.loop = try uv_mod.Loop.default();
+        fixture.overrides = overrides;
+        try fixture.createService();
+    }
+
+    /// Stop the service and start a new one on the same databases, as a
+    /// server restart does.
+    pub fn restartService(fixture: *Fixture) !void {
+        fixture.service.deinit();
+        // Let the loop close the old service's handles.
+        try fixture.loop.run(.nowait);
+        try fixture.createService();
+    }
+
+    fn createService(fixture: *Fixture) !void {
+        const overrides = fixture.overrides;
         fixture.service = try service_mod.Service.init(testing.allocator, fixture.app.db(), .{
             .workers = 2,
             .tenant_directory = fixture.tenant_directory,

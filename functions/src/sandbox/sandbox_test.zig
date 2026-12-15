@@ -122,6 +122,16 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
     try expectBody(&again, "[\"acme\",\"4bf92f3577b34da6a3ce929d0e0e4736\",\"parent-1\"]");
     try testing.expectEqual(@as(u64, 1), supervisor.spawned);
 
+    // A workflow task's context, and a thrown error's code, cross the
+    // process boundary.
+    var workflow = request(&fixture.store, "export const handler = (e, ctx) => { throw Object.assign(new Error(ctx.workflow.state), { code: 'no-stock' }); };");
+    workflow.context.workflow_json = "{\"name\":\"orders\",\"runId\":\"r1\",\"state\":\"reserve\",\"attempt\":2}";
+    var thrown = supervisor.invoke(workflow);
+    defer thrown.deinit();
+    try testing.expectEqual(runtime.FailureKind.exception, thrown.failure.?);
+    try testing.expectEqualStrings("no-stock", thrown.error_code.?);
+    try testing.expect(std.mem.find(u8, thrown.body, "reserve") != null);
+
     // A new tenant gets a new process.
     var other = request(null, "export const handler = (e, ctx) => ctx.tenant;");
     other.context.tenant = "globex";

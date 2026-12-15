@@ -25,6 +25,11 @@ pub const Workflow = struct {
     }
 };
 
+pub fn freeTenants(allocator: std.mem.Allocator, tenants: [][]u8) void {
+    for (tenants) |tenant| allocator.free(tenant);
+    allocator.free(tenants);
+}
+
 pub fn freeWorkflows(allocator: std.mem.Allocator, workflows: []Workflow) void {
     for (workflows) |*workflow| workflow.deinit(allocator);
     allocator.free(workflows);
@@ -138,6 +143,27 @@ pub const Repository = struct {
             try workflows.append(allocator, workflow);
         }
         return workflows.toOwnedSlice(allocator);
+    }
+
+    /// The tenants that have workflows.
+    pub fn tenants(self: Repository, allocator: std.mem.Allocator) ![][]u8 {
+        self.db.lock();
+        defer self.db.unlock();
+        const stmt = try self.db.prepare("SELECT DISTINCT tenant_id FROM workflows ORDER BY tenant_id;");
+        defer stmt.deinit();
+        var out: std.ArrayList([]u8) = .empty;
+        errdefer {
+            for (out.items) |tenant| allocator.free(tenant);
+            out.deinit(allocator);
+        }
+        while (stmt.step() == .row) {
+            const id = try allocator.dupe(u8, stmt.readText(0) orelse return error.InvalidWorkflow);
+            out.append(allocator, id) catch |err| {
+                allocator.free(id);
+                return err;
+            };
+        }
+        return out.toOwnedSlice(allocator);
     }
 
     /// A version's definition; null `version` means the current one.

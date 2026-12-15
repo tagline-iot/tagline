@@ -145,6 +145,15 @@ event and return their output.
 - Runs live in the tenant database, in tables the app creates beside the
   outbox (`workflow_runs`, `workflow_history`), not in a document
   collection: functions cannot write them, and their size is bounded.
+- As built (wf-runs): the start body is `{"input"?, "runId"?}`; `input`
+  defaults to `{}` and is at most 256 KiB. A generated run ID is 32
+  hexadecimal characters; a caller's is 1-64 letters, digits, `-`, `_`
+  or `.`. A start with a known `runId` answers 202 with `"created": false`
+  and starts nothing; the same `runId` on another workflow is 409
+  `run_id_conflict`. The list is newest first, at most 100 a page
+  (`?limit=`, default 50), and pages back with `?before=<next>`.
+  `DELETE` of a workflow is 409 `workflow_running` while a run has not
+  ended; ended runs stay in the tenant database.
 
 ### Execution
 
@@ -181,6 +190,28 @@ event and return their output.
   its `retry` and `catch` handle.
 - Limits per run: 1,000 transitions, 256 KiB of data, 30 days of total
   duration. Exceeding one fails the run with `resource-exhausted`.
+- As built (wf-runs):
+  - a task runs the function's active version when the step runs, as the
+    step event's invocation (`wf:<runId>:<transition>`); its input is the
+    state's input as the event, and `context.workflow` is
+    `{name, runId, state, attempt}`;
+  - a thrown value's `code` (a string of at most 128 bytes) is kept with
+    the failure; without one the error is the failure kind with dashes
+    (`exception`, `timeout`, `invalid-input`, ...), and the cause is the
+    first line of the message. An invocation dropped at shutdown is not a
+    failure: the step runs again after the restart;
+  - the run fails, with the state named in the cause, on
+    `invalid-path` (`inputPath` or `outputPath` names nothing),
+    `invalid-result-path` (`resultPath` goes through a value that is not
+    an object, or past the end of a list; missing objects are created),
+    `invalid-result`, `function-not-found` and `resource-exhausted`;
+  - `resultPath` sets the result in the state's input; `outputPath` then
+    selects from that what the next state gets. `pass` without `result`
+    passes its input on;
+  - the history keeps each state's output or error up to 16 KiB;
+  - `workflow:` is reserved: a function cannot be granted publish to it;
+  - at start, the server opens the relay of every tenant that has
+    workflows, so their runs resume.
 
 ### Observability
 

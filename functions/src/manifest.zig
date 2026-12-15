@@ -36,6 +36,8 @@ pub const max_key_set_url_bytes = 512;
 pub const function_destination_prefix = "function:";
 /// Events for `stream:<channel>` go to the stream hub (ADR-0009).
 pub const stream_destination_prefix = "stream:";
+/// Steps of workflow runs (ADR-0016). Reserved: only the server queues them.
+pub const workflow_destination_prefix = "workflow:";
 pub const max_stream_event_bytes = 64 * 1024;
 
 pub const Error = error{
@@ -547,6 +549,7 @@ pub fn validName(name: []const u8) bool {
 pub fn validDestination(destination: []const u8) bool {
     if (destination.len == 0 or destination.len > max_destination_bytes) return false;
     for (destination) |byte| if (byte <= ' ' or byte >= 0x7f) return false;
+    if (std.mem.startsWith(u8, destination, workflow_destination_prefix)) return false;
     if (functionTarget(destination)) |target| return validName(target);
     if (streamTarget(destination)) |target| {
         if (target.connection) |connection| if (!validConnectionId(connection)) return false;
@@ -697,6 +700,8 @@ test "invalid manifests are rejected with the failing part" {
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"a b\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"x\",\"x\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"function:Bad\"]}}"));
+    // Workflow steps are queued by the server only.
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"publish\":[\"workflow:orders\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"secrets\":[\"-x\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"secrets\":[\"k\",\"k\"]}}"));
     try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"jwks\":[\"http://idp.example/jwks\"]}}"));

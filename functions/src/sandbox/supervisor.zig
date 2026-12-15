@@ -230,6 +230,7 @@ const Session = struct {
                 @backingInt(protocol.Kind.done) => {
                     const failure = try protocol.failureFromCode(try r.byte());
                     const body = try r.bytes();
+                    const error_code = try r.optionalBytes();
                     _ = try r.int();
                     var host_calls: host_mod.CallTimings = .{};
                     for (&host_calls.calls, &host_calls.ns) |*calls, *ns| {
@@ -239,7 +240,11 @@ const Session = struct {
                     try r.end();
                     const limit = if (failure == null) self.request.limits.max_result_bytes else 4096;
                     if (body.len > limit) return error.Malformed;
-                    return .{ .allocator = self.allocator, .failure = failure, .body = try self.allocator.dupe(u8, body), .host_calls = host_calls };
+                    if (error_code) |code| if (code.len == 0 or code.len > runtime.max_error_code_bytes) return error.Malformed;
+                    const owned_body = try self.allocator.dupe(u8, body);
+                    errdefer self.allocator.free(owned_body);
+                    const owned_code = if (error_code) |code| try self.allocator.dupe(u8, code) else null;
+                    return .{ .allocator = self.allocator, .failure = failure, .body = owned_body, .host_calls = host_calls, .error_code = owned_code };
                 },
                 else => return error.UnexpectedFrame,
             }
@@ -290,6 +295,7 @@ const Session = struct {
         try w.optionalBytes(context.identity);
         try w.optionalBytes(context.trace_id);
         try w.optionalBytes(context.parent_id);
+        try w.optionalBytes(context.workflow_json);
         try protocol.writeStruct(&w, request.limits);
         try w.byte(@intFromBool(self.client != null));
         try w.optionalBytes(if (self.client != null) self.source_url else null);

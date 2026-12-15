@@ -57,6 +57,11 @@ const transport_mod = @import("../outbox/transport.zig");
 const workers_repo = @import("../repository/impl/workers_repository.zig");
 const workflows_repo = @import("../repository/impl/workflows_repository.zig");
 const workflow_definition = @import("../workflows/definition.zig");
+const workflow_engine = @import("../workflows/engine.zig");
+const workflow_runs = @import("../repository/impl/workflow_runs_repository.zig");
+
+/// The trigger of invocations made by workflow tasks (ADR-0016).
+pub const workflow_trigger = "workflow";
 const secrets_repo = @import("../repository/impl/secrets_repository.zig");
 
 pub const SecretInfo = secrets_repo.SecretInfo;
@@ -130,6 +135,14 @@ pub const Error = error{
     WorkerNotFound,
     WorkflowNotFound,
     WorkflowVersionNotFound,
+    /// A workflow cannot be deleted while one of its runs has not ended.
+    WorkflowRunning,
+    RunNotFound,
+    InvalidRunId,
+    /// The run ID is taken by a run of another workflow.
+    RunIdConflict,
+    /// A run's input is not JSON, or is larger than 256 KiB.
+    InvalidInput,
     /// A debug run names neither a function nor a worker.
     NoDebugTarget,
     InvocationNotFound,
@@ -161,6 +174,17 @@ pub const WorkflowView = struct {
         self.version.deinit(allocator);
         allocator.free(self.versions);
     }
+};
+
+pub const StartedRun = struct {
+    run_id: []u8,
+    /// False when a run with the caller's ID already existed.
+    created: bool,
+};
+
+pub const RunView = struct {
+    run: workflow_runs.Run,
+    history: []workflow_runs.HistoryEntry,
 };
 
 pub fn freeWorkerViews(allocator: std.mem.Allocator, views: []WorkerView) void {
@@ -270,6 +294,15 @@ pub const Service = struct {
         for (active) |version| {
             _ = self.tenantRuntime(version.tenant_id) catch |err| logger_mod.err("functions", "tenant_start_failed", "could not start the tenant relay", .{
                 .tenant_id = version.tenant_id,
+                .error_name = @errorName(err),
+            });
+        }
+        // Workflow runs resume through their tenant's relay (ADR-0016).
+        const with_workflows = try workflows_repo.Repository.init(self.control).tenants(self.allocator);
+        defer workflows_repo.freeTenants(self.allocator, with_workflows);
+        for (with_workflows) |tenant_id| {
+            _ = self.tenantRuntime(tenant_id) catch |err| logger_mod.err("functions", "tenant_start_failed", "could not start the tenant relay", .{
+                .tenant_id = tenant_id,
                 .error_name = @errorName(err),
             });
         }
@@ -819,11 +852,81 @@ pub const Service = struct {
         return workflows_repo.Repository.init(self.control).list(allocator, tenant_id);
     }
 
-    /// Remove a workflow and its versions. Runs arrive with wf-runs, which
-    /// refuses while one has not ended.
+    /// Remove a workflow and its versions, unless one of its runs has not
+    /// ended (`WorkflowRunning`). Ended runs stay in the tenant database.
     pub fn deleteWorkflow(self: *Service, tenant_id: []const u8, name: []const u8) !void {
+        if (try workflows_repo.Repository.init(self.control).get(self.allocator, tenant_id, name)) |found| {
+            var workflow = found;
+            workflow.deinit(self.allocator);
+            const runtime = try self.tenantRuntime(tenant_id);
+            if (try workflow_runs.countRunning(runtime.db, name) > 0) return error.WorkflowRunning;
+        }
         if (!try workflows_repo.Repository.init(self.control).delete(tenant_id, name)) return error.WorkflowNotFound;
         logger_mod.info("workflows", "deleted", "workflow deleted", .{ .tenant_id = tenant_id, .workflow = name });
+    }
+
+    /// Start a run of a workflow's current version with `input_json` (at
+    /// most 256 KiB) and queue its first step. With `run_id`, a second
+    /// start with the same ID finds the run and starts nothing. Every
+    /// task's function must be deployed (`FunctionNotFound`, explained in
+    /// `diagnostic`). The returned ID is owned by `allocator`.
+    pub fn startWorkflowRun(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8, input_json: []const u8, run_id: ?[]const u8, diagnostic: *workflow_definition.Diagnostic) !StartedRun {
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        if (run_id) |id| if (!workflow_runs.validRunId(id)) return error.InvalidRunId;
+        const limits: workflow_engine.Limits = .{};
+        if (input_json.len > limits.max_data_bytes) return error.InvalidInput;
+        if (!(std.json.validate(self.allocator, input_json) catch false)) return error.InvalidInput;
+        var stored = (try workflows_repo.Repository.init(self.control).loadVersion(self.allocator, tenant_id, name, null)) orelse return error.WorkflowNotFound;
+        defer stored.deinit(self.allocator);
+        var parsed = try workflow_definition.parse(self.allocator, stored.definition, .{}, diagnostic);
+        defer parsed.deinit();
+        const registry = functions_repo.Repository.init(self.control);
+        for (parsed.tasks) |task| {
+            if (try registry.activeVersion(tenant_id, task.function) == null) {
+                diagnostic.set("{s}: function \"{s}\" is not deployed", .{ task.location, task.function });
+                return error.FunctionNotFound;
+            }
+        }
+        const runtime = try self.tenantRuntime(tenant_id);
+        const generated = functions.trace.newTraceId();
+        const id = run_id orelse &generated;
+        const trace_id = functions.trace.newTraceId();
+        const started = try workflow_runs.start(runtime.db, .{
+            .tenant_id = tenant_id,
+            .run_id = id,
+            .workflow = name,
+            .version = stored.version,
+            .start_state = parsed.root.states[parsed.root.start].name,
+            .input = input_json,
+            .trace_id = &trace_id,
+            .now_ms = time_mod.milliTimestamp(),
+        });
+        switch (started) {
+            .conflict => return error.RunIdConflict,
+            .exists => {},
+            .created => {
+                logger_mod.info("workflows", "run_started", "workflow run started", .{ .tenant_id = tenant_id, .workflow = name, .version = stored.version, .run_id = id, .trace_id = &trace_id });
+                runtime.relay.wake();
+            },
+        }
+        return .{ .run_id = try allocator.dupe(u8, id), .created = started == .created };
+    }
+
+    /// A run of the workflow with its kept history. Strings are allocated
+    /// in `arena`.
+    pub fn getWorkflowRun(self: *Service, arena: std.mem.Allocator, tenant_id: []const u8, name: []const u8, run_id: []const u8) !RunView {
+        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        const runtime = try self.tenantRuntime(tenant_id);
+        const run = (try workflow_runs.get(runtime.db, arena, run_id)) orelse return error.RunNotFound;
+        if (!std.mem.eql(u8, run.workflow, name)) return error.RunNotFound;
+        return .{ .run = run, .history = try workflow_runs.history(runtime.db, arena, run_id) };
+    }
+
+    /// A workflow's runs, newest first. Strings are allocated in `arena`.
+    pub fn listWorkflowRuns(self: *Service, arena: std.mem.Allocator, tenant_id: []const u8, name: []const u8, status: ?workflow_runs.Status, before: ?i64, limit: usize) ![]workflow_runs.Run {
+        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        const runtime = try self.tenantRuntime(tenant_id);
+        return workflow_runs.list(runtime.db, arena, name, status, before, limit);
     }
 
     /// The runner's status if it runs this revision.
@@ -1139,6 +1242,7 @@ const TenantRuntime = struct {
         try db.exec("PRAGMA busy_timeout = 5000;");
         try db.exec(tenant_outbox_schema);
         try invocations_repo.ensureSchema(db);
+        try workflow_runs.ensureSchema(db);
         var store = try kv.Store.openShared(allocator, db, &.{}, false);
         errdefer store.close();
         const now = time_mod.milliTimestamp();
@@ -1497,6 +1601,7 @@ const TenantRuntime = struct {
         const self: *TenantRuntime = @ptrCast(@alignCast(context));
         if (functions.manifest.streamTarget(event.destination)) |target| return self.toStream(target, event);
         if (std.mem.eql(u8, event.destination, documents.link_actions_destination)) return self.linkActions(event);
+        if (std.mem.startsWith(u8, event.destination, workflow_runs.destination_prefix)) return self.workflowStep(event);
         const name = functions.manifest.functionTarget(event.destination) orelse {
             const fallback = self.service.fallback orelse return .permanent;
             return fallback.publish(event);
@@ -1617,6 +1722,153 @@ const TenantRuntime = struct {
     fn reject(self: *TenantRuntime, event: outbox.Event, name: []const u8, reason: []const u8) transport_mod.PublishResult {
         logger_mod.err("functions", "invocation_rejected", reason, .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id });
         return .permanent;
+    }
+
+    // --- workflow steps (relay thread; ADR-0016 Execution) ---------------------------
+
+    /// One transition of a workflow run. A step for a run that has moved on
+    /// or ended changes nothing. A task's function runs here, on the pool,
+    /// before the transition commits: if the server stops in between, the
+    /// step is delivered again and the function runs again (at least once).
+    fn workflowStep(self: *TenantRuntime, event: outbox.Event) transport_mod.PublishResult {
+        var arena_state = std.heap.ArenaAllocator.init(self.service.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const step = workflow_runs.parseStep(arena, event.payload) catch |err| {
+            if (err == error.OutOfMemory) return .retryable;
+            logger_mod.err("workflows", "step_rejected", "a workflow step has an invalid payload", .{ .tenant_id = self.tenant_id, .event_id = event.event_id });
+            return .permanent;
+        };
+        const run = (workflow_runs.get(self.db, arena, step.runId) catch return .retryable) orelse {
+            logger_mod.warn("workflows", "step_unknown_run", "a workflow step names no run", .{ .tenant_id = self.tenant_id, .run_id = step.runId });
+            return .acknowledged;
+        };
+        if (run.status != .running or run.transition != step.transition) return .acknowledged;
+        const started_at_ms = time_mod.milliTimestamp();
+        const applied = self.applyState(arena, run, event) catch |err| {
+            if (err != error.Retry) logger_mod.warn("workflows", "step_failed", "a workflow step failed; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
+            return .retryable;
+        };
+        const committed = workflow_runs.commit(self.db, .{
+            .tenant_id = self.tenant_id,
+            .run_id = run.run_id,
+            .workflow = run.workflow,
+            .transition = run.transition,
+            .state = applied.state,
+            .state_type = applied.state_type,
+            .attempt = run.attempt,
+            .started_at_ms = started_at_ms,
+            .now_ms = time_mod.milliTimestamp(),
+            .outcome = applied.outcome,
+        }) catch |err| {
+            logger_mod.warn("workflows", "step_commit_failed", "a workflow transition could not be committed; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
+            return .retryable;
+        };
+        if (committed == .stale) return .acknowledged;
+        switch (applied.outcome) {
+            .next => self.relay.wake(),
+            .succeeded => logger_mod.info("workflows", "run_succeeded", "workflow run succeeded", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .transitions = run.transition }),
+            .failed => |failed| logger_mod.warn("workflows", "run_failed", "workflow run failed", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .state = applied.state, .@"error" = failed.@"error" }),
+        }
+        return .acknowledged;
+    }
+
+    const Applied = struct {
+        state: []const u8,
+        state_type: []const u8,
+        outcome: workflow_engine.Outcome,
+    };
+
+    /// Run the run's current state. `error.Retry` leaves the run as it is,
+    /// for the step to be delivered again.
+    fn applyState(self: *TenantRuntime, arena: std.mem.Allocator, run: workflow_runs.Run, event: outbox.Event) !Applied {
+        const limits: workflow_engine.Limits = .{};
+        const state_name = run.state orelse return error.InvalidRun;
+        const stored = (workflows_repo.Repository.init(self.service.control).loadVersion(arena, self.tenant_id, run.workflow, run.version) catch return error.Retry) orelse
+            return failedState(arena, state_name, "unknown", workflow_engine.codes.invalid_definition, "the workflow version of the run no longer exists", .{});
+        var diagnostic: workflow_definition.Diagnostic = .{};
+        // Parsed in the step's arena: the outcome points into it.
+        const parsed = workflow_definition.parse(arena, stored.definition, .{}, &diagnostic) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            return failedState(arena, state_name, "unknown", workflow_engine.codes.invalid_definition, "{s}", .{diagnostic.message()});
+        };
+        const machine = parsed.root;
+        const index = machine.index(state_name) orelse
+            return failedState(arena, state_name, "unknown", workflow_engine.codes.invalid_definition, "the definition has no state \"{s}\"", .{state_name});
+        const state_type = @tagName(machine.states[index].kind);
+        if (try workflow_engine.checkLimits(arena, run.transition, run.started_at_ms, time_mod.milliTimestamp(), limits)) |over|
+            return .{ .state = state_name, .state_type = state_type, .outcome = over };
+        const data = std.json.parseFromSliceLeaky(std.json.Value, arena, run.data, .{}) catch |err| {
+            if (err == error.OutOfMemory) return error.OutOfMemory;
+            return failedState(arena, state_name, state_type, "internal", "the run's data is not valid JSON", .{});
+        };
+        const outcome: workflow_engine.Outcome = switch (try workflow_engine.plan(arena, machine, index, data, limits)) {
+            .outcome => |outcome| outcome,
+            .invoke => |call| switch (try self.invokeTask(arena, run, state_name, call.function, call.input, event)) {
+                .returned => |result| try workflow_engine.afterTask(arena, machine, index, data, result, limits),
+                .failed => |failed| .{ .failed = .{ .@"error" = failed.code, .cause = failed.cause } },
+            },
+        };
+        return .{ .state = state_name, .state_type = state_type, .outcome = outcome };
+    }
+
+    fn failedState(arena: std.mem.Allocator, state: []const u8, state_type: []const u8, code: []const u8, comptime format: []const u8, args: anytype) !Applied {
+        return .{ .state = state, .state_type = state_type, .outcome = .{ .failed = .{ .@"error" = code, .cause = try std.fmt.allocPrint(arena, format, args) } } };
+    }
+
+    const TaskResult = union(enum) {
+        /// The function's return value, as JSON.
+        returned: []const u8,
+        failed: struct { code: []const u8, cause: ?[]const u8 },
+    };
+
+    /// Invoke a task's function (its active version) on the pool, as
+    /// `deliver` does, with trigger `workflow` on the run's trace.
+    fn invokeTask(self: *TenantRuntime, arena: std.mem.Allocator, run: workflow_runs.Run, state_name: []const u8, function_name: []const u8, input_json: []const u8, event: outbox.Event) !TaskResult {
+        const service = self.service;
+        const allocator = service.allocator;
+        const registry = functions_repo.Repository.init(service.control);
+        var version = (registry.loadActive(allocator, self.tenant_id, function_name) catch return error.Retry) orelse
+            return .{ .failed = .{ .code = workflow_engine.codes.function_not_found, .cause = try std.fmt.allocPrint(arena, "function \"{s}\" is not deployed", .{function_name}) } };
+        defer version.deinit(allocator);
+        var manifest = functions.manifest.parse(allocator, version.manifest) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            return .{ .failed = .{ .code = "internal", .cause = try std.fmt.allocPrint(arena, "the stored manifest of function \"{s}\" is invalid", .{function_name}) } };
+        };
+        defer manifest.deinit();
+        const filename = try std.fmt.allocPrint(arena, "{s}.js", .{function_name});
+        const workflow_json = try std.json.Stringify.valueAlloc(arena, .{ .name = run.workflow, .runId = run.run_id, .state = state_name, .attempt = run.attempt }, .{});
+        var capture = invocation_log.Capture.init(allocator, service.logSink(), time_mod.milliTimestamp);
+        defer capture.deinit();
+        var job = service.job(&version, &manifest, self, .{
+            .invocation_id = event.event_id,
+            .function_name = version.name,
+            .version = version.version,
+            .tenant = self.tenant_id,
+            .trigger = workflow_trigger,
+            .attempt = event.attempts + 1,
+            .trace_id = run.trace_id,
+            .workflow_json = workflow_json,
+        }, input_json, filename, capture.sink());
+        var outcome = service.pool.invokeBlocking(&job) catch |err| {
+            logger_mod.warn("workflows", "task_deferred", "the worker pool is busy; the workflow step will be retried", .{ .tenant_id = self.tenant_id, .function = function_name, .run_id = run.run_id, .error_name = @errorName(err) });
+            return error.Retry;
+        };
+        defer outcome.deinit();
+        // Events the function published are ready now.
+        self.relay.wake();
+        logOutcome(&job.request.context, &outcome, job.queue_ns, null);
+        var host_buffer: [invocation_log.host_calls_bytes]u8 = undefined;
+        const captured = invocation_log.capturedEvent(allocator, manifest.capture_events, input_json);
+        defer if (captured) |bytes| allocator.free(bytes);
+        self.pending.push(invocation_log.recordOf(&job.request.context, &outcome, job.queue_ns, &capture, time_mod.milliTimestamp(), &host_buffer, captured));
+        const kind = outcome.failure orelse return .{ .returned = try arena.dupe(u8, outcome.body) };
+        // Dropped at shutdown: run it again after the restart.
+        if (kind == .cancelled) return error.Retry;
+        return .{ .failed = .{
+            .code = try arena.dupe(u8, try workflow_engine.failureCode(arena, outcome.error_code, @tagName(kind))),
+            .cause = try arena.dupe(u8, workflow_engine.causeOf(outcome.body)),
+        } };
     }
 };
 

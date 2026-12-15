@@ -39,6 +39,9 @@ test {
     _ = @import("lib/http/context.zig");
     _ = @import("app/migrations.zig");
     _ = @import("app/workflows/definition.zig");
+    _ = @import("app/workflows/engine.zig");
+    _ = @import("app/workflows/runs_test.zig");
+    _ = @import("app/repository/impl/workflow_runs_repository.zig");
     _ = @import("app/repository/repository.zig");
     _ = @import("app/repository/impl/users_repository.zig");
     _ = @import("app/repository/impl/tenants_repository.zig");

@@ -100,6 +100,7 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
             .identity = try r.optionalBytes(),
             .trace_id = try r.optionalBytes(),
             .parent_id = try r.optionalBytes(),
+            .workflow_json = try r.optionalBytes(),
         },
     };
     request.limits = try protocol.readStruct(host_mod.Limits, &r);
@@ -129,6 +130,7 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
     defer w.deinit();
     try w.byte(protocol.failureCode(outcome.failure));
     try w.bytes(outcome.body);
+    try w.optionalBytes(outcome.error_code);
     try w.int(@intCast(outcome.duration_ns));
     for (outcome.host_calls.calls, outcome.host_calls.ns) |calls, ns| {
         try w.int(calls);
