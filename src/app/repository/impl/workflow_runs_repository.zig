@@ -139,7 +139,7 @@ pub fn start(db: *Db, input: StartInput) !Started {
         try stmt.bindInt64(7, input.now_ms);
         try stmt.expectDone();
     }
-    try enqueueStep(tx, input.tenant_id, input.workflow, input.run_id, 1, input.now_ms);
+    try enqueueStep(tx, input.tenant_id, input.workflow, input.run_id, 1, input.now_ms, input.now_ms);
     try transaction.commit();
     return .created;
 }
@@ -156,7 +156,7 @@ pub fn parseStep(arena: std.mem.Allocator, payload: []const u8) !Step {
     return step;
 }
 
-fn enqueueStep(tx: *Db, tenant_id: []const u8, workflow: []const u8, run_id: []const u8, transition: i64, available_at_ms: i64) !void {
+fn enqueueStep(tx: *Db, tenant_id: []const u8, workflow: []const u8, run_id: []const u8, transition: i64, now_ms: i64, available_at_ms: i64) !void {
     var buffers: [3][160]u8 = undefined;
     const destination = try std.fmt.bufPrint(&buffers[0], "{s}{s}", .{ destination_prefix, workflow });
     const event_id = try std.fmt.bufPrint(&buffers[1], "wf:{s}:{d}", .{ run_id, transition });
@@ -169,7 +169,7 @@ fn enqueueStep(tx: *Db, tenant_id: []const u8, workflow: []const u8, run_id: []c
         .aggregate_id = run_id,
         .payload = payload,
         .available_at_ms = available_at_ms,
-        .created_at_ms = available_at_ms,
+        .created_at_ms = now_ms,
     });
 }
 
@@ -186,12 +186,27 @@ pub const Transition = struct {
     started_at_ms: i64,
     now_ms: i64,
     outcome: Outcome,
+    /// A failure the state recovered from, by a retry or a catch: the
+    /// history records it although the run goes on.
+    failure: ?Failure = null,
+
+    pub const Failure = struct { @"error": []const u8, cause: ?[]const u8 };
 
     pub const Outcome = union(enum) {
-        /// Go on to `state` with `data` as its input.
-        next: struct { state: []const u8, data: []const u8 },
+        /// Go on to `state` with `data` as its input: another state, or the
+        /// same one again for a retry.
+        next: Next,
         succeeded: struct { output: []const u8 },
-        failed: struct { @"error": []const u8, cause: ?[]const u8 },
+        failed: Failure,
+    };
+
+    pub const Next = struct {
+        state: []const u8,
+        data: []const u8,
+        /// The next step waits this long (`wait`, a retry's backoff).
+        delay_ms: i64 = 0,
+        /// The next state's attempt: 1, or one more for a retry.
+        attempt: i64 = 1,
     };
 };
 
@@ -207,42 +222,39 @@ pub fn commit(db: *Db, t: Transition) !Committed {
     var transaction = try db.beginTransaction();
     errdefer transaction.rollback();
     const tx = transaction.db();
-    {
-        // Each form binds ?1 to ?5, so the binding below is shared; the
-        // success form has no fourth value and binds it to NULL.
-        const stmt = try tx.prepare(
-            switch (t.outcome) {
-                .next => "UPDATE workflow_runs SET state = ?3, data = ?4, transition = transition + 1, attempt = 1, updated_at_ms = ?5 " ++
-                    "WHERE run_id = ?1 AND transition = ?2 AND status = 'running';",
-                .succeeded => "UPDATE workflow_runs SET status = 'succeeded', state = NULL, data = ?3, output = ?3, updated_at_ms = ?5, ended_at_ms = ?5 " ++
-                    "WHERE run_id = ?1 AND transition = ?2 AND status = 'running' AND ?4 IS NULL;",
-                .failed => "UPDATE workflow_runs SET status = 'failed', state = NULL, error = ?3, cause = ?4, updated_at_ms = ?5, ended_at_ms = ?5 " ++
-                    "WHERE run_id = ?1 AND transition = ?2 AND status = 'running';",
-            },
-        );
-        defer stmt.deinit();
-        try stmt.bindText(1, t.run_id);
-        try stmt.bindInt64(2, t.transition);
-        switch (t.outcome) {
-            .next => |next| {
-                try stmt.bindText(3, next.state);
-                try stmt.bindText(4, next.data);
-            },
-            .succeeded => |succeeded| {
-                try stmt.bindText(3, succeeded.output);
-                try stmt.bindNull(4);
-            },
-            .failed => |failed| {
-                try stmt.bindText(3, failed.@"error");
-                try stmt.bindOptionalText(4, failed.cause);
-            },
-        }
-        try stmt.bindInt64(5, t.now_ms);
-        try stmt.expectDone();
-        if (tx.changes() == 0) {
-            transaction.rollback();
-            return .stale;
-        }
+    const guard = " WHERE run_id = ?1 AND transition = ?2 AND status = 'running';";
+    switch (t.outcome) {
+        .next => |next| {
+            const stmt = try tx.prepare("UPDATE workflow_runs SET state = ?3, data = ?4, attempt = ?5, transition = transition + 1, updated_at_ms = ?6" ++ guard);
+            defer stmt.deinit();
+            try bindGuard(stmt, t);
+            try stmt.bindText(3, next.state);
+            try stmt.bindText(4, next.data);
+            try stmt.bindInt64(5, next.attempt);
+            try stmt.bindInt64(6, t.now_ms);
+            try stmt.expectDone();
+        },
+        .succeeded => |succeeded| {
+            const stmt = try tx.prepare("UPDATE workflow_runs SET status = 'succeeded', state = NULL, data = ?3, output = ?3, updated_at_ms = ?4, ended_at_ms = ?4" ++ guard);
+            defer stmt.deinit();
+            try bindGuard(stmt, t);
+            try stmt.bindText(3, succeeded.output);
+            try stmt.bindInt64(4, t.now_ms);
+            try stmt.expectDone();
+        },
+        .failed => |failed| {
+            const stmt = try tx.prepare("UPDATE workflow_runs SET status = 'failed', state = NULL, error = ?3, cause = ?4, updated_at_ms = ?5, ended_at_ms = ?5" ++ guard);
+            defer stmt.deinit();
+            try bindGuard(stmt, t);
+            try stmt.bindText(3, failed.@"error");
+            try stmt.bindOptionalText(4, failed.cause);
+            try stmt.bindInt64(5, t.now_ms);
+            try stmt.expectDone();
+        },
+    }
+    if (tx.changes() == 0) {
+        transaction.rollback();
+        return .stale;
     }
     {
         const stmt = try tx.prepare(
@@ -255,23 +267,20 @@ pub fn commit(db: *Db, t: Transition) !Committed {
         try stmt.bindText(3, t.state);
         try stmt.bindText(4, t.state_type);
         try stmt.bindInt64(5, t.attempt);
+        // A retry passes nothing on: the state runs again on the same data.
         const output: ?[]const u8 = switch (t.outcome) {
-            .next => |next| next.data,
+            .next => |next| if (next.attempt > 1) null else next.data,
             .succeeded => |succeeded| succeeded.output,
             .failed => null,
         };
-        try stmt.bindText(6, if (t.outcome == .failed) "failed" else "succeeded");
+        const failure: ?Transition.Failure = switch (t.outcome) {
+            .failed => |failed| failed,
+            else => t.failure,
+        };
+        try stmt.bindText(6, if (failure != null) "failed" else "succeeded");
         try stmt.bindOptionalText(7, if (output) |text| (if (text.len <= max_history_value_bytes) text else null) else null);
-        switch (t.outcome) {
-            .failed => |failed| {
-                try stmt.bindText(8, failed.@"error");
-                try stmt.bindOptionalText(9, failed.cause);
-            },
-            else => {
-                try stmt.bindNull(8);
-                try stmt.bindNull(9);
-            },
-        }
+        try stmt.bindOptionalText(8, if (failure) |f| f.@"error" else null);
+        try stmt.bindOptionalText(9, if (failure) |f| f.cause else null);
         try stmt.bindInt64(10, t.started_at_ms);
         try stmt.bindInt64(11, t.now_ms);
         try stmt.expectDone();
@@ -283,9 +292,17 @@ pub fn commit(db: *Db, t: Transition) !Committed {
         try stmt.bindInt64(2, t.transition - max_history);
         try stmt.expectDone();
     }
-    if (t.outcome == .next) try enqueueStep(tx, t.tenant_id, t.workflow, t.run_id, t.transition + 1, t.now_ms);
+    switch (t.outcome) {
+        .next => |next| try enqueueStep(tx, t.tenant_id, t.workflow, t.run_id, t.transition + 1, t.now_ms, t.now_ms + next.delay_ms),
+        else => {},
+    }
     try transaction.commit();
     return .applied;
+}
+
+fn bindGuard(stmt: db_mod.Statement, t: Transition) !void {
+    try stmt.bindText(1, t.run_id);
+    try stmt.bindInt64(2, t.transition);
 }
 
 const run_columns = "seq, run_id, workflow, version, status, state, transition, attempt, input, data, output, error, cause, trace_id, started_at_ms, updated_at_ms, ended_at_ms";
@@ -491,6 +508,41 @@ test "a run starts once per ID, advances one transition at a time, and ignores s
     const older = try list(db, a, "orders", null, all[0].seq, 1);
     try testing.expectEqualStrings("r2", older[0].run_id);
     try testing.expectEqual(@as(usize, 0), (try list(db, a, "billing", null, null, 10)).len);
+}
+
+test "a retry or a caught failure goes on, recorded as failed, and a delay holds the next step back" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const db = try openTenant(&tmp);
+    defer db.destroy();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    _ = try start(db, .{ .tenant_id = "acme", .run_id = "r", .workflow = "w", .version = 1, .start_state = "t", .input = "{}", .trace_id = "x", .now_ms = 100 });
+    const failure: Transition.Failure = .{ .@"error" = "timeout", .cause = "slow" };
+    _ = try commit(db, .{ .tenant_id = "acme", .run_id = "r", .workflow = "w", .transition = 1, .state = "t", .state_type = "task", .attempt = 1, .started_at_ms = 100, .now_ms = 110, .outcome = .{ .next = .{ .state = "t", .data = "{}", .delay_ms = 500, .attempt = 2 } }, .failure = failure });
+    var run = (try get(db, a, "r")).?;
+    try testing.expectEqual(@as(i64, 2), run.attempt);
+    try testing.expectEqualStrings("t", run.state.?);
+    const stmt = try db.prepare("SELECT available_at_ms, created_at_ms FROM outbox WHERE event_id = 'wf:r:2';");
+    defer stmt.deinit();
+    try stmt.expectRow();
+    try testing.expectEqual(@as(i64, 610), stmt.readInt64(0));
+    try testing.expectEqual(@as(i64, 110), stmt.readInt64(1));
+
+    // Caught: on to another state with the data, attempt back to 1.
+    _ = try commit(db, .{ .tenant_id = "acme", .run_id = "r", .workflow = "w", .transition = 2, .state = "t", .state_type = "task", .attempt = 2, .started_at_ms = 610, .now_ms = 620, .outcome = .{ .next = .{ .state = "fix", .data = "{\"error\":{}}" } }, .failure = failure });
+    run = (try get(db, a, "r")).?;
+    try testing.expectEqual(@as(i64, 1), run.attempt);
+    const entries = try history(db, a, "r");
+    try testing.expectEqual(@as(usize, 2), entries.len);
+    for (entries) |entry| {
+        try testing.expect(!entry.succeeded);
+        try testing.expectEqualStrings("timeout", entry.@"error".?);
+    }
+    try testing.expect(entries[0].output == null);
+    try testing.expectEqualStrings("{\"error\":{}}", entries[1].output.?);
+    try testing.expectEqual(@as(i64, 2), entries[1].attempt);
 }
 
 test "history keeps the last 100 transitions" {

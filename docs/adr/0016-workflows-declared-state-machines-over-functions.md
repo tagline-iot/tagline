@@ -212,6 +212,33 @@ event and return their output.
   - `workflow:` is reserved: a function cannot be granted publish to it;
   - at start, the server opens the relay of every tenant that has
     workflows, so their runs resume.
+- As built (wf-control-flow):
+  - `retry` and `catch` apply to a task's failure: its error code, or
+    `function-not-found` and `invalid-result`; not to the workflow's own
+    errors (`invalid-path`, `resource-exhausted`, ...). `"*"` matches any;
+  - the first `retry` rule whose `errors` match decides: `maxAttempts`
+    counts retries after the first attempt, as in the Amazon States
+    Language, and the attempts of the state count across its rules. The
+    delay is `backoffMs × backoffRate^(retries so far)`, at most a day;
+  - a retry, a `wait` and a backoff are a step queued with
+    `available_at_ms` in the future; the relay finds it on its next scan
+    (every second by default). `context.workflow.attempt` counts the
+    state's attempts, and each attempt is its own invocation;
+  - a caught error puts `{"error", "cause"}` at the rule's `resultPath`
+    (default `$`) in the state's input and goes on to its `next`; the
+    state's `outputPath` is not applied. The history records the failed
+    attempt, the retry or the catch, with the error;
+  - `choice` reads the state's input (after `inputPath`); the next state
+    gets `outputPath` of it. `eq`, `ne` and `in` compare JSON values
+    deeply, numbers by value (`1` equals `1.0`); `lt`, `le`, `gt` and `ge`
+    compare numbers with numbers and strings with strings by bytes, and
+    are false across types. A path that names nothing counts as null for
+    `isNull` and makes every other comparison false, `ne` included;
+  - `wait` with `untilPath` takes milliseconds since the epoch or an
+    RFC 3339 string; a time in the past does not wait, a value that is
+    not a timestamp fails the run with `invalid-timestamp`, and more than
+    30 days with `resource-exhausted`. A `wait` with `"end": true` waits,
+    then ends the run with its output in a second transition.
 
 ### Observability
 

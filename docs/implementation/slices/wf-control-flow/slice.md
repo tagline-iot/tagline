@@ -47,12 +47,12 @@ ADR-0016 Execution, slice 3
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Passed: functions suite green; `make tagline-host-ci` exit 0. Engine: every comparison, `and`/`or`/`not`, `default` and `no-choice`; `wait` by seconds and by `untilPath` (milliseconds, RFC 3339 with offsets and fractions, past times, bad dates, over 30 days), a `wait` that ends the run; `recover` with retries by code and by `"*"`, the first matching rule deciding, backoff growth and its cap, catch with `resultPath`, unmatched errors. Storage: a delayed step, the attempt, and a recovered failure recorded. Through the relay and pool: a task retried twice with 100 and 200 ms backoff, then succeeding, three invocations; an error caught to a fallback state with the error at `resultPath`; an unmatched error failing the run; a 1 s wait that survives a restart, then a choice routing two runs. Live on a scratch server (1 s relay scan): an order workflow with choice, a 2 s wait, a retry and a catch ran three runs to succeeded, caught and failed. |
+| Documentation | always | `dokku check --format json` | Passed: 465 issues, the baseline. ADR-0016 Execution records the semantics as built. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
 - Last workflow result: `none`
 - Starts after: `wf-runs`.

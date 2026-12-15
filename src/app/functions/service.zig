@@ -1760,13 +1760,25 @@ const TenantRuntime = struct {
             .started_at_ms = started_at_ms,
             .now_ms = time_mod.milliTimestamp(),
             .outcome = applied.outcome,
+            .failure = applied.failure,
         }) catch |err| {
             logger_mod.warn("workflows", "step_commit_failed", "a workflow transition could not be committed; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
             return .retryable;
         };
         if (committed == .stale) return .acknowledged;
         switch (applied.outcome) {
-            .next => self.relay.wake(),
+            .next => |next| {
+                if (applied.failure) |failure| logger_mod.info("workflows", if (next.attempt > 1) "state_retried" else "state_caught", if (next.attempt > 1) "a workflow state failed and will be retried" else "a workflow state failed and the error was caught", .{
+                    .tenant_id = self.tenant_id,
+                    .run_id = run.run_id,
+                    .state = applied.state,
+                    .@"error" = failure.@"error",
+                    .next_state = next.state,
+                    .delay_ms = next.delay_ms,
+                });
+                // A step queued for later is found by the relay's scan.
+                if (next.delay_ms == 0) self.relay.wake();
+            },
             .succeeded => logger_mod.info("workflows", "run_succeeded", "workflow run succeeded", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .transitions = run.transition }),
             .failed => |failed| logger_mod.warn("workflows", "run_failed", "workflow run failed", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .state = applied.state, .@"error" = failed.@"error" }),
         }
@@ -1777,6 +1789,8 @@ const TenantRuntime = struct {
         state: []const u8,
         state_type: []const u8,
         outcome: workflow_engine.Outcome,
+        /// A failure retried or caught: recorded, and the run goes on.
+        failure: ?workflow_engine.Failure = null,
     };
 
     /// Run the run's current state. `error.Retry` leaves the run as it is,
@@ -1802,14 +1816,15 @@ const TenantRuntime = struct {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return failedState(arena, state_name, state_type, "internal", "the run's data is not valid JSON", .{});
         };
-        const outcome: workflow_engine.Outcome = switch (try workflow_engine.plan(arena, machine, index, data, limits)) {
-            .outcome => |outcome| outcome,
+        const resolved: workflow_engine.Resolved = switch (try workflow_engine.plan(arena, machine, index, data, run.attempt, time_mod.milliTimestamp(), limits)) {
+            .outcome => |outcome| .{ .outcome = outcome },
             .invoke => |call| switch (try self.invokeTask(arena, run, state_name, call.function, call.input, event)) {
-                .returned => |result| try workflow_engine.afterTask(arena, machine, index, data, result, limits),
-                .failed => |failed| .{ .failed = .{ .@"error" = failed.code, .cause = failed.cause } },
+                .returned => |result| .{ .outcome = try workflow_engine.afterTask(arena, machine, index, data, result, limits) },
+                // The state's retry and catch rules (ADR-0016 Execution).
+                .failed => |failed| try workflow_engine.recover(arena, machine, index, data, run.attempt, .{ .@"error" = failed.code, .cause = failed.cause }, limits),
             },
         };
-        return .{ .state = state_name, .state_type = state_type, .outcome = outcome };
+        return .{ .state = state_name, .state_type = state_type, .outcome = resolved.outcome, .failure = resolved.failure };
     }
 
     fn failedState(arena: std.mem.Allocator, state: []const u8, state_type: []const u8, code: []const u8, comptime format: []const u8, args: anytype) !Applied {

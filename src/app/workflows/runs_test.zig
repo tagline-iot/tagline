@@ -258,3 +258,104 @@ test "a run resumes after a restart, and keeps the definition version it started
     try testing.expectEqual(@as(i64, 2), later.run.version);
     try testing.expectEqualStrings("\"v2\"", later.run.output.?);
 }
+
+test "retry runs a failing task again with backoff; catch routes the error; an unmatched error fails the run" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "flaky", "{}",
+        \\export function handler(e, ctx) {
+        \\  if (ctx.workflow.attempt < 3) throw Object.assign(new Error("busy, attempt " + ctx.workflow.attempt), { code: "busy" });
+        \\  return { attempt: ctx.workflow.attempt };
+        \\}
+    );
+    _ = try fixture.service.deploy("acme", "boom", "{}", boom_source);
+    try putWorkflow(&fixture, "retrying",
+        \\{"start": "t", "states": {
+        \\  "t": {"type": "task", "function": "flaky", "end": true,
+        \\        "retry": [{"errors": ["busy"], "maxAttempts": 2, "backoffMs": 100, "backoffRate": 2}]}}}
+    );
+    try putWorkflow(&fixture, "catching",
+        \\{"start": "t", "states": {
+        \\  "t": {"type": "task", "function": "boom", "next": "ok",
+        \\        "retry": [{"errors": ["timeout"], "maxAttempts": 5}],
+        \\        "catch": [{"errors": ["out-of-stock"], "next": "restock", "resultPath": "$.problem"}]},
+        \\  "restock": {"type": "pass", "result": "ordered", "resultPath": "$.restock", "next": "ok"},
+        \\  "ok": {"type": "succeed"}}}
+    );
+    try putWorkflow(&fixture, "unmatched",
+        \\{"start": "t", "states": {
+        \\  "t": {"type": "task", "function": "boom", "end": true,
+        \\        "retry": [{"errors": ["busy"], "maxAttempts": 5}],
+        \\        "catch": [{"errors": ["timeout"], "next": "t"}]}}}
+    );
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const retried_id = try startRun(&fixture, "retrying", "{}", null);
+    defer testing.allocator.free(retried_id);
+    const retried = try waitForRun(&fixture, a, "retrying", retried_id);
+    try testing.expectEqual(runs_repo.Status.succeeded, retried.run.status);
+    try testing.expectEqualStrings("{\"attempt\":3}", retried.run.output.?);
+    try testing.expectEqualStrings("t:task:failed t:task:failed t:task:ok ", try states(a, retried));
+    try testing.expectEqualStrings("busy", retried.history[0].@"error".?);
+    try testing.expectEqualStrings("Error: busy, attempt 2", retried.history[1].cause.?);
+    try testing.expectEqual(@as(i64, 3), retried.history[2].attempt);
+    // The backoff held each retry back: 100 ms, then 200 ms.
+    try testing.expect(retried.history[1].started_at_ms - retried.history[0].ended_at_ms >= 100);
+    try testing.expect(retried.history[2].started_at_ms - retried.history[1].ended_at_ms >= 200);
+    // Each attempt is its own invocation.
+    try testing.expectEqual(@as(usize, 3), (try fixture.service.listInvocations(a, "acme", .{ .function = "flaky" })).len);
+
+    const caught_id = try startRun(&fixture, "catching", "{\"sku\":\"x1\"}", null);
+    defer testing.allocator.free(caught_id);
+    const caught = try waitForRun(&fixture, a, "catching", caught_id);
+    try testing.expectEqual(runs_repo.Status.succeeded, caught.run.status);
+    try testing.expectEqualStrings("{\"sku\":\"x1\",\"problem\":{\"error\":\"out-of-stock\",\"cause\":\"Error: none left of x1\"},\"restock\":\"ordered\"}", caught.run.output.?);
+    try testing.expectEqualStrings("t:task:failed restock:pass:ok ok:succeed:ok ", try states(a, caught));
+
+    const failed_id = try startRun(&fixture, "unmatched", "{\"sku\":\"y\"}", null);
+    defer testing.allocator.free(failed_id);
+    const failed = try waitForRun(&fixture, a, "unmatched", failed_id);
+    try testing.expectEqual(runs_repo.Status.failed, failed.run.status);
+    try testing.expectEqualStrings("out-of-stock", failed.run.@"error".?);
+    try testing.expectEqualStrings("t:task:failed ", try states(a, failed));
+}
+
+const choose_and_wait =
+    \\{"start": "pause", "states": {
+    \\  "pause": {"type": "wait", "seconds": 1, "next": "route"},
+    \\  "route": {"type": "choice", "choices": [{"path": "$.total", "gt": 100, "next": "big"}], "default": "small"},
+    \\  "big": {"type": "pass", "result": "big", "end": true},
+    \\  "small": {"type": "pass", "result": "small", "end": true}}}
+;
+
+test "wait holds a run back, then choice routes it; a wait survives a restart" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    // Deploying a function creates the tenant; the workflow needs none.
+    _ = try fixture.service.deploy("acme", "add", "{}", add_source);
+    try putWorkflow(&fixture, "route", choose_and_wait);
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const big_id = try startRun(&fixture, "route", "{\"total\":500}", null);
+    defer testing.allocator.free(big_id);
+    const small_id = try startRun(&fixture, "route", "{\"total\":5}", null);
+    defer testing.allocator.free(small_id);
+    // The wait is a step queued for later, so it survives a restart.
+    try fixture.restartService();
+    const waiting = try fixture.service.getWorkflowRun(a, "acme", "route", big_id);
+    try testing.expectEqual(runs_repo.Status.running, waiting.run.status);
+    try testing.expectEqualStrings("route", waiting.run.state.?);
+
+    const big = try waitForRun(&fixture, a, "route", big_id);
+    try testing.expectEqualStrings("\"big\"", big.run.output.?);
+    try testing.expectEqualStrings("pause:wait:ok route:choice:ok big:pass:ok ", try states(a, big));
+    try testing.expect(big.history[1].started_at_ms - big.history[0].ended_at_ms >= 1000);
+    const small = try waitForRun(&fixture, a, "route", small_id);
+    try testing.expectEqualStrings("\"small\"", small.run.output.?);
+}
