@@ -269,6 +269,7 @@ pub const RemoteHost = struct {
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
+        .workflow_start = workflowStart,
     };
 
     fn of(ptr: *anyopaque) *RemoteHost {
@@ -442,6 +443,15 @@ pub const RemoteHost = struct {
         try w.byte(@intFromBool(send));
         var r = try self.finish(&w);
         return try allocator.dupe(u8, try self.decoded(r.bytes()));
+    }
+
+    fn workflowStart(ptr: *anyopaque, name: []const u8, run_id: []const u8, input_json: []const u8) host_mod.Error!void {
+        const self = of(ptr);
+        var w = try self.start(.workflow_start);
+        try w.bytes(name);
+        try w.bytes(run_id);
+        try w.bytes(input_json);
+        _ = try self.finish(&w);
     }
 
     fn keySet(ptr: *anyopaque, allocator: std.mem.Allocator, uri: []const u8, refresh: bool) host_mod.Error![]u8 {

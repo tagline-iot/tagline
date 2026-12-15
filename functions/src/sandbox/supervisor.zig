@@ -115,6 +115,7 @@ pub const Supervisor = struct {
             .secrets = request.secrets,
             .key_sets = request.key_sets,
             .stream_tokens = request.stream_tokens,
+            .workflows = request.workflows,
         };
         // Rolls back a transaction the handler left open, including when
         // the process dies mid-transaction.
@@ -447,6 +448,13 @@ const Session = struct {
                 const send = try r.byte();
                 try r.end();
                 try w.bytes(try host.streamToken(arena, channels, ttl_ms, send != 0));
+            },
+            .workflow_start => {
+                const name = try r.bytes();
+                const run_id = try r.bytes();
+                const input_json = try r.bytes();
+                try r.end();
+                try host.workflowStart(name, run_id, input_json);
             },
         }
     }

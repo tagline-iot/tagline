@@ -32,6 +32,14 @@ const Fixture = struct {
         return .{ .tmp = tmp, .path = path, .store = try kvstore.Store.open(testing.allocator, path, &.{}) };
     }
 
+    fn outboxCount(self: *Fixture) !i64 {
+        const connection = try self.store.connection();
+        const statement = try connection.prepare("SELECT COUNT(*) FROM outbox;");
+        defer statement.deinit();
+        _ = try statement.next();
+        return statement.readInt64(0);
+    }
+
     fn close(self: *Fixture) void {
         self.store.close();
         testing.allocator.free(self.path);
@@ -114,6 +122,29 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
     defer document.deinit();
     try testing.expectEqual(@as(i64, 2), document.version);
 
+    // A workflow start crosses to the supervisor, which checks the grant
+    // and queues it in the transaction.
+    const Workflows = struct {
+        fn exists(_: ?*anyopaque, _: []const u8, name: []const u8) error{Storage}!bool {
+            return std.mem.eql(u8, name, "orders");
+        }
+    };
+    var starts = request(&fixture.store,
+        \\import { start } from "tagline:workflow";
+        \\import { transaction } from "tagline:data";
+        \\export function handler() {
+        \\  transaction(() => { start("orders", { id: "o1" }, { runId: "run-o1" }); });
+        \\  let denied = null;
+        \\  try { start("refunds", {}); } catch (e) { denied = e.code; }
+        \\  return denied;
+        \\}
+    );
+    starts.grants.workflows = &.{"orders"};
+    starts.workflows = .{ .exists = Workflows.exists };
+    var started = supervisor.invoke(starts);
+    try testing.expectEqual(@as(u32, 2), started.host_calls.calls[@backingInt(host_mod.CallKind.workflows)]);
+    try expectBody(&started, "\"permission-denied\"");
+
     // The process is reused for the same tenant.
     var traced = request(&fixture.store, "export const handler = (e, ctx) => [ctx.tenant, ctx.traceId, ctx.parentInvocationId];");
     traced.context.trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
@@ -121,6 +152,8 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
     var again = supervisor.invoke(traced);
     try expectBody(&again, "[\"acme\",\"4bf92f3577b34da6a3ce929d0e0e4736\",\"parent-1\"]");
     try testing.expectEqual(@as(u64, 1), supervisor.spawned);
+    // The start went to the store the supervisor holds.
+    try testing.expectEqual(@as(i64, 2), try fixture.outboxCount());
 
     // A workflow task's context, and a thrown error's code, cross the
     // process boundary.

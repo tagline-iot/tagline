@@ -54,6 +54,7 @@ pub const Op = enum(u8) {
     key_set,
     stream_token,
     doc_get_many,
+    workflow_start,
 };
 
 pub const DecodeError = error{Malformed};

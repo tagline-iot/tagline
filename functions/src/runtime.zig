@@ -18,6 +18,10 @@
 //!   for functions that receive the whole HTTP request, with authentication
 //!   middleware.
 //! - `tagline:secrets` exports `secrets.get(name)` for granted secrets.
+//! - `tagline:workflow` exports `start(name, input, {runId})`, which starts
+//!   a run of a granted workflow (ADR-0016) and returns its run ID. Inside
+//!   `transaction()` it joins the transaction: the run starts if and only
+//!   if the transaction commits.
 //! - `tagline:crypto` is JavaScript (`js/crypto.js`) over the natives in
 //!   `tagline:crypto/core` (`crypto.zig`): random bytes, hashes, HMAC,
 //!   passwords and JSON Web Tokens, with JWKS fetched through the host.
@@ -51,6 +55,7 @@ pub const validSecretName = host_mod.validSecretName;
 pub const max_secret_value_bytes = host_mod.max_secret_value_bytes;
 pub const KeySetSource = host_mod.KeySetSource;
 pub const StreamTokenSource = host_mod.StreamTokenSource;
+pub const WorkflowSource = host_mod.WorkflowSource;
 pub const Host = host_mod.Host;
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -112,6 +117,8 @@ pub const Request = struct {
     key_sets: ?KeySetSource = null,
     /// Where `streamToken` in `tagline:events` gets tokens; null throws.
     stream_tokens: ?StreamTokenSource = null,
+    /// Where `tagline:workflow` checks that a workflow exists; null throws.
+    workflows: ?WorkflowSource = null,
     /// A debugger client for this run (ADR-0013). The run waits before its
     /// first statement until the client starts it; its time limits stop
     /// while it is paused. Borrowed for the invocation.
@@ -278,6 +285,7 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
         .secrets = request.secrets,
         .key_sets = request.key_sets,
         .stream_tokens = request.stream_tokens,
+        .workflows = request.workflows,
     };
     defer local.finish();
     var host = request.host orelse local.host();
@@ -668,6 +676,7 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{ "publish", "streamToken" } },
         .{ .name = "tagline:log", .init = &initLogModule, .exports = &.{ "log", "debug", "info", "warn", "error" } },
         .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
+        .{ .name = "tagline:workflow", .init = &initWorkflowModule, .exports = &.{"start"} },
         .{ .name = "tagline:crypto/core", .init = &initCryptoCoreModule, .exports = &.{"core"} },
     };
     comptime for (modules, native_module_names) |module, known| std.debug.assert(std.mem.eql(u8, module.name, known));
@@ -717,7 +726,7 @@ fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const 
 }
 
 /// The modules written in Zig; `loadModule` defines them.
-const native_module_names = [_][]const u8{ "tagline:data", "tagline:events", "tagline:log", "tagline:secrets", "tagline:crypto/core" };
+const native_module_names = [_][]const u8{ "tagline:data", "tagline:events", "tagline:log", "tagline:secrets", "tagline:workflow", "tagline:crypto/core" };
 
 /// Whether a function can import `name`: a module the runtime provides.
 pub fn isHostModule(name: []const u8) bool {
@@ -793,6 +802,7 @@ const Op = enum(c_int) {
     tx_db_query,
     tx_db_get_many,
     secret_get,
+    workflow_start,
     key_set,
     stream_token,
     crypto_random,
@@ -872,6 +882,22 @@ fn initSecretsModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) 
     const natives = nativeObject(context, &.{.{ "get", .secret_get, 1 }}, null) orelse return -1;
     const secrets = callWrapper(context, secrets_wrapper_source, natives) orelse return -1;
     return qjs.JS_SetModuleExport(context, module, "secrets", secrets);
+}
+
+const workflow_start_wrapper_source =
+    \\(n) => function start(name, input = {}, { runId } = {}) {
+    \\  if (typeof name !== "string" || name === "") throw new TypeError("start(name, input) needs a workflow name");
+    \\  if (runId !== undefined && (typeof runId !== "string" || runId === "")) throw new TypeError("runId must be a non-empty string");
+    \\  return n(name, input === undefined ? {} : input, runId ?? "");
+    \\}
+;
+
+fn initWorkflowModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
+    const context = maybe_context.?;
+    const native_start = nativeFunction(context, .workflow_start, "start", 3, null);
+    if (qjs.JS_IsException(native_start)) return -1;
+    const start = callWrapper(context, workflow_start_wrapper_source, native_start) orelse return -1;
+    return qjs.JS_SetModuleExport(context, module, "start", start);
 }
 
 fn initCryptoCoreModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
@@ -1023,6 +1049,7 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .secret_get => secretGet(self, args),
         .key_set => keySet(self, args),
         .stream_token => streamToken(self, args),
+        .workflow_start => workflowStart(self, args),
         .crypto_random => cryptoRandom(self, args),
         .crypto_digest => cryptoDigest(self, args, false),
         .crypto_hmac => cryptoDigest(self, args, true),
@@ -1174,6 +1201,10 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.KeySetUnavailable => throwCoded(context, "unavailable", "the JWKS could not be fetched or is not a JSON Web Key Set"),
         error.InvalidStreamToken => throwRange(context, "streamToken needs 1-16 channel names and a lifetime of 1 s to 24 h"),
         error.StreamTokensUnavailable => throwCoded(context, "unavailable", "stream tokens are not available here"),
+        error.WorkflowDenied => throwCoded(context, "permission-denied", "the function has no grant to start this workflow"),
+        error.WorkflowNotFound => throwCoded(context, "not-found", "the workflow does not exist"),
+        error.WorkflowsUnavailable => throwCoded(context, "unavailable", "workflows are not available here"),
+        error.InvalidRunId => throwCoded(context, "invalid-argument", "a run ID is 1-64 letters, digits, -, _ or ."),
     };
 }
 
@@ -1182,6 +1213,31 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
 fn checkOutsideTransaction(self: *Invocation, in_tx: bool) ?qjs.JSValue {
     if (self.tx_open and !in_tx) return throwType(self.ctx(), "a transaction is active; use the tx object inside transaction()");
     return null;
+}
+
+// --- workflows -------------------------------------------------------------------
+
+fn workflowStart(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const context = self.ctx();
+    if (args.len < 3) return throwType(context, "start needs a name, an input and a run ID");
+    const name = stringArgument(self, args[0]) catch return throwType(context, "start(name, input) needs a workflow name");
+    defer self.allocator.free(name);
+    const given = stringArgument(self, args[2]) catch return throwType(context, "runId must be a string");
+    defer self.allocator.free(given);
+    const input = jsonValue(self, args[1], host_mod.max_workflow_input_bytes) catch |err| return switch (err) {
+        error.ValueTooLarge => throwCoded(context, "invalid-argument", "a run's input is at most 256 KiB"),
+        else => valueError(context, err),
+    };
+    defer self.allocator.free(input);
+    var generated: [32]u8 = undefined;
+    const run_id: []const u8 = if (given.len > 0) given else blk: {
+        var bytes: [16]u8 = undefined;
+        std.c.arc4random_buf(&bytes, bytes.len);
+        generated = std.fmt.bytesToHex(bytes, .lower);
+        break :blk &generated;
+    };
+    self.host.workflowStart(name, run_id, input) catch |err| return throwHost(context, err);
+    return qjs.JS_NewStringLen(context, run_id.ptr, run_id.len);
 }
 
 // --- secrets and crypto ----------------------------------------------------------
@@ -2878,6 +2934,63 @@ test "publish enqueues granted events and pins function versions" {
     defer decoded.deinit();
     try testing.expectEqual(@as(i64, 3), decoded.version);
     try testing.expectEqualStrings("{\"who\":\"x\"}", decoded.event_json);
+}
+
+const TestWorkflows = struct {
+    fn exists(_: ?*anyopaque, tenant: []const u8, name: []const u8) error{Storage}!bool {
+        return std.mem.eql(u8, tenant, "acme") and (std.mem.eql(u8, name, "orders") or std.mem.eql(u8, name, "refunds"));
+    }
+};
+
+test "tagline:workflow starts granted runs, in a transaction only if it commits" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var request = dataRequest(&fixture.store,
+        \\import { start } from "tagline:workflow";
+        \\import { transaction } from "tagline:data";
+        \\const code = (f) => { try { f(); return "ok"; } catch (e) { return e.code || e.name; } };
+        \\export function handler() {
+        \\  const generated = start("orders", { sku: "x1" });
+        \\  const given = start("orders", undefined, { runId: "order-7" });
+        \\  transaction(() => { start("orders", { n: 1 }, { runId: "kept" }); });
+        \\  try { transaction(() => { start("orders", { n: 2 }, { runId: "dropped" }); throw new Error("no"); }); } catch (e) {}
+        \\  return {
+        \\    generated: generated.length, given,
+        \\    errors: [
+        \\      code(() => start("refunds", {})),
+        \\      code(() => start("missing", {})),
+        \\      code(() => start("orders", {}, { runId: "bad id" })),
+        \\      code(() => start("orders", {}, { runId: "" })),
+        \\      code(() => start("orders", "x".repeat(300000))),
+        \\      code(() => start("", {})),
+        \\    ],
+        \\  };
+        \\}
+    );
+    request.grants.workflows = &.{ "orders", "missing" };
+    request.workflows = .{ .exists = TestWorkflows.exists };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"generated\":32,\"given\":\"order-7\",\"errors\":[\"permission-denied\",\"not-found\",\"invalid-argument\",\"TypeError\",\"invalid-argument\",\"TypeError\"]}");
+    try testing.expectEqual(@as(i64, 3), try fixture.outboxCount());
+
+    const connection = try fixture.store.connection();
+    const statement = try connection.prepare("SELECT destination, event_type, aggregate_id, payload FROM outbox WHERE aggregate_id = 'order-7' OR aggregate_id = 'kept' ORDER BY aggregate_id;");
+    defer statement.deinit();
+    try testing.expect(try statement.next());
+    try testing.expectEqualStrings("workflow:orders", statement.readText(0).?);
+    try testing.expectEqualStrings("workflow.start", statement.readText(1).?);
+    try testing.expectEqualStrings("{\"start\":{\"runId\":\"kept\",\"input\":{\"n\":1}}}", statement.readBlob(3).?);
+    try testing.expect(try statement.next());
+    try testing.expectEqualStrings("{\"start\":{\"runId\":\"order-7\",\"input\":{}}}", statement.readBlob(3).?);
+
+    // Without a workflow source (as in `tagline-fn run`), start is unavailable.
+    var bare = dataRequest(&fixture.store,
+        \\import { start } from "tagline:workflow";
+        \\export function handler() { try { start("orders", {}); } catch (e) { return e.code; } }
+    );
+    bare.grants.workflows = &.{"orders"};
+    var unavailable = invoke(testing.allocator, bare);
+    try expectSuccess(&unavailable, "\"unavailable\"");
 }
 
 test "stream events are checked when they are published" {

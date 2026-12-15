@@ -30,6 +30,7 @@ pub const Fixture = struct {
         debug_snapshot_limit_bytes: u64 = functions.debug.run.default_snapshot_limit_bytes,
         debug_sessions: @import("../debug/sessions.zig").Config = .{},
         link_batch: usize = 100,
+        workflow_run_retention_ms: i64 = 30 * 24 * 60 * 60 * 1000,
     };
 
     pub fn initWith(fixture: *Fixture, overrides: Overrides) !void {
@@ -71,6 +72,7 @@ pub const Fixture = struct {
             .debug_snapshot_limit_bytes = overrides.debug_snapshot_limit_bytes,
             .debug_sessions = overrides.debug_sessions,
             .link_batch = overrides.link_batch,
+            .workflow_run_retention_ms = overrides.workflow_run_retention_ms,
         }, null);
         errdefer fixture.service.deinit();
         try fixture.service.start(fixture.loop);

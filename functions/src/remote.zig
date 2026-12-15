@@ -1,6 +1,6 @@
-//! `tagline-fn deploy | list | invoke | worker | stream | secret | asset | debug`: manage
-//! functions (ADR-0006), workers (ADR-0008), streams (ADR-0009) and tenant
-//! secrets on a running server through its HTTP API. The
+//! `tagline-fn deploy | list | invoke | worker | workflow | stream | secret | asset | debug`:
+//! manage functions (ADR-0006), workers (ADR-0008), workflows (ADR-0016),
+//! streams (ADR-0009) and tenant secrets on a running server through its HTTP API. The
 //! server validates, versions and activates; this side builds the request,
 //! checks the manifest or spec early for a readable error, and prints the
 //! server's answer.
@@ -17,6 +17,11 @@ pub const usage =
     \\       tagline-fn worker deploy <tenant> <name> [handler.js] [worker options] [manifest options] [server options]
     \\       tagline-fn worker list <tenant> [server options]
     \\       tagline-fn worker status|pause|resume|delete <tenant> <name> [server options]
+    \\       tagline-fn workflow deploy <tenant> <name> <definition.json> [server options]
+    \\       tagline-fn workflow start <tenant> <name> [input-json] [--run-id <id>] [server options]
+    \\       tagline-fn workflow runs <tenant> <name> [--status <status>] [--limit <n>] [--before <cursor>] [server options]
+    \\       tagline-fn workflow run|cancel <tenant> <name> <run-id> [server options]
+    \\       tagline-fn workflow list <tenant> [server options]
     \\       tagline-fn stream token <tenant> <channel>... [--ttl <seconds>] [--send] [server options]
     \\       tagline-fn stream list <tenant> [server options]
     \\       tagline-fn secret set <tenant> <name> [<value> | - | --from-file <path>] [server options]
@@ -56,6 +61,7 @@ pub const usage =
     \\  --secret <name>          grant reading tenant secret <name> (tagline:secrets); repeatable
     \\  --jwks <url>             grant fetching a JSON Web Key Set for jwt.verify (https, or
     \\                           http on localhost); repeatable
+    \\  --workflow <name>        grant starting runs of workflow <name> (tagline:workflow); repeatable
     \\  --timeout-ms <n>  --cpu-ms <n>  --memory-mb <n>  --concurrency <n>
     \\  --log-level <level>      debug, info (default), warn or error: lower lines are dropped
     \\  --capture-events         keep a redacted copy of each event for 24 hours, for
@@ -81,6 +87,14 @@ pub const usage =
     \\  --max-wait-ms <n>        flush a partial batch after this long (default: 500)
     \\  --max-bytes <n>          bytes per batch, and largest message (default: 262144)
     \\  --max-pending <n>        stop reading at this many undelivered batches (default: 100)
+    \\
+    \\workflow deploy saves the definition in <definition.json> as the next
+    \\version of workflow <name>; the server checks it, and that every function
+    \\it names is deployed. workflow start starts a run with the input (default
+    \\{}) and prints its runId; with --run-id, starting again starts nothing new.
+    \\workflow runs lists runs newest first (--status running, succeeded, failed
+    \\or cancelled; --before takes the "next" cursor of a page); workflow run
+    \\shows one with its history and branch runs; workflow cancel stops it.
     \\
     \\stream token issues a token for subscribing to channels (* for all) at
     \\GET /stream/<tenant>/<channel>?token=...; --ttl defaults to 3600 (max 86400).
@@ -120,7 +134,9 @@ pub const usage =
 
 pub const max_source_bytes = 1024 * 1024;
 
-pub const Command = enum { deploy, list, invoke, worker, stream, secret, asset, logs, replay, debug };
+pub const Command = enum { deploy, list, invoke, worker, workflow, stream, secret, asset, logs, replay, debug };
+
+pub const WorkflowAction = enum { deploy, start, runs, run, cancel, list };
 
 pub const WorkerAction = enum { deploy, list, status, pause, @"resume", delete };
 
@@ -178,6 +194,7 @@ pub const ManifestFlags = struct {
     publish: std.ArrayList([]const u8) = .empty,
     secrets: std.ArrayList([]const u8) = .empty,
     jwks: std.ArrayList([]const u8) = .empty,
+    workflows: std.ArrayList([]const u8) = .empty,
     timeout_ms: ?u32 = null,
     cpu_ms: ?u32 = null,
     memory_mb: ?u32 = null,
@@ -196,12 +213,13 @@ pub const ManifestFlags = struct {
         self.publish.deinit(allocator);
         self.secrets.deinit(allocator);
         self.jwks.deinit(allocator);
+        self.workflows.deinit(allocator);
     }
 
     fn any(self: ManifestFlags) bool {
         return self.handler != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
-            self.secrets.items.len != 0 or self.jwks.items.len != 0 or
+            self.secrets.items.len != 0 or self.jwks.items.len != 0 or self.workflows.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null or
             self.log_level != null or self.capture_events;
     }
@@ -241,6 +259,12 @@ const Options = struct {
     ttl_seconds: ?u32 = null,
     stream_send: bool = false,
     secret_action: ?SecretAction = null,
+    workflow_action: ?WorkflowAction = null,
+    /// `tagline-fn workflow start --run-id`, and `runs` filters.
+    run_id: ?[]const u8 = null,
+    run_status: ?[]const u8 = null,
+    run_limit: ?u32 = null,
+    run_before: ?[]const u8 = null,
     asset_action: ?AssetAction = null,
     prefix: ?[]const u8 = null,
     from_file: ?[]const u8 = null,
@@ -307,6 +331,17 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
             return 2;
         };
     }
+    if (command == .workflow) {
+        const action = arguments.next() orelse "";
+        if (std.mem.eql(u8, action, "--help") or std.mem.eql(u8, action, "-h")) {
+            std.debug.print("{s}", .{usage});
+            return 0;
+        }
+        options.workflow_action = std.meta.stringToEnum(WorkflowAction, action) orelse {
+            std.debug.print("error: workflow takes deploy, start, runs, run, cancel or list\n\n{s}", .{usage});
+            return 2;
+        };
+    }
     if (command == .asset) {
         const action = arguments.next() orelse "";
         if (std.mem.eql(u8, action, "--help") or std.mem.eql(u8, action, "-h")) {
@@ -331,6 +366,7 @@ pub fn main(init: std.process.Init, command: Command, arguments: *std.process.Ar
         .list => list(init, &options),
         .invoke => invoke(init, &options),
         .worker => worker(init, &options),
+        .workflow => workflow(init, &options),
         .stream => stream(init, &options),
         .secret => secret(init, &options),
         .asset => asset(init, &options),
@@ -363,6 +399,8 @@ fn argumentMessage(err: anyerror) []const u8 {
         error.FunctionAndWorker => "name a function or a --worker, not both",
         error.EventAndInvocation => "give an event or an --invocation, not both",
         error.InvalidEvent => "the event must be JSON",
+        error.InvalidRunId => "a run ID is 1-64 letters, digits, '-', '_' or '.'",
+        error.InvalidRunLimit => "--limit takes a number from 1 to 100",
         else => @errorName(err),
     };
 }
@@ -432,6 +470,21 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         } else if (std.mem.eql(u8, argument, "--from-file")) {
             if (options.secret_action != .set) return error.NotForThisCommand;
             options.from_file = value;
+        } else if (command == .workflow) {
+            const action = options.workflow_action.?;
+            if (std.mem.eql(u8, argument, "--run-id") and action == .start) {
+                if (!functions.host.validRunId(value)) return error.InvalidRunId;
+                options.run_id = value;
+            } else if (std.mem.eql(u8, argument, "--status") and action == .runs) {
+                options.run_status = try queryWord(value);
+            } else if (std.mem.eql(u8, argument, "--limit") and action == .runs) {
+                const limit = try positive(value);
+                if (limit > 100) return error.InvalidRunLimit;
+                options.run_limit = limit;
+            } else if (std.mem.eql(u8, argument, "--before") and action == .runs) {
+                _ = std.fmt.parseInt(i64, value, 10) catch return error.InvalidNumber;
+                options.run_before = value;
+            } else return error.UnknownOption;
         } else if (command == .replay) {
             if (std.mem.eql(u8, argument, "--data")) {
                 options.replay_data = value;
@@ -489,6 +542,9 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             try flags.secrets.append(allocator, value);
         } else if (std.mem.eql(u8, argument, "--jwks")) {
             try flags.jwks.append(allocator, value);
+        } else if (std.mem.eql(u8, argument, "--workflow")) {
+            if (!functions.manifest.validName(value)) return error.InvalidName;
+            try flags.workflows.append(allocator, value);
         } else if (std.mem.eql(u8, argument, "--timeout-ms")) {
             flags.timeout_ms = try positive(value);
         } else if (std.mem.eql(u8, argument, "--cpu-ms")) {
@@ -510,6 +566,13 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             .deploy => count == 2 or count == 3,
             .list => count == 1,
             else => count == 2,
+        },
+        .workflow => switch (options.workflow_action.?) {
+            .deploy => count == 3,
+            .start => count == 2 or count == 3,
+            .runs => count == 2,
+            .run, .cancel => count == 3,
+            .list => count == 1,
         },
         .stream => switch (options.stream_action.?) {
             .token => count >= 2 and count <= 17,
@@ -775,6 +838,10 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
         try json.objectField("jwks");
         try json.write(flags.jwks.items);
     }
+    if (flags.workflows.items.len != 0) {
+        try json.objectField("workflows");
+        try json.write(flags.workflows.items);
+    }
     try json.endObject();
     try json.endObject();
 }
@@ -1034,6 +1101,73 @@ fn manifestMessage(err: functions.manifest.Error) []const u8 {
         error.InvalidGrant => "a grant is invalid or duplicated (secret names are 1-64 of A-Z a-z 0-9 _ - . starting with a letter or digit; jwks URLs are https, or http on localhost)",
         else => @errorName(err),
     };
+}
+
+fn workflow(init: std.process.Init, options: *Options) !u8 {
+    const allocator = init.gpa;
+    const positional = options.positional.items;
+    const tenant = positional[0];
+    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    const action = options.workflow_action.?;
+    if (action == .list) {
+        const target = try std.fmt.allocPrint(allocator, "/api/workflows/{s}", .{tenant});
+        defer allocator.free(target);
+        return send(init, options.server, .GET, target, null);
+    }
+    const name = positional[1];
+    if (!functions.manifest.validName(name)) return fail("invalid workflow name", .{});
+    switch (action) {
+        .list => unreachable,
+        .deploy => {
+            const path = positional[2];
+            const definition = std.Io.Dir.cwd().readFileAlloc(init.io, path, allocator, .limited(max_source_bytes)) catch |err|
+                return fail("cannot read {s}: {s}", .{ path, @errorName(err) });
+            defer allocator.free(definition);
+            if (!(std.json.validate(allocator, definition) catch false)) return fail("{s} is not JSON", .{path});
+            const target = try std.fmt.allocPrint(allocator, "/api/workflows/{s}/{s}", .{ tenant, name });
+            defer allocator.free(target);
+            return send(init, options.server, .PUT, target, definition);
+        },
+        .start => {
+            const input = if (positional.len == 3) positional[2] else "{}";
+            if (!(std.json.validate(allocator, input) catch false)) return fail("the input must be JSON", .{});
+            var body: std.Io.Writer.Allocating = .init(allocator);
+            defer body.deinit();
+            try body.writer.writeAll("{\"input\":");
+            try body.writer.writeAll(input);
+            if (options.run_id) |id| {
+                try body.writer.writeAll(",\"runId\":");
+                try std.json.Stringify.value(id, .{}, &body.writer);
+            }
+            try body.writer.writeByte('}');
+            const target = try std.fmt.allocPrint(allocator, "/api/workflows/{s}/{s}/runs", .{ tenant, name });
+            defer allocator.free(target);
+            return send(init, options.server, .POST, target, body.written());
+        },
+        .runs => {
+            var target: std.Io.Writer.Allocating = .init(allocator);
+            defer target.deinit();
+            try target.writer.print("/api/workflows/{s}/{s}/runs", .{ tenant, name });
+            var separator: u8 = '?';
+            if (options.run_status) |status| {
+                try target.writer.print("{c}status={s}", .{ separator, status });
+                separator = '&';
+            }
+            if (options.run_limit) |limit| {
+                try target.writer.print("{c}limit={d}", .{ separator, limit });
+                separator = '&';
+            }
+            if (options.run_before) |before| try target.writer.print("{c}before={s}", .{ separator, before });
+            return send(init, options.server, .GET, target.written(), null);
+        },
+        .run, .cancel => {
+            const run_id = positional[2];
+            if (!functions.host.validRunId(run_id)) return fail("a run ID is 1-64 letters, digits, '-', '_' or '.'", .{});
+            const target = try std.fmt.allocPrint(allocator, "/api/workflows/{s}/{s}/runs/{s}{s}", .{ tenant, name, run_id, if (action == .cancel) "/cancel" else "" });
+            defer allocator.free(target);
+            return send(init, options.server, if (action == .cancel) .POST else .GET, target, null);
+        },
+    }
 }
 
 fn secret(init: std.process.Init, options: *Options) !u8 {
@@ -1676,17 +1810,19 @@ test "flags build a manifest the parser accepts" {
     try flags.documents.append(allocator, "orders=rw");
     try flags.documents.append(allocator, "*=r");
     try flags.publish.append(allocator, "function:audit");
+    try flags.workflows.append(allocator, "orders");
     const json = try buildManifest(allocator, flags);
     defer allocator.free(json);
     try std.testing.expectEqualStrings(
         "{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000},\"log_level\":\"debug\",\"triggers\":[{\"type\":\"http\"},{\"type\":\"schedule\",\"every_seconds\":60}," ++
             "{\"type\":\"document\",\"collection\":\"orders\",\"ops\":[\"create\",\"update\"]},{\"type\":\"document\",\"collection\":\"*\"}]," ++
-            "\"grants\":{\"kv\":{\"read\":true,\"write\":true},\"documents\":{\"orders\":[\"read\",\"write\"],\"*\":[\"read\"]},\"publish\":[\"function:audit\"]}}",
+            "\"grants\":{\"kv\":{\"read\":true,\"write\":true},\"documents\":{\"orders\":[\"read\",\"write\"],\"*\":[\"read\"]},\"publish\":[\"function:audit\"],\"workflows\":[\"orders\"]}}",
         json,
     );
     var manifest = try functions.manifest.parse(allocator, json);
     defer manifest.deinit();
     try std.testing.expectEqual(@as(usize, 4), manifest.triggers.len);
+    try std.testing.expectEqualStrings("orders", manifest.workflows[0]);
     try std.testing.expect(manifest.kv_write);
 
     // No trigger flags: the server's default, an HTTP trigger.

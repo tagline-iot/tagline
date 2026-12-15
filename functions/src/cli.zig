@@ -31,7 +31,7 @@ const usage =
     \\       tagline-fn sandbox-check
     \\       tagline-fn check <handler.js>      compile it and the files it imports, as deploy
     \\                                          would, without running or deploying anything
-    \\       tagline-fn deploy | list | invoke | worker | stream | secret | asset | logs | replay | debug ...   (see tagline-fn deploy --help)
+    \\       tagline-fn deploy | list | invoke | worker | workflow | stream | secret | asset | logs | replay | debug ...   (see tagline-fn deploy --help)
     \\
     \\options:
     \\  --event-file <path>    read the event JSON from a file

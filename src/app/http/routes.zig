@@ -84,6 +84,7 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.workflow_run_start, workflows_mod.startRun, &authenticated),
     api_mod.route(api_mod.workflow_run_list, workflows_mod.listRuns, &authenticated),
     api_mod.route(api_mod.workflow_run_get, workflows_mod.getRun, &authenticated),
+    api_mod.route(api_mod.workflow_run_cancel, workflows_mod.cancelRun, &authenticated),
     api_mod.route(api_mod.secret_list, secrets_mod.list, &authenticated),
     api_mod.route(api_mod.secret_put, secrets_mod.put, &authenticated),
     api_mod.route(api_mod.secret_delete, secrets_mod.delete, &authenticated),

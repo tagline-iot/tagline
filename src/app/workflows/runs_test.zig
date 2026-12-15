@@ -462,3 +462,103 @@ test "a failed branch cancels the others and fails the parallel state, which cat
     try testing.expectEqual(runs_repo.Status.cancelled, cancelled.run.status);
     try testing.expect(cancelled.history.len <= 1);
 }
+
+const starter_manifest = "{\"grants\":{\"workflows\":[\"calc\",\"gone\"],\"kv\":{\"write\":true}}}";
+const starter_source =
+    \\import { start } from "tagline:workflow";
+    \\import { transaction } from "tagline:data";
+    \\export function handler(e, ctx) {
+    \\  if (e.mode === "plain") return { runId: start("calc", e.input, { runId: e.runId }) };
+    \\  if (e.mode === "gone") return { runId: start("gone", {}, { runId: e.runId }) };
+    \\  transaction((tx) => {
+    \\    tx.put("started", e.runId);
+    \\    start("calc", e.input, { runId: e.runId });
+    \\    if (e.mode === "rollback") throw new Error("changed my mind");
+    \\  });
+    \\  return { runId: e.runId, trace: ctx.traceId };
+    \\}
+;
+
+test "a function starts runs: in a transaction only if it commits, idempotent by runId, on its trace" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "add", "{}", add_source);
+    try putWorkflow(&fixture, "calc", calc);
+    try putWorkflow(&fixture, "gone", calc);
+    _ = try fixture.service.deploy("acme", "starter", starter_manifest, starter_source);
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    var committed = try fixture.invokeHttp("acme", "starter", "{\"mode\":\"tx\",\"runId\":\"from-fn\",\"input\":{\"k\":1}}");
+    try testing.expectEqual(@as(u16, 200), committed.status);
+    const trace = (try std.json.parseFromSliceLeaky(std.json.Value, a, try a.dupe(u8, committed.text()), .{})).object.get("trace").?.string;
+    const run = try waitForRun(&fixture, a, "calc", "from-fn");
+    try testing.expectEqual(runs_repo.Status.succeeded, run.run.status);
+    try testing.expect(std.mem.startsWith(u8, run.run.output.?, "{\"sum\":5,"));
+    // The run continues the function's trace.
+    try testing.expectEqualStrings(trace, run.run.trace_id);
+
+    const rolled_back = try fixture.invokeHttp("acme", "starter", "{\"mode\":\"rollback\",\"runId\":\"never\"}");
+    try testing.expectEqual(@as(u16, 500), rolled_back.status);
+    // A start with the same runId again starts nothing new.
+    const again = try fixture.invokeHttp("acme", "starter", "{\"mode\":\"plain\",\"runId\":\"from-fn\",\"input\":{\"k\":2}}");
+    try testing.expectEqual(@as(u16, 200), again.status);
+    var generated = try fixture.invokeHttp("acme", "starter", "{\"mode\":\"plain\"}");
+    const generated_id = (try std.json.parseFromSliceLeaky(std.json.Value, a, try a.dupe(u8, generated.text()), .{})).object.get("runId").?.string;
+    try testing.expectEqual(@as(usize, 32), generated_id.len);
+    _ = try waitForRun(&fixture, a, "calc", generated_id);
+    // A granted workflow that does not exist: start throws not-found.
+    try fixture.service.deleteWorkflow("acme", "gone");
+    var missing = try fixture.invokeHttp("acme", "starter", "{\"mode\":\"gone\",\"runId\":\"lost\"}");
+    try testing.expectEqual(@as(u16, 500), missing.status);
+    try testing.expect(std.mem.find(u8, missing.text(), "the workflow does not exist") != null);
+
+    try fixture.runFor(300);
+    try testing.expectError(error.RunNotFound, fixture.service.getWorkflowRun(a, "acme", "calc", "never"));
+    const kept = try fixture.service.getWorkflowRun(a, "acme", "calc", "from-fn");
+    try testing.expectEqualStrings("{\"k\":1}", kept.run.input);
+    try testing.expectEqual(@as(usize, 2), (try fixture.service.listWorkflowRuns(a, "acme", "calc", null, null, 50)).len);
+}
+
+test "cancel stops a run mid-wait; ended runs past the retention are pruned at the next start" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{ .workflow_run_retention_ms = 0 });
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "add", "{}", add_source);
+    try putWorkflow(&fixture, "route", choose_and_wait);
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const first = try startRun(&fixture, "route", "{\"total\":1}", null);
+    defer testing.allocator.free(first);
+    // Wait until the wait has queued the next step for a second later.
+    const Waiting = struct {
+        fixture: *Fixture,
+        run_id: []const u8,
+        fn done(self: *@This()) bool {
+            var arena = std.heap.ArenaAllocator.init(testing.allocator);
+            defer arena.deinit();
+            const view = self.fixture.service.getWorkflowRun(arena.allocator(), "acme", "route", self.run_id) catch return false;
+            return view.history.len == 1;
+        }
+    };
+    var waiting = Waiting{ .fixture = &fixture, .run_id = first };
+    try fixture.runUntil(&waiting, Waiting.done);
+    try fixture.service.cancelWorkflowRun("acme", "route", first, "a test");
+    try testing.expectError(error.RunEnded, fixture.service.cancelWorkflowRun("acme", "route", first, "a test"));
+    // The wait's step comes due and commits nothing.
+    try fixture.runFor(1300);
+    const cancelled = try fixture.service.getWorkflowRun(a, "acme", "route", first);
+    try testing.expectEqual(runs_repo.Status.cancelled, cancelled.run.status);
+    try testing.expectEqualStrings("cancelled by a test", cancelled.run.cause.?);
+    try testing.expectEqualStrings("pause:wait:ok ", try states(a, cancelled));
+
+    // The next start prunes it: the retention is 0 here.
+    const second = try startRun(&fixture, "route", "{\"total\":1}", null);
+    defer testing.allocator.free(second);
+    try testing.expectError(error.RunNotFound, fixture.service.getWorkflowRun(a, "acme", "route", first));
+    try testing.expectEqual(runs_repo.Status.running, (try fixture.service.getWorkflowRun(a, "acme", "route", second)).run.status);
+}

@@ -37,6 +37,7 @@ pub const TracingHost = struct {
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
+        .workflow_start = workflowStart,
     };
 
     fn of(ptr: *anyopaque) *TracingHost {
@@ -221,6 +222,16 @@ pub const TracingHost = struct {
         };
         self.done("{d} bytes", .{json.len});
         return json;
+    }
+
+    fn workflowStart(ptr: *anyopaque, name: []const u8, run_id: []const u8, input_json: []const u8) Error!void {
+        const self = of(ptr);
+        self.start("workflow.start", "\"{s}\" run {s}", .{ name, run_id });
+        self.inner.workflowStart(name, run_id, input_json) catch |err| {
+            self.failed(err);
+            return err;
+        };
+        self.done("{d} bytes of input", .{input_json.len});
     }
 
     fn streamToken(ptr: *anyopaque, allocator: std.mem.Allocator, channels: []const u8, ttl_ms: i64, send: bool) Error![]u8 {

@@ -8,6 +8,7 @@
 //!     POST   /api/workflows/:tenant/:name/runs               start a run: {"input"?, "runId"?}
 //!     GET    /api/workflows/:tenant/:name/runs               list runs: ?status=&before=&limit=
 //!     GET    /api/workflows/:tenant/:name/runs/:runId        one run with its history and branch runs
+//!     POST   /api/workflows/:tenant/:name/runs/:runId/cancel cancel a running run
 
 const std = @import("std");
 
@@ -146,6 +147,18 @@ pub fn startRun(ctx: *Context) !void {
         else => notFound(ctx, err),
     };
     try ctx.res.setJsonStatus(.accepted, .{ .tenant = target.tenant, .name = target.name, .runId = started.run_id, .created = started.created });
+}
+
+pub fn cancelRun(ctx: *Context) !void {
+    const workflows = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    const run_id = ctx.param("runId") orelse return error.BadRequest;
+    workflows.cancelWorkflowRun(target.tenant, target.name, run_id, "an API request") catch |err| return switch (err) {
+        error.RunEnded => fail(ctx, .conflict, "run_ended", "the run has already ended"),
+        error.BranchRun => fail(ctx, .conflict, "branch_run", "this run is a branch of a parallel state; cancel its parent run"),
+        else => notFound(ctx, err),
+    };
+    try ctx.res.setJson(.{ .tenant = target.tenant, .name = target.name, .runId = run_id, .status = "cancelled" });
 }
 
 const max_runs_page = 100;
@@ -364,6 +377,7 @@ test "runs: start, idempotent start, list and read over HTTP" {
     var diagnostic: definition_mod.Diagnostic = .{};
     _ = try fixture.service.putWorkflow("acme", "calc", "{\"start\":\"d\",\"states\":{\"d\":{\"type\":\"task\",\"function\":\"double\",\"resultPath\":\"$.twice\",\"end\":true}}}", &diagnostic);
     _ = try fixture.service.putWorkflow("acme", "other", "{\"start\":\"s\",\"states\":{\"s\":{\"type\":\"succeed\"}}}", &diagnostic);
+    _ = try fixture.service.putWorkflow("acme", "pause", "{\"start\":\"w\",\"states\":{\"w\":{\"type\":\"wait\",\"seconds\":60,\"end\":true}}}", &diagnostic);
 
     var services: @import("../../../lib/http/services.zig").Services = undefined;
     services.functions = fixture.service;
@@ -410,4 +424,12 @@ test "runs: start, idempotent start, list and read over HTTP" {
     try Call.run(services, listRuns, "calc", "", "/x?limit=1", "", .ok, "\"next\":");
     try Call.run(services, listRuns, "calc", "", "/x?status=paused", "", .bad_request, "invalid_status");
     try Call.run(services, listRuns, "calc", "", "/x?limit=0", "", .bad_request, "invalid_limit");
+
+    try Call.run(services, startRun, "pause", "", "/x", "{\"runId\":\"p1\"}", .accepted, "\"created\":true");
+    try Call.run(services, cancelRun, "pause", "p1", "/x", "", .ok, "\"runId\":\"p1\",\"status\":\"cancelled\"");
+    try Call.run(services, cancelRun, "pause", "p1", "/x", "", .conflict, "run_ended");
+    try Call.run(services, cancelRun, "calc", "p1", "/x", "", .not_found, "run_not_found");
+    try Call.run(services, cancelRun, "pause", "zz", "/x", "", .not_found, "run_not_found");
+    try Call.run(services, getRun, "pause", "p1", "/x", "", .ok, "\"status\":\"cancelled\",\"state\":null");
+    try Call.run(services, getRun, "pause", "p1", "/x", "", .ok, "\"error\":\"cancelled\",\"cause\":\"cancelled by an API request\"");
 }

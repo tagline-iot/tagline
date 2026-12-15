@@ -57,6 +57,13 @@ pub const Grants = struct {
     secrets: []const []const u8 = &.{},
     /// JWKS URLs the function may fetch keys from, matched exactly.
     key_sets: []const []const u8 = &.{},
+    /// Workflows the function may start runs of, by name.
+    workflows: []const []const u8 = &.{},
+
+    pub fn allowsWorkflow(self: Grants, name: []const u8) bool {
+        for (self.workflows) |granted| if (std.mem.eql(u8, granted, name)) return true;
+        return false;
+    }
 
     pub fn allowsSecret(self: Grants, name: []const u8) bool {
         for (self.secrets) |granted| if (std.mem.eql(u8, granted, name)) return true;
@@ -120,6 +127,27 @@ pub const StreamTokenSource = struct {
     /// caller. Channels and the TTL are already checked.
     issue: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, channels: []const []const u8, ttl_ms: i64, send: bool) error{ OutOfMemory, InvalidStreamToken }![]u8,
 };
+
+/// Answers whether a tenant has a workflow (ADR-0016); the definitions
+/// stay with the server.
+pub const WorkflowSource = struct {
+    context: ?*anyopaque = null,
+    exists: *const fn (context: ?*anyopaque, tenant: []const u8, name: []const u8) error{Storage}!bool,
+};
+
+/// The most bytes of a run's input (ADR-0016 Runs).
+pub const max_workflow_input_bytes = 256 * 1024;
+pub const max_run_id_bytes = 64;
+/// Steps of workflow runs go to `workflow:<name>`; a start from a function
+/// is an event of this type there, which the server turns into the run.
+pub const workflow_start_event_type = "workflow.start";
+
+/// A run ID given by a caller: 1-64 letters, digits, `-`, `_` or `.`.
+pub fn validRunId(id: []const u8) bool {
+    if (id.len == 0 or id.len > max_run_id_bytes) return false;
+    for (id) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_' and c != '.') return false;
+    return true;
+}
 
 /// The most channels one stream token may name.
 pub const max_stream_token_channels = 16;
@@ -199,6 +227,11 @@ pub const Error = error{
     InvalidStreamToken,
     /// No stream token source is configured (tokens need the server).
     StreamTokensUnavailable,
+    WorkflowDenied,
+    WorkflowNotFound,
+    /// No workflow source is configured (workflows need the server).
+    WorkflowsUnavailable,
+    InvalidRunId,
 };
 
 /// The tag byte of a stored KV value.
@@ -231,7 +264,7 @@ pub const Payload = struct {
 };
 
 /// What a host call is counted as (ADR-0012 Host-call timings).
-pub const CallKind = enum { kv, transactions, documents, publish, secrets, keys, streams, passwords };
+pub const CallKind = enum { kv, transactions, documents, publish, secrets, keys, streams, passwords, workflows };
 
 /// Host calls counted and timed by kind. Calls that fail are counted too.
 pub const CallTimings = struct {
@@ -304,6 +337,7 @@ pub const Host = struct {
         secret_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
         key_set: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool) Error![]u8,
         stream_token: *const fn (*anyopaque, std.mem.Allocator, []const u8, i64, bool) Error![]u8,
+        workflow_start: *const fn (*anyopaque, []const u8, []const u8, []const u8) Error!void,
     };
 
     /// The tagged value under `key`, owned by the caller.
@@ -403,6 +437,14 @@ pub const Host = struct {
         defer call.end();
         return self.vtable.stream_token(self.ptr, allocator, channels, ttl_ms, send);
     }
+    /// Start a run `run_id` of the workflow `name` with `input_json`: an
+    /// event the server turns into the run. In a transaction, the run
+    /// starts if and only if the transaction commits.
+    pub fn workflowStart(self: Host, name: []const u8, run_id: []const u8, input_json: []const u8) Error!void {
+        const call = CallTimings.start(self.timings, .workflows);
+        defer call.end();
+        return self.vtable.workflow_start(self.ptr, name, run_id, input_json);
+    }
 };
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -423,6 +465,7 @@ pub const LocalHost = struct {
     secrets: ?SecretSource = null,
     key_sets: ?KeySetSource = null,
     stream_tokens: ?StreamTokenSource = null,
+    workflows: ?WorkflowSource = null,
     tx: ?kvstore.Transaction = null,
     published: usize = 0,
 
@@ -453,6 +496,7 @@ pub const LocalHost = struct {
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
+        .workflow_start = workflowStart,
     };
 
     fn of(ptr: *anyopaque) *LocalHost {
@@ -722,6 +766,53 @@ pub const LocalHost = struct {
         }
         const source = self.stream_tokens orelse return error.StreamTokensUnavailable;
         return source.issue(source.context, allocator, self.tenant, names[0..count], ttl_ms, send);
+    }
+
+    fn workflowStart(ptr: *anyopaque, name: []const u8, run_id: []const u8, input_json: []const u8) Error!void {
+        const self = of(ptr);
+        if (!manifest_mod.validName(name) or !self.grants.allowsWorkflow(name)) return error.WorkflowDenied;
+        if (!validRunId(run_id)) return error.InvalidRunId;
+        if (input_json.len > max_workflow_input_bytes) return error.PayloadTooLarge;
+        const store = try self.requireStore();
+        const source = self.workflows orelse return error.WorkflowsUnavailable;
+        if (!try source.exists(source.context, self.tenant, name)) return error.WorkflowNotFound;
+        if (self.published >= self.limits.max_published_events) return error.TooManyEvents;
+
+        var destination_buffer: [manifest_mod.workflow_destination_prefix.len + manifest_mod.max_name_bytes]u8 = undefined;
+        const destination = std.fmt.bufPrint(&destination_buffer, "{s}{s}", .{ manifest_mod.workflow_destination_prefix, name }) catch unreachable;
+        var payload: std.Io.Writer.Allocating = .init(self.allocator);
+        defer payload.deinit();
+        const w = &payload.writer;
+        w.writeAll("{\"start\":{\"runId\":") catch return error.OutOfMemory;
+        std.json.Stringify.value(run_id, .{}, w) catch return error.OutOfMemory;
+        w.writeAll(",\"input\":") catch return error.OutOfMemory;
+        w.writeAll(input_json) catch return error.OutOfMemory;
+        if (self.trace_id) |trace_id| {
+            w.writeAll(",\"traceId\":") catch return error.OutOfMemory;
+            std.json.Stringify.value(trace_id, .{}, w) catch return error.OutOfMemory;
+        }
+        w.writeAll("}}") catch return error.OutOfMemory;
+
+        const now = unixMs();
+        const event_id = orderedEventId(now);
+        const event: kvstore.OutboxEvent = .{
+            .tenant_id = self.tenant,
+            .event_id = &event_id,
+            .destination = destination,
+            .event_type = workflow_start_event_type,
+            .aggregate_id = run_id,
+            .payload = payload.written(),
+            .available_at_ms = now,
+            .created_at_ms = now,
+        };
+        if (try self.activeTx()) |tx| {
+            tx.enqueue(event) catch |err| return storageError(err);
+        } else {
+            var tx = store.beginTransaction() catch |err| return storageError(err);
+            tx.enqueue(event) catch |err| return storageError(err);
+            tx.commit() catch |err| return storageError(err);
+        }
+        self.published += 1;
     }
 
     fn docQuery(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {

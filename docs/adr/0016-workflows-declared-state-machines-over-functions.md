@@ -257,6 +257,31 @@ event and return their output.
     transition is not committed. The parent's `retry` and `catch` handle
     the error as for a task: a retry starts every branch again;
   - nesting is bounded by the definition's depth limit (3 levels).
+- As built (wf-functions):
+  - `start(name, input = {}, {runId})` from `tagline:workflow` returns the
+    run ID (32 hex characters when none is given) at once. It needs the
+    grant (`"workflows": ["name"]` in the manifest, `--workflow name` on
+    deploy) and a workflow of that name, else it throws `permission-denied`
+    or `not-found`; in `tagline-fn run` it throws `unavailable`;
+  - the start is an outbox event (type `workflow.start` to
+    `workflow:<name>`) in the function's transaction, or its own when none
+    is open; it counts against the invocation's published events. The
+    relay creates the run from it, at the workflow's latest version then,
+    on the function's trace. Until then the run is not found. A start
+    that can no longer happen (the workflow deleted, a task's function
+    gone, the run ID taken by another workflow) is dropped with a
+    `start_dropped` warning; a known run ID starts nothing new;
+  - `POST .../runs/:runId/cancel` ends a running run and its branch runs
+    at once as `cancelled`, with error `cancelled`. A function already
+    running for it finishes, but its transition is not committed, and the
+    step queued for later (a wait, a retry) does nothing when it comes
+    due. An ended run is 409 `run_ended`; a branch run is 409
+    `branch_run` (cancel its parent);
+  - ended runs are kept 30 days. Each run created deletes up to 100 runs
+    that ended before that, with their history; a branch run goes when
+    its parent has ended too;
+  - `tagline-fn workflow deploy | start | runs | run | cancel | list`
+    call the API.
 
 ### Observability
 

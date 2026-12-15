@@ -18,6 +18,7 @@
 //!             "documents": {"devices": ["read", "write"], "alerts": ["write"]},
 //!             "publish": ["alerts-webhook", "function:audit"],
 //!             "secrets": ["jwt-key"],
+//!             "workflows": ["orders"],
 //!             "jwks": ["https://idp.example/.well-known/jwks.json"]}}
 //! ```
 
@@ -31,6 +32,7 @@ pub const max_publish_grants = 32;
 pub const max_triggers = 16;
 pub const max_collection_grants = 32;
 pub const max_secret_grants = 32;
+pub const max_workflow_grants = 32;
 pub const max_key_set_grants = 8;
 pub const max_key_set_url_bytes = 512;
 pub const function_destination_prefix = "function:";
@@ -168,6 +170,8 @@ pub const Manifest = struct {
     secrets: []const []const u8 = &.{},
     /// JWKS URLs `jwt.verify` may fetch keys from.
     key_sets: []const []const u8 = &.{},
+    /// Workflows `tagline:workflow` may start runs of (ADR-0016).
+    workflows: []const []const u8 = &.{},
     /// Lines below this level are dropped in the runtime (ADR-0012).
     log_level: runtime.LogLevel = .info,
     /// Keep a redacted copy of each event with its invocation record, for
@@ -207,6 +211,7 @@ pub const Manifest = struct {
             .documents = self.documents,
             .secrets = self.secrets,
             .key_sets = self.key_sets,
+            .workflows = self.workflows,
         };
     }
 
@@ -294,6 +299,10 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
         try w.writeAll(",\"jwks\":");
         try std.json.Stringify.value(self.key_sets, .{}, w);
     }
+    if (self.workflows.len != 0) {
+        try w.writeAll(",\"workflows\":");
+        try std.json.Stringify.value(self.workflows, .{}, w);
+    }
     try w.writeAll("}}");
 }
 
@@ -322,6 +331,7 @@ const RawGrants = struct {
     publish: []const []const u8 = &.{},
     secrets: []const []const u8 = &.{},
     jwks: []const []const u8 = &.{},
+    workflows: []const []const u8 = &.{},
 };
 
 const RawDebug = struct {
@@ -415,6 +425,12 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         if (!validKeySetUrl(url)) return error.InvalidGrant;
         for (key_sets[0..index]) |earlier| if (std.mem.eql(u8, earlier, url)) return error.InvalidGrant;
     }
+    const workflows = raw.grants.workflows;
+    if (workflows.len > max_workflow_grants) return error.InvalidGrant;
+    for (workflows, 0..) |name, index| {
+        if (!validName(name)) return error.InvalidGrant;
+        for (workflows[0..index]) |earlier| if (std.mem.eql(u8, earlier, name)) return error.InvalidGrant;
+    }
 
     return .{
         .arena = arena,
@@ -427,6 +443,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
         .documents = document_grants,
         .secrets = secrets,
         .key_sets = key_sets,
+        .workflows = workflows,
         .log_level = raw.log_level,
         .capture_events = raw.debug.capture_events,
     };
@@ -812,6 +829,19 @@ test "stream triggers and per-connection destinations" {
     try std.testing.expect(streamTarget("stream:chat").?.connection == null);
     try std.testing.expectEqualStrings("stream:chat", StreamTarget.channelDestination("stream:chat@a1b2"));
     try std.testing.expect(validDestination("stream:chat@a1b2") and !validDestination("stream:chat@") and !validDestination("stream:chat@a-b"));
+}
+
+test "workflow grants are names, without repeats, and round-trip" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var manifest = try parse(std.testing.allocator, "{\"grants\":{\"workflows\":[\"orders\",\"refunds\"]}}");
+    defer manifest.deinit();
+    try std.testing.expectEqual(@as(usize, 2), manifest.grants().workflows.len);
+    const canonical = try manifest.canonicalJson(a);
+    try std.testing.expect(std.mem.endsWith(u8, canonical, "\"workflows\":[\"orders\",\"refunds\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"workflows\":[\"Bad Name\"]}}"));
+    try std.testing.expectError(error.InvalidGrant, parse(a, "{\"grants\":{\"workflows\":[\"o\",\"o\"]}}"));
 }
 
 test "secrets and jwks grants round-trip" {

@@ -64,7 +64,8 @@ pub fn ensureSchema(db: *Db) !void {
         try db.exec(sql);
     }
     try db.exec(
-        "CREATE INDEX IF NOT EXISTS workflow_runs_by_parent ON workflow_runs(parent_run_id, parent_transition, branch_index) WHERE parent_run_id IS NOT NULL;" ++
+        "CREATE INDEX IF NOT EXISTS workflow_runs_by_end ON workflow_runs(ended_at_ms) WHERE ended_at_ms IS NOT NULL;" ++
+            "CREATE INDEX IF NOT EXISTS workflow_runs_by_parent ON workflow_runs(parent_run_id, parent_transition, branch_index) WHERE parent_run_id IS NOT NULL;" ++
             "CREATE TABLE IF NOT EXISTS workflow_branch_results (" ++
             "parent_run_id TEXT NOT NULL, parent_transition INTEGER NOT NULL, branch_index INTEGER NOT NULL, output TEXT NOT NULL, " ++
             "PRIMARY KEY (parent_run_id, parent_transition, branch_index));",
@@ -211,6 +212,86 @@ pub fn parseStep(arena: std.mem.Allocator, payload: []const u8) !Step {
     const step = try std.json.parseFromSliceLeaky(Step, arena, payload, .{});
     if (!validRunId(step.runId) or step.transition < 1) return error.InvalidStep;
     return step;
+}
+
+/// A run a function started (`tagline:workflow`), from its event's payload.
+pub const StartRequest = struct {
+    runId: []const u8,
+    input: std.json.Value,
+    traceId: ?[]const u8 = null,
+};
+
+pub fn parseStart(arena: std.mem.Allocator, payload: []const u8) !StartRequest {
+    const Envelope = struct { start: StartRequest };
+    const parsed = try std.json.parseFromSliceLeaky(Envelope, arena, payload, .{});
+    if (!validRunId(parsed.start.runId)) return error.InvalidStart;
+    return parsed.start;
+}
+
+pub const Cancelled = enum { cancelled, not_found, ended, branch };
+
+/// Cancel a running top-level run and its branch runs, now. A step already
+/// in flight finds the run ended and commits nothing.
+pub fn cancel(db: *Db, run_id: []const u8, cause: []const u8, now_ms: i64) !Cancelled {
+    var transaction = try db.beginTransaction();
+    errdefer transaction.rollback();
+    const tx = transaction.db();
+    {
+        const stmt = try tx.prepare("SELECT status, parent_run_id IS NOT NULL FROM workflow_runs WHERE run_id = ?;");
+        defer stmt.deinit();
+        try stmt.bindText(1, run_id);
+        if (stmt.step() != .row) {
+            transaction.rollback();
+            return .not_found;
+        }
+        const status = stmt.readText(0) orelse "";
+        const is_branch = stmt.readInt64(1) != 0;
+        if (is_branch or !std.mem.eql(u8, status, "running")) {
+            transaction.rollback();
+            return if (is_branch) .branch else .ended;
+        }
+    }
+    const stmt = try tx.prepare(
+        "WITH RECURSIVE doomed(id) AS (SELECT ?1 " ++
+            "UNION SELECT r.run_id FROM workflow_runs r JOIN doomed d ON r.parent_run_id = d.id WHERE r.status = 'running') " ++
+            "UPDATE workflow_runs SET status = 'cancelled', state = NULL, branches_pending = NULL, error = 'cancelled', cause = ?2, " ++
+            "updated_at_ms = ?3, ended_at_ms = ?3 WHERE run_id IN doomed AND status = 'running';",
+    );
+    defer stmt.deinit();
+    try stmt.bindText(1, run_id);
+    try stmt.bindText(2, cause);
+    try stmt.bindInt64(3, now_ms);
+    try stmt.expectDone();
+    try transaction.commit();
+    return .cancelled;
+}
+
+/// Delete at most `limit` runs that ended before `cutoff_ms`, with their
+/// history; a branch run waits until its parent has ended too.
+pub fn prune(db: *Db, cutoff_ms: i64, limit: usize) !usize {
+    var transaction = try db.beginTransaction();
+    errdefer transaction.rollback();
+    const tx = transaction.db();
+    try tx.exec("CREATE TEMP TABLE IF NOT EXISTS workflow_pruned(run_id TEXT PRIMARY KEY);");
+    try tx.exec("DELETE FROM workflow_pruned;");
+    {
+        const stmt = try tx.prepare(
+            "INSERT INTO workflow_pruned(run_id) SELECT r.run_id FROM workflow_runs r " ++
+                "WHERE r.status <> 'running' AND r.ended_at_ms < ?1 " ++
+                "AND (r.parent_run_id IS NULL OR NOT EXISTS (SELECT 1 FROM workflow_runs p WHERE p.run_id = r.parent_run_id AND p.status = 'running')) " ++
+                "ORDER BY r.ended_at_ms LIMIT ?2;",
+        );
+        defer stmt.deinit();
+        try stmt.bindInt64(1, cutoff_ms);
+        try stmt.bindInt64(2, @as(i64, @intCast(limit)));
+        try stmt.expectDone();
+    }
+    try tx.exec("DELETE FROM workflow_history WHERE run_id IN (SELECT run_id FROM workflow_pruned);");
+    try tx.exec("DELETE FROM workflow_branch_results WHERE parent_run_id IN (SELECT run_id FROM workflow_pruned);");
+    try tx.exec("DELETE FROM workflow_runs WHERE run_id IN (SELECT run_id FROM workflow_pruned);");
+    const pruned = tx.changes();
+    try transaction.commit();
+    return @intCast(pruned);
 }
 
 fn enqueueStep(tx: *Db, tenant_id: []const u8, workflow: []const u8, run_id: []const u8, transition: i64, now_ms: i64, available_at_ms: i64) !void {
@@ -873,6 +954,55 @@ test "fork starts a run per branch; the last branch to end queues the join once;
     try testing.expectEqual(@as(i64, 1), try stepCount(db, "wf:p:4"));
     // A cancelled branch's own end changes nothing.
     try testing.expectEqual(Committed.stale, try endBranch(db, "c1", .{ .run_id = "p", .transition = 3, .branch_index = 1 }, .{ .succeeded = .{ .output = "1" } }));
+}
+
+test "cancel ends a run and its branches; prune deletes runs that ended long ago" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const db = try openTenant(&tmp);
+    defer db.destroy();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{ "p", "done" }) |id| _ = try start(db, .{ .tenant_id = "acme", .run_id = id, .workflow = "w", .version = 1, .start_state = "s", .input = "{}", .trace_id = "t", .now_ms = 0 });
+    const branches = [_]Branch{.{ .run_id = "b", .branch_index = 0, .branch_path = "s:0", .start_state = "x" }};
+    _ = try fork(db, .{ .tenant_id = "acme", .run_id = "p", .workflow = "w", .version = 1, .transition = 1, .input = "{}", .trace_id = "t", .branches = &branches, .now_ms = 1 });
+    _ = try commit(db, .{ .tenant_id = "acme", .run_id = "done", .workflow = "w", .transition = 1, .state = "s", .state_type = "pass", .attempt = 1, .started_at_ms = 0, .now_ms = 100, .outcome = .{ .succeeded = .{ .output = "1" } } });
+
+    try testing.expectEqual(Cancelled.branch, try cancel(db, "b", "by admin", 200));
+    try testing.expectEqual(Cancelled.ended, try cancel(db, "done", "by admin", 200));
+    try testing.expectEqual(Cancelled.not_found, try cancel(db, "nope", "by admin", 200));
+    try testing.expectEqual(Cancelled.cancelled, try cancel(db, "p", "by admin", 200));
+    const parent = (try get(db, a, "p")).?;
+    try testing.expectEqual(Status.cancelled, parent.status);
+    try testing.expectEqualStrings("cancelled", parent.@"error".?);
+    try testing.expectEqualStrings("by admin", parent.cause.?);
+    try testing.expectEqual(@as(?i64, 200), parent.ended_at_ms);
+    try testing.expectEqual(Status.cancelled, (try get(db, a, "b")).?.status);
+    try testing.expectEqual(Cancelled.ended, try cancel(db, "p", "again", 300));
+    // The step in flight commits nothing.
+    try testing.expectEqual(Committed.stale, try commit(db, .{ .tenant_id = "acme", .run_id = "p", .workflow = "w", .transition = 2, .state = "s", .state_type = "parallel", .attempt = 1, .started_at_ms = 0, .now_ms = 300, .outcome = .{ .succeeded = .{ .output = "1" } } }));
+
+    // "done" ended at 100, "p" and "b" at 200.
+    try testing.expectEqual(@as(usize, 0), try prune(db, 100, 10));
+    try testing.expectEqual(@as(usize, 1), try prune(db, 150, 10));
+    try testing.expect(try get(db, a, "done") == null);
+    try testing.expectEqual(@as(usize, 0), (try history(db, a, "done")).len);
+    try testing.expectEqual(@as(usize, 1), try prune(db, 1000, 1));
+    try testing.expectEqual(@as(usize, 1), try prune(db, 1000, 1));
+    try testing.expect(try get(db, a, "p") == null);
+    try testing.expect(try get(db, a, "b") == null);
+    // A branch whose parent still runs is kept.
+    _ = try start(db, .{ .tenant_id = "acme", .run_id = "q", .workflow = "w", .version = 1, .start_state = "s", .input = "{}", .trace_id = "t", .now_ms = 0 });
+    const more = [_]Branch{.{ .run_id = "c", .branch_index = 0, .branch_path = "s:0", .start_state = "x" }};
+    _ = try fork(db, .{ .tenant_id = "acme", .run_id = "q", .workflow = "w", .version = 1, .transition = 1, .input = "{}", .trace_id = "t", .branches = &more, .now_ms = 1 });
+    _ = try endBranch(db, "c", .{ .run_id = "q", .transition = 1, .branch_index = 0 }, .{ .succeeded = .{ .output = "1" } });
+    try testing.expectEqual(@as(usize, 0), try prune(db, 1000, 10));
+
+    const request = try parseStart(a, "{\"start\":{\"runId\":\"r-1\",\"input\":{\"a\":[1]},\"traceId\":\"abc\"}}");
+    try testing.expectEqualStrings("r-1", request.runId);
+    try testing.expectEqualStrings("abc", request.traceId.?);
+    try testing.expectError(error.InvalidStart, parseStart(a, "{\"start\":{\"runId\":\"bad id\",\"input\":1}}"));
 }
 
 test "the parallel columns are added to a tenant database created before them" {
