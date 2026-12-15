@@ -63,6 +63,10 @@ pub const Limits = struct {
     max_in_values: usize = 30,
     /// Ids one `getMany` reads.
     max_batch_ids: usize = 100,
+    /// Includes in one `get` or `query` (ADR-0014 Include).
+    max_includes: usize = 4,
+    /// Distinct referenced ids one `get` or `query` resolves.
+    max_included_ids: usize = 1000,
     max_field_bytes: usize = 256,
     max_field_depth: usize = 16,
     /// SQLite VM steps one query may take. It bounds queries on fields that
@@ -344,16 +348,22 @@ pub fn getMany(store: *Store, allocator: std.mem.Allocator, collection: []const 
     @memset(documents, null);
     errdefer freeMany(allocator, documents);
     if (ids.len == 0) return documents;
+    var locked = try store.lockConnection();
+    defer locked.release();
+    try readBatch(locked.conn, allocator, collection, ids, documents);
+    return documents;
+}
 
+/// Read `ids` (valid, at most the batch limit) into `documents`, one slot
+/// per id, with one statement.
+fn readBatch(conn: sqlite.Connection, allocator: std.mem.Allocator, collection: []const u8, ids: []const []const u8, documents: []?Document) Error!void {
     var sql: std.ArrayList(u8) = .empty;
     defer sql.deinit(allocator);
     try sql.appendSlice(allocator, "SELECT id, json(data), version, created_at_ms, updated_at_ms FROM documents WHERE collection = ?1 AND id IN (");
     for (0..ids.len) |index| try sql.print(allocator, "{s}?{d}", .{ if (index == 0) "" else ", ", index + 2 });
     try sql.appendSlice(allocator, ");");
 
-    var locked = try store.lockConnection();
-    defer locked.release();
-    const statement = try locked.conn.prepare(sql.items);
+    const statement = try conn.prepare(sql.items);
     defer statement.deinit();
     try statement.bindText(1, collection);
     for (ids, 0..) |id, index| try statement.bindText(index + 2, id);
@@ -367,8 +377,213 @@ pub fn getMany(store: *Store, allocator: std.mem.Allocator, collection: []const 
             kept = true;
         }
     }
-    return documents;
 }
+
+// --- includes (ADR-0014) ------------------------------------------------------------
+
+/// Resolve the ids in `field` of each document against collection `from`.
+/// The field holds a string id or an array of them.
+pub const Include = struct {
+    field: []const u8,
+    from: []const u8,
+};
+
+/// The referenced documents of one collection, each once.
+pub const Included = struct {
+    collection: []u8,
+    documents: []Document,
+};
+
+pub fn freeIncluded(allocator: std.mem.Allocator, included: []Included) void {
+    for (included) |*group| {
+        for (group.documents) |*document| document.deinit();
+        allocator.free(group.documents);
+        allocator.free(group.collection);
+    }
+    allocator.free(included);
+}
+
+fn validateIncludes(include: []const Include, limits: Limits) Error!void {
+    if (include.len > limits.max_includes) return error.InvalidQuery;
+    for (include) |entry| {
+        if (!validField(entry.field, limits)) return error.InvalidField;
+        if (!validCollection(entry.from, limits)) return error.InvalidCollection;
+    }
+}
+
+/// A read transaction, so a document and its references are one snapshot;
+/// nothing when a transaction is already open on the connection.
+const Snapshot = struct {
+    conn: sqlite.Connection,
+    began: bool,
+
+    fn begin(conn: sqlite.Connection) Error!Snapshot {
+        if (c.sqlite3_get_autocommit(conn.handle) == 0) return .{ .conn = conn, .began = false };
+        try conn.exec("BEGIN;");
+        return .{ .conn = conn, .began = true };
+    }
+
+    /// Ends the read; it changed nothing, so a failure to end it is not
+    /// the caller's.
+    fn end(self: Snapshot) void {
+        if (self.began) self.conn.exec("COMMIT;") catch self.conn.exec("ROLLBACK;") catch {};
+    }
+};
+
+/// The documents the `include` fields of `documents` name, grouped by
+/// collection. Ids that are not strings or not valid are skipped, as are
+/// documents that do not exist.
+fn resolveIncludes(conn: sqlite.Connection, allocator: std.mem.Allocator, documents: []const Document, include: []const Include, limits: Limits) Error![]Included {
+    var arena_state = std.heap.ArenaAllocator.init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // The ids wanted from each collection, in the order first seen.
+    var groups: std.ArrayList(struct { from: []const u8, ids: std.StringArrayHashMapUnmanaged(void) }) = .empty;
+    var total: usize = 0;
+    for (include) |entry| {
+        const group = for (groups.items) |*group| {
+            if (std.mem.eql(u8, group.from, entry.from)) break group;
+        } else blk: {
+            try groups.append(arena, .{ .from = entry.from, .ids = .empty });
+            break :blk &groups.items[groups.items.len - 1];
+        };
+        for (documents) |document| {
+            const data = std.json.parseFromSliceLeaky(std.json.Value, arena, document.data, .{}) catch continue;
+            const value = fieldValue(data, entry.field) orelse continue;
+            const candidates: []const std.json.Value = switch (value) {
+                .string => &.{value},
+                .array => |array| array.items,
+                else => continue,
+            };
+            for (candidates) |candidate| {
+                const id = switch (candidate) {
+                    .string => |text| text,
+                    else => continue,
+                };
+                if (!validId(id, limits)) continue;
+                const slot = try group.ids.getOrPut(arena, id);
+                if (slot.found_existing) continue;
+                total += 1;
+                if (total > limits.max_included_ids) return error.TooManyIds;
+            }
+        }
+    }
+
+    var result: std.ArrayList(Included) = .empty;
+    errdefer {
+        for (result.items) |*group| {
+            for (group.documents) |*document| document.deinit();
+            allocator.free(group.documents);
+            allocator.free(group.collection);
+        }
+        result.deinit(allocator);
+    }
+    for (groups.items) |group| {
+        const ids = group.ids.keys();
+        var found: std.ArrayList(Document) = .empty;
+        errdefer {
+            for (found.items) |*document| document.deinit();
+            found.deinit(allocator);
+        }
+        var start: usize = 0;
+        while (start < ids.len) : (start += limits.max_batch_ids) {
+            const batch = ids[start..@min(ids.len, start + limits.max_batch_ids)];
+            const slots = try arena.alloc(?Document, batch.len);
+            @memset(slots, null);
+            errdefer for (slots) |*slot| if (slot.*) |*document| document.deinit();
+            try readBatch(conn, allocator, group.from, batch, slots);
+            try found.ensureUnusedCapacity(allocator, batch.len);
+            for (slots) |slot| if (slot) |document| found.appendAssumeCapacity(document);
+        }
+        const collection = try allocator.dupe(u8, group.from);
+        errdefer allocator.free(collection);
+        const owned = try found.toOwnedSlice(allocator);
+        errdefer {
+            for (owned) |*document| document.deinit();
+            allocator.free(owned);
+        }
+        try result.append(allocator, .{ .collection = collection, .documents = owned });
+    }
+    return result.toOwnedSlice(allocator);
+}
+
+/// The value at a dotted field path of a document, or null.
+fn fieldValue(data: std.json.Value, field: []const u8) ?std.json.Value {
+    var value = data;
+    var parts = std.mem.splitScalar(u8, field, '.');
+    while (parts.next()) |part| {
+        value = switch (value) {
+            .object => |object| object.get(part) orelse return null,
+            else => return null,
+        };
+    }
+    return value;
+}
+
+/// A document with the documents its include fields name.
+pub const Resolved = struct {
+    allocator: std.mem.Allocator,
+    document: Document,
+    included: []Included,
+
+    pub fn deinit(self: *Resolved) void {
+        self.document.deinit();
+        freeIncluded(self.allocator, self.included);
+        self.* = undefined;
+    }
+};
+
+/// `get` with includes: the document and its references, one snapshot.
+pub fn getIncluding(store: *Store, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, include: []const Include, limits: Limits) Error!?Resolved {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (!validId(id, limits)) return error.InvalidDocumentId;
+    try validateIncludes(include, limits);
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const snapshot = try Snapshot.begin(locked.conn);
+    defer snapshot.end();
+    var slots = [_]?Document{null};
+    try readBatch(locked.conn, allocator, collection, &.{id}, &slots);
+    var document = slots[0] orelse return null;
+    errdefer document.deinit();
+    const included = try resolveIncludes(locked.conn, allocator, (&document)[0..1], include, limits);
+    return .{ .allocator = allocator, .document = document, .included = included };
+}
+
+/// `getMany` with includes: the batch and the documents it names, one
+/// snapshot.
+pub fn getManyIncluding(store: *Store, allocator: std.mem.Allocator, collection: []const u8, ids: []const []const u8, include: []const Include, limits: Limits) Error!ResolvedMany {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (ids.len > limits.max_batch_ids) return error.TooManyIds;
+    for (ids) |id| if (!validId(id, limits)) return error.InvalidDocumentId;
+    try validateIncludes(include, limits);
+    const slots = try allocator.alloc(?Document, ids.len);
+    @memset(slots, null);
+    errdefer freeMany(allocator, slots);
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const snapshot = try Snapshot.begin(locked.conn);
+    defer snapshot.end();
+    if (ids.len > 0) try readBatch(locked.conn, allocator, collection, ids, slots);
+    var found: std.ArrayList(Document) = .empty;
+    defer found.deinit(allocator);
+    for (slots) |slot| if (slot) |document| try found.append(allocator, document);
+    const included = try resolveIncludes(locked.conn, allocator, found.items, include, limits);
+    return .{ .allocator = allocator, .documents = slots, .included = included };
+}
+
+pub const ResolvedMany = struct {
+    allocator: std.mem.Allocator,
+    documents: []?Document,
+    included: []Included,
+
+    pub fn deinit(self: *ResolvedMany) void {
+        freeMany(self.allocator, self.documents);
+        freeIncluded(self.allocator, self.included);
+        self.* = undefined;
+    }
+};
 
 /// Free what `getMany` returned.
 pub fn freeMany(allocator: std.mem.Allocator, documents: []?Document) void {
@@ -479,6 +694,8 @@ pub const Query = struct {
     limit: usize = 50,
     /// The opaque cursor of the previous page.
     cursor: ?[]const u8 = null,
+    /// References to resolve beside the page (ADR-0014).
+    include: []const Include = &.{},
 };
 
 pub const QueryPage = struct {
@@ -486,11 +703,14 @@ pub const QueryPage = struct {
     documents: []Document,
     /// Pass to the next query to continue; null on the last page.
     cursor: ?[]u8,
+    /// The documents the query's includes name; empty without includes.
+    included: []Included = &.{},
 
     pub fn deinit(self: *QueryPage) void {
         for (self.documents) |*document| document.deinit();
         self.allocator.free(self.documents);
         if (self.cursor) |cursor| self.allocator.free(cursor);
+        if (self.included.len > 0) freeIncluded(self.allocator, self.included);
         self.* = undefined;
     }
 };
@@ -515,6 +735,7 @@ pub fn query(store: *Store, allocator: std.mem.Allocator, collection: []const u8
         }
     }
     if (spec.order) |order| if (!validField(order.field, limits)) return error.InvalidField;
+    try validateIncludes(spec.include, limits);
 
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
@@ -524,6 +745,9 @@ pub fn query(store: *Store, allocator: std.mem.Allocator, collection: []const u8
     var locked = try store.lockConnection();
     defer locked.release();
     const conn = locked.conn;
+    // With includes, the page and its references are one snapshot.
+    const snapshot: Snapshot = if (spec.include.len > 0) try Snapshot.begin(conn) else .{ .conn = conn, .began = false };
+    defer snapshot.end();
     if (limits.require_indexes) {
         for (spec.filters) |filter| if (!try isIndexed(conn, collection, filter.field)) return error.IndexRequired;
         if (spec.order) |order| if (!try isIndexed(conn, collection, order.field)) return error.IndexRequired;
@@ -610,7 +834,9 @@ pub fn query(store: *Store, allocator: std.mem.Allocator, collection: []const u8
         last_order_value = if (spec.order != null) try orderValue(arena, statement, 5) else .null;
         try documents.append(allocator, document);
     }
-    return .{ .allocator = allocator, .documents = try documents.toOwnedSlice(allocator), .cursor = cursor };
+    const included: []Included = if (spec.include.len > 0) try resolveIncludes(conn, allocator, documents.items, spec.include, limits) else &.{};
+    errdefer if (included.len > 0) freeIncluded(allocator, included);
+    return .{ .allocator = allocator, .documents = try documents.toOwnedSlice(allocator), .cursor = cursor, .included = included };
 }
 
 const Budget = struct {
@@ -782,9 +1008,54 @@ pub fn parseQuery(arena: std.mem.Allocator, json: []const u8, limits: Limits) Er
                 .string => |s| s,
                 else => return error.InvalidCursor,
             };
+        } else if (std.mem.eql(u8, key, "include")) {
+            spec.include = try parseIncludeValue(arena, value, limits);
         } else return error.InvalidQuery;
     }
     return spec;
+}
+
+/// `[{"field": f, "from": collection}, ...]`, or null for none.
+pub fn parseIncludeValue(arena: std.mem.Allocator, value: std.json.Value, limits: Limits) Error![]const Include {
+    const items = switch (value) {
+        .array => |array| array.items,
+        .null => return &.{},
+        else => return error.InvalidQuery,
+    };
+    if (items.len > limits.max_includes) return error.InvalidQuery;
+    const include = try arena.alloc(Include, items.len);
+    for (items, include) |item, *entry| {
+        const object = switch (item) {
+            .object => |object| object,
+            else => return error.InvalidQuery,
+        };
+        if (object.count() != 2) return error.InvalidQuery;
+        entry.* = .{
+            .field = switch (object.get("field") orelse return error.InvalidQuery) {
+                .string => |text| text,
+                else => return error.InvalidQuery,
+            },
+            .from = switch (object.get("from") orelse return error.InvalidQuery) {
+                .string => |text| text,
+                else => return error.InvalidQuery,
+            },
+        };
+    }
+    try validateIncludes(include, limits);
+    return include;
+}
+
+/// `field:collection,field:collection`, as the HTTP `include` parameter.
+pub fn parseIncludeParam(arena: std.mem.Allocator, text: []const u8, limits: Limits) Error![]const Include {
+    var list: std.ArrayList(Include) = .empty;
+    var parts = std.mem.splitScalar(u8, text, ',');
+    while (parts.next()) |part| {
+        if (list.items.len == limits.max_includes) return error.InvalidQuery;
+        const colon = std.mem.findScalar(u8, part, ':') orelse return error.InvalidQuery;
+        try list.append(arena, .{ .field = part[0..colon], .from = part[colon + 1 ..] });
+    }
+    try validateIncludes(list.items, limits);
+    return list.items;
 }
 
 fn parseFilter(arena: std.mem.Allocator, item: std.json.Value, limits: Limits) Error!Filter {

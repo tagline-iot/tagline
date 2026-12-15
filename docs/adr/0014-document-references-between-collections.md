@@ -76,7 +76,9 @@ joins are not added.
 
 ### Include
 
-`get` and `query` accept an `include` list:
+`get` and `query` accept an `include` list: in the query spec, and as
+`db.get(collection, id, { include })`, whose document then has an
+`included` property.
 
 ```js
 const page = await db.query("posts", {
@@ -111,8 +113,15 @@ const page = await db.query("posts", {
   document read with `include` can be written back unchanged.
 - Bounds: at most 4 includes per call, one level only (included documents
   are not resolved further), and at most 1,000 referenced ids per call.
-  More fails with `resource-exhausted`, and the caller pages with a smaller
-  limit.
+  More fails with `resource-exhausted` (HTTP 400 `too_many_ids`), and the
+  caller pages with a smaller limit. A list that is not
+  `[{field, from}]`, or more than 4 entries, is `invalid-argument`.
+- Includes naming the same `from` collection share one group, so
+  `{authorId: users}` and `{editorId: users}` give one `included.users`.
+- A read that is not inside a transaction is wrapped in a SQLite read
+  transaction (`BEGIN` … `COMMIT`), so its snapshot also holds against
+  other connections to the tenant database. Inside `transaction()`, the
+  references see the transaction's own writes.
 - Over HTTP, `POST /api/query/:tenant/:collection` and
   `/api/batch-get/...` accept the same `include` in their body, and
   `GET /api/data/:tenant/:collection/:id` accepts

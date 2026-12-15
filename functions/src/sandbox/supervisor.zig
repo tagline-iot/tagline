@@ -393,8 +393,9 @@ const Session = struct {
             .doc_get => {
                 const collection = try r.bytes();
                 const id = try r.bytes();
+                const include = try r.bytes();
                 try r.end();
-                try w.optionalBytes(try host.docGet(arena, collection, id));
+                try w.optionalBytes(try host.docGet(arena, collection, id, include));
             },
             .doc_write => {
                 const op_value = try child_mod.decodeWriteOp(r);

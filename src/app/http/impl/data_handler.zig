@@ -1,12 +1,16 @@
 //! Tenant documents over HTTP (ADR-0005).
 //!
-//!     GET    /api/data/:tenant/:collection/:id     read; ETag is the version
+//!     GET    /api/data/:tenant/:collection/:id     read; ETag is the version;
+//!                                                  ?include=field:collection,...
 //!     PUT    /api/data/:tenant/:collection/:id     replace or create
 //!     PATCH  /api/data/:tenant/:collection/:id     RFC 7396 merge patch
 //!     DELETE /api/data/:tenant/:collection/:id     delete
 //!     POST   /api/data/:tenant/:collection         create with a generated id
-//!     POST   /api/query/:tenant/:collection        {where, orderBy, limit, cursor}
-//!     POST   /api/batch-get/:tenant/:collection    {ids}: documents by id, in order
+//!     POST   /api/query/:tenant/:collection        {where, orderBy, limit, cursor, include}
+//!     POST   /api/batch-get/:tenant/:collection    {ids, include}: documents by id, in order
+//!
+//! `include` resolves references (ADR-0014): the answer gets
+//! `"included": {collection: {id: document}}` beside the documents.
 //!     GET    /api/changes/:tenant?after=&limit=    the change feed
 //!     GET    /api/indexes/:tenant/:collection      declared indexes
 //!     PUT    /api/indexes/:tenant/:collection/:field
@@ -72,13 +76,13 @@ fn documentError(ctx: *Context, err: anyerror) !void {
         error.InvalidDocumentId => fail(ctx, .bad_request, "invalid_id", "document ids are UTF-8 without '/' or NUL, at most 256 bytes"),
         error.InvalidDocument => fail(ctx, .bad_request, "invalid_document", "the body must be a JSON object"),
         error.DocumentTooLarge => fail(ctx, .bad_request, "document_too_large", "the document is larger than the limit"),
-        error.InvalidQuery, error.InvalidLimit => fail(ctx, .bad_request, "invalid_query", "expected {\"where\": [[field, op, value]], \"orderBy\": field | [field, \"asc\"|\"desc\"], \"limit\": n, \"cursor\": c}"),
+        error.InvalidQuery, error.InvalidLimit => fail(ctx, .bad_request, "invalid_query", "expected {\"where\": [[field, op, value]], \"orderBy\": field | [field, \"asc\"|\"desc\"], \"limit\": n, \"cursor\": c, \"include\": [{\"field\": f, \"from\": collection}]}"),
         error.InvalidField => fail(ctx, .bad_request, "invalid_field", "field paths are dot-separated names"),
         error.InvalidCursor => fail(ctx, .bad_request, "invalid_cursor", "the cursor does not belong to this query"),
         error.QueryTooExpensive => fail(ctx, .unprocessable_entity, "query_too_expensive", "the query scanned too much; declare an index on the filtered or ordered field"),
         error.IndexRequired => fail(ctx, .unprocessable_entity, "index_required", "declare an index on the filtered or ordered field"),
         error.ChangeFeedTruncated => fail(ctx, .gone, "change_feed_truncated", "changes after this position were pruned; resume from the head"),
-        error.TooManyIds => fail(ctx, .bad_request, "too_many_ids", "at most 100 ids in one batch"),
+        error.TooManyIds => fail(ctx, .bad_request, "too_many_ids", "too many ids: at most 100 in one batch, and 1000 referenced ids in one read"),
         error.Busy => {
             try ctx.res.setHeader("Retry-After", "1");
             try fail(ctx, .service_unavailable, "busy", "the tenant database is busy; retry later");
@@ -123,12 +127,28 @@ pub fn get(ctx: *Context) !void {
     const t = (try target(ctx, false)) orelse return;
     const collection = ctx.param("collection") orelse return error.BadRequest;
     const id = ctx.param("id") orelse return error.BadRequest;
-    var document = (documents.get(t.store, ctx.allocator, collection, id, t.service.documentLimits()) catch |err| return documentError(ctx, err)) orelse
+    const limits = t.service.documentLimits();
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(ctx.res.allocator);
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    if (try ctx.req.queryParamAlloc(arena.allocator(), "include")) |param| {
+        const include = documents.parseIncludeParam(arena.allocator(), param, limits) catch |err| return documentError(ctx, err);
+        var resolved = (documents.getIncluding(t.store, ctx.allocator, collection, id, include, limits) catch |err| return documentError(ctx, err)) orelse
+            return fail(ctx, .not_found, "not_found", "no such document");
+        defer resolved.deinit();
+        try setVersionHeader(ctx, resolved.document.version);
+        try functions.host.writeDocumentJson(&out, ctx.res.allocator, resolved.document);
+        out.items.len -= 1; // the closing brace
+        try out.appendSlice(ctx.res.allocator, ",\"included\":");
+        try functions.host.writeIncludedJson(&out, ctx.res.allocator, resolved.included);
+        try out.append(ctx.res.allocator, '}');
+        return sendOwnedJson(ctx, .ok, &out);
+    }
+    var document = (documents.get(t.store, ctx.allocator, collection, id, limits) catch |err| return documentError(ctx, err)) orelse
         return fail(ctx, .not_found, "not_found", "no such document");
     defer document.deinit();
     try setVersionHeader(ctx, document.version);
-    var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(ctx.res.allocator);
     try functions.host.writeDocumentJson(&out, ctx.res.allocator, document);
     try sendOwnedJson(ctx, .ok, &out);
 }
@@ -181,17 +201,9 @@ pub fn query(ctx: *Context) !void {
     const spec = documents.parseQuery(arena.allocator(), if (body.len == 0) "{}" else body, limits) catch |err| return documentError(ctx, err);
     var page = documents.query(t.store, ctx.allocator, collection, spec, limits) catch |err| return documentError(ctx, err);
     defer page.deinit();
-    const allocator = ctx.res.allocator;
     var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(allocator);
-    try out.appendSlice(allocator, "{\"docs\":[");
-    for (page.documents, 0..) |document, index| {
-        if (index != 0) try out.append(allocator, ',');
-        try functions.host.writeDocumentJson(&out, allocator, document);
-    }
-    try out.appendSlice(allocator, "],\"cursor\":");
-    if (page.cursor) |cursor| try functions.host.appendJsonString(&out, allocator, cursor) else try out.appendSlice(allocator, "null");
-    try out.append(allocator, '}');
+    defer out.deinit(ctx.res.allocator);
+    try functions.host.writeQueryPageJson(&out, ctx.res.allocator, page, spec.include.len > 0);
     try sendOwnedJson(ctx, .ok, &out);
 }
 
@@ -205,19 +217,26 @@ pub fn batchGet(ctx: *Context) !void {
     defer arena.deinit();
     const body = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), ctx.req.body, .{}) catch
         return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}");
-    const ids_value = switch (body) {
-        .object => |object| object.get("ids") orelse return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}"),
+    const object = switch (body) {
+        .object => |object| object,
         else => return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}"),
     };
+    const ids_value = object.get("ids") orelse return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}");
     const ids = functions.host.idsOf(arena.allocator(), ids_value, limits) catch |err| return documentError(ctx, err);
-    const found = documents.getMany(t.store, ctx.allocator, collection, ids, limits) catch |err| return documentError(ctx, err);
-    defer documents.freeMany(ctx.allocator, found);
+    const include = documents.parseIncludeValue(arena.allocator(), object.get("include") orelse .null, limits) catch |err| return documentError(ctx, err);
+    var resolved = documents.getManyIncluding(t.store, ctx.allocator, collection, ids, include, limits) catch |err| return documentError(ctx, err);
+    defer resolved.deinit();
     const allocator = ctx.res.allocator;
-    const list = try functions.host.writeDocumentsJson(allocator, found);
+    const list = try functions.host.writeDocumentsJson(allocator, resolved.documents);
     defer allocator.free(list);
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(allocator);
-    try out.print(allocator, "{{\"docs\":{s}}}", .{list});
+    try out.print(allocator, "{{\"docs\":{s}", .{list});
+    if (include.len > 0) {
+        try out.appendSlice(allocator, ",\"included\":");
+        try functions.host.writeIncludedJson(&out, allocator, resolved.included);
+    }
+    try out.append(allocator, '}');
     try sendOwnedJson(ctx, .ok, &out);
 }
 
@@ -326,4 +345,44 @@ test "batch-get reads documents by id in order, null for a missing one" {
     try batchGet(&too_many);
     try testing.expectEqual(.bad_request, too_many.res.status);
     try testing.expect(std.mem.find(u8, too_many.res.body, "too_many_ids") != null);
+}
+
+test "include: get, query and batch-get answer the referenced documents beside the result" {
+    const testing = std.testing;
+    const service_test = @import("../../functions/service_test.zig");
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    const store = try fixture.service.documentStore("acme", true);
+    _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{\"name\":\"ann\"}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "posts", .id = "p1", .data = "{\"authorId\":\"u1\"}" } }, .{});
+
+    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    services.functions = fixture.service;
+    const Request = @import("../../../lib/http/request.zig").Request;
+    const params = [_]context_mod.RouteParam{ .{ .name = "tenant", .value = "acme" }, .{ .name = "collection", .value = "posts" }, .{ .name = "id", .value = "p1" } };
+    const Case = struct { handler: *const fn (*Context) anyerror!void, target: []const u8, body: []const u8, status: response_mod.Status, contains: []const u8 };
+    const cases = [_]Case{
+        .{ .handler = get, .target = "/x?include=authorId%3Ausers", .body = "", .status = .ok, .contains = "\"included\":{\"users\":{\"u1\":{\"id\":\"u1\",\"data\":{\"name\":\"ann\"}" },
+        .{ .handler = get, .target = "/x", .body = "", .status = .ok, .contains = "{\"id\":\"p1\",\"data\":{\"authorId\":\"u1\"}" },
+        .{ .handler = get, .target = "/x?include=authorId", .body = "", .status = .bad_request, .contains = "invalid_query" },
+        .{ .handler = query, .target = "/x", .body = "{\"include\":[{\"field\":\"authorId\",\"from\":\"users\"}]}", .status = .ok, .contains = "\"cursor\":null,\"included\":{\"users\":{\"u1\":" },
+        .{ .handler = query, .target = "/x", .body = "{}", .status = .ok, .contains = "\"cursor\":null}" },
+        .{ .handler = batchGet, .target = "/x", .body = "{\"ids\":[\"p1\"],\"include\":[{\"field\":\"authorId\",\"from\":\"users\"}]}", .status = .ok, .contains = "\"included\":{\"users\":{\"u1\":" },
+        .{ .handler = batchGet, .target = "/x", .body = "{\"ids\":[\"p1\"],\"include\":[{\"field\":\"authorId\",\"from\":\"bad name\"}]}", .status = .bad_request, .contains = "invalid_collection" },
+    };
+    for (cases) |case| {
+        var ctx = Context.init(testing.allocator, services, Request.init(.GET, case.target, "/x", case.body, &.{}));
+        defer ctx.deinit();
+        try ctx.setParams(&params);
+        try case.handler(&ctx);
+        testing.expectEqual(case.status, ctx.res.status) catch |err| {
+            std.debug.print("{s} {s}: {s}\n", .{ case.target, case.body, ctx.res.body });
+            return err;
+        };
+        testing.expect(std.mem.find(u8, ctx.res.body, case.contains) != null) catch |err| {
+            std.debug.print("{s} {s}: {s}\n", .{ case.target, case.body, ctx.res.body });
+            return err;
+        };
+    }
 }

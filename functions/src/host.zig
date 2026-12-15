@@ -290,7 +290,7 @@ pub const Host = struct {
         begin: *const fn (*anyopaque) Error!void,
         commit: *const fn (*anyopaque) Error!void,
         rollback: *const fn (*anyopaque) void,
-        doc_get: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error!?[]u8,
+        doc_get: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8, []const u8) Error!?[]u8,
         doc_write: *const fn (*anyopaque, documents.WriteOp) Error!?documents.Write,
         doc_query: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
         doc_get_many: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
@@ -350,17 +350,20 @@ pub const Host = struct {
         self.vtable.rollback(self.ptr);
     }
     /// `{"id","data","version","createdAtMs","updatedAtMs"}` as JSON.
-    pub fn docGet(self: Host, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) Error!?[]u8 {
+    /// With `include_json` (a JSON include list, or "" for none), the
+    /// document also has `"included": {collection: {id: document}}`.
+    pub fn docGet(self: Host, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, include_json: []const u8) Error!?[]u8 {
         const call = CallTimings.start(self.timings, .documents);
         defer call.end();
-        return self.vtable.doc_get(self.ptr, allocator, collection, id);
+        return self.vtable.doc_get(self.ptr, allocator, collection, id, include_json);
     }
     pub fn docWrite(self: Host, op: documents.WriteOp) Error!?documents.Write {
         const call = CallTimings.start(self.timings, .documents);
         defer call.end();
         return self.vtable.doc_write(self.ptr, op);
     }
-    /// Run a JSON query spec; returns `{"docs":[...],"cursor":...}` as JSON.
+    /// Run a JSON query spec; returns `{"docs":[...],"cursor":...}` as JSON,
+    /// with `"included"` when the spec has includes.
     pub fn docQuery(self: Host, allocator: std.mem.Allocator, collection: []const u8, spec_json: []const u8) Error![]u8 {
         const call = CallTimings.start(self.timings, .documents);
         defer call.end();
@@ -637,16 +640,36 @@ pub const LocalHost = struct {
         return self.requireStore();
     }
 
-    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) Error!?[]u8 {
+    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, include_json: []const u8) Error!?[]u8 {
         const self = of(ptr);
         const store = try self.checkDocuments(collection, false);
         _ = try self.activeTx();
-        var document = (documents.get(store, self.allocator, collection, id, self.limits.documents) catch |err| return documentError(err)) orelse return null;
-        defer document.deinit();
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
-        try writeDocumentJson(&out, allocator, document);
+        if (include_json.len == 0) {
+            var document = (documents.get(store, self.allocator, collection, id, self.limits.documents) catch |err| return documentError(err)) orelse return null;
+            defer document.deinit();
+            try writeDocumentJson(&out, allocator, document);
+            return try out.toOwnedSlice(allocator);
+        }
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const include = try parseInclude(arena.allocator(), include_json, self.limits.documents);
+        try self.checkIncludes(include);
+        var resolved = (documents.getIncluding(store, self.allocator, collection, id, include, self.limits.documents) catch |err| return documentError(err)) orelse return null;
+        defer resolved.deinit();
+        try writeDocumentJson(&out, allocator, resolved.document);
+        out.items.len -= 1; // the closing brace
+        try out.appendSlice(allocator, ",\"included\":");
+        try writeIncludedJson(&out, allocator, resolved.included);
+        try out.append(allocator, '}');
         return try out.toOwnedSlice(allocator);
+    }
+
+    /// The read grant on every collection an include reads from, checked
+    /// before anything is read.
+    fn checkIncludes(self: *LocalHost, include: []const documents.Include) Error!void {
+        for (include) |entry| _ = try self.checkDocuments(entry.from, false);
     }
 
     fn docWrite(ptr: *anyopaque, op: documents.WriteOp) Error!?documents.Write {
@@ -700,18 +723,12 @@ pub const LocalHost = struct {
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const spec = documents.parseQuery(arena.allocator(), spec_json, self.limits.documents) catch |err| return documentError(err);
+        try self.checkIncludes(spec.include);
         var page = documents.query(store, self.allocator, collection, spec, self.limits.documents) catch |err| return documentError(err);
         defer page.deinit();
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
-        try out.appendSlice(allocator, "{\"docs\":[");
-        for (page.documents, 0..) |document, index| {
-            if (index != 0) try out.append(allocator, ',');
-            try writeDocumentJson(&out, allocator, document);
-        }
-        try out.appendSlice(allocator, "],\"cursor\":");
-        if (page.cursor) |cursor| try appendJsonString(&out, allocator, cursor) else try out.appendSlice(allocator, "null");
-        try out.append(allocator, '}');
+        try writeQueryPageJson(&out, allocator, page, spec.include.len > 0);
         return out.toOwnedSlice(allocator);
     }
 
@@ -752,6 +769,49 @@ pub fn idsOf(arena: std.mem.Allocator, parsed: std.json.Value, limits: documents
         else => return error.InvalidDocumentId,
     };
     return ids;
+}
+
+/// A JSON include list (`[{"field", "from"}, ...]`), for `docGet`.
+pub fn parseInclude(arena: std.mem.Allocator, include_json: []const u8, limits: documents.Limits) Error![]const documents.Include {
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, include_json, .{}) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidQuery,
+    };
+    return documents.parseIncludeValue(arena, parsed, limits) catch |err| documentError(err);
+}
+
+/// `{"docs":[...],"cursor":...}`, and `"included"` when `with_included`.
+pub fn writeQueryPageJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, page: documents.QueryPage, with_included: bool) error{OutOfMemory}!void {
+    try out.appendSlice(allocator, "{\"docs\":[");
+    for (page.documents, 0..) |document, index| {
+        if (index != 0) try out.append(allocator, ',');
+        try writeDocumentJson(out, allocator, document);
+    }
+    try out.appendSlice(allocator, "],\"cursor\":");
+    if (page.cursor) |cursor| try appendJsonString(out, allocator, cursor) else try out.appendSlice(allocator, "null");
+    if (with_included) {
+        try out.appendSlice(allocator, ",\"included\":");
+        try writeIncludedJson(out, allocator, page.included);
+    }
+    try out.append(allocator, '}');
+}
+
+/// `{collection: {id: document}}`.
+pub fn writeIncludedJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, included: []const documents.Included) error{OutOfMemory}!void {
+    try out.append(allocator, '{');
+    for (included, 0..) |group, group_index| {
+        if (group_index != 0) try out.append(allocator, ',');
+        try appendJsonString(out, allocator, group.collection);
+        try out.appendSlice(allocator, ":{");
+        for (group.documents, 0..) |document, index| {
+            if (index != 0) try out.append(allocator, ',');
+            try appendJsonString(out, allocator, document.id);
+            try out.append(allocator, ':');
+            try writeDocumentJson(out, allocator, document);
+        }
+        try out.append(allocator, '}');
+    }
+    try out.append(allocator, '}');
 }
 
 /// `[document | null, ...]` as JSON.

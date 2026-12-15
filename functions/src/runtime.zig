@@ -1507,7 +1507,7 @@ fn releaseException(context: *qjs.JSContext, value: qjs.JSValue) qjs.JSValue {
 // --- documents -------------------------------------------------------------------
 
 const db_entries = [_]Entry{
-    .{ "get", .db_get, 2 },
+    .{ "get", .db_get, 3 },
     .{ "create", .db_create, 3 },
     .{ "set", .db_set, 4 },
     .{ "update", .db_update, 4 },
@@ -1517,7 +1517,7 @@ const db_entries = [_]Entry{
 };
 
 const tx_db_entries = [_]Entry{
-    .{ "get", .tx_db_get, 2 },
+    .{ "get", .tx_db_get, 3 },
     .{ "create", .tx_db_create, 3 },
     .{ "set", .tx_db_set, 4 },
     .{ "update", .tx_db_update, 4 },
@@ -1529,7 +1529,7 @@ const tx_db_entries = [_]Entry{
 /// The async document API over the synchronous natives.
 const db_wrapper_source =
     \\(n) => Object.freeze({
-    \\  get: async (collection, id) => n.get(collection, id),
+    \\  get: async (collection, id, options) => n.get(collection, id, options),
     \\  create: async (collection, id, data) => n.create(collection, id, data),
     \\  set: async (collection, id, data, options) => n.set(collection, id, data, options),
     \\  update: async (collection, id, patch, options) => n.update(collection, id, patch, options),
@@ -1593,7 +1593,22 @@ fn dbGet(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
         .thrown => |thrown| return thrown,
     };
     defer names.deinit(self.allocator);
-    const json = self.host.docGet(self.allocator, names.collection, names.id) catch |err| return throwHost(self.ctx(), err);
+    const context = self.ctx();
+    // `{ include: [{ field, from }] }` resolves references (ADR-0014).
+    var include: []u8 = "";
+    defer if (include.len > 0) self.allocator.free(include);
+    if (args.len > 2 and qjs.JS_IsObject(args[2])) {
+        const value = qjs.JS_GetPropertyStr(context, args[2], "include");
+        if (qjs.JS_IsException(value)) return value;
+        defer qjs.JS_FreeValue(context, value);
+        if (!qjs.JS_IsUndefined(value) and !qjs.JS_IsNull(value)) {
+            include = jsonValue(self, value, 16 * 1024) catch |err| return switch (err) {
+                error.InvalidValue, error.ValueTooLarge => throwCoded(context, "invalid-argument", "include must be a list of { field, from }"),
+                error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+            };
+        }
+    }
+    const json = self.host.docGet(self.allocator, names.collection, names.id, include) catch |err| return throwHost(context, err);
     const text = json orelse return quickjs.nullValue();
     defer self.allocator.free(text);
     return parseJson(self, text, "document");
@@ -2895,6 +2910,52 @@ test "db.getMany: a batch by id in one host call, in order, with grants and insi
     // reach the host (a string for ids is refused before), and two in the
     // transaction.
     try testing.expectEqual(@as(u32, 10), document_calls);
+}
+
+test "db include: references beside the result, one host call, the read grant on every included collection" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    var request = documentRequest(&fixture.store,
+        \\import { db, transaction } from "tagline:data";
+        \\export async function handler() {
+        \\  const include = [{ field: "auditId", from: "audit" }, { field: "auditIds", from: "audit" }];
+        \\  const page = await db.query("devices", { orderBy: "n", include });
+        \\  const one = await db.get("devices", "d1", { include });
+        \\  const plain = await db.get("devices", "d1");
+        \\  const errors = [];
+        \\  for (const f of [
+        \\    () => db.query("devices", { include: [{ field: "auditId", from: "secrets" }] }),
+        \\    () => db.get("devices", "d1", { include: [{ field: "auditId", from: "secrets" }] }),
+        \\    () => db.get("devices", "d1", { include: [{ field: "auditId" }] }),
+        \\    () => db.get("devices", "d1", { include: "auditId" }),
+        \\  ]) {
+        \\    try { await f(); errors.push("allowed"); } catch (e) { errors.push(e.code); }
+        \\  }
+        \\  const inTx = transaction((tx) => Object.keys(tx.db.get("devices", "d2", { include }).included.audit));
+        \\  return {
+        \\    docs: page.docs.map((d) => d.id), included: Object.keys(page.included.audit),
+        \\    a1: page.included.audit.a1.data, stored: page.docs[0].data,
+        \\    one: [one.id, Object.keys(one.included.audit)], plain: "included" in plain, errors, inTx,
+        \\  };
+        \\}
+    );
+    request.grants.documents = &.{
+        .{ .collection = "devices", .read = true, .write = true },
+        .{ .collection = "audit", .read = true },
+    };
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "audit", .id = "a1", .data = "{\"by\":\"ann\"}" } }, .{});
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "audit", .id = "a2", .data = "{}" } }, .{});
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "devices", .id = "d1", .data = "{\"n\":1,\"auditId\":\"a1\",\"auditIds\":[\"a2\",\"gone\"]}" } }, .{});
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "devices", .id = "d2", .data = "{\"n\":2,\"auditId\":\"a1\"}" } }, .{});
+    var outcome = invoke(testing.allocator, request);
+    const document_calls = outcome.host_calls.calls[@backingInt(host_mod.CallKind.documents)];
+    try expectSuccess(&outcome, "{\"docs\":[\"d1\",\"d2\"],\"included\":[\"a1\",\"a2\"],\"a1\":{\"by\":\"ann\"}," ++
+        "\"stored\":{\"n\":1,\"auditId\":\"a1\",\"auditIds\":[\"a2\",\"gone\"]},\"one\":[\"d1\",[\"a1\",\"a2\"]],\"plain\":false," ++
+        "\"errors\":[\"permission-denied\",\"permission-denied\",\"invalid-argument\",\"invalid-argument\"]," ++
+        "\"inTx\":[\"a1\"]}");
+    // query, get, get, four refused calls that reach the host, and the one
+    // in the transaction: each one host call.
+    try testing.expectEqual(@as(u32, 8), document_calls);
 }
 
 test "db: collection grants, transactions with tx.db, and the change feed" {

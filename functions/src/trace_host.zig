@@ -152,10 +152,10 @@ pub const TracingHost = struct {
         self.done("ok", .{});
     }
 
-    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) Error!?[]u8 {
+    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, include_json: []const u8) Error!?[]u8 {
         const self = of(ptr);
-        self.start("db.get", "\"{s}/{s}\"", .{ collection, id });
-        const json = self.inner.docGet(allocator, collection, id) catch |err| {
+        self.start("db.get", "\"{s}/{s}\"{s}{s}", .{ collection, id, if (include_json.len > 0) " include " else "", include_json });
+        const json = self.inner.docGet(allocator, collection, id, include_json) catch |err| {
             self.failed(err);
             return err;
         };

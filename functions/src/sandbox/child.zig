@@ -396,11 +396,12 @@ pub const RemoteHost = struct {
         _ = self.finish(&w) catch {};
     }
 
-    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8) host_mod.Error!?[]u8 {
+    fn docGet(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, include_json: []const u8) host_mod.Error!?[]u8 {
         const self = of(ptr);
         var w = try self.start(.doc_get);
         try w.bytes(collection);
         try w.bytes(id);
+        try w.bytes(include_json);
         var r = try self.finish(&w);
         const json = (try self.decoded(r.optionalBytes())) orelse return null;
         return try allocator.dupe(u8, json);

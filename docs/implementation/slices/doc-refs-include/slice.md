@@ -52,14 +52,14 @@ ADR-0014 Include, slice 2
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: kvstore 27 tests, functions 113 and 14 CLI tests, host CI exit 0. Checked:<br>- the store: a string id field, an array of ids and a nested field; an id named by several documents included once; dangling, non-string and invalid ids skipped; the page unchanged; no `included` without includes; `get` and batch reads with includes; ids read in several batches; bad include lists, more than 4 entries and too many ids refused; the read transaction ends (a write after it succeeds), and inside a transaction the references see its writes;<br>- functions: `include` on `db.query`, `db.get` and `tx.db.get`, one host call each; `permission-denied` for an included collection without the read grant, also on `db.get`; `invalid-argument` for a bad list; through the sandbox;<br>- HTTP: `?include=` (percent-encoded too) on `GET`, `include` in the query and batch-get bodies, 400 for a bad list or collection; on a running server, the three endpoints and a deployed function that reads posts with their authors and tags in one query.<br>Not tested: a write from another connection between the page and its references. The read transaction gives that snapshot, but there is no hook to interleave a write inside the call. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 - Starts after: `doc-refs-get-many`.
 
 ## Failure, restart, and resource cases

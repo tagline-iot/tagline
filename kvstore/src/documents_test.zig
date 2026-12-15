@@ -286,6 +286,128 @@ test "getMany: one statement reads a batch by id, in the order asked" {
     };
 }
 
+fn includedIds(included: []const docs.Included, collection: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (included) |group| {
+        if (!std.mem.eql(u8, group.collection, collection)) continue;
+        for (group.documents, 0..) |document, index| {
+            if (index != 0) try out.append(testing.allocator, ',');
+            try out.appendSlice(testing.allocator, document.id);
+        }
+    }
+    return out.toOwnedSlice(testing.allocator);
+}
+
+fn seedPosts(f: *Fixture) !void {
+    const rows = [_][3][]const u8{
+        .{ "users", "u1", "{\"name\":\"ann\"}" },
+        .{ "users", "u2", "{\"name\":\"bob\"}" },
+        .{ "tags", "t1", "{\"label\":\"zig\"}" },
+        .{ "tags", "t2", "{\"label\":\"sql\"}" },
+        .{ "posts", "p1", "{\"n\":1,\"authorId\":\"u1\",\"tagIds\":[\"t1\",\"t2\"],\"meta\":{\"editorId\":\"u2\"}}" },
+        .{ "posts", "p2", "{\"n\":2,\"authorId\":\"u1\",\"tagIds\":[\"t2\",\"gone\",7,\"a/b\"]}" },
+        .{ "posts", "p3", "{\"n\":3,\"authorId\":\"missing\",\"tagIds\":\"t1\"}" },
+        .{ "posts", "p4", "{\"n\":4,\"authorId\":42}" },
+    };
+    for (rows) |row| _ = try f.write(.{ .create = .{ .collection = row[0], .id = row[1], .data = row[2] } });
+}
+
+test "include: referenced documents beside the page, each once, dangling ids absent" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedPosts(&f);
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const spec = try docs.parseQuery(arena.allocator(),
+        \\{"orderBy":"n","include":[{"field":"authorId","from":"users"},{"field":"tagIds","from":"tags"},{"field":"meta.editorId","from":"users"}]}
+    , limits);
+    var page = try docs.query(&f.store, testing.allocator, "posts", spec, limits);
+    defer page.deinit();
+    try testing.expectEqual(@as(usize, 4), page.documents.len);
+    // The page is as stored: nothing merged into it.
+    try expectJsonEqual("{\"n\":1,\"authorId\":\"u1\",\"tagIds\":[\"t1\",\"t2\"],\"meta\":{\"editorId\":\"u2\"}}", page.documents[0].data);
+    try testing.expectEqual(@as(usize, 2), page.included.len);
+    const users = try includedIds(page.included, "users");
+    defer testing.allocator.free(users);
+    // u1 is named by three posts and appears once; "missing" does not exist.
+    try testing.expectEqualStrings("u1,u2", users);
+    const tags = try includedIds(page.included, "tags");
+    defer testing.allocator.free(tags);
+    try testing.expectEqualStrings("t1,t2", tags);
+
+    // A page without includes has none.
+    var plain = try docs.query(&f.store, testing.allocator, "posts", .{ .limit = 1 }, limits);
+    defer plain.deinit();
+    try testing.expectEqual(@as(usize, 0), plain.included.len);
+
+    // get with includes.
+    var resolved = (try docs.getIncluding(&f.store, testing.allocator, "posts", "p1", &.{.{ .field = "tagIds", .from = "tags" }}, limits)).?;
+    defer resolved.deinit();
+    try testing.expectEqualStrings("p1", resolved.document.id);
+    const one = try includedIds(resolved.included, "tags");
+    defer testing.allocator.free(one);
+    try testing.expectEqualStrings("t1,t2", one);
+    try testing.expect(try docs.getIncluding(&f.store, testing.allocator, "posts", "nope", &.{.{ .field = "tagIds", .from = "tags" }}, limits) == null);
+
+    // A batch with includes.
+    var many = try docs.getManyIncluding(&f.store, testing.allocator, "posts", &.{ "p3", "nope", "p2" }, &.{.{ .field = "tagIds", .from = "tags" }}, limits);
+    defer many.deinit();
+    try testing.expectEqualStrings("p3", many.documents[0].?.id);
+    try testing.expect(many.documents[1] == null);
+    const batch_tags = try includedIds(many.included, "tags");
+    defer testing.allocator.free(batch_tags);
+    try testing.expectEqualStrings("t1,t2", batch_tags);
+
+    // The read transaction ended: a write goes through.
+    _ = try f.write(.{ .create = .{ .collection = "users", .id = "u3", .data = "{}" } });
+
+    // Inside a transaction, includes see its writes.
+    {
+        var tx = try f.store.beginTransaction();
+        defer tx.rollback() catch {};
+        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "users", .id = "missing", .data = "{}" } }, limits);
+        var in_tx = try docs.query(&f.store, testing.allocator, "posts", .{ .filters = &.{.{ .field = "n", .op = .eq, .value = .{ .integer = 3 } }}, .include = &.{.{ .field = "authorId", .from = "users" }} }, limits);
+        defer in_tx.deinit();
+        const seen = try includedIds(in_tx.included, "users");
+        defer testing.allocator.free(seen);
+        try testing.expectEqualStrings("missing", seen);
+    }
+}
+
+test "include: bounds and validation" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    try seedPosts(&f);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    for ([_][]const u8{
+        "{\"include\":{}}",
+        "{\"include\":[{\"field\":\"authorId\"}]}",
+        "{\"include\":[{\"field\":\"authorId\",\"from\":\"users\",\"as\":\"x\"}]}",
+        "{\"include\":[1,2,3,4,5]}",
+    }) |json| try testing.expectError(error.InvalidQuery, docs.parseQuery(a, json, limits));
+    try testing.expectError(error.InvalidField, docs.parseQuery(a, "{\"include\":[{\"field\":\"a b\",\"from\":\"users\"}]}", limits));
+    try testing.expectError(error.InvalidCollection, docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\",\"from\":\"bad name\"}]}", limits));
+
+    const param = try docs.parseIncludeParam(a, "authorId:users,tagIds:tags", limits);
+    try testing.expectEqual(@as(usize, 2), param.len);
+    try testing.expectEqualStrings("tags", param[1].from);
+    try testing.expectError(error.InvalidQuery, docs.parseIncludeParam(a, "authorId", limits));
+
+    // More distinct ids than allowed fail; ids read in several batches when
+    // there are more than one batch holds.
+    const tight = docs.Limits{ .max_included_ids = 2 };
+    try testing.expectError(error.TooManyIds, docs.query(&f.store, testing.allocator, "posts", .{ .include = &.{.{ .field = "tagIds", .from = "tags" }} }, tight));
+    const batched = docs.Limits{ .max_batch_ids = 1 };
+    var page = try docs.query(&f.store, testing.allocator, "posts", .{ .include = &.{.{ .field = "tagIds", .from = "tags" }} }, batched);
+    defer page.deinit();
+    const tags = try includedIds(page.included, "tags");
+    defer testing.allocator.free(tags);
+    try testing.expectEqualStrings("t1,t2", tags);
+}
+
 test "queries: keyset pagination returns every row once in order" {
     var f = try Fixture.init();
     defer f.deinit();
