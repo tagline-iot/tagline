@@ -7,7 +7,7 @@
 //!     DELETE /api/workflows/:tenant/:name                    remove the workflow and its versions
 //!     POST   /api/workflows/:tenant/:name/runs               start a run: {"input"?, "runId"?}
 //!     GET    /api/workflows/:tenant/:name/runs               list runs: ?status=&before=&limit=
-//!     GET    /api/workflows/:tenant/:name/runs/:runId        one run with its history
+//!     GET    /api/workflows/:tenant/:name/runs/:runId        one run with its history and branch runs
 
 const std = @import("std");
 
@@ -198,6 +198,8 @@ pub fn getRun(ctx: *Context) !void {
         .startedAtMs = entry.started_at_ms,
         .endedAtMs = entry.ended_at_ms,
     };
+    const branches = try a.alloc(BranchJson, view.branches.len);
+    for (view.branches, branches) |branch, *out| out.* = .{ .branch = branch.branch_index, .runId = branch.run_id, .status = @tagName(branch.status) };
     const run = try runJson(a, view.run);
     try ctx.res.setJson(.{
         .runId = run.runId,
@@ -214,6 +216,8 @@ pub fn getRun(ctx: *Context) !void {
         .startedAtMs = run.startedAtMs,
         .updatedAtMs = run.updatedAtMs,
         .endedAtMs = run.endedAtMs,
+        .parentRunId = if (view.run.parent) |parent| parent.run_id else null,
+        .branches = branches,
         .history = history,
     });
 }
@@ -233,6 +237,13 @@ const RunJson = struct {
     updatedAtMs: i64,
     endedAtMs: ?i64,
     cursor: i64,
+};
+
+/// A branch run of the latest `parallel` state; GET it by its run id.
+const BranchJson = struct {
+    branch: i64,
+    runId: []const u8,
+    status: []const u8,
 };
 
 const HistoryJson = struct {

@@ -47,12 +47,12 @@ ADR-0016 Execution, slice 4
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Passed: functions suite green; `make tagline-host-ci` exit 0; the two end-to-end tests passed 4 forced reruns. Storage: fork once (a repeat is stale), branch runs with parent, branch and path; the join queued once, by the last branch, with outputs in branch order; a failed branch stopping the wait and cancelling siblings and a nested branch; a cancelled branch's end changing nothing; the columns added to a wf-runs database. Engine: fork input, the join's result, branch paths and their lookup. Through the relay and pool: two branches, one with a nested `parallel`, joined across a restart, sharing the trace, not listed; a failing branch cancelling a slow one, caught to a fallback, and failing the run when uncaught. Live on a scratch server with a tenant database from earlier slices: a `parallel` of a task and a 1 s wait joined into `[{total:30}, {carrier:dhl}]`. |
+| Documentation | always | `dokku check --format json` | Passed: 465 issues, the baseline. ADR-0016 Execution records `parallel` as built. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
 - Last workflow result: `none`
 - Starts after: `wf-control-flow`.

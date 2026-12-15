@@ -94,6 +94,14 @@ pub const Fixture = struct {
         return error.TestTimedOut;
     }
 
+    /// Run the loop for about `ms` milliseconds.
+    pub fn runFor(fixture: *Fixture, ms: usize) !void {
+        for (0..ms) |_| {
+            try fixture.loop.run(.nowait);
+            sleepMs(1);
+        }
+    }
+
     /// Invoke over the HTTP path with a deferred response that captures
     /// what the server would send.
     pub fn invokeHttp(fixture: *Fixture, tenant: []const u8, name: []const u8, event: []const u8) !Captured {

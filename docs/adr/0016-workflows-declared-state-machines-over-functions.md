@@ -239,6 +239,24 @@ event and return their output.
     not a timestamp fails the run with `invalid-timestamp`, and more than
     30 days with `resource-exhausted`. A `wait` with `"end": true` waits,
     then ends the run with its output in a second transition.
+- As built (wf-parallel):
+  - a `parallel` state's transition starts a run of each branch, with the
+    state's input, the run's trace id and version, and makes the parent
+    wait, in one transaction. A branch's run has its own id, history and
+    limits; it is not listed with the workflow's runs, and the parent's
+    view names the branch runs of its latest `parallel` state;
+  - a branch that ends well stores its output and counts itself off in
+    the transaction of its last transition. Branches of a tenant end one
+    transaction at a time, so exactly one sees the count reach zero and
+    queues the parent's join step; the join puts the outputs, in branch
+    order, at the state's `resultPath`;
+  - the first branch to fail stops the parent's wait with its error and
+    cause, and cancels the other branches and their own branches
+    (`cancelled`, error `branch-failed`) in the same transaction. A
+    function already running in a cancelled branch finishes, but its
+    transition is not committed. The parent's `retry` and `catch` handle
+    the error as for a task: a retry starts every branch again;
+  - nesting is bounded by the definition's depth limit (3 levels).
 
 ### Observability
 

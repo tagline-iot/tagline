@@ -37,8 +37,47 @@ pub const schema =
     "started_at_ms INTEGER NOT NULL, ended_at_ms INTEGER NOT NULL, " ++
     "PRIMARY KEY (run_id, transition));";
 
+/// Columns and the table `parallel` states need (wf-parallel), added to
+/// tenant databases created before them.
+const parallel_columns = [_]struct { name: []const u8, definition: []const u8 }{
+    // A branch's run: its parent, the parent transition that forked it,
+    // and its branch.
+    .{ .name = "parent_run_id", .definition = "TEXT" },
+    .{ .name = "parent_transition", .definition = "INTEGER" },
+    .{ .name = "branch_index", .definition = "INTEGER" },
+    // Where the branch's states are in the definition: `price:0`, or
+    // nested `price:0/inner:1`; empty for a top-level run.
+    .{ .name = "branch_path", .definition = "TEXT NOT NULL DEFAULT ''" },
+    // A parent at a `parallel` state: the branches it still waits for,
+    // and the failure of the first branch that failed.
+    .{ .name = "branches_pending", .definition = "INTEGER" },
+    .{ .name = "branch_error", .definition = "TEXT" },
+    .{ .name = "branch_cause", .definition = "TEXT" },
+};
+
 pub fn ensureSchema(db: *Db) !void {
     try db.exec(schema);
+    for (parallel_columns) |column| {
+        if (try hasColumn(db, column.name)) continue;
+        var buffer: [160]u8 = undefined;
+        const sql = try std.fmt.bufPrint(&buffer, "ALTER TABLE workflow_runs ADD COLUMN {s} {s};", .{ column.name, column.definition });
+        try db.exec(sql);
+    }
+    try db.exec(
+        "CREATE INDEX IF NOT EXISTS workflow_runs_by_parent ON workflow_runs(parent_run_id, parent_transition, branch_index) WHERE parent_run_id IS NOT NULL;" ++
+            "CREATE TABLE IF NOT EXISTS workflow_branch_results (" ++
+            "parent_run_id TEXT NOT NULL, parent_transition INTEGER NOT NULL, branch_index INTEGER NOT NULL, output TEXT NOT NULL, " ++
+            "PRIMARY KEY (parent_run_id, parent_transition, branch_index));",
+    );
+}
+
+fn hasColumn(db: *Db, name: []const u8) !bool {
+    db.lock();
+    defer db.unlock();
+    const stmt = try db.prepare("SELECT 1 FROM pragma_table_info('workflow_runs') WHERE name = ?;");
+    defer stmt.deinit();
+    try stmt.bindText(1, name);
+    return stmt.step() == .row;
 }
 
 pub const Status = enum { running, succeeded, failed, cancelled };
@@ -73,6 +112,24 @@ pub const Run = struct {
     started_at_ms: i64,
     updated_at_ms: i64,
     ended_at_ms: ?i64,
+    /// Set for the run of a `parallel` branch.
+    parent: ?Parent = null,
+    /// Empty for a top-level run.
+    branch_path: []const u8 = "",
+    /// Set while the run waits at a `parallel` state for its branches;
+    /// 0 once they have all ended.
+    branches_pending: ?i64 = null,
+    /// The failure of the first branch that failed.
+    branch_failure: ?Transition.Failure = null,
+};
+
+/// Where a branch run reports when it ends.
+pub const Parent = struct {
+    run_id: []const u8,
+    /// The parent's transition that forked the branch; the parent waits at
+    /// the next one.
+    transition: i64,
+    branch_index: i64,
 };
 
 pub const HistoryEntry = struct {
@@ -189,6 +246,8 @@ pub const Transition = struct {
     /// A failure the state recovered from, by a retry or a catch: the
     /// history records it although the run goes on.
     failure: ?Failure = null,
+    /// For a branch's run: the parent that waits for it to end.
+    parent: ?Parent = null,
 
     pub const Failure = struct { @"error": []const u8, cause: ?[]const u8 };
 
@@ -225,7 +284,8 @@ pub fn commit(db: *Db, t: Transition) !Committed {
     const guard = " WHERE run_id = ?1 AND transition = ?2 AND status = 'running';";
     switch (t.outcome) {
         .next => |next| {
-            const stmt = try tx.prepare("UPDATE workflow_runs SET state = ?3, data = ?4, attempt = ?5, transition = transition + 1, updated_at_ms = ?6" ++ guard);
+            const stmt = try tx.prepare("UPDATE workflow_runs SET state = ?3, data = ?4, attempt = ?5, transition = transition + 1, updated_at_ms = ?6, " ++
+                "branches_pending = NULL, branch_error = NULL, branch_cause = NULL" ++ guard);
             defer stmt.deinit();
             try bindGuard(stmt, t);
             try stmt.bindText(3, next.state);
@@ -235,7 +295,7 @@ pub fn commit(db: *Db, t: Transition) !Committed {
             try stmt.expectDone();
         },
         .succeeded => |succeeded| {
-            const stmt = try tx.prepare("UPDATE workflow_runs SET status = 'succeeded', state = NULL, data = ?3, output = ?3, updated_at_ms = ?4, ended_at_ms = ?4" ++ guard);
+            const stmt = try tx.prepare("UPDATE workflow_runs SET status = 'succeeded', state = NULL, data = ?3, output = ?3, updated_at_ms = ?4, ended_at_ms = ?4, branches_pending = NULL" ++ guard);
             defer stmt.deinit();
             try bindGuard(stmt, t);
             try stmt.bindText(3, succeeded.output);
@@ -243,7 +303,7 @@ pub fn commit(db: *Db, t: Transition) !Committed {
             try stmt.expectDone();
         },
         .failed => |failed| {
-            const stmt = try tx.prepare("UPDATE workflow_runs SET status = 'failed', state = NULL, error = ?3, cause = ?4, updated_at_ms = ?5, ended_at_ms = ?5" ++ guard);
+            const stmt = try tx.prepare("UPDATE workflow_runs SET status = 'failed', state = NULL, error = ?3, cause = ?4, updated_at_ms = ?5, ended_at_ms = ?5, branches_pending = NULL" ++ guard);
             defer stmt.deinit();
             try bindGuard(stmt, t);
             try stmt.bindText(3, failed.@"error");
@@ -292,12 +352,195 @@ pub fn commit(db: *Db, t: Transition) !Committed {
         try stmt.bindInt64(2, t.transition - max_history);
         try stmt.expectDone();
     }
+    // The results of a join are used: drop them.
+    {
+        const stmt = try tx.prepare("DELETE FROM workflow_branch_results WHERE parent_run_id = ?;");
+        defer stmt.deinit();
+        try stmt.bindText(1, t.run_id);
+        try stmt.expectDone();
+    }
     switch (t.outcome) {
         .next => |next| try enqueueStep(tx, t.tenant_id, t.workflow, t.run_id, t.transition + 1, t.now_ms, t.now_ms + next.delay_ms),
-        else => {},
+        .succeeded => |succeeded| if (t.parent) |parent| try branchSucceeded(tx, t, parent, succeeded.output),
+        .failed => |failed| if (t.parent) |parent| try branchFailed(tx, t, parent, failed),
     }
     try transaction.commit();
     return .applied;
+}
+
+/// A branch ended well: keep its output and count it off. The last branch
+/// queues the parent's join step. Branches end in transactions of their
+/// own, one at a time, so exactly one sees the count reach 0.
+fn branchSucceeded(tx: *Db, t: Transition, parent: Parent, output: []const u8) !void {
+    {
+        const stmt = try tx.prepare("INSERT OR REPLACE INTO workflow_branch_results(parent_run_id, parent_transition, branch_index, output) VALUES(?, ?, ?, ?);");
+        defer stmt.deinit();
+        try stmt.bindText(1, parent.run_id);
+        try stmt.bindInt64(2, parent.transition);
+        try stmt.bindInt64(3, parent.branch_index);
+        try stmt.bindText(4, output);
+        try stmt.expectDone();
+    }
+    const stmt = try tx.prepare(
+        "UPDATE workflow_runs SET branches_pending = branches_pending - 1, updated_at_ms = ?3 " ++
+            "WHERE run_id = ?1 AND transition = ?2 AND status = 'running' AND branches_pending > 0 RETURNING branches_pending;",
+    );
+    defer stmt.deinit();
+    try stmt.bindText(1, parent.run_id);
+    try stmt.bindInt64(2, parent.transition + 1);
+    try stmt.bindInt64(3, t.now_ms);
+    if (stmt.step() != .row) return; // The parent stopped waiting: a branch failed.
+    const pending = stmt.readInt64(0);
+    if (pending == 0) try enqueueStep(tx, t.tenant_id, t.workflow, parent.run_id, parent.transition + 1, t.now_ms, t.now_ms);
+}
+
+/// A branch failed: the parent stops waiting, with this failure; the other
+/// branches, and their own branches, are cancelled.
+fn branchFailed(tx: *Db, t: Transition, parent: Parent, failure: Transition.Failure) !void {
+    {
+        const stmt = try tx.prepare(
+            "UPDATE workflow_runs SET branches_pending = 0, branch_error = ?3, branch_cause = ?4, updated_at_ms = ?5 " ++
+                "WHERE run_id = ?1 AND transition = ?2 AND status = 'running' AND branches_pending > 0;",
+        );
+        defer stmt.deinit();
+        try stmt.bindText(1, parent.run_id);
+        try stmt.bindInt64(2, parent.transition + 1);
+        try stmt.bindText(3, failure.@"error");
+        try stmt.bindOptionalText(4, failure.cause);
+        try stmt.bindInt64(5, t.now_ms);
+        try stmt.expectDone();
+        // Another branch failed first.
+        if (tx.changes() == 0) return;
+    }
+    {
+        const stmt = try tx.prepare(
+            "WITH RECURSIVE doomed(id) AS (" ++
+                "SELECT run_id FROM workflow_runs WHERE parent_run_id = ?1 AND parent_transition = ?2 AND status = 'running' " ++
+                "UNION SELECT r.run_id FROM workflow_runs r JOIN doomed d ON r.parent_run_id = d.id WHERE r.status = 'running') " ++
+                "UPDATE workflow_runs SET status = 'cancelled', state = NULL, branches_pending = NULL, error = 'branch-failed', updated_at_ms = ?3, ended_at_ms = ?3 " ++
+                "WHERE run_id IN doomed;",
+        );
+        defer stmt.deinit();
+        try stmt.bindText(1, parent.run_id);
+        try stmt.bindInt64(2, parent.transition);
+        try stmt.bindInt64(3, t.now_ms);
+        try stmt.expectDone();
+    }
+    try enqueueStep(tx, t.tenant_id, t.workflow, parent.run_id, parent.transition + 1, t.now_ms, t.now_ms);
+}
+
+pub const Branch = struct {
+    run_id: []const u8,
+    branch_index: i64,
+    branch_path: []const u8,
+    start_state: []const u8,
+};
+
+pub const ForkInput = struct {
+    tenant_id: []const u8,
+    run_id: []const u8,
+    workflow: []const u8,
+    version: i64,
+    /// The parent's transition at the `parallel` state.
+    transition: i64,
+    /// The `parallel` state's input: each branch's input.
+    input: []const u8,
+    trace_id: []const u8,
+    branches: []const Branch,
+    now_ms: i64,
+};
+
+/// Start a run for each branch of a `parallel` state and make the parent
+/// wait for them, at its next transition, in one transaction.
+pub fn fork(db: *Db, input: ForkInput) !Committed {
+    var transaction = try db.beginTransaction();
+    errdefer transaction.rollback();
+    const tx = transaction.db();
+    {
+        const stmt = try tx.prepare(
+            "UPDATE workflow_runs SET transition = transition + 1, branches_pending = ?3, branch_error = NULL, branch_cause = NULL, updated_at_ms = ?4 " ++
+                "WHERE run_id = ?1 AND transition = ?2 AND status = 'running';",
+        );
+        defer stmt.deinit();
+        try stmt.bindText(1, input.run_id);
+        try stmt.bindInt64(2, input.transition);
+        try stmt.bindInt64(3, @as(i64, @intCast(input.branches.len)));
+        try stmt.bindInt64(4, input.now_ms);
+        try stmt.expectDone();
+        if (tx.changes() == 0) {
+            transaction.rollback();
+            return .stale;
+        }
+    }
+    for (input.branches) |branch| {
+        const stmt = try tx.prepare(
+            "INSERT INTO workflow_runs(run_id, workflow, version, status, state, transition, attempt, input, data, trace_id, started_at_ms, updated_at_ms, " ++
+                "parent_run_id, parent_transition, branch_index, branch_path) " ++
+                "VALUES(?1, ?2, ?3, 'running', ?4, 1, 1, ?5, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11);",
+        );
+        defer stmt.deinit();
+        try stmt.bindText(1, branch.run_id);
+        try stmt.bindText(2, input.workflow);
+        try stmt.bindInt64(3, input.version);
+        try stmt.bindText(4, branch.start_state);
+        try stmt.bindText(5, input.input);
+        try stmt.bindText(6, input.trace_id);
+        try stmt.bindInt64(7, input.now_ms);
+        try stmt.bindText(8, input.run_id);
+        try stmt.bindInt64(9, input.transition);
+        try stmt.bindInt64(10, branch.branch_index);
+        try stmt.bindText(11, branch.branch_path);
+        try stmt.expectDone();
+        try enqueueStep(tx, input.tenant_id, input.workflow, branch.run_id, 1, input.now_ms, input.now_ms);
+    }
+    try transaction.commit();
+    return .applied;
+}
+
+/// The outputs of the branches the parent forked at `transition`, in
+/// branch order. Null when one is missing.
+pub fn branchOutputs(db: *Db, allocator: std.mem.Allocator, run_id: []const u8, transition: i64, count: usize) !?[]const []const u8 {
+    db.lock();
+    defer db.unlock();
+    const stmt = try db.prepare("SELECT branch_index, output FROM workflow_branch_results WHERE parent_run_id = ? AND parent_transition = ? ORDER BY branch_index;");
+    defer stmt.deinit();
+    try stmt.bindText(1, run_id);
+    try stmt.bindInt64(2, transition);
+    const outputs = try allocator.alloc([]const u8, count);
+    var found: usize = 0;
+    while (stmt.step() == .row) {
+        const index = stmt.readInt64(0);
+        if (index != @as(i64, @intCast(found)) or found == count) return null;
+        outputs[found] = try allocator.dupe(u8, stmt.readText(1) orelse return null);
+        found += 1;
+    }
+    return if (found == count) outputs else null;
+}
+
+pub const ChildSummary = struct {
+    run_id: []const u8,
+    branch_index: i64,
+    status: Status,
+};
+
+/// The runs of the latest `parallel` state a run forked, by branch.
+pub fn children(db: *Db, allocator: std.mem.Allocator, run_id: []const u8) ![]ChildSummary {
+    db.lock();
+    defer db.unlock();
+    const stmt = try db.prepare(
+        "SELECT run_id, branch_index, status FROM workflow_runs WHERE parent_run_id = ?1 " ++
+            "AND parent_transition = (SELECT MAX(parent_transition) FROM workflow_runs WHERE parent_run_id = ?1) ORDER BY branch_index;",
+    );
+    defer stmt.deinit();
+    try stmt.bindText(1, run_id);
+    var out: std.ArrayList(ChildSummary) = .empty;
+    errdefer out.deinit(allocator);
+    while (stmt.step() == .row) try out.append(allocator, .{
+        .run_id = try allocator.dupe(u8, stmt.readText(0) orelse return error.InvalidRun),
+        .branch_index = stmt.readInt64(1),
+        .status = std.meta.stringToEnum(Status, stmt.readText(2) orelse "") orelse return error.InvalidRun,
+    });
+    return out.toOwnedSlice(allocator);
 }
 
 fn bindGuard(stmt: db_mod.Statement, t: Transition) !void {
@@ -305,7 +548,8 @@ fn bindGuard(stmt: db_mod.Statement, t: Transition) !void {
     try stmt.bindInt64(2, t.transition);
 }
 
-const run_columns = "seq, run_id, workflow, version, status, state, transition, attempt, input, data, output, error, cause, trace_id, started_at_ms, updated_at_ms, ended_at_ms";
+const run_columns = "seq, run_id, workflow, version, status, state, transition, attempt, input, data, output, error, cause, trace_id, started_at_ms, updated_at_ms, ended_at_ms, " ++
+    "parent_run_id, parent_transition, branch_index, branch_path, branches_pending, branch_error, branch_cause";
 
 pub fn get(db: *Db, allocator: std.mem.Allocator, run_id: []const u8) !?Run {
     db.lock();
@@ -318,12 +562,12 @@ pub fn get(db: *Db, allocator: std.mem.Allocator, run_id: []const u8) !?Run {
 }
 
 /// A workflow's runs, newest first, optionally of one status, before the
-/// `before` cursor (a run's `seq`).
+/// `before` cursor (a run's `seq`). The runs of branches are not listed.
 pub fn list(db: *Db, allocator: std.mem.Allocator, workflow: []const u8, status: ?Status, before: ?i64, limit: usize) ![]Run {
     db.lock();
     defer db.unlock();
     const stmt = try db.prepare(
-        "SELECT " ++ run_columns ++ " FROM workflow_runs WHERE workflow = ?1 AND (?2 IS NULL OR status = ?2) AND (?3 IS NULL OR seq < ?3) " ++
+        "SELECT " ++ run_columns ++ " FROM workflow_runs WHERE workflow = ?1 AND parent_run_id IS NULL AND (?2 IS NULL OR status = ?2) AND (?3 IS NULL OR seq < ?3) " ++
             "ORDER BY seq DESC LIMIT ?4;",
     );
     defer stmt.deinit();
@@ -397,6 +641,14 @@ fn readRun(allocator: std.mem.Allocator, stmt: db_mod.Statement) !Run {
         .started_at_ms = stmt.readInt64(14),
         .updated_at_ms = stmt.readInt64(15),
         .ended_at_ms = if (stmt.isNull(16)) null else stmt.readInt64(16),
+        .parent = if (try dupe(allocator, stmt.readText(17))) |parent_id| .{
+            .run_id = parent_id,
+            .transition = stmt.readInt64(18),
+            .branch_index = stmt.readInt64(19),
+        } else null,
+        .branch_path = try dupe(allocator, stmt.readText(20)) orelse "",
+        .branches_pending = if (stmt.isNull(21)) null else stmt.readInt64(21),
+        .branch_failure = if (try dupe(allocator, stmt.readText(22))) |code| .{ .@"error" = code, .cause = try dupe(allocator, stmt.readText(23)) } else null,
     };
 }
 
@@ -543,6 +795,112 @@ test "a retry or a caught failure goes on, recorded as failed, and a delay holds
     try testing.expect(entries[0].output == null);
     try testing.expectEqualStrings("{\"error\":{}}", entries[1].output.?);
     try testing.expectEqual(@as(i64, 2), entries[1].attempt);
+}
+
+fn endBranch(db: *Db, run_id: []const u8, parent: Parent, outcome: Transition.Outcome) !Committed {
+    return commit(db, .{ .tenant_id = "acme", .run_id = run_id, .workflow = "w", .transition = 1, .state = "s", .state_type = "task", .attempt = 1, .started_at_ms = 0, .now_ms = 50, .outcome = outcome, .parent = parent });
+}
+
+fn stepCount(db: *Db, event_id: []const u8) !i64 {
+    const stmt = try db.prepare("SELECT COUNT(*) FROM outbox WHERE event_id = ?;");
+    defer stmt.deinit();
+    try stmt.bindText(1, event_id);
+    try stmt.expectRow();
+    return stmt.readInt64(0);
+}
+
+test "fork starts a run per branch; the last branch to end queues the join once; a failed branch cancels the rest" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const db = try openTenant(&tmp);
+    defer db.destroy();
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    _ = try start(db, .{ .tenant_id = "acme", .run_id = "p", .workflow = "w", .version = 1, .start_state = "par", .input = "{\"x\":1}", .trace_id = "t", .now_ms = 0 });
+    const branches = [_]Branch{
+        .{ .run_id = "b0", .branch_index = 0, .branch_path = "par:0", .start_state = "s" },
+        .{ .run_id = "b1", .branch_index = 1, .branch_path = "par:1", .start_state = "s" },
+    };
+    const input: ForkInput = .{ .tenant_id = "acme", .run_id = "p", .workflow = "w", .version = 1, .transition = 1, .input = "{\"x\":1}", .trace_id = "t", .branches = &branches, .now_ms = 10 };
+    try testing.expectEqual(Committed.applied, try fork(db, input));
+    try testing.expectEqual(Committed.stale, try fork(db, input));
+    var parent = (try get(db, a, "p")).?;
+    try testing.expectEqual(@as(?i64, 2), parent.branches_pending);
+    try testing.expectEqual(@as(i64, 2), parent.transition);
+    const child = (try get(db, a, "b1")).?;
+    try testing.expectEqualStrings("p", child.parent.?.run_id);
+    try testing.expectEqual(@as(i64, 1), child.parent.?.branch_index);
+    try testing.expectEqualStrings("par:1", child.branch_path);
+    try testing.expectEqualStrings("{\"x\":1}", child.data);
+    try testing.expectEqual(@as(i64, 1), try stepCount(db, "wf:b0:1"));
+    // Branch runs are not listed with the workflow's runs.
+    try testing.expectEqual(@as(usize, 1), (try list(db, a, "w", null, null, 10)).len);
+    try testing.expectEqual(@as(usize, 2), (try children(db, a, "p")).len);
+
+    // Branch 1 ends first; the join waits for branch 0.
+    _ = try endBranch(db, "b1", child.parent.?, .{ .succeeded = .{ .output = "\"one\"" } });
+    try testing.expectEqual(@as(i64, 0), try stepCount(db, "wf:p:2"));
+    try testing.expect(try branchOutputs(db, a, "p", 1, 2) == null);
+    _ = try endBranch(db, "b0", .{ .run_id = "p", .transition = 1, .branch_index = 0 }, .{ .succeeded = .{ .output = "\"zero\"" } });
+    try testing.expectEqual(@as(i64, 1), try stepCount(db, "wf:p:2"));
+    const outputs = (try branchOutputs(db, a, "p", 1, 2)).?;
+    try testing.expectEqualStrings("\"zero\"", outputs[0]);
+    try testing.expectEqualStrings("\"one\"", outputs[1]);
+    parent = (try get(db, a, "p")).?;
+    try testing.expectEqual(@as(?i64, 0), parent.branches_pending);
+    // The join uses the outputs and drops them.
+    _ = try commit(db, .{ .tenant_id = "acme", .run_id = "p", .workflow = "w", .transition = 2, .state = "par", .state_type = "parallel", .attempt = 1, .started_at_ms = 0, .now_ms = 60, .outcome = .{ .next = .{ .state = "par2", .data = "[\"zero\",\"one\"]" } } });
+    try testing.expect(try branchOutputs(db, a, "p", 1, 2) == null);
+
+    // A second parallel: branch c1 has a branch of its own; c0 fails.
+    const second = [_]Branch{
+        .{ .run_id = "c0", .branch_index = 0, .branch_path = "par2:0", .start_state = "s" },
+        .{ .run_id = "c1", .branch_index = 1, .branch_path = "par2:1", .start_state = "s" },
+    };
+    var input2 = input;
+    input2.transition = 3;
+    input2.branches = &second;
+    _ = try fork(db, input2);
+    const nested = [_]Branch{.{ .run_id = "g", .branch_index = 0, .branch_path = "par2:1/in:0", .start_state = "s" }};
+    _ = try fork(db, .{ .tenant_id = "acme", .run_id = "c1", .workflow = "w", .version = 1, .transition = 1, .input = "{}", .trace_id = "t", .branches = &nested, .now_ms = 20 });
+    _ = try endBranch(db, "c0", .{ .run_id = "p", .transition = 3, .branch_index = 0 }, .{ .failed = .{ .@"error" = "out-of-stock", .cause = "none" } });
+    parent = (try get(db, a, "p")).?;
+    try testing.expectEqual(@as(?i64, 0), parent.branches_pending);
+    try testing.expectEqualStrings("out-of-stock", parent.branch_failure.?.@"error");
+    try testing.expectEqual(Status.cancelled, (try get(db, a, "c1")).?.status);
+    try testing.expectEqual(Status.cancelled, (try get(db, a, "g")).?.status);
+    try testing.expectEqual(@as(i64, 1), try stepCount(db, "wf:p:4"));
+    // A cancelled branch's own end changes nothing.
+    try testing.expectEqual(Committed.stale, try endBranch(db, "c1", .{ .run_id = "p", .transition = 3, .branch_index = 1 }, .{ .succeeded = .{ .output = "1" } }));
+}
+
+test "the parallel columns are added to a tenant database created before them" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
+    defer testing.allocator.free(directory);
+    const path = try std.fs.path.join(testing.allocator, &.{ directory, "old.db" });
+    defer testing.allocator.free(path);
+    const db = try sqlite.create(testing.allocator, path);
+    defer db.destroy();
+    // The wf-runs schema, with a run in it.
+    try db.exec(
+        "CREATE TABLE workflow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL UNIQUE, workflow TEXT NOT NULL, version INTEGER NOT NULL, " ++
+            "status TEXT NOT NULL, state TEXT, transition INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 1, input TEXT NOT NULL, data TEXT NOT NULL, " ++
+            "output TEXT, error TEXT, cause TEXT, trace_id TEXT NOT NULL, started_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, ended_at_ms INTEGER);" ++
+            "INSERT INTO workflow_runs(run_id, workflow, version, status, state, transition, input, data, trace_id, started_at_ms, updated_at_ms) " ++
+            "VALUES('old', 'w', 1, 'running', 'a', 1, '{}', '{}', 't', 0, 0);",
+    );
+    try ensureSchema(db);
+    try ensureSchema(db);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const run = (try get(db, arena.allocator(), "old")).?;
+    try testing.expect(run.parent == null);
+    try testing.expectEqualStrings("", run.branch_path);
+    try testing.expect(run.branches_pending == null);
 }
 
 test "history keeps the last 100 transitions" {

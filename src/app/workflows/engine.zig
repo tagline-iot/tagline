@@ -27,7 +27,6 @@ pub const codes = struct {
     pub const resource_exhausted = "resource-exhausted";
     pub const function_not_found = "function-not-found";
     pub const invalid_definition = "invalid-definition";
-    pub const unsupported_state = "unsupported-state";
     /// No `choice` rule held and the state has no `default`.
     pub const no_choice = "no-choice";
     /// `untilPath` names a value that is not a timestamp.
@@ -48,6 +47,9 @@ const day_ms: i64 = 24 * 60 * 60 * 1000;
 pub const Plan = union(enum) {
     /// Invoke `function` with `input` (JSON), then call `afterTask`.
     invoke: struct { function: []const u8, input: []const u8 },
+    /// Start a run of each branch with `input` (JSON); when they have
+    /// ended, call `afterParallel` or `recover`.
+    fork: struct { input: []const u8 },
     outcome: Outcome,
 };
 
@@ -64,7 +66,7 @@ pub fn plan(arena: Allocator, machine: definition.Machine, state_index: usize, d
         .fail => |f| .{ .outcome = .{ .failed = .{ .@"error" = f.@"error", .cause = f.cause } } },
         .choice => |choice| .{ .outcome = try choose(arena, machine, state, choice, input) },
         .wait => |wait| .{ .outcome = try waitFor(arena, machine, state, wait, data, input, attempt, now_ms, limits) },
-        .parallel => fail(arena, codes.unsupported_state, "state \"{s}\": {s} states are not supported yet", .{ state.name, @tagName(state.kind) }),
+        .parallel => .{ .fork = .{ .input = try std.json.Stringify.valueAlloc(arena, input, .{}) } },
     };
 }
 
@@ -106,7 +108,7 @@ fn finish(arena: Allocator, state: definition.State, input: Value, limits: Limit
     return .{ .succeeded = .{ .output = json } };
 }
 
-/// A task (or later a `parallel`) failed on `attempt`: the first `retry`
+/// A task or a `parallel` state failed on `attempt`: the first `retry`
 /// rule matching the error runs the state again after its backoff while
 /// it has retries left (`maxAttempts` counts retries, as in the Amazon
 /// States Language); else the first matching `catch` rule goes on to its
@@ -325,6 +327,46 @@ pub fn afterTask(arena: Allocator, machine: definition.Machine, state_index: usi
         else => return failOutcome(arena, "invalid-result", "the function of state \"{s}\" returned invalid JSON", .{state.name}),
     };
     return advance(arena, machine, state, task.result_path, task.next, data, result, limits);
+}
+
+/// After every branch of a `parallel` state succeeded: their outputs
+/// (JSON), in branch order, are its result.
+pub fn afterParallel(arena: Allocator, machine: definition.Machine, state_index: usize, data: Value, outputs: []const []const u8, limits: Limits) !Outcome {
+    const state = machine.states[state_index];
+    const parallel = state.kind.parallel;
+    var result: std.json.Array = .init(arena);
+    for (outputs) |json| try result.append(std.json.parseFromSliceLeaky(Value, arena, json, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return failOutcome(arena, "internal", "a branch of state \"{s}\" left an output that is not JSON", .{state.name}),
+    });
+    return advance(arena, machine, state, parallel.result_path, parallel.next, data, .{ .array = result }, limits);
+}
+
+/// The states a run executes: the definition's, or for a branch's run
+/// those of its branch, found by its path (`price:0/inner:1`).
+pub fn machineAt(root: definition.Machine, branch_path: []const u8) ?definition.Machine {
+    var machine = root;
+    if (branch_path.len == 0) return machine;
+    var parts = std.mem.splitScalar(u8, branch_path, '/');
+    while (parts.next()) |part| {
+        const colon = std.mem.findScalar(u8, part, ':') orelse return null;
+        const index = machine.index(part[0..colon]) orelse return null;
+        const branch = std.fmt.parseInt(usize, part[colon + 1 ..], 10) catch return null;
+        const parallel = switch (machine.states[index].kind) {
+            .parallel => |parallel| parallel,
+            else => return null,
+        };
+        if (branch >= parallel.branches.len) return null;
+        machine = parallel.branches[branch];
+    }
+    return machine;
+}
+
+/// The path of a branch of the `parallel` state `state` in the machine at
+/// `parent_path`.
+pub fn branchPath(arena: Allocator, parent_path: []const u8, state: []const u8, branch: usize) ![]const u8 {
+    if (parent_path.len == 0) return std.fmt.allocPrint(arena, "{s}:{d}", .{ state, branch });
+    return std.fmt.allocPrint(arena, "{s}/{s}:{d}", .{ parent_path, state, branch });
 }
 
 /// The error code for a function that failed: its `e.code`, or the kind
@@ -689,4 +731,34 @@ test "recover: retry with backoff while retries last, then catch, else fail" {
     try testing.expectEqualStrings("exception", (try recover(a, m, 1, data, 1, other, .{})).outcome.failed.@"error");
     // Backoff is capped at a day.
     try testing.expectEqual(day_ms, backoffMs(.{ .errors = &.{}, .max_attempts = 100, .backoff_ms = 86_400_000, .backoff_rate = 10 }, 50));
+}
+
+test "parallel: fork input, the join's result in branch order, branch paths" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var flow = try parseDefinition(
+        \\{"start": "p", "states": {
+        \\  "p": {"type": "parallel", "inputPath": "$.order", "resultPath": "$.parts", "next": "done", "branches": [
+        \\    {"start": "x", "states": {"x": {"type": "succeed"}}},
+        \\    {"start": "q", "states": {"q": {"type": "parallel", "end": true, "branches": [
+        \\      {"start": "y", "states": {"y": {"type": "succeed"}}}]}}}]},
+        \\  "done": {"type": "succeed"}}}
+    );
+    defer flow.deinit();
+    const m = flow.root;
+    const data = try jsonValue(a, "{\"order\":{\"id\":7}}");
+    try testing.expectEqualStrings("{\"id\":7}", (try plan(a, m, 0, data, 1, 0, .{})).fork.input);
+    const joined = try afterParallel(a, m, 0, data, &.{ "\"tax\"", "{\"stock\":3}" }, .{});
+    try testing.expectEqualStrings("{\"order\":{\"id\":7},\"parts\":[\"tax\",{\"stock\":3}]}", joined.next.data);
+    try testing.expectEqualStrings("internal", (try afterParallel(a, m, 0, data, &.{"{"}, .{})).failed.@"error");
+
+    const top = try branchPath(a, "", "p", 1);
+    try testing.expectEqualStrings("p:1", top);
+    const inner = try branchPath(a, top, "q", 0);
+    try testing.expectEqualStrings("p:1/q:0", inner);
+    try testing.expectEqualStrings("y", machineAt(m, inner).?.states[0].name);
+    try testing.expectEqualStrings("x", machineAt(m, "p:0").?.states[0].name);
+    try testing.expectEqualStrings("p", machineAt(m, "").?.states[0].name);
+    for ([_][]const u8{ "p:2", "done:0", "nope:0", "p", "p:x", "p:1/q:1" }) |bad| try testing.expect(machineAt(m, bad) == null);
 }

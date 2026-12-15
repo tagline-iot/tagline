@@ -185,6 +185,8 @@ pub const StartedRun = struct {
 pub const RunView = struct {
     run: workflow_runs.Run,
     history: []workflow_runs.HistoryEntry,
+    /// The runs of the latest `parallel` state it reached, by branch.
+    branches: []workflow_runs.ChildSummary,
 };
 
 pub fn freeWorkerViews(allocator: std.mem.Allocator, views: []WorkerView) void {
@@ -919,7 +921,11 @@ pub const Service = struct {
         const runtime = try self.tenantRuntime(tenant_id);
         const run = (try workflow_runs.get(runtime.db, arena, run_id)) orelse return error.RunNotFound;
         if (!std.mem.eql(u8, run.workflow, name)) return error.RunNotFound;
-        return .{ .run = run, .history = try workflow_runs.history(runtime.db, arena, run_id) };
+        return .{
+            .run = run,
+            .history = try workflow_runs.history(runtime.db, arena, run_id),
+            .branches = try workflow_runs.children(runtime.db, arena, run_id),
+        };
     }
 
     /// A workflow's runs, newest first. Strings are allocated in `arena`.
@@ -1745,9 +1751,21 @@ const TenantRuntime = struct {
         };
         if (run.status != .running or run.transition != step.transition) return .acknowledged;
         const started_at_ms = time_mod.milliTimestamp();
-        const applied = self.applyState(arena, run, event) catch |err| {
+        const step_result = self.applyState(arena, run, event) catch |err| {
             if (err != error.Retry) logger_mod.warn("workflows", "step_failed", "a workflow step failed; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
             return .retryable;
+        };
+        const applied = switch (step_result) {
+            .waiting => return .acknowledged,
+            .fork => |input| {
+                const forked = workflow_runs.fork(self.db, input) catch |err| {
+                    logger_mod.warn("workflows", "fork_failed", "the branches of a parallel state could not be started; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
+                    return .retryable;
+                };
+                if (forked == .applied) self.relay.wake();
+                return .acknowledged;
+            },
+            .applied => |applied| applied,
         };
         const committed = workflow_runs.commit(self.db, .{
             .tenant_id = self.tenant_id,
@@ -1761,6 +1779,7 @@ const TenantRuntime = struct {
             .now_ms = time_mod.milliTimestamp(),
             .outcome = applied.outcome,
             .failure = applied.failure,
+            .parent = run.parent,
         }) catch |err| {
             logger_mod.warn("workflows", "step_commit_failed", "a workflow transition could not be committed; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
             return .retryable;
@@ -1779,8 +1798,9 @@ const TenantRuntime = struct {
                 // A step queued for later is found by the relay's scan.
                 if (next.delay_ms == 0) self.relay.wake();
             },
-            .succeeded => logger_mod.info("workflows", "run_succeeded", "workflow run succeeded", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .transitions = run.transition }),
-            .failed => |failed| logger_mod.warn("workflows", "run_failed", "workflow run failed", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .state = applied.state, .@"error" = failed.@"error" }),
+            // A branch's end may have queued its parent's join.
+            .succeeded => if (run.parent != null) self.relay.wake() else logger_mod.info("workflows", "run_succeeded", "workflow run succeeded", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .transitions = run.transition }),
+            .failed => |failed| if (run.parent != null) self.relay.wake() else logger_mod.warn("workflows", "run_failed", "workflow run failed", .{ .tenant_id = self.tenant_id, .workflow = run.workflow, .run_id = run.run_id, .state = applied.state, .@"error" = failed.@"error" }),
         }
         return .acknowledged;
     }
@@ -1793,9 +1813,17 @@ const TenantRuntime = struct {
         failure: ?workflow_engine.Failure = null,
     };
 
+    const StepResult = union(enum) {
+        applied: Applied,
+        /// A `parallel` state starts its branches.
+        fork: workflow_runs.ForkInput,
+        /// The run waits for its branches; nothing to do.
+        waiting,
+    };
+
     /// Run the run's current state. `error.Retry` leaves the run as it is,
     /// for the step to be delivered again.
-    fn applyState(self: *TenantRuntime, arena: std.mem.Allocator, run: workflow_runs.Run, event: outbox.Event) !Applied {
+    fn applyState(self: *TenantRuntime, arena: std.mem.Allocator, run: workflow_runs.Run, event: outbox.Event) !StepResult {
         const limits: workflow_engine.Limits = .{};
         const state_name = run.state orelse return error.InvalidRun;
         const stored = (workflows_repo.Repository.init(self.service.control).loadVersion(arena, self.tenant_id, run.workflow, run.version) catch return error.Retry) orelse
@@ -1806,29 +1834,65 @@ const TenantRuntime = struct {
             if (err == error.OutOfMemory) return err;
             return failedState(arena, state_name, "unknown", workflow_engine.codes.invalid_definition, "{s}", .{diagnostic.message()});
         };
-        const machine = parsed.root;
+        const machine = workflow_engine.machineAt(parsed.root, run.branch_path) orelse
+            return failedState(arena, state_name, "unknown", workflow_engine.codes.invalid_definition, "the definition has no branch \"{s}\"", .{run.branch_path});
         const index = machine.index(state_name) orelse
             return failedState(arena, state_name, "unknown", workflow_engine.codes.invalid_definition, "the definition has no state \"{s}\"", .{state_name});
         const state_type = @tagName(machine.states[index].kind);
         if (try workflow_engine.checkLimits(arena, run.transition, run.started_at_ms, time_mod.milliTimestamp(), limits)) |over|
-            return .{ .state = state_name, .state_type = state_type, .outcome = over };
+            return .{ .applied = .{ .state = state_name, .state_type = state_type, .outcome = over } };
         const data = std.json.parseFromSliceLeaky(std.json.Value, arena, run.data, .{}) catch |err| {
             if (err == error.OutOfMemory) return error.OutOfMemory;
             return failedState(arena, state_name, state_type, "internal", "the run's data is not valid JSON", .{});
         };
+        // At a `parallel` state whose branches have been started: the join.
+        if (run.branches_pending) |pending| {
+            if (pending > 0) return .waiting;
+            const resolved = if (run.branch_failure) |failure|
+                try workflow_engine.recover(arena, machine, index, data, run.attempt, failure, limits)
+            else if (try workflow_runs.branchOutputs(self.db, arena, run.run_id, run.transition - 1, machine.states[index].kind.parallel.branches.len)) |outputs|
+                workflow_engine.Resolved{ .outcome = try workflow_engine.afterParallel(arena, machine, index, data, outputs, limits) }
+            else
+                workflow_engine.Resolved{ .outcome = (try failedState(arena, state_name, state_type, "internal", "the output of a branch is missing", .{})).applied.outcome };
+            return .{ .applied = .{ .state = state_name, .state_type = state_type, .outcome = resolved.outcome, .failure = resolved.failure } };
+        }
         const resolved: workflow_engine.Resolved = switch (try workflow_engine.plan(arena, machine, index, data, run.attempt, time_mod.milliTimestamp(), limits)) {
             .outcome => |outcome| .{ .outcome = outcome },
+            .fork => |fork| {
+                const parallel = machine.states[index].kind.parallel;
+                const branches = try arena.alloc(workflow_runs.Branch, parallel.branches.len);
+                for (parallel.branches, branches, 0..) |branch, *out, i| {
+                    const id = functions.trace.newTraceId();
+                    out.* = .{
+                        .run_id = try arena.dupe(u8, &id),
+                        .branch_index = @intCast(i),
+                        .branch_path = try workflow_engine.branchPath(arena, run.branch_path, state_name, i),
+                        .start_state = branch.states[branch.start].name,
+                    };
+                }
+                return .{ .fork = .{
+                    .tenant_id = self.tenant_id,
+                    .run_id = run.run_id,
+                    .workflow = run.workflow,
+                    .version = run.version,
+                    .transition = run.transition,
+                    .input = fork.input,
+                    .trace_id = run.trace_id,
+                    .branches = branches,
+                    .now_ms = time_mod.milliTimestamp(),
+                } };
+            },
             .invoke => |call| switch (try self.invokeTask(arena, run, state_name, call.function, call.input, event)) {
                 .returned => |result| .{ .outcome = try workflow_engine.afterTask(arena, machine, index, data, result, limits) },
                 // The state's retry and catch rules (ADR-0016 Execution).
                 .failed => |failed| try workflow_engine.recover(arena, machine, index, data, run.attempt, .{ .@"error" = failed.code, .cause = failed.cause }, limits),
             },
         };
-        return .{ .state = state_name, .state_type = state_type, .outcome = resolved.outcome, .failure = resolved.failure };
+        return .{ .applied = .{ .state = state_name, .state_type = state_type, .outcome = resolved.outcome, .failure = resolved.failure } };
     }
 
-    fn failedState(arena: std.mem.Allocator, state: []const u8, state_type: []const u8, code: []const u8, comptime format: []const u8, args: anytype) !Applied {
-        return .{ .state = state, .state_type = state_type, .outcome = .{ .failed = .{ .@"error" = code, .cause = try std.fmt.allocPrint(arena, format, args) } } };
+    fn failedState(arena: std.mem.Allocator, state: []const u8, state_type: []const u8, code: []const u8, comptime format: []const u8, args: anytype) !StepResult {
+        return .{ .applied = .{ .state = state, .state_type = state_type, .outcome = .{ .failed = .{ .@"error" = code, .cause = try std.fmt.allocPrint(arena, format, args) } } } };
     }
 
     const TaskResult = union(enum) {

@@ -359,3 +359,106 @@ test "wait holds a run back, then choice routes it; a wait survives a restart" {
     const small = try waitForRun(&fixture, a, "route", small_id);
     try testing.expectEqualStrings("\"small\"", small.run.output.?);
 }
+
+const fan_out =
+    \\{"start": "both", "states": {
+    \\  "both": {"type": "parallel", "inputPath": "$.args", "resultPath": "$.parts", "next": "done", "branches": [
+    \\    {"start": "add", "states": {"add": {"type": "task", "function": "add", "outputPath": "$.sum", "end": true}}},
+    \\    {"start": "slow", "states": {
+    \\      "slow": {"type": "task", "function": "slow", "next": "inner"},
+    \\      "inner": {"type": "parallel", "end": true, "branches": [
+    \\        {"start": "x", "states": {"x": {"type": "pass", "result": "x", "end": true}}},
+    \\        {"start": "y", "states": {"y": {"type": "pass", "inputPath": "$.a", "end": true}}}]}}}]},
+    \\  "done": {"type": "succeed"}}}
+;
+
+test "parallel runs its branches as child runs and joins their outputs in branch order, nested and across a restart" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "add", "{}", add_source);
+    _ = try fixture.service.deploy("acme", "slow", slow_manifest, slow_source);
+    try putWorkflow(&fixture, "fan", fan_out);
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const run_id = try startRun(&fixture, "fan", "{\"args\":{\"a\":2,\"b\":3}}", null);
+    defer testing.allocator.free(run_id);
+    // Branch 0 ends well before the slow branch 1: the parent waits.
+    const Forked = struct {
+        fixture: *Fixture,
+        run_id: []const u8,
+        fn done(self: *@This()) bool {
+            var arena = std.heap.ArenaAllocator.init(testing.allocator);
+            defer arena.deinit();
+            const view = self.fixture.service.getWorkflowRun(arena.allocator(), "acme", "fan", self.run_id) catch return false;
+            return view.branches.len == 2 and view.branches[0].status == .succeeded;
+        }
+    };
+    var forked = Forked{ .fixture = &fixture, .run_id = run_id };
+    try fixture.runUntil(&forked, Forked.done);
+    try fixture.restartService();
+
+    const view = try waitForRun(&fixture, a, "fan", run_id);
+    try testing.expectEqual(runs_repo.Status.succeeded, view.run.status);
+    const output = try std.json.parseFromSliceLeaky(std.json.Value, a, view.run.output.?, .{});
+    const parts = output.object.get("parts").?.array.items;
+    try testing.expectEqual(@as(usize, 2), parts.len);
+    try testing.expectEqual(@as(i64, 5), parts[0].integer);
+    try testing.expectEqualStrings("[\"x\",2]", try std.json.Stringify.valueAlloc(a, parts[1], .{}));
+    try testing.expectEqualStrings("both:parallel:ok done:succeed:ok ", try states(a, view));
+    try testing.expectEqual(@as(usize, 2), view.branches.len);
+
+    // A branch's run is readable, has its own history, and shares the trace.
+    const slow_branch = try fixture.service.getWorkflowRun(a, "acme", "fan", view.branches[1].run_id);
+    try testing.expectEqualStrings(run_id, slow_branch.run.parent.?.run_id);
+    try testing.expectEqualStrings("slow:task:ok inner:parallel:ok ", try states(a, slow_branch));
+    try testing.expectEqualStrings(view.run.trace_id, slow_branch.run.trace_id);
+    try testing.expectEqual(@as(usize, 2), slow_branch.branches.len);
+    // Only the top-level run is listed.
+    try testing.expectEqual(@as(usize, 1), (try fixture.service.listWorkflowRuns(a, "acme", "fan", null, null, 50)).len);
+    // The task in the branch ran in the workflow's context.
+    const records = try fixture.service.listInvocations(a, "acme", .{ .function = "add" });
+    try testing.expectEqual(@as(usize, 1), records.len);
+}
+
+test "a failed branch cancels the others and fails the parallel state, which catch handles" {
+    var fixture: Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "boom", "{}", boom_source);
+    _ = try fixture.service.deploy("acme", "slow", slow_manifest, slow_source);
+    const branches =
+        \\"branches": [
+        \\    {"start": "s", "states": {"s": {"type": "task", "function": "slow", "next": "s2"}, "s2": {"type": "task", "function": "slow", "end": true}}},
+        \\    {"start": "b", "states": {"b": {"type": "task", "function": "boom", "end": true}}}]
+    ;
+    try putWorkflow(&fixture, "caught", "{\"start\": \"p\", \"states\": {\"p\": {\"type\": \"parallel\", \"next\": \"ok\", " ++ branches ++
+        ", \"catch\": [{\"errors\": [\"out-of-stock\"], \"next\": \"ok\", \"resultPath\": \"$.problem\"}]}, \"ok\": {\"type\": \"succeed\"}}}");
+    try putWorkflow(&fixture, "uncaught", "{\"start\": \"p\", \"states\": {\"p\": {\"type\": \"parallel\", \"end\": true, " ++ branches ++ "}}}");
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+
+    const caught_id = try startRun(&fixture, "caught", "{\"sku\":\"z\"}", null);
+    defer testing.allocator.free(caught_id);
+    const caught = try waitForRun(&fixture, a, "caught", caught_id);
+    try testing.expectEqual(runs_repo.Status.succeeded, caught.run.status);
+    try testing.expectEqualStrings("{\"sku\":\"z\",\"problem\":{\"error\":\"out-of-stock\",\"cause\":\"Error: none left of z\"}}", caught.run.output.?);
+    try testing.expectEqualStrings("p:parallel:failed ok:succeed:ok ", try states(a, caught));
+    try testing.expectEqual(runs_repo.Status.cancelled, caught.branches[0].status);
+    try testing.expectEqual(runs_repo.Status.failed, caught.branches[1].status);
+
+    const failed_id = try startRun(&fixture, "uncaught", "{\"sku\":\"w\"}", null);
+    defer testing.allocator.free(failed_id);
+    const failed = try waitForRun(&fixture, a, "uncaught", failed_id);
+    try testing.expectEqual(runs_repo.Status.failed, failed.run.status);
+    try testing.expectEqualStrings("out-of-stock", failed.run.@"error".?);
+
+    // The cancelled branch does not go on: its slow task ran at most once.
+    try fixture.runFor(700);
+    const cancelled = try fixture.service.getWorkflowRun(a, "acme", "caught", caught.branches[0].run_id);
+    try testing.expectEqual(runs_repo.Status.cancelled, cancelled.run.status);
+    try testing.expect(cancelled.history.len <= 1);
+}
