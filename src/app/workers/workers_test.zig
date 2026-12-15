@@ -342,8 +342,18 @@ test "cron workers run their function on schedule" {
     try fixture.runUntil(&runs, Runs.done);
     try testing.expectEqual(@as(?[]u8, null), try fixture.kvGet("acme", "bad"));
 
-    var view = try service.getWorker(testing.allocator, "acme", "nightly");
-    defer view.deinit(testing.allocator);
-    try testing.expect(view.status.?.received >= 3);
-    try testing.expectEqual(view.status.?.received, view.status.?.batches);
+    // Every tick becomes a batch. The runner counts a tick when it arrives
+    // and its batch once it is stored, and the clock keeps ticking, so a
+    // status read can fall in between: wait until the counts agree.
+    const Settled = struct {
+        fixture: *Fixture,
+        fn done(self: *@This()) bool {
+            var view = self.fixture.service.getWorker(testing.allocator, "acme", "nightly") catch return false;
+            defer view.deinit(testing.allocator);
+            const status = view.status orelse return false;
+            return status.received >= 3 and status.received == status.batches and status.dropped == 0;
+        }
+    };
+    var settled = Settled{ .fixture = &fixture };
+    try fixture.runUntil(&settled, Settled.done);
 }
