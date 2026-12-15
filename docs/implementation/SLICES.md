@@ -10,6 +10,7 @@
 - [htmx pages (ADR-0010)](#htmx-pages-adr-0010)
 - [Observability (ADR-0012)](#observability-adr-0012)
 - [Debugger (ADR-0013)](#debugger-adr-0013)
+- [Document references (ADR-0014)](#document-references-adr-0014)
 
 </details>
 <!-- docs-nav:end -->
@@ -67,3 +68,10 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - dbg-sessions: Debug sessions per tenant: admin API, one-connection tokens, WebSocket bridge and limits. [ADR-0013 Sessions and access, slice 4] (after: dbg-runs)
 - dbg-cli: `tagline-fn debug` prints the DevTools URL and a VS Code attach entry. [ADR-0013 Sessions and access, slice 5] (after: dbg-sessions)
 - dbg-docs: Reference page and guide step for the debugger; propose ADR-0013 for acceptance. [ADR-0013 Consequences, slice 6] (after: dbg-cli)
+
+## Document references (ADR-0014)
+
+- doc-refs-get-many: Read many documents by id in one call: `getMany` in the store, `db.getMany` in functions, `POST /api/batch-get/:tenant/:collection`. [ADR-0014 Batch get, slice 1]
+- doc-refs-include: `include` on `get` and `query` returns referenced documents beside the page, in one host call and one snapshot, with grant checks per collection. [ADR-0014 Include, slice 2] (after: doc-refs-get-many)
+- doc-refs-links: Declared links between collections and `onDelete: restrict`, enforced in the store's write path. [ADR-0014 Declared links and delete protection, slice 3] (after: doc-refs-include)
+- doc-refs-docs: Reference page, example with related collections, and the extended-reference trigger pattern; propose ADR-0014 for acceptance. [ADR-0014 Consequences, slice 4] (after: doc-refs-links)

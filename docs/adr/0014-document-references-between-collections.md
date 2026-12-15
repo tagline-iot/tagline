@@ -1,0 +1,194 @@
+# ADR-0014: Document references between collections
+
+<!-- docs-nav:start -->
+[Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+- [Slices](#slices)
+
+</details>
+<!-- docs-nav:end -->
+
+**Status:** Proposed  
+**Date:** 2026-12-15  
+## Context
+
+ADR-0005 keeps documents as JSON objects keyed by `(collection, id)` in one
+`documents` table per tenant database, and lists joins as out of scope.
+Functions read documents through `db` in `tagline:data`. An app with
+related data, such as posts and their authors or orders and their products,
+has three ways to model it:
+
+- **Embedding:** the related data lives inside the parent document. This
+  needs nothing new, and suits small one-to-one or one-to-few data that is
+  read together.
+- **Referencing:** the parent stores the other document's id (`authorId`) or
+  an array of ids (`tagIds`).
+- **Extended reference:** the parent keeps the id and a copy of the few
+  fields it shows (`author: {id, name}`).
+
+Referencing is the general case, and it is what the store makes slow today.
+A function that shows 50 posts with their authors calls `db.get` once per
+post: the N+1 pattern. In this runtime each call is a host call. Under
+process isolation (ADR-0007) a host call is a round trip over the sandbox
+socket, and every call is counted, timed and traced (ADR-0012). A query
+cannot select by id either: filters apply only to fields inside `data`.
+
+Facts the decision relies on:
+
+- SQLite runs in the process. A lookup by primary key is cheap. The cost
+  to avoid is one host call per document, not network trips to a database.
+- Grants are per collection (`"documents": {"posts": ["read"]}`). Anything
+  that reads a second collection must check that collection's grant.
+- A query builds SQL from a spec, never from caller SQL. Its keyset cursor
+  is bound to one order field. A declared index is a partial expression
+  index on `json_extract(data, '$.field')`, which already does what a
+  generated column would (ADR-0005 Implementation status).
+- Every document write inserts a change row in the same transaction. A
+  SQLite trigger that changes documents would write without a change row,
+  so integrity rules cannot be SQLite triggers.
+
+## Decision
+
+We will support **references by id**, resolved by the store in **batches**,
+and returned **beside** the documents, not merged into them. Server-side
+joins are not added.
+
+### Batch get
+
+- `getMany(collection, ids)` reads up to 100 documents by id with one
+  statement (`WHERE collection = ? AND id IN (...)`). Ids are deduplicated.
+  The result follows the order of the ids, with `null` for a missing one.
+- In functions: `db.getMany(collection, ids)` and `tx.db.getMany` inside a
+  transaction. It needs the read grant on the collection. Over HTTP:
+  `POST /api/batch-get/:tenant/:collection` with `{"ids": [...]}`, beside
+  `POST /api/query/:tenant/:collection`.
+
+### Include
+
+`get` and `query` accept an `include` list:
+
+```js
+const page = await db.query("posts", {
+  where: [["published", "==", true]],
+  orderBy: ["publishedAt", "desc"],
+  limit: 20,
+  include: [
+    { field: "authorId", from: "users" },
+    { field: "tagIds", from: "tags" },
+  ],
+});
+// page.documents: the posts, as stored
+// page.included: { users: { "u1": {...} }, tags: { "t1": {...}, "t2": {...} } }
+```
+
+- `field` is a field path checked as for filters. It holds a string id or
+  an array of string ids. Other values, and ids that are not valid, are
+  skipped.
+- `from` is the collection the ids name. The caller needs the read grant on
+  it. Without it the whole call fails with `permission-denied` before
+  anything is read.
+- The store reads the page, collects the referenced ids per collection,
+  and reads them with `getMany` batches, all in one read transaction, so
+  the page and its references are one snapshot. One host call returns
+  everything.
+- `included` maps collection to id to document, each with its `id`,
+  `version` and `data`. Each referenced document appears once however many
+  parents name it. A missing (dangling) reference is absent from the map.
+  The caller decides what absent means.
+- Documents in the page keep the shape and version they have in storage:
+  resolving references never rewrites them (no `json_set` merge), so a
+  document read with `include` can be written back unchanged.
+- Bounds: at most 4 includes per call, one level only (included documents
+  are not resolved further), and at most 1,000 referenced ids per call.
+  More fails with `resource-exhausted`, and the caller pages with a smaller
+  limit.
+- Over HTTP, `POST /api/query/:tenant/:collection` and
+  `/api/batch-get/...` accept the same `include` in their body, and
+  `GET /api/data/:tenant/:collection/:id` accepts
+  `?include=authorId:users,tagIds:tags`.
+
+### Reverse lookups
+
+"The posts of this author" is a query on the referencing field:
+`where: [["authorId", "==", id]]`. With an index declared on the field it is
+an index lookup. No new mechanism is added. The documentation says to
+declare the index.
+
+### Declared links and delete protection
+
+A tenant can declare a link: a field of a collection names documents of a
+target collection, with an `onDelete` rule.
+
+```
+PUT /api/links/:tenant/posts/authorId  {"target": "users", "onDelete": "restrict"}
+```
+
+- Links are listed with `GET /api/links/:tenant/:collection` and removed
+  with `DELETE`, as indexes are under `/api/indexes`. They are stored in a
+  new kvstore table, `document_links`, as a schema migration. Declaring one also declares the index on the field, so the
+  check below and reverse lookups use it.
+- `onDelete: "restrict"`: deleting a target document that is still
+  referenced fails with `failed-precondition`, and the error names the
+  referencing collection and field. The check runs inside the write
+  transaction, in `writeIn`, so it holds for functions, HTTP and triggers
+  alike.
+- `onDelete: "ignore"` (the default) records the link only: `include` can
+  name the field without `from`, and the docs list the relation.
+- The store does not check on create or update that a reference exists.
+  Ids may be written before their documents.
+
+### Extended reference
+
+Copying fields into the parent (`author: {id, name}`) needs no new code. The
+documentation shows how to keep the copies current with a `document`
+trigger on the source collection. The trigger updates the referencing
+documents in bounded batches through the change feed.
+
+### Out of scope
+
+- Joins in queries: filtering or ordering by a field of the referenced
+  document. Keyset cursors, expression indexes, the per-collection grant
+  check and the scan budget all assume one collection per query. An app
+  that needs this copies the field into the parent (extended reference).
+- Nested includes, and includes inside included documents.
+- `onDelete` rules that write: `nullify` and `cascade`. Each delete would
+  start an unbounded number of writes and change rows in one transaction.
+- Generated columns on `documents`. Declared expression indexes already
+  index JSON fields per collection, without altering the shared table.
+- Checking on write that a reference exists.
+
+## Consequences
+
+- **Easier.** A page of documents with its references costs one host call
+  and one snapshot, however many references it has, so functions stop
+  paying N+1 host calls. Grants work as they do now, one collection at a
+  time. Stored documents, versions and cursors keep their meaning, because
+  references are returned beside the documents.
+- **Harder.** Callers join `documents` and `included` themselves; the
+  example and the reference page show the pattern. A query with includes
+  holds a read transaction a little longer. `restrict` adds an indexed
+  lookup to every delete in a target collection. Bounds can fail a large
+  page, so the caller lowers `limit`.
+- **Revisit** if apps keep copying fields only to filter or sort by them
+  (consider a bounded join on an indexed field), if `nullify` or `cascade`
+  is needed and can be bounded (for example through the outbox), or if
+  1,000 ids per call proves too few.
+
+## Slices
+
+In order ([implementation slices](../implementation/SLICES.md#document-references-adr-0014)):
+
+1. [doc-refs-get-many](../implementation/slices/doc-refs-get-many/slice.md):
+   `getMany`, `db.getMany` and the batch-get endpoint.
+2. [doc-refs-include](../implementation/slices/doc-refs-include/slice.md):
+   `include` on `get` and `query`.
+3. [doc-refs-links](../implementation/slices/doc-refs-links/slice.md):
+   declared links and `onDelete: restrict`.
+4. [doc-refs-docs](../implementation/slices/doc-refs-docs/slice.md): the
+   reference page, the example and the extended-reference pattern.

@@ -166,6 +166,20 @@ Path: `docs/adr/0013-debugger-for-functions-workers-and-jobs.md`
 - [Decision](adr/0013-debugger-for-functions-workers-and-jobs.md#decision)
 - [Consequences](adr/0013-debugger-for-functions-workers-and-jobs.md#consequences)
 
+### [ADR-0014: Document references between collections](adr/0014-document-references-between-collections.md)
+
+Path: `docs/adr/0014-document-references-between-collections.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Context](adr/0014-document-references-between-collections.md#context)
+- [Decision](adr/0014-document-references-between-collections.md#decision)
+- [Consequences](adr/0014-document-references-between-collections.md#consequences)
+- [Slices](adr/0014-document-references-between-collections.md#slices)
+
+</details>
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -226,6 +240,7 @@ Path: `docs/implementation/SLICES.md`
 - [htmx pages (ADR-0010)](implementation/SLICES.md#htmx-pages-adr-0010)
 - [Observability (ADR-0012)](implementation/SLICES.md#observability-adr-0012)
 - [Debugger (ADR-0013)](implementation/SLICES.md#debugger-adr-0013)
+- [Document references (ADR-0014)](implementation/SLICES.md#document-references-adr-0014)
 
 </details>
 
@@ -561,6 +576,86 @@ Path: `docs/implementation/slices/dbg-sessions/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/dbg-sessions/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/dbg-sessions/slice.md#remaining-limitations)
 - [Slice sizing](implementation/slices/dbg-sessions/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/doc-refs-docs
+
+### [Implementation slice: doc-refs-docs](implementation/slices/doc-refs-docs/slice.md)
+
+Path: `docs/implementation/slices/doc-refs-docs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/doc-refs-docs/slice.md#objective)
+- [Requirement IDs](implementation/slices/doc-refs-docs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/doc-refs-docs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/doc-refs-docs/slice.md#scope)
+- [Acceptance gates](implementation/slices/doc-refs-docs/slice.md#acceptance-gates)
+- [State](implementation/slices/doc-refs-docs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/doc-refs-docs/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/doc-refs-docs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/doc-refs-get-many
+
+### [Implementation slice: doc-refs-get-many](implementation/slices/doc-refs-get-many/slice.md)
+
+Path: `docs/implementation/slices/doc-refs-get-many/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/doc-refs-get-many/slice.md#objective)
+- [Requirement IDs](implementation/slices/doc-refs-get-many/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/doc-refs-get-many/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/doc-refs-get-many/slice.md#scope)
+- [Acceptance gates](implementation/slices/doc-refs-get-many/slice.md#acceptance-gates)
+- [State](implementation/slices/doc-refs-get-many/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/doc-refs-get-many/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/doc-refs-get-many/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/doc-refs-include
+
+### [Implementation slice: doc-refs-include](implementation/slices/doc-refs-include/slice.md)
+
+Path: `docs/implementation/slices/doc-refs-include/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/doc-refs-include/slice.md#objective)
+- [Requirement IDs](implementation/slices/doc-refs-include/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/doc-refs-include/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/doc-refs-include/slice.md#scope)
+- [Acceptance gates](implementation/slices/doc-refs-include/slice.md#acceptance-gates)
+- [State](implementation/slices/doc-refs-include/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/doc-refs-include/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/doc-refs-include/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/doc-refs-links
+
+### [Implementation slice: doc-refs-links](implementation/slices/doc-refs-links/slice.md)
+
+Path: `docs/implementation/slices/doc-refs-links/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/doc-refs-links/slice.md#objective)
+- [Requirement IDs](implementation/slices/doc-refs-links/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/doc-refs-links/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/doc-refs-links/slice.md#scope)
+- [Acceptance gates](implementation/slices/doc-refs-links/slice.md#acceptance-gates)
+- [State](implementation/slices/doc-refs-links/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/doc-refs-links/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/doc-refs-links/slice.md#slice-sizing)
 
 </details>
 
