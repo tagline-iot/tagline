@@ -536,7 +536,7 @@ test "outbox crash before publish recovers the committed event unchanged" {
         var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
         try insertBinaryEvent(&app, "fault-event", &payload);
-        var first = try outbox.Repository.init(app.db()).claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
+        var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
         defer first.deinit(std.testing.allocator);
         try std.testing.expectEqual(@as(usize, 1), first.events.len);
         try std.testing.expectEqualSlices(u8, &payload, first.events[0].payload);
@@ -545,7 +545,7 @@ test "outbox crash before publish recovers the committed event unchanged" {
     var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
     try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired("tenant-a", 10));
-    var recovered = try outbox.Repository.init(reopened.db()).claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
+    var recovered = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);
     defer recovered.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings("fault-event", recovered.events[0].event_id);
     try std.testing.expectEqualSlices(u8, &payload, recovered.events[0].payload);
@@ -615,7 +615,7 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
         var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
         try insertBinaryEvent(&app, "duplicate-event", &payload);
-        var first = try outbox.Repository.init(app.db()).claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
+        var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
         defer first.deinit(std.testing.allocator);
         try std.testing.expectEqual(.acknowledged, recorder.transport().publish(first.events[0]));
         // The simulated stop is after the transport accepted the event and before
@@ -625,7 +625,7 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
     var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
     try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired("tenant-a", 10));
-    var second = try outbox.Repository.init(reopened.db()).claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
+    var second = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqual(.acknowledged, recorder.transport().publish(second.events[0]));
     try std.testing.expectEqual(@as(usize, 2), recorder.calls);

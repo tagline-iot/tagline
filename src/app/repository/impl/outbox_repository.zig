@@ -106,13 +106,13 @@ pub const Repository = struct {
 
     pub fn claimReady(
         self: Repository,
-        tenant_id: []const u8,
         allocator: std.mem.Allocator,
+        tenant_id: []const u8,
         now_ms: i64,
         limit: usize,
         lease_duration_ms: i64,
     ) !Batch {
-        return self.claimReadyBounded(tenant_id, allocator, now_ms, limit, lease_duration_ms, null);
+        return self.claimReadyBounded(allocator, tenant_id, now_ms, limit, lease_duration_ms, null);
     }
 
     /// Claim ready rows while atomically enforcing an active-queue limit.
@@ -120,8 +120,8 @@ pub const Repository = struct {
     /// relay workers cannot admit a batch based on a stale pre-check.
     pub fn claimReadyBounded(
         self: Repository,
-        tenant_id: []const u8,
         allocator: std.mem.Allocator,
+        tenant_id: []const u8,
         now_ms: i64,
         limit: usize,
         lease_duration_ms: i64,
@@ -434,7 +434,7 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
     );
 
     const repository = Repository.init(db);
-    var batch = try repository.claimReady("tenant-a", std.testing.allocator, 20, 2, 50);
+    var batch = try repository.claimReady(std.testing.allocator, "tenant-a", 20, 2, 50);
     defer batch.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), batch.events.len);
     try std.testing.expectEqualStrings("first", batch.events[0].event_id);
@@ -446,7 +446,7 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
 
     const second_db = try sqlite.create(std.testing.allocator, path);
     defer second_db.destroy();
-    var second_batch = try Repository.init(second_db).claimReady("tenant-a", std.testing.allocator, 20, 2, 50);
+    var second_batch = try Repository.init(second_db).claimReady(std.testing.allocator, "tenant-a", 20, 2, 50);
     defer second_batch.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), second_batch.events.len);
     try std.testing.expectEqualStrings("late", second_batch.events[0].event_id);
@@ -478,11 +478,11 @@ test "outbox recovery is inclusive and reclaimed claims get a new token" {
     try migrations.run(db);
     try db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'01', 0, 0);");
     const repository = Repository.init(db);
-    var first = try repository.claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
+    var first = try repository.claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);
     defer first.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), try repository.recoverExpired("tenant-a", 20));
     try std.testing.expect(!try repository.acknowledgeDelivered("tenant-a", first.events[0].event_id, first.events[0].lease_token, 21));
-    var second = try repository.claimReady("tenant-a", std.testing.allocator, 20, 1, 10);
+    var second = try repository.claimReady(std.testing.allocator, "tenant-a", 20, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), second.events.len);
     try std.testing.expect(!std.mem.eql(u8, first.events[0].lease_token, second.events[0].lease_token));
@@ -503,10 +503,10 @@ test "outbox claim validates bounds before starting a transaction" {
     defer db.destroy();
     try migrations.run(db);
     const repository = Repository.init(db);
-    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady("tenant-a", std.testing.allocator, 0, 0, 1));
-    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady("tenant-a", std.testing.allocator, 0, max_batch_size + 1, 1));
-    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 0));
-    try std.testing.expectError(error.InvalidTimestamp, repository.claimReady("tenant-a", std.testing.allocator, -1, 1, 1));
+    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady(std.testing.allocator, "tenant-a", 0, 0, 1));
+    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady(std.testing.allocator, "tenant-a", 0, max_batch_size + 1, 1));
+    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, 0));
+    try std.testing.expectError(error.InvalidTimestamp, repository.claimReady(std.testing.allocator, "tenant-a", -1, 1, 1));
     try std.testing.expectError(error.InvalidTimestamp, repository.recoverExpired("tenant-a", -1));
     try std.testing.expectError(error.InvalidTimestamp, repository.acknowledgeDelivered("tenant-a", "unknown", "token", -1));
 }

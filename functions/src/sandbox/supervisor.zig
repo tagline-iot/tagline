@@ -323,7 +323,7 @@ const Session = struct {
         try w.byte(0);
         const op_code = try r.byte();
         const op = protocol.decodeEnum(protocol.Op, op_code) orelse return error.Malformed;
-        self.dispatch(op, r, arena, &w) catch |err| switch (err) {
+        self.dispatch(arena, op, r, &w) catch |err| switch (err) {
             error.Malformed => return error.Malformed,
             else => |host_err| {
                 w.list.shrinkRetainingCapacity(5);
@@ -333,7 +333,7 @@ const Session = struct {
         try protocol.sendAll(self.fd, w.frame(), self.deadline);
     }
 
-    fn dispatch(self: *Session, op: protocol.Op, r: *protocol.Reader, arena: std.mem.Allocator, w: *protocol.Writer) (host_mod.Error || protocol.DecodeError)!void {
+    fn dispatch(self: *Session, arena: std.mem.Allocator, op: protocol.Op, r: *protocol.Reader, w: *protocol.Writer) (host_mod.Error || protocol.DecodeError)!void {
         const host = self.host;
         switch (op) {
             .kv_get => {

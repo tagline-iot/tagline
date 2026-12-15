@@ -1105,7 +1105,7 @@ fn asset(init: std.process.Init, options: *Options) !u8 {
 }
 
 /// Hashes of the tenant's assets by path, to skip unchanged files.
-fn remoteHashes(init: std.process.Init, options: *Options, tenant: []const u8, arena: std.mem.Allocator) !std.StringHashMapUnmanaged([]const u8) {
+fn remoteHashes(init: std.process.Init, arena: std.mem.Allocator, options: *Options, tenant: []const u8) !std.StringHashMapUnmanaged([]const u8) {
     var hashes: std.StringHashMapUnmanaged([]const u8) = .empty;
     const target = try std.fmt.allocPrint(arena, "/api/assets/{s}", .{tenant});
     var reply = try call(init, options.server, .GET, target, null, "application/json");
@@ -1148,7 +1148,7 @@ fn putAssets(init: std.process.Init, options: *Options, tenant: []const u8, sour
         try files.append(arena, .{ source, std.fs.path.basename(source) });
     }
 
-    var hashes = remoteHashes(init, options, tenant, arena) catch |err| return failCall(options.server, err);
+    var hashes = remoteHashes(init, arena, options, tenant) catch |err| return failCall(options.server, err);
     var uploaded: usize = 0;
     var unchanged: usize = 0;
     var skipped: usize = 0;

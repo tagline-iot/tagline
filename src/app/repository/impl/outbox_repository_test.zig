@@ -74,7 +74,7 @@ test "outbox claim orders every ready tie breaker and persists lease state" {
             "('tenant-a', 'future', 'mqtt', 'update', 'a', X'03', 11, 1);",
     );
 
-    var batch = try Repository.init(fixture.db).claimReady("tenant-a", std.testing.allocator, 10, max_batch_size, 25);
+    var batch = try Repository.init(fixture.db).claimReady(std.testing.allocator, "tenant-a", 10, max_batch_size, 25);
     defer batch.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 3), batch.events.len);
     try std.testing.expectEqualStrings("old", batch.events[0].event_id);
@@ -107,7 +107,7 @@ test "outbox claim returns independently owned event fields" {
             "('tenant-a', 'two', 'http', 'delete', 'aggregate-two', X'0304', 0, 1);",
     );
 
-    var batch = try Repository.init(fixture.db).claimReady("tenant-a", std.testing.allocator, 0, 2, 10);
+    var batch = try Repository.init(fixture.db).claimReady(std.testing.allocator, "tenant-a", 0, 2, 10);
     defer batch.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), batch.events.len);
 
@@ -129,7 +129,7 @@ test "outbox delivery fencing rejects wrong duplicate stale and unknown acknowle
     try fixture.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'01', 0, 0);");
 
     const repository = Repository.init(fixture.db);
-    var first = try repository.claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
+    var first = try repository.claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);
     defer first.deinit(std.testing.allocator);
     const token = try std.testing.allocator.dupe(u8, first.events[0].lease_token);
     defer std.testing.allocator.free(token);
@@ -210,13 +210,13 @@ test "outbox claim handles empty queues and rejects timestamp overflow" {
     defer fixture.close();
     const repository = Repository.init(fixture.db);
 
-    var empty = try repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 1);
+    var empty = try repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, 1);
     defer empty.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), empty.events.len);
-    try std.testing.expectError(error.TimestampOverflow, repository.claimReady("tenant-a", std.testing.allocator, std.math.maxInt(i64), 1, 1));
-    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady("tenant-a", std.testing.allocator, 0, 1, -1));
-    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 86_400_001));
-    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady("tenant-a", std.testing.allocator, 0, 0, 1));
+    try std.testing.expectError(error.TimestampOverflow, repository.claimReady(std.testing.allocator, "tenant-a", std.math.maxInt(i64), 1, 1));
+    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, -1));
+    try std.testing.expectError(error.InvalidLeaseDuration, repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, 86_400_001));
+    try std.testing.expectError(error.InvalidBatchLimit, repository.claimReady(std.testing.allocator, "tenant-a", 0, 0, 1));
 }
 
 test "outbox lease survives reopen and claim recovers an expired row" {
@@ -228,7 +228,7 @@ test "outbox lease survives reopen and claim recovers an expired row" {
 
     try fixture.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'0102', 0, 0);");
     const repository = Repository.init(fixture.db);
-    var first = try repository.claimReady("tenant-a", std.testing.allocator, 10, 1, 10);
+    var first = try repository.claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);
     defer first.deinit(std.testing.allocator);
     const old_token = try std.testing.allocator.dupe(u8, first.events[0].lease_token);
     defer std.testing.allocator.free(old_token);
@@ -237,7 +237,7 @@ test "outbox lease survives reopen and claim recovers an expired row" {
     var reopened = try sqlite.create(std.testing.allocator, path);
     defer reopened.destroy();
     try migrations.run(reopened);
-    var second = try Repository.init(reopened).claimReady("tenant-a", std.testing.allocator, 20, 1, 10);
+    var second = try Repository.init(reopened).claimReady(std.testing.allocator, "tenant-a", 20, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), second.events.len);
     try std.testing.expect(!std.mem.eql(u8, old_token, second.events[0].lease_token));
@@ -260,7 +260,7 @@ test "outbox claim allocation failure rolls back its lease" {
         try fixture.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'0102', 0, 0);");
 
         var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = fail_index });
-        const result = Repository.init(fixture.db).claimReady("tenant-a", failing.allocator(), 0, 1, 10);
+        const result = Repository.init(fixture.db).claimReady(failing.allocator(), "tenant-a", 0, 1, 10);
         if (result) |batch| {
             var owned = batch;
             owned.deinit(failing.allocator());
@@ -286,7 +286,7 @@ test "outbox retry and dead transitions are fenced and preserve attempts" {
     try fixture.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'01', 0, 0);");
     const repository = Repository.init(fixture.db);
 
-    var batch = try repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
+    var batch = try repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
     defer batch.deinit(std.testing.allocator);
     const event = batch.events[0];
     try std.testing.expect(!try repository.scheduleRetry("tenant-a", event.event_id, "stale", 20, "ignored"));
@@ -302,7 +302,7 @@ test "outbox retry and dead transitions are fenced and preserve attempts" {
     try std.testing.expectEqual(@as(i64, 20), retry_row.readInt64(0));
     try std.testing.expectEqualStrings("temporary", retry_row.readText(1).?);
 
-    var second = try repository.claimReady("tenant-a", std.testing.allocator, 20, 1, 10);
+    var second = try repository.claimReady(std.testing.allocator, "tenant-a", 20, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expect(!try repository.deadLetter("tenant-a", second.events[0].event_id, "stale", "ignored"));
 
@@ -311,7 +311,7 @@ test "outbox retry and dead transitions are fenced and preserve attempts" {
     const stale_token = try std.testing.allocator.dupe(u8, second.events[0].lease_token);
     defer std.testing.allocator.free(stale_token);
     try std.testing.expectEqual(@as(usize, 1), try repository.recoverExpired("tenant-a", 30));
-    var third = try repository.claimReady("tenant-a", std.testing.allocator, 30, 1, 10);
+    var third = try repository.claimReady(std.testing.allocator, "tenant-a", 30, 1, 10);
     defer third.deinit(std.testing.allocator);
     try std.testing.expect(!try repository.scheduleRetry("tenant-a", third.events[0].event_id, stale_token, 40, "stale retry"));
     try std.testing.expect(!try repository.deadLetter("tenant-a", third.events[0].event_id, stale_token, "stale dead"));
@@ -330,7 +330,7 @@ test "outbox retry and dead transitions are fenced and preserve attempts" {
     try std.testing.expectEqualStrings("01", diagnostic.readText(1).?);
     try std.testing.expectEqual(@as(i64, 3), diagnostic.readInt64(2));
     try std.testing.expectEqualStrings("permanent", diagnostic.readText(3).?);
-    var not_claimable = try repository.claimReady("tenant-a", std.testing.allocator, 100, 1, 10);
+    var not_claimable = try repository.claimReady(std.testing.allocator, "tenant-a", 100, 1, 10);
     defer not_claimable.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 0), not_claimable.events.len);
 }
@@ -380,7 +380,7 @@ test "outbox retention is bounded and replay is explicit" {
     try std.testing.expectEqual(@as(i64, 30), replay_row.readInt64(2));
     try std.testing.expect(replay_row.columnType(3) == .null);
 
-    var replayed_exhausted = try repository.claimReady("tenant-a", std.testing.allocator, 30, 3, 10);
+    var replayed_exhausted = try repository.claimReady(std.testing.allocator, "tenant-a", 30, 3, 10);
     defer replayed_exhausted.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 2), replayed_exhausted.events.len);
     try std.testing.expectEqualStrings("pending", replayed_exhausted.events[0].event_id);
@@ -412,9 +412,9 @@ test "outbox tenant scope fences colliding event identities" {
             "('tenant-b', 'same-event', 'mqtt', 'update', 'same-aggregate', X'02', 0, 0);",
     );
     const repository = Repository.init(fixture.db);
-    var first = try repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
+    var first = try repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
     defer first.deinit(std.testing.allocator);
-    var second = try repository.claimReady("tenant-b", std.testing.allocator, 0, 1, 10);
+    var second = try repository.claimReady(std.testing.allocator, "tenant-b", 0, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqualSlices(u8, &[_]u8{0x01}, first.events[0].payload);
     try std.testing.expectEqualSlices(u8, &[_]u8{0x02}, second.events[0].payload);
@@ -434,7 +434,7 @@ test "outbox tenant scope fences retry and replay transitions" {
             "('tenant-b', 'same-event', 'mqtt', 'update', 'same-aggregate', X'02', 0, 0);",
     );
     const repository = Repository.init(fixture.db);
-    var claimed = try repository.claimReady("tenant-a", std.testing.allocator, 0, 1, 10);
+    var claimed = try repository.claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
     defer claimed.deinit(std.testing.allocator);
     const event = claimed.events[0];
     try std.testing.expect(!try repository.scheduleRetry("tenant-b", event.event_id, event.lease_token, 20, "wrong tenant"));
@@ -537,7 +537,7 @@ test "outbox bounded claim caps a multi-row batch at remaining capacity" {
     );
     const repository = Repository.init(fixture.db);
 
-    var first = try repository.claimReadyBounded("tenant-a", std.testing.allocator, 0, 10, 10, 4);
+    var first = try repository.claimReadyBounded(std.testing.allocator, "tenant-a", 0, 10, 10, 4);
     defer first.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), first.events.len);
     try std.testing.expectEqual(@as(usize, 3), try repository.queueDepth("tenant-a"));

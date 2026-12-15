@@ -61,7 +61,7 @@ const Logs = struct {
     }
 };
 
-fn appendValue(ctx: *qjs.JSContext, output: *std.ArrayListUnmanaged(u8), allocator: std.mem.Allocator, value: qjs.JSValueConst) !void {
+fn appendValue(ctx: *qjs.JSContext, allocator: std.mem.Allocator, output: *std.ArrayListUnmanaged(u8), value: qjs.JSValueConst) !void {
     if (qjs.JS_IsUndefined(value)) return output.appendSlice(allocator, "undefined");
     if (qjs.JS_IsNull(value)) return output.appendSlice(allocator, "null");
     if (qjs.JS_IsString(value)) {
@@ -90,7 +90,7 @@ fn consoleLog(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int, ar
             logs.failed = true;
             return qjs.JS_ThrowOutOfMemory(ctx);
         };
-        appendValue(ctx, &line, logs.allocator, argv[index]) catch {
+        appendValue(ctx, logs.allocator, &line, argv[index]) catch {
             logs.failed = true;
             return qjs.JS_ThrowTypeError(ctx, "console value cannot be formatted");
         };

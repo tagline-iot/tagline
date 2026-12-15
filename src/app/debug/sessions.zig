@@ -465,7 +465,7 @@ pub const Manager = struct {
         self.lock();
         defer self.unlock();
         while (session.inbox.items.len == 0 and !session.client_gone) session.arrived.waitUncancelable(self.io(), &self.mutex);
-        return (try self.take(session, allocator)) orelse error.Closed;
+        return (try self.take(allocator, session)) orelse error.Closed;
     }
 
     fn channelPoll(context: ?*anyopaque, allocator: std.mem.Allocator) functions.debug.channel.Error!?[]u8 {
@@ -473,11 +473,11 @@ pub const Manager = struct {
         const self = session.manager;
         self.lock();
         defer self.unlock();
-        return self.take(session, allocator);
+        return self.take(allocator, session);
     }
 
     /// The oldest client message, copied into `allocator`. Lock held.
-    fn take(self: *Manager, session: *Session, allocator: std.mem.Allocator) functions.debug.channel.Error!?[]u8 {
+    fn take(self: *Manager, allocator: std.mem.Allocator, session: *Session) functions.debug.channel.Error!?[]u8 {
         if (session.client_gone) return error.Closed;
         if (session.inbox.items.len == 0) return null;
         const message = session.inbox.items[0];

@@ -360,17 +360,17 @@ fn transactionError(ctx: *qjs.JSContext, err: anyerror) qjs.JSValue {
     };
 }
 
-fn transactionBytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.Allocator) ![]u8 {
+fn transactionBytes(ctx: *qjs.JSContext, allocator: std.mem.Allocator, value: qjs.JSValueConst) ![]u8 {
     var array_length: usize = 0;
-    if (qjs.JS_GetUint8Array(ctx, &array_length, value) != null) return keyBytes(ctx, value, allocator);
+    if (qjs.JS_GetUint8Array(ctx, &array_length, value) != null) return keyBytes(ctx, allocator, value);
     clearException(ctx);
     if (!qjs.JS_IsString(value)) return error.InvalidValue;
-    return keyBytes(ctx, value, allocator);
+    return keyBytes(ctx, allocator, value);
 }
 
-fn transactionText(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.Allocator) ![]u8 {
+fn transactionText(ctx: *qjs.JSContext, allocator: std.mem.Allocator, value: qjs.JSValueConst) ![]u8 {
     if (!qjs.JS_IsString(value)) return error.InvalidValue;
-    return keyBytes(ctx, value, allocator);
+    return keyBytes(ctx, allocator, value);
 }
 
 fn validText(bytes: []const u8, max: usize) bool {
@@ -394,9 +394,9 @@ fn transactionPut(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_int
     const ctx = maybe_ctx.?;
     const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
     if (argc != 2 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
-    const key = keyBytes(ctx, argv[0], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "key must be string-like"));
+    const key = keyBytes(ctx, state.allocator, argv[0]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "key must be string-like"));
     defer state.allocator.free(key);
-    const value = transactionBytes(ctx, argv[1], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "value must be string or Uint8Array"));
+    const value = transactionBytes(ctx, state.allocator, argv[1]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "value must be string or Uint8Array"));
     defer state.allocator.free(value);
     if (key.len > 1024 or value.len > 64 * 1024 or state.prefix.len + key.len + value.len > 65 * 1024) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "storage quota exceeded"));
     const scoped = scopedTransactionKey(state, key) catch return transactionException(state, qjs.JS_ThrowOutOfMemory(ctx));
@@ -412,7 +412,7 @@ fn transactionDelete(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c_
     const ctx = maybe_ctx.?;
     const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
     if (argc != 1 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
-    const key = keyBytes(ctx, argv[0], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "key must be string-like"));
+    const key = keyBytes(ctx, state.allocator, argv[0]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "key must be string-like"));
     defer state.allocator.free(key);
     if (key.len > 1024 or state.prefix.len + key.len > 65 * 1024) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "storage quota exceeded"));
     const scoped = scopedTransactionKey(state, key) catch return transactionException(state, qjs.JS_ThrowOutOfMemory(ctx));
@@ -428,13 +428,13 @@ fn transactionEnqueue(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValue, argc: c
     const ctx = maybe_ctx.?;
     const state = transactionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid transaction");
     if (argc != 4 or state.closed or state.tx == null) return qjs.JS_ThrowTypeError(ctx, "transaction is closed");
-    const event_id = transactionText(ctx, argv[0], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "event id must be string"));
+    const event_id = transactionText(ctx, state.allocator, argv[0]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "event id must be string"));
     defer state.allocator.free(event_id);
-    const event_type = transactionText(ctx, argv[1], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "event type must be string"));
+    const event_type = transactionText(ctx, state.allocator, argv[1]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "event type must be string"));
     defer state.allocator.free(event_type);
-    const aggregate = transactionText(ctx, argv[2], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "aggregate id must be string"));
+    const aggregate = transactionText(ctx, state.allocator, argv[2]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "aggregate id must be string"));
     defer state.allocator.free(aggregate);
-    const payload = transactionBytes(ctx, argv[3], state.allocator) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "payload must be string or Uint8Array"));
+    const payload = transactionBytes(ctx, state.allocator, argv[3]) catch return transactionException(state, qjs.JS_ThrowTypeError(ctx, "payload must be string or Uint8Array"));
     defer state.allocator.free(payload);
     if (!validText(event_id, state.policy.max_event_id_bytes) or !validText(event_type, state.policy.max_event_type_bytes) or !validText(aggregate, state.policy.max_aggregate_id_bytes) or payload.len > state.policy.max_payload_bytes) return transactionException(state, qjs.JS_ThrowRangeError(ctx, "invalid or oversized outbox event"));
     const base_event_bytes = std.math.add(usize, event_id.len, event_type.len) catch return transactionException(state, qjs.JS_ThrowRangeError(ctx, "outbox quota exceeded"));
@@ -497,7 +497,7 @@ fn collectionFromThis(this_val: qjs.JSValueConst) ?*State {
     return self;
 }
 
-fn keyBytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.Allocator) ![]u8 {
+fn keyBytes(ctx: *qjs.JSContext, allocator: std.mem.Allocator, value: qjs.JSValueConst) ![]u8 {
     var array_length: usize = 0;
     const array_ptr = qjs.JS_GetUint8Array(ctx, &array_length, value);
     if (array_ptr != null) {
@@ -518,7 +518,7 @@ fn keyBytes(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.All
     return result;
 }
 
-fn encodedValue(ctx: *qjs.JSContext, value: qjs.JSValueConst, allocator: std.mem.Allocator) ![]u8 {
+fn encodedValue(ctx: *qjs.JSContext, allocator: std.mem.Allocator, value: qjs.JSValueConst) ![]u8 {
     var array_length: usize = 0;
     const array_ptr = qjs.JS_GetUint8Array(ctx, &array_length, value);
     if (array_ptr != null) {
@@ -598,9 +598,9 @@ fn put(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, argv
     if (argc != 2) return qjs.JS_ThrowTypeError(ctx, "put expects key and value");
     const self = collectionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid collection");
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
-    const key = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
+    const key = keyBytes(ctx, self.allocator, argv[0]) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
     defer self.allocator.free(key);
-    const value = encodedValue(ctx, argv[1], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "value must be JSON-compatible or Uint8Array");
+    const value = encodedValue(ctx, self.allocator, argv[1]) catch return qjs.JS_ThrowTypeError(ctx, "value must be JSON-compatible or Uint8Array");
     defer self.allocator.free(value);
     checkQuota(self, key.len, value.len) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     const scoped = scopedKey(self, key) catch return qjs.JS_ThrowOutOfMemory(ctx);
@@ -615,7 +615,7 @@ fn get(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, argv
     if (argc != 1) return qjs.JS_ThrowTypeError(ctx, "get expects a key");
     const self = collectionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid collection");
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
-    const key = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
+    const key = keyBytes(ctx, self.allocator, argv[0]) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
     defer self.allocator.free(key);
     checkQuota(self, key.len, 0) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     const scoped = scopedKey(self, key) catch return qjs.JS_ThrowOutOfMemory(ctx);
@@ -630,7 +630,7 @@ fn delete(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, a
     if (argc != 1) return qjs.JS_ThrowTypeError(ctx, "delete expects a key");
     const self = collectionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid collection");
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
-    const key = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
+    const key = keyBytes(ctx, self.allocator, argv[0]) catch return qjs.JS_ThrowTypeError(ctx, "key must be string-like");
     defer self.allocator.free(key);
     checkQuota(self, key.len, 0) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     const scoped = scopedKey(self, key) catch return qjs.JS_ThrowOutOfMemory(ctx);
@@ -645,7 +645,7 @@ fn scan(maybe_ctx: ?*qjs.JSContext, this_val: qjs.JSValueConst, argc: c_int, arg
     if (argc < 1 or argc > 2) return qjs.JS_ThrowTypeError(ctx, "scan expects prefix and optional limit");
     const self = collectionFromThis(this_val) orelse return qjs.JS_ThrowTypeError(ctx, "invalid collection");
     if (self.closed) return qjs.JS_ThrowTypeError(ctx, "storage is closed");
-    const prefix = keyBytes(ctx, argv[0], self.allocator) catch return qjs.JS_ThrowTypeError(ctx, "prefix must be string-like");
+    const prefix = keyBytes(ctx, self.allocator, argv[0]) catch return qjs.JS_ThrowTypeError(ctx, "prefix must be string-like");
     defer self.allocator.free(prefix);
     checkQuota(self, prefix.len, 0) catch return qjs.JS_ThrowRangeError(ctx, "storage quota exceeded");
     var limit: usize = 128;

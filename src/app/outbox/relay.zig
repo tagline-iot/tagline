@@ -272,8 +272,8 @@ pub const Relay = struct {
         const now = self.config.clock(self.config.clock_context);
         _ = outbox.Repository.init(self.database).recoverExpired(self.config.tenant_id, now) catch return;
         var batch = outbox.Repository.init(self.database).claimReadyBounded(
-            self.config.tenant_id,
             self.allocator,
+            self.config.tenant_id,
             now,
             self.config.batch_limit,
             self.config.lease_duration_ms,

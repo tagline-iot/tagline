@@ -504,7 +504,7 @@ pub fn query(store: *Store, allocator: std.mem.Allocator, collection: []const u8
             },
         }
     }
-    if (position) |after| try writeKeyset(&sql, &binds, arena, spec.order, after);
+    if (position) |after| try writeKeyset(&sql, arena, &binds, spec.order, after);
     if (spec.order) |order| {
         const direction = if (order.direction == .asc) "ASC" else "DESC";
         try sql.appendSlice(arena, " ORDER BY ");
@@ -580,7 +580,7 @@ fn orderValue(arena: std.mem.Allocator, statement: sqlite.Statement, column: usi
 /// Rows strictly after `after` in the query's order. SQLite orders NULL
 /// before every other value, so ascending order puts NULLs first and
 /// descending order puts them last.
-fn writeKeyset(sql: *std.ArrayList(u8), binds: *std.ArrayList(Scalar), arena: std.mem.Allocator, order: ?Order, after: Position) Error!void {
+fn writeKeyset(sql: *std.ArrayList(u8), arena: std.mem.Allocator, binds: *std.ArrayList(Scalar), order: ?Order, after: Position) Error!void {
     const order_spec = order orelse {
         try binds.append(arena, .{ .string = after.id });
         try sql.print(arena, " AND id > ?{d}", .{binds.items.len});
