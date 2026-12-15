@@ -49,7 +49,9 @@ outbox event that the delete enqueues in its own transaction.
 ### Declaring
 
 - `PUT /api/links/:tenant/:collection/:field` accepts
-  `"onDelete": "nullify" | "cascade"` beside `ignore` and `restrict`. The
+  `"onDelete": "nullify" | "cascade"` beside `ignore` and `restrict`.
+  In functions, a refused delete for want of an outbox tenant has code
+  `failed-precondition`; over HTTP it is 409 `link_actions_unavailable`. The
   `document_links` table is rebuilt with the wider rule check as kvstore
   internal schema version 4.
 - A declaration is refused (`error.LinkConflict`, HTTP 409
@@ -75,7 +77,9 @@ outbox event that the delete enqueues in its own transaction.
   dangle until the batches have run; `include` already treats a missing
   document as absent.
 - The store enqueues only when it is told its tenant (the outbox's
-  `tenant_id`). The tenant runtime tells it. A store without one, as in
+  `tenant_id`). The tenant runtime tells its own store, and the worker pool
+  tells the store it opens for each invocation, so deletes through HTTP,
+  triggers and functions all queue the work. A store without one, as in
   `tagline-fn run --data`, refuses such a delete with
   `error.LinkActionsUnavailable` (`failed-precondition`), rather than
   queueing work that nothing runs.
@@ -83,7 +87,9 @@ outbox event that the delete enqueues in its own transaction.
 ### The batches
 
 - The relay delivers `links:on-delete` events to a handler in the tenant
-  runtime, in Zig, not a function. One delivery is one batch, in one
+  runtime, in Zig, not a function. It uses a store of its own on the
+  tenant database, opened on the relay thread, because a store is used by
+  one thread. One delivery is one batch (`link_batch`, 100 writes), in one
   transaction:
   1. If a document with the deleted id exists again, the event does
      nothing: the references are valid again.
@@ -103,7 +109,11 @@ outbox event that the delete enqueues in its own transaction.
   is retried after a crash repeats nothing.
 - A batch that fails (a busy database, the step budget) is retried with
   the relay's backoff and dead-lettered after `max_attempts`, as other
-  outbox events are. The handler logs each batch with its counts.
+  outbox events are. The handler logs each batch as `link_actions` with
+  `nullified`, `deleted`, `more` and `recreated`, and a failure as
+  `link_actions_failed`.
+- After a delete, the data API wakes the relay, so the first batch runs at
+  once rather than at the next scan.
 - A document that refers to itself is handled by the same rule: once it is
   nullified or deleted, it no longer refers to the id.
 

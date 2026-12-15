@@ -255,7 +255,13 @@ pub const Pool = struct {
         const outcome = blk: {
             if (job.database_path) |path| {
                 request.store = stores.get(path) catch break :blk runtime.Outcome.fail(self.allocator, .internal, "the tenant database could not be opened");
+                // A tenant database has the tenant's outbox: deletes queue
+                // their nullify and cascade work there (ADR-0015).
+                request.store.?.link_outbox_tenant = request.context.tenant;
             }
+            defer if (request.store) |store| {
+                store.link_outbox_tenant = null;
+            };
             if (supervisor) |value| break :blk value.invoke(request);
             break :blk runtime.invoke(self.allocator, request);
         };

@@ -12,7 +12,9 @@
 //! `include` resolves references (ADR-0014): the answer gets
 //! `"included": {collection: {id: document}}` beside the documents. An
 //! include without a collection follows the field's declared link. A
-//! delete that a link with `onDelete: restrict` forbids is 409.
+//! delete that a link with `onDelete: restrict` forbids is 409. The
+//! `nullify` and `cascade` rules run after the delete, from the outbox
+//! (ADR-0015); a link that lets a cascade reach a `restrict` target is 409.
 //!     GET    /api/changes/:tenant?after=&limit=    the change feed
 //!     GET    /api/indexes/:tenant/:collection      declared indexes
 //!     PUT    /api/indexes/:tenant/:collection/:field
@@ -88,6 +90,8 @@ fn documentError(ctx: *Context, err: anyerror) !void {
         error.IndexRequired => fail(ctx, .unprocessable_entity, "index_required", "declare an index on the filtered or ordered field"),
         error.ChangeFeedTruncated => fail(ctx, .gone, "change_feed_truncated", "changes after this position were pruned; resume from the head"),
         error.UnknownLink => fail(ctx, .bad_request, "unknown_link", "an include without a collection needs a declared link on the field (/api/links)"),
+        error.LinkConflict => fail(ctx, .conflict, "link_conflict", "a cascade could delete from a collection that a link with onDelete restrict protects"),
+        error.LinkActionsUnavailable => fail(ctx, .conflict, "link_actions_unavailable", "this store cannot queue the nullify and cascade work of a delete"),
         error.TooManyIds => fail(ctx, .bad_request, "too_many_ids", "too many ids: at most 100 in one batch, and 1000 referenced ids in one read"),
         error.Busy => {
             try ctx.res.setHeader("Retry-After", "1");
@@ -332,10 +336,10 @@ pub fn listLinks(ctx: *Context) !void {
     try ctx.res.setJson(.{ .collection = collection, .links = items });
 }
 
-/// `{"target": collection, "onDelete": "ignore" | "restrict"}`; onDelete
-/// defaults to ignore.
+/// `{"target": collection, "onDelete": "ignore" | "restrict" | "nullify" |
+/// "cascade"}`; onDelete defaults to ignore.
 pub fn ensureLink(ctx: *Context) !void {
-    const usage = "expected {\"target\": collection, \"onDelete\": \"ignore\" | \"restrict\"}";
+    const usage = "expected {\"target\": collection, \"onDelete\": \"ignore\" | \"restrict\" | \"nullify\" | \"cascade\"}";
     const t = (try target(ctx, true)) orelse return;
     const collection = ctx.param("collection") orelse return error.BadRequest;
     const field = ctx.param("field") orelse return error.BadRequest;
@@ -475,9 +479,12 @@ test "links: declared over HTTP, a restricted delete is 409 naming the referring
     const cases = [_]Case{
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "authorId", .body = "{\"target\":\"users\",\"onDelete\":\"restrict\"}", .status = .ok, .contains = "\"onDelete\":\"restrict\"" },
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"users\",\"onDelete\":\"setDefault\"}", .status = .bad_request, .contains = "invalid_body" },
+        .{ .handler = ensureLink, .collection = "comments", .field_or_id = "postId", .body = "{\"target\":\"posts\",\"onDelete\":\"cascade\"}", .status = .ok, .contains = "\"onDelete\":\"cascade\"" },
+        .{ .handler = ensureLink, .collection = "likes", .field_or_id = "commentId", .body = "{\"target\":\"comments\",\"onDelete\":\"restrict\"}", .status = .conflict, .contains = "link_conflict" },
+        .{ .handler = ensureLink, .collection = "posts", .field_or_id = "tagIds", .body = "{\"target\":\"tags\",\"onDelete\":\"nullify\"}", .status = .ok, .contains = "\"onDelete\":\"nullify\"" },
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"bad name\"}", .status = .bad_request, .contains = "invalid_collection" },
-        .{ .handler = listLinks, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"links\":[{\"field\":\"authorId\",\"target\":\"users\",\"onDelete\":\"restrict\"}]" },
-        .{ .handler = listIndexes, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"fields\":[\"authorId\"]" },
+        .{ .handler = listLinks, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"links\":[{\"field\":\"authorId\",\"target\":\"users\",\"onDelete\":\"restrict\"},{\"field\":\"tagIds\",\"target\":\"tags\",\"onDelete\":\"nullify\"}]" },
+        .{ .handler = listIndexes, .collection = "posts", .field_or_id = "", .status = .ok, .contains = "\"fields\":[\"authorId\",\"tagIds\"]" },
         .{ .handler = delete, .collection = "users", .field_or_id = "u1", .status = .conflict, .contains = "\"error\":\"referenced\",\"message\":\"posts p1 refers to it in authorId (onDelete restrict)\"" },
         .{ .handler = get, .collection = "posts", .field_or_id = "p1", .target = "/x?include=authorId", .status = .ok, .contains = "\"included\":{\"users\":{\"u1\":" },
         .{ .handler = query, .collection = "posts", .field_or_id = "", .body = "{\"include\":[{\"field\":\"nothing\"}]}", .status = .bad_request, .contains = "unknown_link" },

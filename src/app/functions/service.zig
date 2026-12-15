@@ -93,6 +93,8 @@ pub const Config = struct {
     change_batch: usize = 100,
     change_pages_per_pass: usize = 10,
     change_retention: documents.Retention = .{},
+    /// Writes per batch of `onDelete: nullify | cascade` work (ADR-0015).
+    link_batch: usize = 100,
     prune_interval_ms: i64 = 60_000,
     optimize_interval_ms: i64 = 60 * 60_000,
     /// Delivered outbox rows are deleted this long after delivery.
@@ -603,10 +605,12 @@ pub const Service = struct {
     }
 
     /// Feed changes just written through `documentStore` to document
-    /// triggers now rather than at the next tick.
+    /// triggers now rather than at the next tick, and run any link actions
+    /// a delete queued (ADR-0015).
     pub fn documentsChanged(self: *Service, tenant_id: []const u8) void {
         const tenant = self.tenants.get(tenant_id) orelse return;
         tenant.pumpChanges();
+        tenant.relay.wake();
     }
 
     pub fn documentLimits(self: *const Service) documents.Limits {
@@ -1025,6 +1029,8 @@ const TenantRuntime = struct {
     db: *Db,
     /// Documents and the change feed over `db`'s connection (loop thread).
     store: kv.Store,
+    /// Opened by the relay thread for link actions (ADR-0015); used only there.
+    link_store: ?kv.Store = null,
     relay: relay_mod.Relay,
     stopped: bool = false,
     consumers: std.ArrayList(Consumer) = .empty,
@@ -1057,6 +1063,9 @@ const TenantRuntime = struct {
         const now = time_mod.milliTimestamp();
         self.* = .{ .service = service, .tenant_id = owned_id, .database_path = owned_path, .db = db, .store = store, .relay = undefined, .last_prune_ms = now, .last_optimize_ms = now, .pending = invocation_log.Pending.init(allocator) };
         errdefer self.pending.deinit();
+        // Deletes queue their nullify and cascade work in this tenant's
+        // outbox (ADR-0015). The relay thread runs it on a store of its own.
+        self.store.link_outbox_tenant = owned_id;
         const config = service.config;
         self.relay = try relay_mod.Relay.init(allocator, loop, db, .{ .context = self, .publish_fn = publish }, .{
             .tenant_id = owned_id,
@@ -1078,6 +1087,7 @@ const TenantRuntime = struct {
     fn destroy(self: *TenantRuntime) void {
         const allocator = self.service.allocator;
         self.relay.deinit();
+        if (self.link_store) |*store| store.close();
         // Nothing runs any more: write the last records.
         self.flushRecords(time_mod.milliTimestamp());
         self.pending.deinit();
@@ -1405,11 +1415,62 @@ const TenantRuntime = struct {
     fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
         const self: *TenantRuntime = @ptrCast(@alignCast(context));
         if (functions.manifest.streamTarget(event.destination)) |target| return self.toStream(target, event);
+        if (std.mem.eql(u8, event.destination, documents.link_actions_destination)) return self.linkActions(event);
         const name = functions.manifest.functionTarget(event.destination) orelse {
             const fallback = self.service.fallback orelse return .permanent;
             return fallback.publish(event);
         };
         return self.deliver(name, event);
+    }
+
+    /// One batch of the nullify and cascade work a delete queued (ADR-0015),
+    /// on the relay thread. When references remain, the batch queued the
+    /// next part in its own transaction.
+    fn linkActions(self: *TenantRuntime, event: outbox.Event) transport_mod.PublishResult {
+        const service = self.service;
+        var arena = std.heap.ArenaAllocator.init(service.allocator);
+        defer arena.deinit();
+        const link_event = documents.LinkEvent.parse(arena.allocator(), event.payload) catch |err| {
+            if (err == error.OutOfMemory) return .retryable;
+            logger_mod.err("documents", "link_actions_rejected", "a link actions event has an invalid payload", .{ .tenant_id = self.tenant_id, .event_id = event.event_id });
+            return .permanent;
+        };
+        const batch = blk: {
+            const store = self.linkStore() catch |err| break :blk err;
+            var transaction = store.beginTransaction() catch |err| break :blk err;
+            const batch = documents.applyLinkActions(&transaction, link_event, service.config.link_batch, service.config.document_limits) catch |err| {
+                transaction.rollback() catch {};
+                break :blk err;
+            };
+            transaction.commit() catch |err| break :blk err;
+            break :blk batch;
+        } catch |err| {
+            logger_mod.warn("documents", "link_actions_failed", "a batch of link actions failed; it will be retried", .{ .tenant_id = self.tenant_id, .event_id = event.event_id, .collection = link_event.collection, .id = link_event.id, .error_name = @errorName(err) });
+            return .retryable;
+        };
+        logger_mod.info("documents", "link_actions", "applied a batch of link actions", .{
+            .tenant_id = self.tenant_id,
+            .event_id = event.event_id,
+            .collection = link_event.collection,
+            .id = link_event.id,
+            .nullified = batch.nullified,
+            .deleted = batch.deleted,
+            .more = batch.more,
+            .recreated = batch.recreated,
+        });
+        // The next part, and the events of cascaded deletes, are ready now.
+        if (batch.more or batch.deleted > 0) self.relay.wake();
+        return .acknowledged;
+    }
+
+    /// The relay thread's own store on the tenant database: a store is used
+    /// by one thread, as each pool worker has its own.
+    fn linkStore(self: *TenantRuntime) !*kv.Store {
+        if (self.link_store == null) {
+            self.link_store = try kv.Store.open(self.service.allocator, self.database_path, &.{});
+            self.link_store.?.link_outbox_tenant = self.tenant_id;
+        }
+        return &self.link_store.?;
     }
 
     fn toStream(self: *TenantRuntime, target: functions.manifest.StreamTarget, event: outbox.Event) transport_mod.PublishResult {

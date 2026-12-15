@@ -180,6 +180,9 @@ pub const Error = error{
     Referenced,
     /// An include without `from` on a field with no declared link.
     UnknownLink,
+    /// A delete whose nullify or cascade work this host cannot queue, as
+    /// in `tagline-fn run --data` (ADR-0015).
+    LinkActionsUnavailable,
     Busy,
     Storage,
     /// The connection to the supervisor failed (sandbox only).
@@ -886,6 +889,7 @@ fn documentError(err: documents.Error) Error {
         error.TooManyIds => error.TooManyIds,
         error.Referenced => error.Referenced,
         error.UnknownLink => error.UnknownLink,
+        error.LinkActionsUnavailable => error.LinkActionsUnavailable,
         else => storageError(err),
     };
 }

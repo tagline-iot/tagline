@@ -49,14 +49,14 @@ ADR-0015 The batches, slice 2
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: kvstore 33 tests, functions 115 and 14 CLI tests, host CI exit 0. Checked:<br>- host: with two writes per batch, deleting a tag nullifies it in posts and deleting a post cascades to its five comments in three parts and on to a reply through a second link, every part a delivered outbox event; a function's delete, run from the outbox on a pool worker's store, queues the work and its session is removed; `PUT /api/links` accepts `cascade` and `nullify`, lists them, and answers 409 `link_conflict`;<br>- functions: a delete needing the work on a host without an outbox tenant fails with `failed-precondition` and the document stays;<br>- on a running server: 250 comments cascaded in three batches of 100, 100 and 50, each logged as `link_actions`; a tag nullified in two posts; the conflicting restrict link refused with 409.<br>Not tested: a failing batch retried (no fault can be injected into the relay's store); the recreated target is covered in kvstore. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 - Starts after: `link-actions-store`.
 
 ## Failure, restart, and resource cases

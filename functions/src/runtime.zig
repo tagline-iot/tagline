@@ -1124,6 +1124,7 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.TooManyIds => throwCoded(context, "resource-exhausted", "too many document ids in one call"),
         error.Referenced => throwCoded(context, "failed-precondition", "the document is still referenced through a link with onDelete restrict"),
         error.UnknownLink => throwCoded(context, "invalid-argument", "an include without from needs a declared link on the field"),
+        error.LinkActionsUnavailable => throwCoded(context, "failed-precondition", "the delete needs nullify or cascade work that only a server runs; this host cannot queue it"),
         error.Busy => qjs.JS_ThrowInternalError(context, "%s", "storage is busy"),
         error.Storage => qjs.JS_ThrowInternalError(context, "%s", "storage failure"),
         error.HostUnavailable => qjs.JS_ThrowInternalError(context, "%s", "the host is unavailable"),
@@ -2991,6 +2992,25 @@ test "db links: a restricted delete fails with failed-precondition; an include w
         \\}
     ));
     try expectSuccess(&outcome, "{\"refused\":\"failed-precondition\",\"included\":[\"a1\"],\"unknown\":\"invalid-argument\",\"inTx\":[\"failed-precondition\",true]}");
+}
+
+test "db links: a delete whose nullify or cascade work this host cannot queue fails with failed-precondition" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "devices", .id = "d1", .data = "{}" } }, .{});
+    _ = try documents.write(&fixture.store, .{ .create = .{ .collection = "readings", .id = "r1", .data = "{\"deviceId\":\"d1\"}" } }, .{});
+    {
+        var tx = try fixture.store.beginTransaction();
+        try documents.ensureLink(&tx, "readings", "deviceId", "devices", .cascade, .{});
+        try tx.commit();
+    }
+    var outcome = invoke(testing.allocator, documentRequest(&fixture.store,
+        \\import { db } from "tagline:data";
+        \\export async function handler() {
+        \\  try { await db.delete("devices", "d1"); return "deleted"; } catch (e) { return [e.code, (await db.get("devices", "d1")).id]; }
+        \\}
+    ));
+    try expectSuccess(&outcome, "[\"failed-precondition\",\"d1\"]");
 }
 
 test "db: collection grants, transactions with tx.db, and the change feed" {

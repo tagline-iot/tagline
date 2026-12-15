@@ -28,6 +28,7 @@ pub const Fixture = struct {
         relay_max_attempts: i64 = 5,
         debug_snapshot_limit_bytes: u64 = functions.debug.run.default_snapshot_limit_bytes,
         debug_sessions: @import("../debug/sessions.zig").Config = .{},
+        link_batch: usize = 100,
     };
 
     pub fn initWith(fixture: *Fixture, overrides: Overrides) !void {
@@ -53,6 +54,7 @@ pub const Fixture = struct {
             .relay_max_attempts = overrides.relay_max_attempts,
             .debug_snapshot_limit_bytes = overrides.debug_snapshot_limit_bytes,
             .debug_sessions = overrides.debug_sessions,
+            .link_batch = overrides.link_batch,
         }, null);
         errdefer fixture.service.deinit();
         try fixture.service.start(fixture.loop);
@@ -536,6 +538,94 @@ test "document triggers invoke functions for changes after their deploy" {
     const seen = (try fixture.kvGet("acme", "seen")).?;
     defer testing.allocator.free(seen);
     try testing.expectEqualStrings("3", seen);
+}
+
+test "link actions: the relay runs a delete's nullify and cascade work in batches, through chains" {
+    var fixture: Fixture = undefined;
+    // Two writes per batch, so the work takes several parts.
+    try fixture.initWith(.{ .link_batch = 2 });
+    defer fixture.deinit();
+    const documents = @import("../../lib/db/kv.zig").documents;
+    const store = try fixture.service.documentStore("acme", true);
+    var tx = try store.beginTransaction();
+    try documents.ensureLink(&tx, "comments", "postId", "posts", .cascade, .{});
+    try documents.ensureLink(&tx, "replies", "commentId", "comments", .cascade, .{});
+    try documents.ensureLink(&tx, "posts", "tagIds", "tags", .nullify, .{});
+    try tx.commit();
+    var ids: [16]u8 = undefined;
+    _ = try documents.write(store, .{ .create = .{ .collection = "tags", .id = "t1", .data = "{}" } }, .{});
+    for (1..4) |n| {
+        const post = try std.fmt.bufPrint(&ids, "p{d}", .{n});
+        _ = try documents.write(store, .{ .create = .{ .collection = "posts", .id = post, .data = "{\"tagIds\":[\"t1\",\"t2\"]}" } }, .{});
+    }
+    for (1..6) |n| {
+        const comment = try std.fmt.bufPrint(&ids, "c{d}", .{n});
+        _ = try documents.write(store, .{ .create = .{ .collection = "comments", .id = comment, .data = "{\"postId\":\"p1\"}" } }, .{});
+    }
+    _ = try documents.write(store, .{ .create = .{ .collection = "replies", .id = "r1", .data = "{\"commentId\":\"c5\"}" } }, .{});
+
+    // Through the data API's path: the write, then documentsChanged.
+    _ = try documents.write(store, .{ .delete = .{ .collection = "tags", .id = "t1" } }, .{});
+    _ = try documents.write(store, .{ .delete = .{ .collection = "posts", .id = "p1" } }, .{});
+    fixture.service.documentsChanged("acme");
+    const Gone = struct {
+        store: *@import("../../lib/db/kv.zig").Store,
+        fn has(self: *@This(), collection: []const u8, id: []const u8) bool {
+            var document = (documents.get(self.store, testing.allocator, collection, id, .{}) catch return true) orelse return false;
+            document.deinit();
+            return true;
+        }
+        fn tagsOf(self: *@This(), id: []const u8, expected: []const u8) bool {
+            var document = (documents.get(self.store, testing.allocator, "posts", id, .{}) catch return false) orelse return false;
+            defer document.deinit();
+            return std.mem.find(u8, document.data, expected) != null;
+        }
+        fn done(self: *@This()) bool {
+            for ([_][]const u8{ "c1", "c2", "c3", "c4", "c5" }) |comment| if (self.has("comments", comment)) return false;
+            return !self.has("replies", "r1") and self.tagsOf("p2", "[\"t2\"]") and self.tagsOf("p3", "[\"t2\"]");
+        }
+    };
+    var gone = Gone{ .store = store };
+    try fixture.runUntil(&gone, Gone.done);
+
+    // Each part is an outbox event of its own, delivered.
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare("SELECT count(*), sum(state = 'delivered') FROM outbox WHERE destination = 'links:on-delete';");
+    defer statement.deinit();
+    try testing.expect(try statement.next());
+    // t1: 2 posts in 1 part; p1: 5 comments in 3 parts; c5: 1 reply; the
+    // other comments' events find nothing.
+    try testing.expectEqual(statement.readInt64(0), statement.readInt64(1));
+    try testing.expect(statement.readInt64(0) >= 1 + 3 + 5);
+}
+
+test "link actions: a function's delete queues the work; it runs from the outbox" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const documents = @import("../../lib/db/kv.zig").documents;
+    const store = try fixture.service.documentStore("acme", true);
+    var tx = try store.beginTransaction();
+    try documents.ensureLink(&tx, "sessions", "userId", "users", .cascade, .{});
+    try tx.commit();
+    _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "sessions", .id = "s1", .data = "{\"userId\":\"u1\"}" } }, .{});
+    _ = try fixture.service.deploy("acme", "remove", "{\"triggers\":[],\"grants\":{\"documents\":{\"users\":[\"write\"]}}}",
+        \\import { db } from "tagline:data";
+        \\export async function handler(event) { return db.delete("users", event.id); }
+    );
+    _ = try fixture.service.enqueue("acme", "remove", "http", "{\"id\":\"u1\"}", null);
+    const Gone = struct {
+        store: *@import("../../lib/db/kv.zig").Store,
+        fn done(self: *@This()) bool {
+            var document = (documents.get(self.store, testing.allocator, "sessions", "s1", .{}) catch return false) orelse return true;
+            document.deinit();
+            return false;
+        }
+    };
+    var gone = Gone{ .store = store };
+    try fixture.runUntil(&gone, Gone.done);
 }
 
 test "document triggers can watch one document or an id prefix" {
