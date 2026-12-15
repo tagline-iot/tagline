@@ -99,6 +99,35 @@ event and return their output.
   nesting depth 3). The functions are checked again when a run starts.
 - A run uses the definition version current when it started, as an
   invocation uses the function version current when it was queued.
+- The fields, as parsed (`src/app/workflows/definition.zig`):
+  - every state: `type`, `comment`, `inputPath`, `outputPath` (both
+    default `$`); `fail` has only `error` and `cause`;
+  - `task`: `function`, `resultPath`, `retry`, `catch`; `parallel`:
+    `branches` (each `{start, states}`), `resultPath`, `retry`, `catch`;
+    `pass`: `result` (a fixed value; without it the input passes on) and
+    `resultPath`; `wait`: one of `seconds` (0 to 30 days) and `untilPath`
+    (a timestamp: milliseconds or RFC 3339);
+  - a retry rule: `errors` (codes, or `"*"` for any), `maxAttempts`
+    (default 3, at most 100), `backoffMs` (the first delay, default
+    1000), `backoffRate` (default 2, 1 to 10); a catch rule: `errors`,
+    `next`, `resultPath`;
+  - a `choice` entry: a rule and `next`. A rule is `{path, <op>: value}`
+    with one of `eq`, `ne`, `lt`, `le`, `gt`, `ge` (a number or a string),
+    `isNull` (true or false), `in` (a list), or `{and: [rules]}`,
+    `{or: [rules]}`, `{not: rule}`, nested at most 8 deep;
+  - state names: letters, digits, `-` and `_`, at most 64, unique within
+    their machine (a branch has its own); unknown fields are refused.
+- "Has an end" means that from every state some path reaches `succeed`,
+  `fail` or `"end": true`: a loop is allowed if it has a way out. A
+  refusal is 400 `invalid_definition` (or `function_not_found`) with a
+  message naming the state, inside a branch as `"price" branch 1, state
+  "tax"`.
+- The definitions API: `PUT /api/workflows/:tenant/:name` answers 201 with
+  the new version, or 200 when the definition equals the current version,
+  which is kept; `GET /api/workflows/:tenant` lists, `GET .../:name`
+  answers the current definition with the list of versions, and
+  `GET .../:name/versions/:version` an older one. Definitions are stored
+  as compact JSON, at most 256 KiB.
 
 ### Runs
 

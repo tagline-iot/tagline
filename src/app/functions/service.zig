@@ -55,6 +55,8 @@ pub const InvocationRecord = invocations_repo.Record;
 pub const InvocationFilter = invocations_repo.Filter;
 const transport_mod = @import("../outbox/transport.zig");
 const workers_repo = @import("../repository/impl/workers_repository.zig");
+const workflows_repo = @import("../repository/impl/workflows_repository.zig");
+const workflow_definition = @import("../workflows/definition.zig");
 const secrets_repo = @import("../repository/impl/secrets_repository.zig");
 
 pub const SecretInfo = secrets_repo.SecretInfo;
@@ -126,6 +128,8 @@ pub const Error = error{
     Busy,
     NotStarted,
     WorkerNotFound,
+    WorkflowNotFound,
+    WorkflowVersionNotFound,
     /// A debug run names neither a function nor a worker.
     NoDebugTarget,
     InvocationNotFound,
@@ -142,6 +146,20 @@ pub const WorkerView = struct {
 
     pub fn deinit(self: *WorkerView, allocator: std.mem.Allocator) void {
         self.worker.deinit(allocator);
+    }
+};
+
+/// A workflow with one of its versions and the list of all of them.
+pub const WorkflowView = struct {
+    workflow: workflows_repo.Workflow,
+    version: workflows_repo.Version,
+    /// Newest first.
+    versions: []workflows_repo.VersionInfo,
+
+    pub fn deinit(self: *WorkflowView, allocator: std.mem.Allocator) void {
+        self.workflow.deinit(allocator);
+        self.version.deinit(allocator);
+        allocator.free(self.versions);
     }
 };
 
@@ -763,6 +781,49 @@ pub const Service = struct {
             moved += 1;
         }
         return views;
+    }
+
+    /// Validate a workflow definition (ADR-0016 Definitions) and store it
+    /// as the workflow's next version, unless it equals the current one.
+    /// A refusal is explained in `diagnostic`: `InvalidDefinition`, or
+    /// `FunctionNotFound` for a task whose function is not deployed.
+    pub fn putWorkflow(self: *Service, tenant_id: []const u8, name: []const u8, definition_json: []const u8, diagnostic: *workflow_definition.Diagnostic) !workflows_repo.Saved {
+        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        var tenant = (try tenants_repo.Repository.init(self.control).get(self.allocator, tenant_id)) orelse return error.TenantNotFound;
+        tenant.deinit(self.allocator);
+        var definition = try workflow_definition.parse(self.allocator, definition_json, .{}, diagnostic);
+        defer definition.deinit();
+        const registry = functions_repo.Repository.init(self.control);
+        for (definition.tasks) |task| {
+            if (try registry.activeVersion(tenant_id, task.function) == null) {
+                diagnostic.set("{s}: function \"{s}\" is not deployed", .{ task.location, task.function });
+                return error.FunctionNotFound;
+            }
+        }
+        const saved = try workflows_repo.Repository.init(self.control).put(tenant_id, name, definition.canonical, time_mod.milliTimestamp());
+        if (saved.created) logger_mod.info("workflows", "saved", "workflow version saved", .{ .tenant_id = tenant_id, .workflow = name, .version = saved.version });
+        return saved;
+    }
+
+    /// A workflow with a version: the current one when `version` is null.
+    pub fn getWorkflow(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8, version: ?i64) !WorkflowView {
+        const repo = workflows_repo.Repository.init(self.control);
+        var workflow = (try repo.get(allocator, tenant_id, name)) orelse return error.WorkflowNotFound;
+        errdefer workflow.deinit(allocator);
+        var loaded = (try repo.loadVersion(allocator, tenant_id, name, version)) orelse return error.WorkflowVersionNotFound;
+        errdefer loaded.deinit(allocator);
+        return .{ .workflow = workflow, .version = loaded, .versions = try repo.versions(allocator, tenant_id, name) };
+    }
+
+    pub fn listWorkflows(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]workflows_repo.Workflow {
+        return workflows_repo.Repository.init(self.control).list(allocator, tenant_id);
+    }
+
+    /// Remove a workflow and its versions. Runs arrive with wf-runs, which
+    /// refuses while one has not ended.
+    pub fn deleteWorkflow(self: *Service, tenant_id: []const u8, name: []const u8) !void {
+        if (!try workflows_repo.Repository.init(self.control).delete(tenant_id, name)) return error.WorkflowNotFound;
+        logger_mod.info("workflows", "deleted", "workflow deleted", .{ .tenant_id = tenant_id, .workflow = name });
     }
 
     /// The runner's status if it runs this revision.

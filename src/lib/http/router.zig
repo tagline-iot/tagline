@@ -213,6 +213,9 @@ pub const Router = struct {
     }
 
     fn build(routes: []const Route, trailing_slash: TrailingSlash) Router {
+        // Routers are usually built at comptime; scanning each route's
+        // segments costs backward branches in proportion to the table.
+        @setEvalBranchQuota(100_000);
         var result = Router{ .routes = routes, .trailing_slash = trailing_slash };
         for (&result.buckets) |*bucket| bucket.* = .{};
         for (routes, 0..) |route, index| {

@@ -12,6 +12,7 @@ const assets_mod = @import("impl/assets_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
+const workflows_mod = @import("impl/workflows_handler.zig");
 const streams_mod = @import("impl/streams_handler.zig");
 const debug_mod = @import("impl/debug_handler.zig");
 const secrets_mod = @import("impl/secrets_handler.zig");
@@ -75,6 +76,11 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.worker_delete, workers_mod.delete, &authenticated),
     api_mod.route(api_mod.worker_pause, workers_mod.pause, &authenticated),
     api_mod.route(api_mod.worker_resume, workers_mod.@"resume", &authenticated),
+    api_mod.route(api_mod.workflow_list, workflows_mod.list, &authenticated),
+    api_mod.route(api_mod.workflow_get, workflows_mod.get, &authenticated),
+    api_mod.route(api_mod.workflow_put, workflows_mod.put, &authenticated),
+    api_mod.route(api_mod.workflow_delete, workflows_mod.delete, &authenticated),
+    api_mod.route(api_mod.workflow_version_get, workflows_mod.getVersion, &authenticated),
     api_mod.route(api_mod.secret_list, secrets_mod.list, &authenticated),
     api_mod.route(api_mod.secret_put, secrets_mod.put, &authenticated),
     api_mod.route(api_mod.secret_delete, secrets_mod.delete, &authenticated),

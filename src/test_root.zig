@@ -29,6 +29,7 @@ test {
     _ = @import("app/functions/invocation_log.zig");
     _ = @import("app/repository/impl/assets_repository.zig");
     _ = @import("app/http/routes.zig");
+    _ = @import("app/http/impl/workflows_handler.zig");
     _ = @import("app/http/frontend_assets.zig");
     _ = @import("lib/http/response.zig");
     _ = @import("lib/http/server.zig");
@@ -37,6 +38,7 @@ test {
     _ = @import("lib/http/router.zig");
     _ = @import("lib/http/context.zig");
     _ = @import("app/migrations.zig");
+    _ = @import("app/workflows/definition.zig");
     _ = @import("app/repository/repository.zig");
     _ = @import("app/repository/impl/users_repository.zig");
     _ = @import("app/repository/impl/tenants_repository.zig");
@@ -55,6 +57,7 @@ test {
     _ = @import("app/outbox/relay_test.zig");
     _ = @import("app/outbox/benchmark.zig");
     _ = @import("app/repository/impl/functions_repository.zig");
+    _ = @import("app/repository/impl/workflows_repository.zig");
     _ = @import("app/functions/service.zig");
     _ = @import("app/functions/service_test.zig");
     _ = @import("app/functions/http_event.zig");

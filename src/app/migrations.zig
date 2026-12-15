@@ -170,6 +170,26 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 9) {
+        // Workflow definitions (ADR-0016 Definitions). Versions are
+        // immutable, compact JSON; the current version is a pointer, as for
+        // functions. Runs live in the tenant databases.
+        try tx.exec(
+            "CREATE TABLE workflow_versions (" ++
+                "tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id), name TEXT NOT NULL, version INTEGER NOT NULL CHECK (version > 0), " ++
+                "definition TEXT NOT NULL, created_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name, version));" ++
+                "CREATE TABLE workflows (" ++
+                "tenant_id TEXT NOT NULL, name TEXT NOT NULL, current_version INTEGER NOT NULL, " ++
+                "created_at_ms INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name), " ++
+                "FOREIGN KEY (tenant_id, name, current_version) REFERENCES workflow_versions(tenant_id, name, version));",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(9, 'workflows');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 

@@ -42,18 +42,23 @@ ADR-0016 Definitions, slice 1
 ### Excluded
 
 - Running anything (wf-runs).
+- Refusing `DELETE` while a run has not ended: runs arrive with wf-runs, which adds the check.
+
+### Notes
+
+- The router's comptime build (`src/lib/http/router.zig`) now raises its evaluation quota: the five new routes passed the default limit.
 
 ## Acceptance gates
 
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd functions && zig build test`; `make tagline-host-ci`. | Passed: functions suite unchanged and green; `make tagline-host-ci` exit 0. New tests: every state type and path field parsed; refusals naming the state (unknown `next`, unreachable, no end, unknown type and fields, bad paths, retry, catch, choice, wait, fail, inside a branch); limits (101 states, 11 branches, depth 4 refused, depth 3 allowed, size); paths `select`; versions kept with the newest current and an unchanged definition keeping its version; the migration on a control database at version 8; `PUT`, `GET`, list, versions and `DELETE` with their errors. Live on a scratch server with an older database: migrated, 201 then 200 for the same definition, 400 `function_not_found` and `invalid_definition` naming the state, 401 without credentials, the three paths in `/openapi.json`, 204 then 404 on delete. |
+| Documentation | always | `dokku check --format json` | Passed: 465 issues, the baseline. ADR-0016 Definitions records the fields, defaults and API as built. |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
 - Last workflow result: `none`
 
