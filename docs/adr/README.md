@@ -31,4 +31,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0013](0013-debugger-for-functions-workers-and-jobs.md) | Proposed | Debugger for functions, workers and jobs |
 | [ADR-0014](0014-document-references-between-collections.md) | Accepted | Document references between collections |
 | [ADR-0015](0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md) | Accepted | Bounded onDelete nullify and cascade through the outbox |
+| [ADR-0016](0016-workflows-declared-state-machines-over-functions.md) | Proposed | Workflows: declared state machines over functions |
 <!-- adr-index:end -->

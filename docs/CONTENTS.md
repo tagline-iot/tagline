@@ -196,6 +196,20 @@ Path: `docs/adr/0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md`
 
 </details>
 
+### [ADR-0016: Workflows: declared state machines over functions](adr/0016-workflows-declared-state-machines-over-functions.md)
+
+Path: `docs/adr/0016-workflows-declared-state-machines-over-functions.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Context](adr/0016-workflows-declared-state-machines-over-functions.md#context)
+- [Decision](adr/0016-workflows-declared-state-machines-over-functions.md#decision)
+- [Consequences](adr/0016-workflows-declared-state-machines-over-functions.md#consequences)
+- [Slices](adr/0016-workflows-declared-state-machines-over-functions.md#slices)
+
+</details>
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -258,6 +272,7 @@ Path: `docs/implementation/SLICES.md`
 - [Debugger (ADR-0013)](implementation/SLICES.md#debugger-adr-0013)
 - [Document references (ADR-0014)](implementation/SLICES.md#document-references-adr-0014)
 - [Link actions (ADR-0015)](implementation/SLICES.md#link-actions-adr-0015)
+- [Workflows (ADR-0016)](implementation/SLICES.md#workflows-adr-0016)
 
 </details>
 
@@ -4175,6 +4190,126 @@ Path: `docs/implementation/slices/tls-openssl-optional/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/tls-openssl-optional/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/tls-openssl-optional/slice.md#remaining-limitations)
 - [Slice sizing](implementation/slices/tls-openssl-optional/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/wf-control-flow
+
+### [Implementation slice: wf-control-flow](implementation/slices/wf-control-flow/slice.md)
+
+Path: `docs/implementation/slices/wf-control-flow/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/wf-control-flow/slice.md#objective)
+- [Requirement IDs](implementation/slices/wf-control-flow/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/wf-control-flow/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/wf-control-flow/slice.md#scope)
+- [Acceptance gates](implementation/slices/wf-control-flow/slice.md#acceptance-gates)
+- [State](implementation/slices/wf-control-flow/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/wf-control-flow/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/wf-control-flow/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/wf-definitions
+
+### [Implementation slice: wf-definitions](implementation/slices/wf-definitions/slice.md)
+
+Path: `docs/implementation/slices/wf-definitions/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/wf-definitions/slice.md#objective)
+- [Requirement IDs](implementation/slices/wf-definitions/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/wf-definitions/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/wf-definitions/slice.md#scope)
+- [Acceptance gates](implementation/slices/wf-definitions/slice.md#acceptance-gates)
+- [State](implementation/slices/wf-definitions/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/wf-definitions/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/wf-definitions/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/wf-docs
+
+### [Implementation slice: wf-docs](implementation/slices/wf-docs/slice.md)
+
+Path: `docs/implementation/slices/wf-docs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/wf-docs/slice.md#objective)
+- [Requirement IDs](implementation/slices/wf-docs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/wf-docs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/wf-docs/slice.md#scope)
+- [Acceptance gates](implementation/slices/wf-docs/slice.md#acceptance-gates)
+- [State](implementation/slices/wf-docs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/wf-docs/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/wf-docs/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/wf-functions
+
+### [Implementation slice: wf-functions](implementation/slices/wf-functions/slice.md)
+
+Path: `docs/implementation/slices/wf-functions/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/wf-functions/slice.md#objective)
+- [Requirement IDs](implementation/slices/wf-functions/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/wf-functions/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/wf-functions/slice.md#scope)
+- [Acceptance gates](implementation/slices/wf-functions/slice.md#acceptance-gates)
+- [State](implementation/slices/wf-functions/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/wf-functions/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/wf-functions/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/wf-parallel
+
+### [Implementation slice: wf-parallel](implementation/slices/wf-parallel/slice.md)
+
+Path: `docs/implementation/slices/wf-parallel/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/wf-parallel/slice.md#objective)
+- [Requirement IDs](implementation/slices/wf-parallel/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/wf-parallel/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/wf-parallel/slice.md#scope)
+- [Acceptance gates](implementation/slices/wf-parallel/slice.md#acceptance-gates)
+- [State](implementation/slices/wf-parallel/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/wf-parallel/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/wf-parallel/slice.md#slice-sizing)
+
+</details>
+
+## docs/implementation/slices/wf-runs
+
+### [Implementation slice: wf-runs](implementation/slices/wf-runs/slice.md)
+
+Path: `docs/implementation/slices/wf-runs/slice.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Objective](implementation/slices/wf-runs/slice.md#objective)
+- [Requirement IDs](implementation/slices/wf-runs/slice.md#requirement-ids)
+- [Scope and source of truth](implementation/slices/wf-runs/slice.md#scope-and-source-of-truth)
+- [Scope](implementation/slices/wf-runs/slice.md#scope)
+- [Acceptance gates](implementation/slices/wf-runs/slice.md#acceptance-gates)
+- [State](implementation/slices/wf-runs/slice.md#state)
+- [Failure, restart, and resource cases](implementation/slices/wf-runs/slice.md#failure-restart-and-resource-cases)
+- [Slice sizing](implementation/slices/wf-runs/slice.md#slice-sizing)
 
 </details>
 

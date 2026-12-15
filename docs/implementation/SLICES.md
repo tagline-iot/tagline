@@ -12,6 +12,7 @@
 - [Debugger (ADR-0013)](#debugger-adr-0013)
 - [Document references (ADR-0014)](#document-references-adr-0014)
 - [Link actions (ADR-0015)](#link-actions-adr-0015)
+- [Workflows (ADR-0016)](#workflows-adr-0016)
 
 </details>
 <!-- docs-nav:end -->
@@ -82,3 +83,12 @@ order. A later slice starts only after its predecessor passes the slicer loop.
 - link-actions-store: The `nullify` and `cascade` rules in kvstore: schema migration, the conflict check against `restrict`, the outbox event a delete enqueues, and one bounded batch. [ADR-0015 Declaring, On delete and The batches, slice 1] (after: doc-refs-docs)
 - link-actions-relay: The tenant runtime runs the batches from the outbox; HTTP and functions accept the rules. [ADR-0015 The batches, slice 2] (after: link-actions-store)
 - link-actions-docs: Reference page and example for the delete rules; propose ADR-0015 for acceptance. [ADR-0015 Consequences, slice 3] (after: link-actions-relay)
+
+## Workflows (ADR-0016)
+
+- wf-definitions: The workflow definition language, its validation, versions in the control database, and the definitions API. [ADR-0016 Definitions, slice 1]
+- wf-runs: Runs in the tenant database, the `workflow:` outbox destination, one transition per transaction, `task`, `pass`, `succeed`, `fail`, and the runs API. [ADR-0016 Runs and Execution, slice 2] (after: wf-definitions)
+- wf-control-flow: `retry`, `catch`, `choice` and `wait`. [ADR-0016 Execution, slice 3] (after: wf-runs)
+- wf-parallel: `parallel` with child runs and the join. [ADR-0016 Execution, slice 4] (after: wf-control-flow)
+- wf-functions: `tagline:workflow` (`start`), the grant, cancel, the CLI and run retention. [ADR-0016 Runs and Observability, slice 5] (after: wf-parallel)
+- wf-docs: Reference page, the pipeline example as a workflow, and acceptance. [ADR-0016 Consequences, slice 6] (after: wf-functions)

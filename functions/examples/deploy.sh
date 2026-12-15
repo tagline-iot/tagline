@@ -35,6 +35,7 @@ cases=(
     "todo|todos|htmx todo list on redux and underscore, sign-in, read/write roles; open /fn/<tenant>/todos/"
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
+    "pipeline|pipeline-start pipeline-price pipeline-finish|Linear pipeline: each function hands its output to the next through the outbox"
     "references|blog blog-authors|Posts, users, tags and comments: includes, links (restrict, nullify, cascade), a copied name kept current"
     "schedule|heartbeat|Schedule trigger every 5 s"
     "mqtt|ingest|MQTT worker on sensors/+/telemetry"
@@ -143,6 +144,18 @@ deploy_one() {
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \
             --on orders:create,update,delete --documents audit=w --publish stream:orders ;;
+    pipeline-start)
+        step "Pipeline entry, HTTP: pipeline-start -> pipeline-price"
+        "$fn" deploy "$tenant" pipeline-start "$here/pipeline/start.js" --http \
+            --documents pipeline_runs=rw --publish function:pipeline-price ;;
+    pipeline-price)
+        step "Pipeline step 2: pipeline-price -> pipeline-finish"
+        "$fn" deploy "$tenant" pipeline-price "$here/pipeline/price.js" \
+            --documents pipeline_runs=rw --publish function:pipeline-finish ;;
+    pipeline-finish)
+        step "Pipeline step 3: pipeline-finish stores the order"
+        "$fn" deploy "$tenant" pipeline-finish "$here/pipeline/finish.js" \
+            --documents pipeline_runs=rw --documents orders=rw ;;
     blog)
         step "Related collections (ADR-0014, ADR-0015): links posts.authorId -> users (restrict), posts.tagIds -> tags (nullify), comments.postId -> posts (cascade)"
         link posts authorId users restrict

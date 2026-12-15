@@ -1,0 +1,211 @@
+# ADR-0016: Workflows: declared state machines over functions
+
+<!-- docs-nav:start -->
+[Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
+
+<details>
+<summary>On this page</summary>
+
+- [Context](#context)
+- [Decision](#decision)
+- [Consequences](#consequences)
+- [Slices](#slices)
+
+</details>
+<!-- docs-nav:end -->
+
+**Status:** Proposed  
+**Date:** 2026-12-15  
+## Context
+
+Apps need to run several functions as one process: validate an order, price
+it, charge it, notify someone, and handle what fails on the way. Today a
+function can start another by publishing to `function:<name>` (ADR-0006),
+and the example in `functions/examples/pipeline/` chains three functions
+that way. The chain is durable, retried, atomic with each step's writes,
+and one trace covers it. It lacks what AWS Step Functions users expect:
+
+- the order of steps is spread over the functions' code, so changing it
+  means editing and redeploying them;
+- there is no record of a run as a whole: which step it is at, what each
+  step returned, why it failed;
+- a step that fails every retry ends as a dead outbox event; nothing routes
+  it to a fallback or a compensating step;
+- no branching on a step's result, no waiting (for a time), and no parallel
+  branches joined into one result;
+- each function must know its successor, and must publish to it itself.
+
+Facts that shape the design:
+
+- Function code and versions live in the control database (`functions`,
+  `function_versions`), with the active version pinned when an invocation
+  is queued.
+- Each tenant database has its documents, its outbox, its relay thread and
+  its invocation records. Outbox events carry `available_at_ms`, so an event
+  can be queued for later; the relay retries with backoff and dead-letters
+  after `max_attempts`.
+- Invocations run on the worker pool, with limits on time, memory, event
+  and result size; a function's return value is its result.
+- A store is used by one thread (the assertion in kvstore); the relay
+  thread opens its own, as for link actions (ADR-0015).
+- Traces (ADR-0012) already follow invocations queued by other invocations.
+
+## Decision
+
+We will add **workflows**: a state machine declared once per tenant in JSON,
+whose `task` states invoke functions. Each run is a row in the tenant
+database, advanced **one transition per transaction** through the tenant's
+outbox. Functions stay ordinary functions: they receive their input as the
+event and return their output.
+
+### Definitions
+
+- `PUT /api/workflows/:tenant/:name` stores a new version of a definition,
+  validated, in the control database (a migration in `src/app/migrations.zig`:
+  `workflows`, `workflow_versions`), beside functions. `GET` lists and reads
+  them; `DELETE` removes a workflow whose runs have ended.
+- A definition, a subset of the Amazon States Language with our own names:
+
+  ```json
+  {
+    "start": "validate",
+    "states": {
+      "validate": {"type": "task", "function": "order-validate", "next": "route",
+                   "retry": [{"errors": ["timeout", "unavailable"], "maxAttempts": 3, "backoffMs": 1000}],
+                   "catch": [{"errors": ["invalid-argument"], "next": "rejected"}]},
+      "route":    {"type": "choice",
+                   "choices": [{"path": "$.total", "gt": 1000, "next": "approve"}],
+                   "default": "price"},
+      "approve":  {"type": "wait", "seconds": 3600, "next": "price"},
+      "price":    {"type": "parallel", "branches": [{"start": "tax", "states": {"...": {}}},
+                                                   {"start": "stock", "states": {"...": {}}}],
+                   "next": "done"},
+      "done":     {"type": "succeed"},
+      "rejected": {"type": "fail", "error": "rejected"}
+    }
+  }
+  ```
+
+- State types: `task`, `choice`, `wait`, `parallel`, `pass` (reshape data
+  only), `succeed`, `fail`. Every state but `succeed` and `fail` has `next`
+  or `end: true`.
+- Data flow, per state, with JSONPath-like paths (`$`, `$.a.b`, `$.a[0]`):
+  `inputPath` selects the state's input from the run's data, `resultPath`
+  says where its result goes in the data (`$` replaces it, the default;
+  `null` discards it), and `outputPath` selects what the next state gets.
+- Validation at `PUT`: every `next` names a state, every state is reachable
+  from `start`, a `task` names a deployed function, the graph has an end,
+  and the limits hold (at most 100 states, 10 branches in a `parallel`,
+  nesting depth 3). The functions are checked again when a run starts.
+- A run uses the definition version current when it started, as an
+  invocation uses the function version current when it was queued.
+
+### Runs
+
+- `POST /api/workflows/:tenant/:name/runs` with `{"input": ...}` starts a
+  run and answers 202 `{"runId"}`. A function starts one with `start(name,
+  input)` from a new `tagline:workflow` module, inside or outside
+  `transaction()`, given the grant `"workflows": ["name"]`; started in a
+  transaction, the run exists if and only if the transaction commits. An
+  optional `runId` given by the caller makes the start idempotent.
+- `GET .../runs/:runId` answers the run: status (`running`, `succeeded`,
+  `failed`, `cancelled`), current state, input, output or error, and its
+  history (each state's start, end, attempt and result, the last 100).
+  `GET .../runs` lists them by status. `POST .../runs/:runId/cancel`
+  stops a run at its next transition.
+- Runs live in the tenant database, in tables the app creates beside the
+  outbox (`workflow_runs`, `workflow_history`), not in a document
+  collection: functions cannot write them, and their size is bounded.
+
+### Execution
+
+- Every step is an outbox event with destination `workflow:<name>`,
+  event id `wf:<runId>:<transition>` (unique and stable), and the run and
+  transition in its payload. The relay delivers it to a handler in the
+  tenant runtime, which works on a store of its own, as link actions do.
+- A transition is one transaction: read the run, check that the event's
+  transition is the run's current one (a duplicate delivery finds it moved
+  on and does nothing), apply the state, write the run and its history
+  entry, and enqueue the next step. So each transition happens once, even
+  though deliveries are at least once.
+- `task`: the handler invokes the function on the worker pool with the
+  state's input as its event, `context.trigger = "workflow"` and
+  `context.workflow = {name, runId, state, attempt}`, on the run's trace.
+  The function's return value is the result. The invocation runs at least
+  once: a task that writes must be idempotent, keyed by `runId` and state.
+- Failures: the function's error code (`e.code`), or the failure kind
+  (`timeout`, `invalid-input`, `internal`, ...), is matched against the
+  state's `retry` rules (attempts with backoff, as delayed outbox events),
+  then its `catch` rules (go to a state, with the error put at
+  `resultPath`). Unmatched, the run fails with that error. Retries are the
+  workflow's: the outbox event itself succeeds once the failure is
+  recorded.
+- `wait`: the next step is queued with `available_at_ms` in the future
+  (`seconds`, or `untilPath` naming a timestamp), at most 30 days.
+- `choice`: comparisons on a path (`eq`, `ne`, `lt`, `le`, `gt`, `ge`,
+  `isNull`, `in`) combined with `and`, `or` and `not`; the first that holds
+  wins, else `default`, else the run fails with `no-choice`.
+- `parallel`: each branch runs as a child run; the parent records how many
+  it waits for. The transaction that ends the last branch queues the
+  parent's next step with the branch outputs as an array, in branch order.
+  A failed branch cancels the others and fails the `parallel` state, which
+  its `retry` and `catch` handle.
+- Limits per run: 1,000 transitions, 256 KiB of data, 30 days of total
+  duration. Exceeding one fails the run with `resource-exhausted`.
+
+### Observability
+
+- Each run is one trace; each task invocation is an invocation record
+  with `trigger: workflow`, so `tagline-fn logs --trace` shows the run.
+- The server logs each run's start and end. `tagline-fn workflow` gains
+  `deploy`, `start`, `runs` and `run <id>`, over the API.
+
+### Out of scope
+
+- A `map` state over a list of items, and distributed maps over large
+  data. A `parallel` with a fixed set of branches, or a run per item
+  started by a task, covers the small cases.
+- Waiting for an external callback (task tokens). A run can wait for a
+  time; an approval flow polls a document from a task with `retry`.
+- Express workflows (synchronous, in-memory); every run is durable.
+- Running workflows in `tagline-fn run` or the debugger as a whole; their
+  functions run there one by one.
+- A visual editor.
+
+## Consequences
+
+- **Easier.** The order of steps, retries, fallbacks, branches, waits and
+  joins are declared in one place and changed without redeploying the
+  functions. Each run has a status and a history an operator can read.
+  Functions do not need publish grants for each other or know their
+  successor. Transitions happen once, survive restarts and use the outbox
+  machinery that already retries and dead-letters.
+- **Harder.** A new data model (definitions, runs, history) and a JSON
+  language to validate and document. Tasks run at least once, so they must
+  be idempotent. Every transition is an outbox round trip, so a workflow
+  is slower than one function doing the same work. Runs and history need
+  retention (prune ended runs after a configurable time, as delivered
+  outbox rows are).
+- **Revisit** if apps need callbacks (task tokens) for human approval, a
+  `map` state, or cheaper synchronous workflows; or if transition latency
+  through the outbox becomes a problem (run several transitions that need
+  no function, such as `choice` and `pass`, in one transaction).
+
+## Slices
+
+In order ([implementation slices](../implementation/SLICES.md#workflows-adr-0016)):
+
+1. [wf-definitions](../implementation/slices/wf-definitions/slice.md):
+   the definition language, validation, versions and the definitions API.
+2. [wf-runs](../implementation/slices/wf-runs/slice.md): runs, the
+   `workflow:` destination, transitions in one transaction, `task`, `pass`,
+   `succeed` and `fail`, the runs API.
+3. [wf-control-flow](../implementation/slices/wf-control-flow/slice.md):
+   `retry`, `catch`, `choice` and `wait`.
+4. [wf-parallel](../implementation/slices/wf-parallel/slice.md):
+   `parallel` with child runs and the join.
+5. [wf-functions](../implementation/slices/wf-functions/slice.md):
+   `tagline:workflow` (`start`, in transactions too), grants, cancel, the
+   CLI and retention.
+6. [wf-docs](../implementation/slices/wf-docs/slice.md): the reference
+   page, the pipeline example as a workflow, and acceptance.
