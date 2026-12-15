@@ -50,14 +50,14 @@ ADR-0014 Consequences, slice 4
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: no code changed in this slice; host CI exit 0. On a running server, `deploy.sh references` deployed `blog` and `blog-authors` and declared the links, and `blog-smoke.sh` passed twice in a row: the feed with authors and tags in one call, one post with its references, the reverse lookup by `authorId`, the links listed, a restricted delete refused with 409, a deleted tag shown as null, and the trigger updating the copied name in every post. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 - Starts after: `doc-refs-links`.
 
 ## Failure, restart, and resource cases

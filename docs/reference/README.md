@@ -23,6 +23,7 @@ Complete and dry; no tutorials and no opinions.
 <!-- docs-list:start -->
 - [tagline:crypto and tagline:secrets](functions-crypto-and-secrets.md)
 - [The function debugger](functions-debugger.md)
+- [Document references in tagline:data](functions-document-references.md)
 - [tagline:html](functions-html.md)
 - [tagline:htmx](functions-htmx.md)
 - [tagline:http: the router for HTTP functions](functions-http-router.md)

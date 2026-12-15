@@ -9,12 +9,13 @@
 - [Context](#context)
 - [Decision](#decision)
 - [Consequences](#consequences)
+- [Implementation notes](#implementation-notes)
 - [Slices](#slices)
 
 </details>
 <!-- docs-nav:end -->
 
-**Status:** Proposed  
+**Status:** Accepted  
 **Date:** 2026-12-15  
 ## Context
 
@@ -207,6 +208,20 @@ documents in bounded batches through the change feed.
   (consider a bounded join on an indexed field), if `nullify` or `cascade`
   is needed and can be bounded (for example through the outbox), or if
   1,000 ids per call proves too few.
+
+## Implementation notes
+
+All four slices are implemented. Function authors start from the
+[reference page](../reference/functions-document-references.md) and the
+example in `functions/examples/` (`blog.js`, `blog-authors.js`, deployed
+with `deploy.sh references` and checked with `blog-smoke.sh`).
+
+- The `restrict` check on an array field is not an index lookup: it reads
+  the referring collection's documents whose field is an array, within the
+  query step budget (see [Declared links](#declared-links-and-delete-protection)).
+- A write from another connection between a page and its references is
+  covered by the read transaction but not tested: there is no way to inject
+  one mid-call.
 
 ## Slices
 

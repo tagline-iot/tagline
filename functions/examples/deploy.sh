@@ -35,6 +35,7 @@ cases=(
     "todo|todos|htmx todo list on redux and underscore, sign-in, read/write roles; open /fn/<tenant>/todos/"
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
+    "references|blog blog-authors|Posts, users and tags: includes, links, restrict, a copied name kept current"
     "schedule|heartbeat|Schedule trigger every 5 s"
     "mqtt|ingest|MQTT worker on sensors/+/telemetry"
     "cron|report|Cron worker every minute"
@@ -56,6 +57,14 @@ list() {
 }
 
 step() { printf '\n==> %s\n' "$*"; }
+
+# link <collection> <field> <target> <onDelete>: declare a link (and the
+# field's index) through the admin API.
+link() {
+    curl -fsS -u "$TAGLINE_ADMIN_USER:$TAGLINE_ADMIN_PASS" -X PUT \
+        "$TAGLINE_URL/api/links/$tenant/$1/$2" -d "{\"target\":\"$3\",\"onDelete\":\"$4\"}"
+    echo
+}
 
 deploy_one() {
     case "$1" in
@@ -134,6 +143,16 @@ deploy_one() {
         step "Document trigger on every orders change: order-audit"
         "$fn" deploy "$tenant" order-audit "$here/order-audit.js" \
             --on orders:create,update,delete --documents audit=w --publish stream:orders ;;
+    blog)
+        step "Related collections (ADR-0014): links posts.authorId -> users (restrict), posts.tagIds -> tags"
+        link posts authorId users restrict
+        link posts tagIds tags ignore
+        "$fn" deploy "$tenant" blog "$here/blog.js" --http \
+            --documents posts=rw --documents users=rw --documents tags=rw ;;
+    blog-authors)
+        step "Document trigger on users updates, copies the name into posts: blog-authors"
+        "$fn" deploy "$tenant" blog-authors "$here/blog-authors.js" \
+            --on users:update --documents users=r --documents posts=rw ;;
     settings-watch)
         step "Document trigger on one document (settings/global, updates only): settings-watch"
         "$fn" deploy "$tenant" settings-watch "$here/settings-watch.js" --on settings/global:update --kv rw ;;

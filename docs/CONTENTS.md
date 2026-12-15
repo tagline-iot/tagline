@@ -176,6 +176,7 @@ Path: `docs/adr/0014-document-references-between-collections.md`
 - [Context](adr/0014-document-references-between-collections.md#context)
 - [Decision](adr/0014-document-references-between-collections.md#decision)
 - [Consequences](adr/0014-document-references-between-collections.md#consequences)
+- [Implementation notes](adr/0014-document-references-between-collections.md#implementation-notes)
 - [Slices](adr/0014-document-references-between-collections.md#slices)
 
 </details>
@@ -4968,6 +4969,21 @@ Path: `docs/reference/functions-debugger.md`
 - [Attaching](reference/functions-debugger.md#attaching)
 - [Limits](reference/functions-debugger.md#limits)
 - [Known gaps](reference/functions-debugger.md#known-gaps)
+
+</details>
+
+### [Document references in tagline:data](reference/functions-document-references.md)
+
+Path: `docs/reference/functions-document-references.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Shapes](reference/functions-document-references.md#shapes)
+- [Reading references](reference/functions-document-references.md#reading-references)
+- [Links](reference/functions-document-references.md#links)
+- [Copied fields](reference/functions-document-references.md#copied-fields)
+- [Errors](reference/functions-document-references.md#errors)
 
 </details>
 
