@@ -40,6 +40,8 @@ pub const Error = root.Error || error{
     IndexRequired,
     /// The requested position is older than the oldest retained change.
     ChangeFeedTruncated,
+    /// More ids than `Limits.max_batch_ids` in one `getMany`.
+    TooManyIds,
 };
 
 /// Table definitions, applied by the store as internal schema version 2.
@@ -59,6 +61,8 @@ pub const Limits = struct {
     max_query_limit: usize = 1000,
     max_filters: usize = 16,
     max_in_values: usize = 30,
+    /// Ids one `getMany` reads.
+    max_batch_ids: usize = 100,
     max_field_bytes: usize = 256,
     max_field_depth: usize = 16,
     /// SQLite VM steps one query may take. It bounds queries on fields that
@@ -326,6 +330,63 @@ pub fn get(store: *Store, allocator: std.mem.Allocator, collection: []const u8, 
     try statement.bindText(2, id);
     if (!try statement.next()) return null;
     return try readDocument(allocator, statement);
+}
+
+/// The documents with these ids, in the order of the ids, null for one that
+/// does not exist: one statement for the whole batch. An id given twice is
+/// read once and appears at both places. Free each document and the slice.
+pub fn getMany(store: *Store, allocator: std.mem.Allocator, collection: []const u8, ids: []const []const u8, limits: Limits) Error![]?Document {
+    if (!validCollection(collection, limits)) return error.InvalidCollection;
+    if (ids.len > limits.max_batch_ids) return error.TooManyIds;
+    for (ids) |id| if (!validId(id, limits)) return error.InvalidDocumentId;
+
+    const documents = try allocator.alloc(?Document, ids.len);
+    @memset(documents, null);
+    errdefer freeMany(allocator, documents);
+    if (ids.len == 0) return documents;
+
+    var sql: std.ArrayList(u8) = .empty;
+    defer sql.deinit(allocator);
+    try sql.appendSlice(allocator, "SELECT id, json(data), version, created_at_ms, updated_at_ms FROM documents WHERE collection = ?1 AND id IN (");
+    for (0..ids.len) |index| try sql.print(allocator, "{s}?{d}", .{ if (index == 0) "" else ", ", index + 2 });
+    try sql.appendSlice(allocator, ");");
+
+    var locked = try store.lockConnection();
+    defer locked.release();
+    const statement = try locked.conn.prepare(sql.items);
+    defer statement.deinit();
+    try statement.bindText(1, collection);
+    for (ids, 0..) |id, index| try statement.bindText(index + 2, id);
+    while (try statement.next()) {
+        var document = try readDocument(allocator, statement);
+        var kept = false;
+        defer if (!kept) document.deinit();
+        for (ids, documents) |id, *slot| {
+            if (slot.* != null or !std.mem.eql(u8, id, document.id)) continue;
+            slot.* = if (kept) try cloneDocument(allocator, document) else document;
+            kept = true;
+        }
+    }
+    return documents;
+}
+
+/// Free what `getMany` returned.
+pub fn freeMany(allocator: std.mem.Allocator, documents: []?Document) void {
+    for (documents) |*slot| if (slot.*) |*document| document.deinit();
+    allocator.free(documents);
+}
+
+fn cloneDocument(allocator: std.mem.Allocator, document: Document) error{OutOfMemory}!Document {
+    const id = try allocator.dupe(u8, document.id);
+    errdefer allocator.free(id);
+    return .{
+        .allocator = allocator,
+        .id = id,
+        .data = try allocator.dupe(u8, document.data),
+        .version = document.version,
+        .created_at_ms = document.created_at_ms,
+        .updated_at_ms = document.updated_at_ms,
+    };
 }
 
 fn readDocument(allocator: std.mem.Allocator, statement: sqlite.Statement) Error!Document {

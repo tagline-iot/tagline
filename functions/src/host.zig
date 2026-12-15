@@ -174,6 +174,8 @@ pub const Error = error{
     InvalidCursor,
     QueryTooExpensive,
     IndexRequired,
+    /// More ids than one `docGetMany` reads.
+    TooManyIds,
     Busy,
     Storage,
     /// The connection to the supervisor failed (sandbox only).
@@ -291,6 +293,7 @@ pub const Host = struct {
         doc_get: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error!?[]u8,
         doc_write: *const fn (*anyopaque, documents.WriteOp) Error!?documents.Write,
         doc_query: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
+        doc_get_many: *const fn (*anyopaque, std.mem.Allocator, []const u8, []const u8) Error![]u8,
         secret_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
         key_set: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool) Error![]u8,
         stream_token: *const fn (*anyopaque, std.mem.Allocator, []const u8, i64, bool) Error![]u8,
@@ -363,6 +366,13 @@ pub const Host = struct {
         defer call.end();
         return self.vtable.doc_query(self.ptr, allocator, collection, spec_json);
     }
+    /// The documents with the ids in `ids_json` (a JSON array of strings),
+    /// in that order, as a JSON array of documents and nulls.
+    pub fn docGetMany(self: Host, allocator: std.mem.Allocator, collection: []const u8, ids_json: []const u8) Error![]u8 {
+        const call = CallTimings.start(self.timings, .documents);
+        defer call.end();
+        return self.vtable.doc_get_many(self.ptr, allocator, collection, ids_json);
+    }
     /// A granted tenant secret, owned by the caller; null when not set.
     pub fn secretGet(self: Host, allocator: std.mem.Allocator, name: []const u8) Error!?[]u8 {
         const call = CallTimings.start(self.timings, .secrets);
@@ -429,6 +439,7 @@ pub const LocalHost = struct {
         .doc_get = docGet,
         .doc_write = docWrite,
         .doc_query = docQuery,
+        .doc_get_many = docGetMany,
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
@@ -703,7 +714,58 @@ pub const LocalHost = struct {
         try out.append(allocator, '}');
         return out.toOwnedSlice(allocator);
     }
+
+    fn docGetMany(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, ids_json: []const u8) Error![]u8 {
+        const self = of(ptr);
+        const store = try self.checkDocuments(collection, false);
+        _ = try self.activeTx();
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const ids = try parseIds(arena.allocator(), ids_json, self.limits.documents);
+        const found = documents.getMany(store, self.allocator, collection, ids, self.limits.documents) catch |err| return documentError(err);
+        defer documents.freeMany(self.allocator, found);
+        return writeDocumentsJson(allocator, found);
+    }
 };
+
+/// The ids of a JSON array of strings, for `docGetMany`. Anything else is
+/// `error.InvalidDocumentId`; more than the batch limit is
+/// `error.TooManyIds`.
+pub fn parseIds(arena: std.mem.Allocator, ids_json: []const u8, limits: documents.Limits) Error![]const []const u8 {
+    const parsed = std.json.parseFromSliceLeaky(std.json.Value, arena, ids_json, .{}) catch |err| return switch (err) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => error.InvalidDocumentId,
+    };
+    return idsOf(arena, parsed, limits);
+}
+
+/// The ids of a parsed JSON array of strings; see `parseIds`.
+pub fn idsOf(arena: std.mem.Allocator, parsed: std.json.Value, limits: documents.Limits) Error![]const []const u8 {
+    const items = switch (parsed) {
+        .array => |array| array.items,
+        else => return error.InvalidDocumentId,
+    };
+    if (items.len > limits.max_batch_ids) return error.TooManyIds;
+    const ids = try arena.alloc([]const u8, items.len);
+    for (items, ids) |item, *id| id.* = switch (item) {
+        .string => |text| text,
+        else => return error.InvalidDocumentId,
+    };
+    return ids;
+}
+
+/// `[document | null, ...]` as JSON.
+pub fn writeDocumentsJson(allocator: std.mem.Allocator, found: []const ?documents.Document) error{OutOfMemory}![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(allocator);
+    try out.append(allocator, '[');
+    for (found, 0..) |slot, index| {
+        if (index != 0) try out.append(allocator, ',');
+        if (slot) |document| try writeDocumentJson(&out, allocator, document) else try out.appendSlice(allocator, "null");
+    }
+    try out.append(allocator, ']');
+    return out.toOwnedSlice(allocator);
+}
 
 const max_safe_integer: u64 = 9007199254740991;
 
@@ -755,6 +817,7 @@ fn documentError(err: documents.Error) Error {
         error.InvalidLimit => error.InvalidLimit,
         error.QueryTooExpensive => error.QueryTooExpensive,
         error.IndexRequired => error.IndexRequired,
+        error.TooManyIds => error.TooManyIds,
         else => storageError(err),
     };
 }

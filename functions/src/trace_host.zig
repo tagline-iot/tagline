@@ -33,6 +33,7 @@ pub const TracingHost = struct {
         .doc_get = docGet,
         .doc_write = docWrite,
         .doc_query = docQuery,
+        .doc_get_many = docGetMany,
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
@@ -182,6 +183,17 @@ pub const TracingHost = struct {
         const self = of(ptr);
         self.start("db.query", "\"{s}\" {s}", .{ collection, spec_json });
         const json = self.inner.docQuery(allocator, collection, spec_json) catch |err| {
+            self.failed(err);
+            return err;
+        };
+        self.done("{d} bytes", .{json.len});
+        return json;
+    }
+
+    fn docGetMany(ptr: *anyopaque, allocator: std.mem.Allocator, collection: []const u8, ids_json: []const u8) Error![]u8 {
+        const self = of(ptr);
+        self.start("db.getMany", "\"{s}\" {s}", .{ collection, ids_json });
+        const json = self.inner.docGetMany(allocator, collection, ids_json) catch |err| {
             self.failed(err);
             return err;
         };

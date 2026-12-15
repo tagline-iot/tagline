@@ -6,6 +6,7 @@
 //!     DELETE /api/data/:tenant/:collection/:id     delete
 //!     POST   /api/data/:tenant/:collection         create with a generated id
 //!     POST   /api/query/:tenant/:collection        {where, orderBy, limit, cursor}
+//!     POST   /api/batch-get/:tenant/:collection    {ids}: documents by id, in order
 //!     GET    /api/changes/:tenant?after=&limit=    the change feed
 //!     GET    /api/indexes/:tenant/:collection      declared indexes
 //!     PUT    /api/indexes/:tenant/:collection/:field
@@ -77,6 +78,7 @@ fn documentError(ctx: *Context, err: anyerror) !void {
         error.QueryTooExpensive => fail(ctx, .unprocessable_entity, "query_too_expensive", "the query scanned too much; declare an index on the filtered or ordered field"),
         error.IndexRequired => fail(ctx, .unprocessable_entity, "index_required", "declare an index on the filtered or ordered field"),
         error.ChangeFeedTruncated => fail(ctx, .gone, "change_feed_truncated", "changes after this position were pruned; resume from the head"),
+        error.TooManyIds => fail(ctx, .bad_request, "too_many_ids", "at most 100 ids in one batch"),
         error.Busy => {
             try ctx.res.setHeader("Retry-After", "1");
             try fail(ctx, .service_unavailable, "busy", "the tenant database is busy; retry later");
@@ -193,6 +195,32 @@ pub fn query(ctx: *Context) !void {
     try sendOwnedJson(ctx, .ok, &out);
 }
 
+/// `{"ids": [...]}` → `{"docs": [document | null, ...]}`, in the order of
+/// the ids (ADR-0014 Batch get).
+pub fn batchGet(ctx: *Context) !void {
+    const t = (try target(ctx, false)) orelse return;
+    const collection = ctx.param("collection") orelse return error.BadRequest;
+    const limits = t.service.documentLimits();
+    var arena = std.heap.ArenaAllocator.init(ctx.allocator);
+    defer arena.deinit();
+    const body = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), ctx.req.body, .{}) catch
+        return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}");
+    const ids_value = switch (body) {
+        .object => |object| object.get("ids") orelse return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}"),
+        else => return fail(ctx, .bad_request, "invalid_body", "expected {\"ids\": [id, ...]}"),
+    };
+    const ids = functions.host.idsOf(arena.allocator(), ids_value, limits) catch |err| return documentError(ctx, err);
+    const found = documents.getMany(t.store, ctx.allocator, collection, ids, limits) catch |err| return documentError(ctx, err);
+    defer documents.freeMany(ctx.allocator, found);
+    const allocator = ctx.res.allocator;
+    const list = try functions.host.writeDocumentsJson(allocator, found);
+    defer allocator.free(list);
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(allocator);
+    try out.print(allocator, "{{\"docs\":{s}}}", .{list});
+    try sendOwnedJson(ctx, .ok, &out);
+}
+
 pub fn changes(ctx: *Context) !void {
     const t = (try target(ctx, false)) orelse return;
     const after = if (ctx.req.queryParam("after")) |raw| std.fmt.parseInt(i64, raw, 10) catch return fail(ctx, .bad_request, "invalid_after", "after must be a sequence number") else 0;
@@ -247,4 +275,55 @@ pub fn dropIndex(ctx: *Context) !void {
     transaction.commit() catch |err| return documentError(ctx, err);
     if (!dropped) return fail(ctx, .not_found, "not_found", "no such index");
     ctx.res.setText(.no_content, "");
+}
+
+test "batch-get reads documents by id in order, null for a missing one" {
+    const testing = std.testing;
+    const service_test = @import("../../functions/service_test.zig");
+    var fixture: service_test.Fixture = undefined;
+    try fixture.initWith(.{});
+    defer fixture.deinit();
+    const store = try fixture.service.documentStore("acme", true);
+    _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{\"name\":\"ann\"}" } }, .{});
+    _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u2", .data = "{\"name\":\"bob\"}" } }, .{});
+
+    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    services.functions = fixture.service;
+    const Request = @import("../../../lib/http/request.zig").Request;
+    const Case = struct { tenant: []const u8, body: []const u8, status: response_mod.Status, contains: []const u8 };
+    const cases = [_]Case{
+        .{ .tenant = "acme", .body = "{\"ids\":[\"u2\",\"nope\",\"u1\"]}", .status = .ok, .contains = "{\"docs\":[{\"id\":\"u2\",\"data\":{\"name\":\"bob\"}" },
+        .{ .tenant = "acme", .body = "{\"ids\":[]}", .status = .ok, .contains = "{\"docs\":[]}" },
+        .{ .tenant = "acme", .body = "{\"ids\":[\"u1\"]}", .status = .ok, .contains = "\"version\":1" },
+        .{ .tenant = "acme", .body = "[\"u1\"]", .status = .bad_request, .contains = "invalid_body" },
+        .{ .tenant = "acme", .body = "{\"ids\":[1]}", .status = .bad_request, .contains = "invalid_id" },
+        .{ .tenant = "acme", .body = "{\"ids\":[\"a/b\"]}", .status = .bad_request, .contains = "invalid_id" },
+        .{ .tenant = "nobody", .body = "{\"ids\":[\"u1\"]}", .status = .not_found, .contains = "tenant_not_found" },
+    };
+    for (cases) |case| {
+        var ctx = Context.init(testing.allocator, services, Request.init(.POST, "/", "/", case.body, &.{}));
+        defer ctx.deinit();
+        try ctx.setParams(&.{ .{ .name = "tenant", .value = case.tenant }, .{ .name = "collection", .value = "users" } });
+        try batchGet(&ctx);
+        testing.expectEqual(case.status, ctx.res.status) catch |err| {
+            std.debug.print("{s}: {s}\n", .{ case.body, ctx.res.body });
+            return err;
+        };
+        testing.expect(std.mem.find(u8, ctx.res.body, case.contains) != null) catch |err| {
+            std.debug.print("{s}: {s}\n", .{ case.body, ctx.res.body });
+            return err;
+        };
+    }
+
+    var many: std.ArrayList(u8) = .empty;
+    defer many.deinit(testing.allocator);
+    try many.appendSlice(testing.allocator, "{\"ids\":[");
+    for (0..101) |index| try many.print(testing.allocator, "{s}\"d{d}\"", .{ if (index == 0) "" else ",", index });
+    try many.appendSlice(testing.allocator, "]}");
+    var too_many = Context.init(testing.allocator, services, Request.init(.POST, "/", "/", many.items, &.{}));
+    defer too_many.deinit();
+    try too_many.setParams(&.{ .{ .name = "tenant", .value = "acme" }, .{ .name = "collection", .value = "users" } });
+    try batchGet(&too_many);
+    try testing.expectEqual(.bad_request, too_many.res.status);
+    try testing.expect(std.mem.find(u8, too_many.res.body, "too_many_ids") != null);
 }

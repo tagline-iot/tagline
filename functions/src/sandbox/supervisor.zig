@@ -417,6 +417,12 @@ const Session = struct {
                 try r.end();
                 try w.bytes(try host.docQuery(arena, collection, spec));
             },
+            .doc_get_many => {
+                const collection = try r.bytes();
+                const ids = try r.bytes();
+                try r.end();
+                try w.bytes(try host.docGetMany(arena, collection, ids));
+            },
             .secret_get => {
                 const name = try r.bytes();
                 try r.end();

@@ -91,11 +91,12 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
         \\  const created = await db.create("orders", "o1", { total: 7 });
         \\  await db.update("orders", "o1", { status: "paid" }, { version: created.version });
         \\  const page = await db.query("orders", { where: [["status", "==", "paid"]] });
+        \\  const many = await db.getMany("orders", ["x", "o1"]);
         \\  transaction((tx) => { tx.put("in-tx", 1); });
         \\  const id = await publish("alerts", "order.paid", { id: "o1" });
         \\  let denied = null;
         \\  try { await db.get("secrets", "x"); } catch (e) { denied = e.code; }
-        \\  return { a: await kv.get("a"), n, docs: page.docs.map(d => d.data), idLength: id.length, denied };
+        \\  return { a: await kv.get("a"), n, docs: page.docs.map(d => d.data), many: many.map(d => d && d.id), idLength: id.length, denied };
         \\}
     ));
     // The child counts its host calls and sends them with the outcome.
@@ -104,7 +105,7 @@ test "a handler in the sandbox reaches tenant data only through the supervisor" 
     try testing.expect(calls.calls[@backingInt(host_mod.CallKind.kv)] >= 3);
     try testing.expect(calls.calls[@backingInt(host_mod.CallKind.documents)] >= 3);
     try testing.expect(calls.calls[@backingInt(host_mod.CallKind.transactions)] >= 2);
-    try expectBody(&outcome, "{\"a\":{\"n\":1},\"n\":5,\"docs\":[{\"total\":7,\"status\":\"paid\"}],\"idLength\":32,\"denied\":\"permission-denied\"}");
+    try expectBody(&outcome, "{\"a\":{\"n\":1},\"n\":5,\"docs\":[{\"total\":7,\"status\":\"paid\"}],\"many\":[null,\"o1\"],\"idLength\":32,\"denied\":\"permission-denied\"}");
 
     // The writes went to the store the supervisor holds.
     var document = (try kvstore.documents.get(&fixture.store, testing.allocator, "orders", "o1", .{})).?;

@@ -62,12 +62,17 @@ joins are not added.
 ### Batch get
 
 - `getMany(collection, ids)` reads up to 100 documents by id with one
-  statement (`WHERE collection = ? AND id IN (...)`). Ids are deduplicated.
-  The result follows the order of the ids, with `null` for a missing one.
+  statement (`WHERE collection = ? AND id IN (...)`). An id given twice is
+  read once and appears at both places. The result follows the order of
+  the ids, with `null` for a missing one.
 - In functions: `db.getMany(collection, ids)` and `tx.db.getMany` inside a
-  transaction. It needs the read grant on the collection. Over HTTP:
-  `POST /api/batch-get/:tenant/:collection` with `{"ids": [...]}`, beside
-  `POST /api/query/:tenant/:collection`.
+  transaction. It needs the read grant on the collection. It returns an
+  array of documents (`{id, data, version, createdAtMs, updatedAtMs}`, as
+  `db.get` returns them) and nulls. Over HTTP:
+  `POST /api/batch-get/:tenant/:collection` with `{"ids": [...]}` answers
+  `{"docs": [...]}`, beside `POST /api/query/:tenant/:collection`.
+- More than 100 ids fail with `resource-exhausted` in functions and 400
+  `too_many_ids` over HTTP.
 
 ### Include
 
@@ -83,7 +88,7 @@ const page = await db.query("posts", {
     { field: "tagIds", from: "tags" },
   ],
 });
-// page.documents: the posts, as stored
+// page.docs: the posts, as stored
 // page.included: { users: { "u1": {...} }, tags: { "t1": {...}, "t2": {...} } }
 ```
 
@@ -170,7 +175,7 @@ documents in bounded batches through the change feed.
   paying N+1 host calls. Grants work as they do now, one collection at a
   time. Stored documents, versions and cursors keep their meaning, because
   references are returned beside the documents.
-- **Harder.** Callers join `documents` and `included` themselves; the
+- **Harder.** Callers join `docs` and `included` themselves; the
   example and the reference page show the pattern. A query with includes
   holds a read transaction a little longer. `restrict` adds an indexed
   lookup to every delete in a target collection. Bounds can fail a large

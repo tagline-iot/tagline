@@ -59,6 +59,7 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.data_delete, data_mod.delete, &authenticated),
     api_mod.route(api_mod.data_create, data_mod.create, &authenticated),
     api_mod.route(api_mod.data_query, data_mod.query, &authenticated),
+    api_mod.route(api_mod.data_batch_get, data_mod.batchGet, &authenticated),
     api_mod.route(api_mod.data_changes, data_mod.changes, &authenticated),
     api_mod.route(api_mod.index_list, data_mod.listIndexes, &authenticated),
     api_mod.route(api_mod.index_ensure, data_mod.ensureIndex, &authenticated),

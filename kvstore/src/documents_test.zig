@@ -246,6 +246,46 @@ fn collectAllPages(f: *Fixture, base_json: []const u8, page_size: usize) ![]u8 {
     return out.toOwnedSlice(testing.allocator);
 }
 
+test "getMany: one statement reads a batch by id, in the order asked" {
+    var f = try Fixture.init();
+    defer f.deinit();
+    _ = try f.write(.{ .create = .{ .collection = "users", .id = "u1", .data = "{\"name\":\"ann\"}" } });
+    _ = try f.write(.{ .create = .{ .collection = "users", .id = "u2", .data = "{\"name\":\"bob\"}" } });
+    _ = try f.write(.{ .update = .{ .collection = "users", .id = "u2", .patch = "{\"age\":3}" } });
+    _ = try f.write(.{ .create = .{ .collection = "other", .id = "u3", .data = "{}" } });
+
+    const many = try docs.getMany(&f.store, testing.allocator, "users", &.{ "u2", "missing", "u1", "u2", "u3" }, limits);
+    defer docs.freeMany(testing.allocator, many);
+    try testing.expectEqual(@as(usize, 5), many.len);
+    try testing.expectEqualStrings("u2", many[0].?.id);
+    try expectJsonEqual("{\"name\":\"bob\",\"age\":3}", many[0].?.data);
+    try testing.expectEqual(@as(i64, 2), many[0].?.version);
+    try testing.expect(many[1] == null);
+    try testing.expectEqualStrings("u1", many[2].?.id);
+    // Given twice: at both places, each its own copy.
+    try testing.expectEqualStrings("u2", many[3].?.id);
+    try testing.expect(many[3].?.data.ptr != many[0].?.data.ptr);
+    // Another collection's document is not read.
+    try testing.expect(many[4] == null);
+
+    const none = try docs.getMany(&f.store, testing.allocator, "users", &.{}, limits);
+    defer docs.freeMany(testing.allocator, none);
+    try testing.expectEqual(@as(usize, 0), none.len);
+
+    try testing.expectError(error.InvalidCollection, docs.getMany(&f.store, testing.allocator, "bad name", &.{"u1"}, limits));
+    try testing.expectError(error.InvalidDocumentId, docs.getMany(&f.store, testing.allocator, "users", &.{ "u1", "a/b" }, limits));
+    const small = docs.Limits{ .max_batch_ids = 2 };
+    try testing.expectError(error.TooManyIds, docs.getMany(&f.store, testing.allocator, "users", &.{ "u1", "u2", "u3" }, small));
+
+    // The batch is a primary-key search.
+    const plan = try queryPlan(&f, "SELECT id FROM documents WHERE collection = 'users' AND id IN ('u1', 'u2')");
+    defer testing.allocator.free(plan);
+    testing.expect(std.mem.find(u8, plan, "PRIMARY KEY") != null) catch |err| {
+        std.debug.print("plan:\n{s}", .{plan});
+        return err;
+    };
+}
+
 test "queries: keyset pagination returns every row once in order" {
     var f = try Fixture.init();
     defer f.deinit();

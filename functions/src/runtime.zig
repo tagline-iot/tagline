@@ -738,6 +738,7 @@ const Op = enum(c_int) {
     db_update,
     db_delete,
     db_query,
+    db_get_many,
     transaction,
     tx_get,
     tx_put,
@@ -750,6 +751,7 @@ const Op = enum(c_int) {
     tx_db_update,
     tx_db_delete,
     tx_db_query,
+    tx_db_get_many,
     secret_get,
     key_set,
     stream_token,
@@ -977,6 +979,7 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .db_update => dbWrite(self, .update, args, false),
         .db_delete => dbWrite(self, .delete, args, false),
         .db_query => dbQuery(self, args),
+        .db_get_many => dbGetMany(self, args),
         .secret_get => secretGet(self, args),
         .key_set => keySet(self, args),
         .stream_token => streamToken(self, args),
@@ -1000,6 +1003,7 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .tx_db_update,
         .tx_db_delete,
         .tx_db_query,
+        .tx_db_get_many,
         => txCall(self, op, args, data[0]),
     };
 }
@@ -1117,6 +1121,7 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.InvalidCursor => throwCoded(context, "invalid-argument", "invalid cursor"),
         error.QueryTooExpensive => throwCoded(context, "resource-exhausted", "the query scanned too much data; add an index"),
         error.IndexRequired => throwCoded(context, "failed-precondition", "the query needs an index on every queried field"),
+        error.TooManyIds => throwCoded(context, "resource-exhausted", "too many document ids in one call"),
         error.Busy => qjs.JS_ThrowInternalError(context, "%s", "storage is busy"),
         error.Storage => qjs.JS_ThrowInternalError(context, "%s", "storage failure"),
         error.HostUnavailable => qjs.JS_ThrowInternalError(context, "%s", "the host is unavailable"),
@@ -1508,6 +1513,7 @@ const db_entries = [_]Entry{
     .{ "update", .db_update, 4 },
     .{ "delete", .db_delete, 3 },
     .{ "query", .db_query, 2 },
+    .{ "getMany", .db_get_many, 2 },
 };
 
 const tx_db_entries = [_]Entry{
@@ -1517,6 +1523,7 @@ const tx_db_entries = [_]Entry{
     .{ "update", .tx_db_update, 4 },
     .{ "delete", .tx_db_delete, 3 },
     .{ "query", .tx_db_query, 2 },
+    .{ "getMany", .tx_db_get_many, 2 },
 };
 
 /// The async document API over the synchronous natives.
@@ -1528,6 +1535,7 @@ const db_wrapper_source =
     \\  update: async (collection, id, patch, options) => n.update(collection, id, patch, options),
     \\  delete: async (collection, id, options) => n.delete(collection, id, options),
     \\  query: async (collection, spec) => n.query(collection, spec),
+    \\  getMany: async (collection, ids) => n.getMany(collection, ids),
     \\})
 ;
 
@@ -1648,6 +1656,28 @@ fn dbQuery(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     const json = self.host.docQuery(self.allocator, collection, spec) catch |err| return throwHost(context, err);
     defer self.allocator.free(json);
     return parseJson(self, json, "query");
+}
+
+/// `getMany(collection, ids)`: the documents with these ids, in their
+/// order, null for a missing one; one host call for the batch.
+fn dbGetMany(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const context = self.ctx();
+    if (args.len < 2) return throwType(context, "getMany(collection, ids) needs a collection and an array of ids");
+    const collection = stringArgument(self, args[0]) catch |err| return switch (err) {
+        error.NotString => throwType(context, "collection must be a string"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+    };
+    defer self.allocator.free(collection);
+    if (!qjs.JS_IsArray(args[1])) return throwType(context, "ids must be an array of document ids");
+    const ids = jsonValue(self, args[1], 64 * 1024) catch |err| return switch (err) {
+        error.InvalidValue => throwType(context, "ids must be an array of document ids"),
+        error.ValueTooLarge => throwCoded(context, "resource-exhausted", "too many document ids"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+    };
+    defer self.allocator.free(ids);
+    const json = self.host.docGetMany(self.allocator, collection, ids) catch |err| return throwHost(context, err);
+    defer self.allocator.free(json);
+    return parseJson(self, json, "documents");
 }
 
 // --- events --------------------------------------------------------------------
@@ -1777,6 +1807,7 @@ fn txCall(self: *Invocation, op: Op, args: []const qjs.JSValue, generation: qjs.
         .tx_db_update => dbWrite(self, .update, args, true),
         .tx_db_delete => dbWrite(self, .delete, args, true),
         .tx_db_query => dbQuery(self, args),
+        .tx_db_get_many => dbGetMany(self, args),
         else => unreachable,
     };
 }
@@ -2827,6 +2858,43 @@ test "db: create, get, merge update, set with versions, query, delete" {
     try expectSuccess(&outcome, "{\"created\":{\"version\":1},\"updated\":{\"version\":2},\"data\":{\"name\":\"probe\",\"temp\":25},\"version\":2,\"hasTimes\":true," ++
         "\"missing\":null,\"conflict\":\"conflict\",\"exists\":\"already-exists\",\"hot\":[\"d2\",\"d1\"],\"pages\":[\"d2\",\"d1\",null]," ++
         "\"deleted\":true,\"again\":false}");
+}
+
+test "db.getMany: a batch by id in one host call, in order, with grants and inside a transaction" {
+    var fixture = try TestStore.open();
+    defer fixture.close();
+    const request = documentRequest(&fixture.store,
+        \\import { db, transaction } from "tagline:data";
+        \\export async function handler() {
+        \\  await db.create("devices", "d1", { n: 1 });
+        \\  await db.create("devices", "d2", { n: 2 });
+        \\  const many = await db.getMany("devices", ["d2", "nope", "d1", "d2"]);
+        \\  const empty = await db.getMany("devices", []);
+        \\  const errors = [];
+        \\  for (const f of [
+        \\    () => db.getMany("secrets", ["s"]),
+        \\    () => db.getMany("devices", "d1"),
+        \\    () => db.getMany("devices", [1]),
+        \\    () => db.getMany("devices", ["a/b"]),
+        \\    () => db.getMany("devices", Array.from({ length: 101 }, (_, i) => "d" + i)),
+        \\  ]) {
+        \\    try { await f(); errors.push("allowed"); } catch (e) { errors.push(e.code ?? e.name); }
+        \\  }
+        \\  const inTx = transaction((tx) => {
+        \\    tx.db.create("devices", "d3", { n: 3 });
+        \\    return tx.db.getMany("devices", ["d3", "d1"]).map((d) => d.data.n);
+        \\  });
+        \\  return { ids: many.map((d) => d && d.id), n: many[0].data.n, version: many[0].version, empty, errors, inTx };
+        \\}
+    );
+    var outcome = invoke(testing.allocator, request);
+    const document_calls = outcome.host_calls.calls[@backingInt(host_mod.CallKind.documents)];
+    try expectSuccess(&outcome, "{\"ids\":[\"d2\",null,\"d1\",\"d2\"],\"n\":2,\"version\":1,\"empty\":[]," ++
+        "\"errors\":[\"permission-denied\",\"TypeError\",\"invalid-argument\",\"invalid-argument\",\"resource-exhausted\"],\"inTx\":[3,1]}");
+    // Each getMany is one host call: two creates, six getMany calls that
+    // reach the host (a string for ids is refused before), and two in the
+    // transaction.
+    try testing.expectEqual(@as(u32, 10), document_calls);
 }
 
 test "db: collection grants, transactions with tx.db, and the change feed" {

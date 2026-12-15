@@ -51,14 +51,14 @@ ADR-0014 Batch get, slice 1
 | Gate | Applies when | Command or evidence | Result |
 | --- | --- | --- | --- |
 | Tests | changes under ui/ | `cd ui && npm test` | Does not apply: no `ui/` paths are in scope. |
-| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Not run yet. |
-| Documentation | always | `dokku check --format json` | Not run yet. |
+| Focused behavior | always | `cd kvstore && zig build test`; `cd functions && zig build test`; `make tagline-host-ci`. | Passed: kvstore 25 tests, functions 112 and 14 CLI tests, host CI exit 0. Checked:<br>- the store reads a batch in the order of the ids, null for a missing id or one in another collection, an id given twice at both places, with one primary-key search; bad names, bad ids and more than 100 ids are refused;<br>- `db.getMany` and `tx.db.getMany`: one host call each, `permission-denied` without the read grant, `TypeError` for ids that are not an array, `invalid-argument` for bad ids, `resource-exhausted` for 101 ids, and a transaction seeing its own write;<br>- `db.getMany` through the sandbox (process isolation);<br>- `POST /api/batch-get/:tenant/:collection`: order and nulls, an empty list, 400 for a bad body, bad ids and 101 ids, 404 for a missing tenant; on a running server, 401 without credentials and the path in `/openapi.json`. |
+| Documentation | always | `dokku check --format json` | Passed: no new issues (465, the baseline). |
 
 ## State
 
-- Status: `planned`
+- Status: `implemented`
 - Owner review: `pending`
-- Last workflow result: `none`
+- Last workflow result: `pass`
 
 ## Failure, restart, and resource cases
 

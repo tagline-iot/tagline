@@ -327,7 +327,7 @@ migration 5. Where the build differs from the decision above:
 | Deadline enforced by a libuv timer | Wall-clock deadline checked by the QuickJS interrupt handler, with the CPU budget | Without outstanding async I/O, an interrupt is enough to end any invocation |
 | YAML manifest | Strict JSON, unknown fields rejected; `mqtt` triggers are rejected as unsupported | No YAML parser in the tree |
 | Imports from inside the bundle | A function is one file, or a bundle of its entry and the local files it imports ([Bundles](#bundles)); packages are not resolved | Splitting a function into files needs no build tool, and each file stays its own module for stack traces and the debugger |
-| `db` in `tagline:data` | `db.get/create/set/update/delete/query`, async like `kv`; inside `transaction()` the tx object has `tx.db` with synchronous calls. Errors carry `.code` (`not-found`, `already-exists`, `conflict`, `permission-denied`, `invalid-argument`, `resource-exhausted`, `failed-precondition`) | Firebase-like ergonomics; one transaction covers KV, documents and `publish` |
+| `db` in `tagline:data` | `db.get/getMany/create/set/update/delete/query`, async like `kv` (`getMany`: [ADR-0014](0014-document-references-between-collections.md#batch-get)); inside `transaction()` the tx object has `tx.db` with synchronous calls. Errors carry `.code` (`not-found`, `already-exists`, `conflict`, `permission-denied`, `invalid-argument`, `resource-exhausted`, `failed-precondition`) | Firebase-like ergonomics; one transaction covers KV, documents and `publish` |
 | Process isolation in its own ADR | ADR-0007: `TAGLINE_FUNCTION_ISOLATION=process` runs each worker's invocations in a confined, tenant-bound child process | Thread mode stays the default for trusted code |
 
 Behavior worth knowing:
@@ -395,6 +395,7 @@ Behavior worth knowing:
   (ETag = version, `If-Match` for compare-and-swap, `If-Match: 0` on PUT =
   create only), `POST /api/data/:tenant/:collection` (generated id),
   `POST /api/query/:tenant/:collection`,
+  `POST /api/batch-get/:tenant/:collection` (`{"ids": [...]}`, at most 100),
   `GET /api/changes/:tenant?after=&limit=`, and
   `GET /api/indexes/:tenant/:collection` with
   `PUT/DELETE /api/indexes/:tenant/:collection/:field`. Writes create a

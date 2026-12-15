@@ -53,6 +53,7 @@ pub const Op = enum(u8) {
     secret_get,
     key_set,
     stream_token,
+    doc_get_many,
 };
 
 pub const DecodeError = error{Malformed};

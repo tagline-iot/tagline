@@ -36,7 +36,7 @@ ADR-0014 Consequences, slice 4
 
 ### Included
 
-- When to embed, reference or copy fields; how to read `documents` and `included` together; reverse lookups with a declared index; links and `restrict`.
+- When to embed, reference or copy fields; how to read `docs` and `included` together; reverse lookups with a declared index; links and `restrict`.
 - The example function and its deploy case and smoke script.
 - Keeping copied fields current with a `document` trigger, in bounded batches.
 - ADR-0014 status and implementation notes.
