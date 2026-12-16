@@ -36,6 +36,7 @@ cases=(
     "auth|notes|JWT (RS256 via JWKS) auth, scopes, roles, API key; run fake-idp.py serve"
     "documents|order-audit settings-watch|Document triggers (all changes; one document)"
     "pipeline|pipeline-start pipeline-price pipeline-finish|Linear pipeline: each function hands its output to the next through the outbox"
+    "order-flow|order-flow-validate order-flow-price order-flow-reserve order-flow-store order-flow order-flow-start|The pipeline as a workflow: choice, retry and catch declared in order-flow.json"
     "references|blog blog-authors|Posts, users, tags and comments: includes, links (restrict, nullify, cascade), a copied name kept current"
     "schedule|heartbeat|Schedule trigger every 5 s"
     "mqtt|ingest|MQTT worker on sensors/+/telemetry"
@@ -156,6 +157,21 @@ deploy_one() {
         step "Pipeline step 3: pipeline-finish stores the order"
         "$fn" deploy "$tenant" pipeline-finish "$here/pipeline/finish.js" \
             --documents pipeline_runs=rw --documents orders=rw ;;
+    order-flow-validate | order-flow-price | order-flow-reserve | order-flow-store)
+        local state=${1#order-flow-} documents='{}'
+        case "$state" in
+        reserve) documents='{"order_flow_reservations":["read","write"]}' ;;
+        store) documents='{"order_flow_orders":["read","write"]}' ;;
+        esac
+        step "Workflow task $state, with no trigger: only the workflow runs it: $1"
+        "$fn" deploy "$tenant" "$1" "$here/order-flow/$state.js" \
+            --manifest <(printf '{"triggers":[],"grants":{"documents":%s}}' "$documents") ;;
+    order-flow)
+        step "Workflow order-flow (ADR-0016): validate, price, choice, reserve with retry and catch, store"
+        "$fn" workflow deploy "$tenant" order-flow "$here/order-flow/order-flow.json" ;;
+    order-flow-start)
+        step "Workflow entry, HTTP: order-flow-start starts a run of order-flow"
+        "$fn" deploy "$tenant" order-flow-start "$here/order-flow/start.js" --http --workflow order-flow ;;
     blog)
         step "Related collections (ADR-0014, ADR-0015): links posts.authorId -> users (restrict), posts.tagIds -> tags (nullify), comments.postId -> posts (cascade)"
         link posts authorId users restrict

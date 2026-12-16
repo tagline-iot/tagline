@@ -1,0 +1,18 @@
+{
+  "start": "validate",
+  "states": {
+    "validate": {"type": "task", "function": "order-flow-validate", "resultPath": null, "next": "price",
+                 "catch": [{"errors": ["invalid-order"], "next": "rejected", "resultPath": "$.problem"}]},
+    "price":    {"type": "task", "function": "order-flow-price", "inputPath": "$.items", "resultPath": "$.pricing", "next": "route"},
+    "route":    {"type": "choice",
+                 "choices": [{"path": "$.pricing.total", "gt": 1000, "next": "review"}],
+                 "default": "reserve"},
+    "reserve":  {"type": "task", "function": "order-flow-reserve", "resultPath": "$.reservation", "next": "confirmed",
+                 "retry": [{"errors": ["busy"], "maxAttempts": 3, "backoffMs": 200, "backoffRate": 2}],
+                 "catch": [{"errors": ["out-of-stock"], "next": "review", "resultPath": "$.problem"}]},
+    "confirmed": {"type": "pass", "result": "confirmed", "resultPath": "$.status", "next": "store"},
+    "review":   {"type": "pass", "result": "review", "resultPath": "$.status", "next": "store"},
+    "store":    {"type": "task", "function": "order-flow-store", "end": true},
+    "rejected": {"type": "fail", "error": "invalid-order", "cause": "the order was refused by validate; see its history"}
+  }
+}

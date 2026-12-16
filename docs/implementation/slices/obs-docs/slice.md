@@ -38,7 +38,7 @@ ADR-0012 Consequences, slice 8
 ### Included
 
 - [Function logs, invocation records, traces and replay](../../../reference/functions-observability.md). It covers `tagline:log`, the server log lines and budget, error responses, records with their limits, API and CLI, traces, host-call timings, event capture, redaction, `replay` and `run --trace`.
-- Step 9 of the [hand-testing guide](../../../guides/test-functions-workers-and-streams.md#9-debug-a-failing-function), "Debug a failing function". It covers `orders` with `--capture-events`, a duplicate create, `logs`, `--failed`, `--id`, `replay` with and without `--data`, and `--trace`. Its outputs come from a run against a local server.
+- Step 9 of the [hand-testing guide](../../../guides/test-functions-workers-and-streams.md#10-debug-a-failing-function), "Debug a failing function". It covers `orders` with `--capture-events`, a duplicate create, `logs`, `--failed`, `--id`, `replay` with and without `--data`, and `--trace`. Its outputs come from a run against a local server.
 - Cross-links:
   - from the router's error rules and local runs;
   - from password hashing to host-call timings;

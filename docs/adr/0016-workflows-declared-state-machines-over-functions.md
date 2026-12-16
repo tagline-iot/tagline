@@ -282,6 +282,11 @@ event and return their output.
     its parent has ended too;
   - `tagline-fn workflow deploy | start | runs | run | cancel | list`
     call the API.
+- As built (wf-docs): the reference is
+  [Workflows](../reference/workflows.md); the example is
+  `functions/examples/order-flow/`, the pipeline as a workflow with a
+  `choice`, a `retry` and two `catch` rules, deployed by
+  `deploy.sh order-flow` and checked by `order-flow-smoke.sh`.
 
 ### Observability
 

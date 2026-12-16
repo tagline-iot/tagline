@@ -251,8 +251,9 @@ Path: `docs/guides/test-functions-workers-and-streams.md`
 - [6. MQTT worker](guides/test-functions-workers-and-streams.md#6-mqtt-worker)
 - [7. Cron worker](guides/test-functions-workers-and-streams.md#7-cron-worker)
 - [8. WebSocket: browser messages to a function](guides/test-functions-workers-and-streams.md#8-websocket-browser-messages-to-a-function)
-- [9. Debug a failing function](guides/test-functions-workers-and-streams.md#9-debug-a-failing-function)
-- [10. Reset](guides/test-functions-workers-and-streams.md#10-reset)
+- [9. A workflow of functions](guides/test-functions-workers-and-streams.md#9-a-workflow-of-functions)
+- [10. Debug a failing function](guides/test-functions-workers-and-streams.md#10-debug-a-failing-function)
+- [11. Reset](guides/test-functions-workers-and-streams.md#11-reset)
 - [Troubleshooting](guides/test-functions-workers-and-streams.md#troubleshooting)
 
 </details>
@@ -5313,6 +5314,22 @@ Path: `docs/reference/tenant-static-assets.md`
 - [Admin API](reference/tenant-static-assets.md#admin-api)
 - [CLI](reference/tenant-static-assets.md#cli)
 - [From a function](reference/tenant-static-assets.md#from-a-function)
+
+</details>
+
+### [Workflows](reference/workflows.md)
+
+Path: `docs/reference/workflows.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Definitions](reference/workflows.md#definitions)
+- [API](reference/workflows.md#api)
+- [Tasks](reference/workflows.md#tasks)
+- [Limits](reference/workflows.md#limits)
+- [Errors](reference/workflows.md#errors)
+- [Observability](reference/workflows.md#observability)
 
 </details>
 

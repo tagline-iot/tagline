@@ -34,4 +34,5 @@ Complete and dry; no tutorials and no opinions.
 - [LoRaWAN codec and cryptography](lorawan-codec-crypto.md)
 - [Outbox load benchmark](outbox-load-benchmark.md)
 - [Tenant static assets](tenant-static-assets.md)
+- [Workflows](workflows.md)
 <!-- docs-list:end -->

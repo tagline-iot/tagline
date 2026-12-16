@@ -14,8 +14,9 @@
 - [6. MQTT worker](#6-mqtt-worker)
 - [7. Cron worker](#7-cron-worker)
 - [8. WebSocket: browser messages to a function](#8-websocket-browser-messages-to-a-function)
-- [9. Debug a failing function](#9-debug-a-failing-function)
-- [10. Reset](#10-reset)
+- [9. A workflow of functions](#9-a-workflow-of-functions)
+- [10. Debug a failing function](#10-debug-a-failing-function)
+- [11. Reset](#11-reset)
 - [Troubleshooting](#troubleshooting)
 
 </details>
@@ -471,7 +472,47 @@ Other refusals arrive as `_error` with a code:
 
 A message over 16 KiB closes the connection with code 1009.
 
-## 9. Debug a failing function
+## 9. A workflow of functions
+
+Deploy: `deploy.sh order-flow`. It deploys four task functions with no
+trigger, the workflow `order-flow`
+([`order-flow.json`](../../functions/examples/order-flow/order-flow.json)),
+and the HTTP entry `order-flow-start`, which starts a run per order. The
+language and the APIs are in the [workflows reference](../reference/workflows.md).
+
+```sh
+curl -u admin:admin -X POST "$TAGLINE_URL/fn/acme/order-flow-start" \
+    -d '{"orderId":"o-1","items":[{"sku":"a","qty":2,"price":5}]}'
+# {"runId":"order-o-1"}
+tagline-fn workflow run acme order-flow order-o-1
+```
+
+The run shows `status: succeeded` and a history of six states: `validate`,
+`price`, `route` (the choice), `reserve`, `confirmed` and `store`. The
+order is saved in `order_flow_orders`. Other orders take other paths:
+
+| Items | Path | Ends |
+| --- | --- | --- |
+| a `sku` `"flaky"` | `reserve` fails with `busy`, then runs again 200 ms later | `confirmed` |
+| a `sku` `"none"` | `reserve` fails with `out-of-stock`, caught | `review`, with the error at `problem` |
+| a total over 1000 | `route` skips `reserve` | `review` |
+| none (`[]`) | `validate` throws `invalid-order`, caught | run `failed`: `invalid-order` |
+
+Posting the same `orderId` again starts nothing new. List the runs, or
+stop one that is still running:
+
+```sh
+tagline-fn workflow runs acme order-flow --status failed
+tagline-fn workflow cancel acme order-flow order-o-2
+```
+
+Check every path at once:
+
+```sh
+functions/examples/order-flow-smoke.sh
+```
+
+## 10. Debug a failing function
 
 Make `orders` fail, then find out why with its invocation records, its
 trace and a local replay. The commands are described in
@@ -610,7 +651,7 @@ Only one session per tenant can be open. If the command answers
 curl -u admin:admin -X DELETE "$TAGLINE_URL/api/debug/acme/<session>"
 ```
 
-## 10. Reset
+## 11. Reset
 
 Stop the server with Ctrl-C. Its data is under `output/tagline-host/`; delete
 that folder to start from an empty database. Stop mosquitto with Ctrl-C.
