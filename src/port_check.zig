@@ -36,6 +36,11 @@ test {
     std.testing.refAllDecls(@import("app/lns/launcher/socket_handoff.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher/test/protocol_test.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher/test/windows_codec_test.zig"));
+    std.testing.refAllDecls(@import("app/lns/station_server.zig"));
+    std.testing.refAllDecls(@import("app/lns/station_server/policy.zig"));
+    std.testing.refAllDecls(@import("app/lns/station_server/router_config.zig"));
+    std.testing.refAllDecls(@import("app/lns/station_server/test/station_tls_fixture.zig"));
+    std.testing.refAllDecls(@import("app/lns/station_server/test/transport_feasibility_test.zig"));
     std.testing.refAllDecls(@import("lib/db/lns_storage.zig"));
     std.testing.refAllDecls(@import("lib/db/lns_storage/db.zig"));
     std.testing.refAllDecls(@import("lib/db/lns_storage/test/db_test.zig"));

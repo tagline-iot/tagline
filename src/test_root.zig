@@ -44,6 +44,13 @@ test {
     _ = @import("app/lns/domain/test/tx_reservation_acceptance.zig");
     _ = @import("app/lns/domain/test/class_b_acceptance.zig");
     _ = @import("app/lns/domain/test/class_c_acceptance.zig");
+    _ = @import("app/lns/station_server.zig");
+    _ = @import("app/lns/station_server/test/configuration_feasibility_test.zig");
+    _ = @import("app/lns/station_server/test/certificate_credentials_test.zig");
+    _ = @import("app/lns/station_server/test/service_test.zig");
+    _ = @import("app/lns/station_server/test/wss_base_test.zig");
+    _ = @import("app/lns/station_server/test/transport_feasibility_test.zig");
+    _ = @import("app/lns/station_server/test/websocket_test.zig");
     _ = @import("app/lns/launcher.zig");
     _ = @import("app/lns/launcher/test/protocol_test.zig");
     _ = @import("app/lns/launcher/test/windows_codec_test.zig");

@@ -98,6 +98,8 @@ pub fn build(b: *std.Build) void {
     unit_tests.linker_allow_shlib_undefined = true;
     unit_tests.allow_so_scripts = true;
     configureNativeDeps(b, unit_tests, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    // Test-only OpenSSL fixtures for the Station transport tests.
+    unit_tests.root_module.addCSourceFile(.{ .file = b.path("src/cshim/lw_tls_fixture.c"), .flags = &.{} });
 
     // tools/thrift_gen (OCaml port, D7): a host executable that emits Zig
     // codecs. The thrift_gen test fixtures are generated from the IDL at
@@ -151,6 +153,8 @@ pub fn build(b: *std.Build) void {
     port_check.linker_allow_shlib_undefined = true;
     port_check.allow_so_scripts = true;
     configureNativeDeps(b, port_check, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    // Test-only OpenSSL fixtures for the Station transport tests.
+    port_check.root_module.addCSourceFile(.{ .file = b.path("src/cshim/lw_tls_fixture.c"), .flags = &.{} });
     port_check.root_module.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
     port_check.root_module.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
     port_check.root_module.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
