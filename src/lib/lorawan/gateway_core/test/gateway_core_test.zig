@@ -1,7 +1,4 @@
-//! Port of test/gateway_core/gateway_core_test.ml: the Basics Station half
-//! (`station_to_uplink`, `station_to_dnmsg`). `udp_to_uplink` and
-//! `udp_to_txpk` need `Lorawan.Gwmp_json`/`Udp_uplink` (tier 3) and are
-//! ported with them.
+//! Port of test/gateway_core/gateway_core_test.ml.
 
 const std = @import("std");
 const testing = std.testing;
@@ -10,6 +7,9 @@ const yojson = @import("../../../compat/yojson.zig");
 const Bs = @import("../../basic_station.zig");
 const G = @import("../../gateway_core.zig");
 const Station = G.Station;
+const Gwmp = @import("../../gwmp/gwmp.zig");
+const Json = @import("../../gwmp/gwmp_json.zig");
+const Udp = @import("../../gwmp/udp_uplink.zig");
 
 fn stationUplink(a: Allocator, comptime body: []const u8, gps: i64) !Bs.Incoming {
     const raw = try std.fmt.allocPrint(a, "{{" ++ body ++ ",\"DR\":5,\"Freq\":868100000,\"upinfo\":{{\"rctx\":2,\"xtime\":9223372036854775807,\"gpstime\":{d},\"rssi\":-73,\"snr\":-1.25}}}}", .{gps});
@@ -120,10 +120,91 @@ test "gateway core station to dnmsg" {
     try testing.expect(e == .invalid_station_message and e.invalid_station_message == .invalid_value);
 }
 
+// Adapted from test/lorawan/gwmp_json_test.ml and Semtech PROTOCOL.TXT.
+fn packet(a: Allocator, wire: []const u8) !Json.Rxpk {
+    const p = (try Json.decodePushData(a, wire)).ok;
+    try testing.expectEqual(1, p.rxpk.len);
+    return p.rxpk[0];
+}
+
+test "gateway core udp to uplink" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const gateway_eui = Gwmp.GatewayEui.ofHex("aa555a0000000101").?;
+    var rx = try packet(a,
+        \\{"rxpk":[{"tmst":3512348611,"chan":2,"rfch":0,
+        \\"freq":866.349812,"stat":1,"modu":"LORA","datr":"SF7BW125","codr":"4/6",
+        \\"rssi":-35,"lsnr":5.1,"size":1,"data":"AA=="}]}
+    );
+    var up = Udp.toUplink(gateway_eui, rx).ok;
+    try testing.expect(up.gateway == gateway and std.mem.eql(u8, up.phy_payload, "\x00"));
+    try testing.expect(up.frequency_hz == 866_349_812 and up.data_rate.eql(lora));
+    try testing.expect(up.rssi_dbm.? == -35 and up.snr_db.? == 5.1);
+    try testing.expectEqual(@as(i64, 3_512_348_611), up.counter.?.tmst.counter_us);
+    try testing.expectEqual(@as(?i64, 0), up.counter.?.tmst.rx_rf_chain);
+    try testing.expect(up.gps_time_us == null);
+    var bad = rx;
+    bad.stat = .crc_bad;
+    try testing.expect(Udp.toUplink(gateway_eui, bad).err == .crc_failed);
+    bad = rx;
+    bad.freq = std.math.inf(f64);
+    try testing.expectEqualStrings("freq", Udp.toUplink(gateway_eui, bad).err.invalid_uplink_field);
+    bad = rx;
+    bad.tmms = yojson.max_int;
+    try testing.expectEqualStrings("tmms", Udp.toUplink(gateway_eui, bad).err.invalid_uplink_field);
+    rx = try packet(a,
+        \\{"rxpk":[{"time":"2013-03-31T16:21:17.530974Z",
+        \\"tmms":1048176095000,"tmst":3512348514,"chan":9,"rfch":1,"freq":869.1,
+        \\"stat":0,"modu":"FSK","datr":50000,"rssi":-75,"size":16,"data":"VEVTVF9QQUNLRVRfMTIzNA=="}]}
+    );
+    up = Udp.toUplink(gateway_eui, rx).ok;
+    try testing.expect(std.mem.eql(u8, up.phy_payload, "TEST_PACKET_1234") and up.data_rate.eql(fsk));
+    try testing.expect(up.snr_db == null and up.gps_time_us.? == 1_048_176_095_000_000);
+}
+
+test "gateway core udp to txpk" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base: Udp.TxpkOptions = .{ .rfch = 1, .coding_rate = .cr4_5 };
+    var o = base;
+    o.ipol = true;
+    const immediate = (try Udp.toTxpk(a, o, downlink)).ok;
+    try testing.expect(immediate.timing == .immediate and immediate.ipol.? == true);
+    try testing.expect(immediate.powe == null and immediate.prea == null and immediate.ncrc == null);
+    try testing.expect(immediate.freq == 868.1 and immediate.rfch == 1 and std.mem.eql(u8, immediate.data, downlink.phy_payload));
+    try testing.expectEqualDeep(Json.TxModulation{ .tx_lora = .{ .data_rate = .{ .spreading_factor = .sf7, .bandwidth = .bw125 }, .coding_rate = .cr4_5 } }, immediate.modulation);
+    var d = downlink;
+    d.timing = .{ .concentrator = .{ .tmst = .{ .counter_us = 0xffffffff, .rx_rf_chain = 0 } } };
+    const scheduled = (try Udp.toTxpk(a, base, d)).ok;
+    try testing.expectEqualDeep(Json.TxTiming{ .tmst = 0xffffffff }, scheduled.timing);
+    var gps_downlink = downlink;
+    gps_downlink.data_rate = fsk;
+    gps_downlink.timing = .{ .gps = 1_234_000 };
+    const gps = (try Udp.toTxpk(a, .{ .rfch = 0, .fdev = 25_000 }, gps_downlink)).ok;
+    try testing.expectEqualDeep(Json.TxTiming{ .tmms = 1234 }, gps.timing);
+    try testing.expectEqualDeep(Json.TxModulation{ .tx_fsk = .{ .bitrate = 50_000, .fdev = 25_000 } }, gps.modulation);
+    for ([_]Json.Txpk{ immediate, scheduled, gps }) |p|
+        try testing.expect((try Json.decodePullResp(a, try Json.encodePullResp(a, p))).ok.eql(p));
+    d = downlink;
+    d.timing = .{ .gps = 1234 };
+    try testing.expectEqual(@as(i64, 1234), (try Udp.toTxpk(a, base, d)).err.gps_time_not_representable);
+    d.timing = .{ .concentrator = .{ .xtime = .{ .xtime = 12, .rctx = 2 } } };
+    try testing.expect((try Udp.toTxpk(a, base, d)).err == .unsupported_counter);
+    try testing.expect((try Udp.toTxpk(a, .{ .rfch = 0 }, downlink)).err == .missing_lora_coding_rate);
+    try testing.expect((try Udp.toTxpk(a, .{ .rfch = 0 }, gps_downlink)).err == .missing_fsk_deviation);
+    d = downlink;
+    d.data_rate = .{ .lora = .{ .spreading_factor = 8, .bandwidth_hz = 125_001 } };
+    try testing.expect((try Udp.toTxpk(a, base, d)).err.unsupported_lora_rate.eql(d.data_rate));
+    d = downlink;
+    d.phy_payload = "";
+    const e = (try Udp.toTxpk(a, base, d)).err;
+    try testing.expectEqualStrings("txpk.size", e.invalid_txpk.invalid_value.field);
+}
+
 // PORT STATUS
 // source: test/gateway_core/gateway_core_test.ml
-// status: partial (station_to_uplink, station_to_dnmsg)
-// todos: udp_to_uplink, udp_to_txpk once lorawan Gwmp_json/Udp_uplink
-//   (tier 3) exist.
+// status: complete
 // divergences: MHdr 256 / DevNonce 65536 cases are type-level (u8/u16);
 //   a reserved MHdr bit case replaces the first.

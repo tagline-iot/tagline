@@ -16,6 +16,13 @@ test {
     _ = @import("lib/lorawan/basic_station/test/basic_station_test.zig");
     _ = @import("lib/lorawan/gateway_core/test/gateway_core_test.zig");
     _ = @import("app/lns/admin_idl.zig");
+    _ = @import("lib/lorawan/region/test/airtime_acceptance.zig");
+    _ = @import("lib/lorawan/region/test/eu868_test.zig");
+    _ = @import("lib/lorawan/gwmp/test/gwmp_test.zig");
+    _ = @import("lib/lorawan/gwmp/test/gwmp_json_test.zig");
+    _ = @import("lib/lorawan/gwmp/udp_uplink.zig");
+    _ = @import("lib/lorawan/gwmp/test/sd_daemon_test.zig");
+    _ = @import("lib/lorawan/gwmp/test/udp_session_test.zig");
     _ = @import("lib/lorawan/codec/test/mac_command_test.zig");
     _ = @import("lib/compat/buffer.zig");
     _ = @import("lib/thrift/wire/test/thrift_wire_test.zig");
