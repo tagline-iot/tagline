@@ -1,0 +1,85 @@
+== lorawan serve
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: required option --udp-listen or --udp-listen-fd is missing
+rc=124
+== lorawan serve --udp-listen nope
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-listen': invalid address "nope": Ipaddr: not an IPv4
+     address: invalid character 'n' at 0 not an IPv6 address: not enough data
+rc=124
+== lorawan serve --udp-listen 127.0.0.1 --udp-listen-fd x
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: options --udp-listen and --udp-listen-fd are exclusive
+rc=124
+== lorawan serve --udp-listen 127.0.0.1 --udp-queue=0
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-queue': must be a positive integer
+rc=124
+== lorawan serve --udp-listen 127.0.0.1 --udp-queue 99999999999999999999
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-queue': must be a positive integer
+rc=124
+== lorawan serve --udp-listen 127.0.0.1 --gateway zz
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--gateway': invalid gateway EUI "zz": expected 16 hex digits
+rc=124
+== lorawan serve --bogus
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--bogus'
+rc=124
+== lorawan serve --udp-listen 127.0.0.1 --udp-recv-buffer 70000
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-recv-buffer': must be at most 65535
+rc=124
+== lorawan serve --udp-listen 127.0.0.1 --gateway-timeout nan
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--gateway-timeout': must be a positive number of seconds
+rc=124
+== lorawan
+Usage: cli lorawan [--help] COMMAND …
+cli: required COMMAND name is missing, must be 'serve'
+rc=124
+== lorawan bogus
+Usage: cli lorawan [--help] COMMAND …
+cli: unknown command 'bogus'. Must be 'serve'
+rc=124
+== lorawan serve --udp-listen
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-listen' needs an argument
+rc=124
+== lorawan serve extra
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: too many arguments, don't know what to do with 'extra'
+rc=124
+== lorawan serve --udp-listen 1.2.3.4 --udp-listen 1.2.3.5
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-listen' cannot be repeated
+rc=124
+== lorawan serve --udp-listen 1.2.3.4 --drain-timeout -1
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '-1'
+rc=124
+== bogus
+Usage: cli [--help] COMMAND …
+cli: unknown command 'bogus'. Must be either 'lns' or 'lorawan'
+rc=124
+== lorawan serve -x
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '-x'
+rc=124
+== lorawan serve -vx
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '-x'
+rc=124
+== lorawan serve --udp
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--udp'
+rc=124
+== lorawan serve --udp-l=1.2.3.4:0
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--udp-l'
+rc=124
+== lorawan serve --gateway 0102030405060708 --gateway 01
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--gateway': invalid gateway EUI "01": expected 16 hex digits
+rc=124

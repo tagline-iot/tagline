@@ -36,6 +36,10 @@ test {
     std.testing.refAllDecls(@import("app/lns/launcher/socket_handoff.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher/test/protocol_test.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher/test/windows_codec_test.zig"));
+    std.testing.refAllDecls(@import("app/lns/lorawan_cli.zig"));
+    std.testing.refAllDecls(@import("app/lns/lorawan_cli/command.zig"));
+    std.testing.refAllDecls(@import("app/lns/lorawan_cli/handover.zig"));
+    std.testing.refAllDecls(@import("app/lns/lorawan_cli/systemd.zig"));
     std.testing.refAllDecls(@import("app/lns/station_server.zig"));
     std.testing.refAllDecls(@import("app/lns/station_server/policy.zig"));
     std.testing.refAllDecls(@import("app/lns/station_server/router_config.zig"));

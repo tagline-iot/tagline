@@ -33,6 +33,11 @@ test {
     _ = @import("lib/thrift/idl/test/thrift_idl_test.zig");
     _ = @import("lib/db/lns_storage/test/db_test.zig");
     _ = @import("lib/compat/ocaml_fmt.zig");
+    _ = @import("lib/compat/test/golden_test.zig");
+    _ = @import("app/lns/cli_main/test/argv_test.zig");
+    _ = @import("app/lns/lorawan_cli.zig");
+    _ = @import("app/lns/lorawan_cli/test/listen_test.zig");
+    _ = @import("app/lns/lorawan_cli/test/systemd_test.zig");
     _ = @import("lib/compat/yojson.zig");
     _ = @import("app/lns/domain.zig");
     _ = @import("app/lns/domain/test/identifiers_test.zig");

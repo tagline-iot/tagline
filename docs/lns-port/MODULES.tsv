@@ -192,8 +192,8 @@ test/lns_domain/join_allocation_test.ml	n	106	test	test:join_allocation_test	5	s
 test/lns_domain/payload_acceptance.ml	n	143	test	test:payload_acceptance	5	src/app/lns/domain/test/payload_acceptance.zig	n
 test/lns_domain/tx_reservation_acceptance.ml	n	141	test	test:tx_reservation_acceptance	5	src/app/lns/domain/test/tx_reservation_acceptance.zig	n
 test/lns_runtime/tx_schedule_test.ml	n	72	test	test:tx_schedule_test	5	src/app/lns/runtime/test/tx_schedule_test.zig	n
-test/lorawan/listen_test.ml	n	44	test	test:listen_test	5	src/lib/lorawan/gwmp/test/listen_test.zig	n
-test/lorawan/systemd_test.ml	n	64	test	test:systemd_test	5	src/lib/lorawan/gwmp/test/systemd_test.zig	n
+test/lorawan/listen_test.ml	n	44	test	test:listen_test	5	src/app/lns/lorawan_cli/test/listen_test.zig	n
+test/lorawan/systemd_test.ml	n	64	test	test:systemd_test	5	src/app/lns/lorawan_cli/test/systemd_test.zig	n
 lib/lns_join_client/lns_join_client.ml	y	347	root	library:lns_join_client	6	src/app/lns/join_client.zig	n
 bin/lns_join/main.ml	n	144	module	executable:main	6	src/app/lns/join_main/main.zig	n
 test/lns_store/migration_fixture.ml	n	0	generated	test:schema_test	6	src/app/lns/store/test/migration_fixture.zig	n

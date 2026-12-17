@@ -1,0 +1,53 @@
+"127.0.0.1:1701"	ok	127.0.0.1	1701
+"0.0.0.0"	ok	0.0.0.0	1700
+"0:0:0:0:0:0:0:1:1701"	ok	::1	1701
+"fe80:0:0:0:0:0:0:2:5000"	ok	fe80::2	5000
+"::1"	ok	::1	1700
+"::"	ok	::	1700
+"::1:1701"	ok	::1:1701	1700
+""	err	"Ipaddr: not enough data"
+"nope"	err	"Ipaddr: not an IPv4 address: invalid character 'n' at 0\nnot an IPv6 address: not enough data"
+"127.0.0.1:"	err	"Ipaddr: not enough data"
+"127.0.0.1:0"	ok	127.0.0.1	0
+"127.0.0.1:65536"	ok	127.0.0.1	65536
+"256.0.0.1"	err	"Ipaddr: not an IPv4 address: first octet out of bounds\nnot an IPv6 address: first octet out of bounds"
+"1.2.3.4:99999999999999999999"	ok	1.2.3.4	-1457092405402533889
+"01.2.3.4"	err	"Ipaddr: not an IPv4 address: octal notation disallowed\nnot an IPv6 address: octal notation disallowed"
+"1.2.3"	err	"Ipaddr: not an IPv4 address: not enough data\nnot an IPv6 address: not enough data"
+"1.2.3.4.5"	err	"Ipaddr: invalid character '.' at 7"
+"1.2.3.4:80x"	err	"Ipaddr: invalid character 'x' at 10"
+"[::1]:1700"	ok	::1	1700
+"[::1]"	ok	::1	1700
+"[::1"	err	"Ipaddr: not enough data"
+"::ffff:1.2.3.4"	ok	::ffff:1.2.3.4	1700
+"::ffff:1.2.3.4:99"	ok	::ffff:1.2.3.4	99
+"1:2:3:4:5:6:7:8"	ok	1:2:3:4:5:6:7:8	1700
+"1:2:3:4:5:6:7:8:9"	ok	1:2:3:4:5:6:7:8	9
+"1:2:3:4:5:6:7:8:9:10"	err	"Ipaddr: invalid character ':' at 17"
+"1::2::3"	err	"Ipaddr: invalid character ':' at 5"
+"2001:db8::1"	ok	2001:db8::1	1700
+"2001:db8:0:0:1:0:0:1"	ok	2001:db8::1:0:0:1	1700
+"2001:0:0:1:0:0:0:1"	ok	2001:0:0:1::1	1700
+"0:0:1:0:0:1:0:0"	ok	::1:0:0:1:0:0	1700
+"1:0:0:0:0:0:0:0"	ok	1::	1700
+"0:0:0:0:0:0:0:0"	ok	::	1700
+"::ffff:0:0"	ok	::ffff:0.0.0.0	1700
+"12345::"	err	"Ipaddr: not an IPv4 address: invalid character ':' at 5\nnot an IPv6 address: component 0 out of bounds"
+":1"	err	"Ipaddr: not an IPv4 address: invalid character ':' at 0\nnot an IPv6 address: invalid character '1' at 1"
+"1:"	err	"Ipaddr: not an IPv4 address: invalid character ':' at 1\nnot an IPv6 address: not enough data"
+"a:b:c"	err	"Ipaddr: not an IPv4 address: invalid character 'a' at 0\nnot an IPv6 address: not enough data"
+"fe80::1%eth0"	err	"Ipaddr: invalid character '%' at 7"
+" 1.2.3.4"	err	"Ipaddr: not an IPv4 address: invalid character ' ' at 0\nnot an IPv6 address: not enough data"
+"1.2.3.4 "	err	"Ipaddr: invalid character ' ' at 7"
+"-1.2.3.4"	err	"Ipaddr: not an IPv4 address: invalid character '-' at 0\nnot an IPv6 address: not enough data"
+"1.2.3.4:-1"	err	"Ipaddr: invalid character '-' at 8"
+"1.2.3.4:+1"	err	"Ipaddr: invalid character '+' at 8"
+"1.2.3.4::1"	err	"Ipaddr: invalid character ':' at 8"
+"::1.2.3.4"	ok	::102:304	1700
+"1:2:3:4:5:6:1.2.3.4"	ok	1:2:3:4:5:6:102:304	1700
+"1:2:3:4:5:6:7:1.2.3.4"	err	"Ipaddr: invalid character '.' at 15"
+"0x1.2.3.4"	err	"Ipaddr: not an IPv4 address: invalid character 'x' at 1\nnot an IPv6 address: invalid character 'x' at 1"
+"::g"	err	"Ipaddr: invalid character 'g' at 2"
+"G::"	err	"Ipaddr: not an IPv4 address: invalid character 'G' at 0\nnot an IPv6 address: not enough data"
+"1.02.3.4"	err	"Ipaddr: not an IPv4 address: octal notation disallowed\nnot an IPv6 address: octal notation disallowed"
+"0.0.0.0:00080"	ok	0.0.0.0	80

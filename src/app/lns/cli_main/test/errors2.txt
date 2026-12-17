@@ -1,0 +1,395 @@
+== 
+Usage: cli [--help] COMMAND …
+cli: required COMMAND name is missing, must be either 'lns' or 'lorawan'
+rc=124
+== lor serve
+Usage: cli [--help] COMMAND …
+cli: unknown command 'lor'. Did you mean 'lns'?
+rc=124
+== lorawan ser --udp-listen 1.2.3.4
+Usage: cli lorawan [--help] COMMAND …
+cli: unknown command 'ser'. Must be 'serve'
+rc=124
+== --version
+Usage: cli [--help] COMMAND …
+cli: required COMMAND name is missing, must be either 'lns' or 'lorawan'
+rc=124
+== lorawan serve --help=bogus
+NAME
+       cli-lorawan-serve - Run the basic LoRaWAN network server (no join
+       server, no RPC) in the foreground.
+
+SYNOPSIS
+       cli lorawan serve [OPTION]…
+
+DESCRIPTION
+       Starts only the basic LoRaWAN network server: the GWMP UDP listener
+       and gateway session handling. It runs no join server, no RPC service
+       and no storage; use cli lns serve for those.
+
+       Listens for Semtech UDP (GWMP v2) gateways on --udp-listen,
+       acknowledges PUSH_DATA and PULL_DATA, decodes the rxpk/stat and TX_ACK
+       JSON, and logs uplinks at info level (payload bytes and undecodable
+       JSON at debug level, TX_ACK errors at warning level). SIGINT or
+       SIGTERM stops the server with exit code 0.
+
+       GWMP has no authentication. With --gateway only the listed gateways
+       are served: PUSH_DATA, PULL_DATA and TX_ACK from any other gateway get
+       no reply and are not processed; the first one from each EUI is logged
+       at warning level. Use it for any listener not bound to loopback.
+
+       With --udp-listen-fd NAME the socket is inherited from systemd socket
+       activation instead of bound. With NOTIFY_SOCKET set, READY=1,
+       STATUS=standby/active/draining and STOPPING=1 are sent (sd_notify).
+       With --handover-dir several processes can share one socket green/blue:
+       only the one holding the lock reads it, and on SIGINT/SIGTERM it
+       drains, hands its gateway table over through a snapshot and exits 0,
+       while a standby exits 0 at once. See
+       docs/adr/0003-lorawan-green-blue-deploy.md.
+
+       IPv6 addresses take a port only in full form, for example
+       0:0:0:0:0:0:0:1:1700; a short form such as ::1 uses the default port
+       1700.
+
+OPTIONS
+       --drain-timeout=SECONDS (absent=2)
+           On SIGINT/SIGTERM, how long the uplink queue may take to empty
+           after receiving stops; what is left is dropped.
+
+       --gateway=EUI
+           Serve only this gateway (16 hex digits, any case). Repeat for more
+           gateways. Datagrams from other gateways get no reply and are not
+           processed. Without it every gateway is accepted; recommended for
+           any listener not bound to loopback.
+
+       --gateway-timeout=SECONDS (absent=30)
+           How long a gateway's PULL_DATA address stays valid.
+
+       --handover-dir=DIR
+           Green/blue roles (ADR-0003): start in standby and become active
+           once this process holds the lock on DIR/active.lock; on
+           SIGINT/SIGTERM drain, write the gateway table to
+           DIR/gateways.snapshot and release the lock. DIR must exist and be
+           neither group- nor world-writable.
+
+       --udp-listen=ADDR[:PORT]
+           Listen for GWMP gateways on this UDP address (port 1700 by
+           default). Exactly one of --udp-listen and --udp-listen-fd is
+           required.
+
+       --udp-listen-fd=NAME
+           Serve GWMP on the inherited datagram socket named NAME in
+           LISTEN_FDNAMES (systemd socket activation, FileDescriptorName= in
+           the .socket unit). LISTEN_PID must be this process. Exits 1 if the
+           socket is missing or is not a bound inet datagram socket.
+
+       --udp-queue=N (absent=1024)
+           Uplink queue depth; uplinks beyond it are dropped.
+
+       --udp-recv-buffer=BYTES (absent=65535)
+           UDP receive buffer size; longer datagrams are truncated.
+
+       -v, --verbose
+           Log more: once for info (uplinks), twice for debug.
+
+COMMON OPTIONS
+       --help[=FMT] (default=auto)
+           Show this help in format FMT. The value FMT must be one of auto,
+           pager, groff or plain. With auto, the format is pager or plain
+           whenever the TERM env var is dumb or undefined.
+
+EXIT STATUS
+       cli lorawan serve exits with:
+
+       0   on success.
+
+       1   on bind or runtime failure, or an unusable inherited socket.
+
+       123 on indiscriminate errors reported on standard error.
+
+       124 on command line parsing errors.
+
+       125 on unexpected internal errors (bugs).
+
+SEE ALSO
+       cli(1)
+
+rc=0
+== lorawan serve --helpx
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--helpx'. Did you mean '--help'?
+rc=124
+== lorawan serve --udp-listen=
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-listen': invalid address "": Ipaddr: not enough data
+rc=124
+== lorawan serve --udp-listen 1.2.3.4 --verbose=1
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--verbose' is a flag, it cannot take the argument '1'
+rc=124
+== lorawan serve --udp-listen 1.2.3.4 -- extra
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: too many arguments, don't know what to do with 'extra'
+rc=124
+== lorawan serve --udp-listen=1.2.3.4 --udp-queue 0x10 --bogus
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--bogus'
+rc=124
+== lorawan serve --bogus --udp-queue 0
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--bogus'
+rc=124
+== lorawan serve --udp-queue 0 --bogus
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: unknown option '--bogus'
+rc=124
+== lorawan serve --udp-queue  5
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--udp-queue': must be a positive integer
+rc=124
+== lorawan serve --udp-queue 0o7 --udp-listen 1.2.3.4 --gateway-timeout 1e400
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--gateway-timeout': must be a positive number of seconds
+rc=124
+== lorawan serve --udp-listen 1.2.3.4 --gateway-timeout 0x1p3 --udp-queue +5 --drain-timeout inf
+Usage: cli lorawan serve [--help] [OPTION]…
+cli: option '--drain-timeout': must be a positive number of seconds
+rc=124
+== lorawan serve --help --bogus
+NAME
+       cli-lorawan-serve - Run the basic LoRaWAN network server (no join
+       server, no RPC) in the foreground.
+
+SYNOPSIS
+       cli lorawan serve [OPTION]…
+
+DESCRIPTION
+       Starts only the basic LoRaWAN network server: the GWMP UDP listener
+       and gateway session handling. It runs no join server, no RPC service
+       and no storage; use cli lns serve for those.
+
+       Listens for Semtech UDP (GWMP v2) gateways on --udp-listen,
+       acknowledges PUSH_DATA and PULL_DATA, decodes the rxpk/stat and TX_ACK
+       JSON, and logs uplinks at info level (payload bytes and undecodable
+       JSON at debug level, TX_ACK errors at warning level). SIGINT or
+       SIGTERM stops the server with exit code 0.
+
+       GWMP has no authentication. With --gateway only the listed gateways
+       are served: PUSH_DATA, PULL_DATA and TX_ACK from any other gateway get
+       no reply and are not processed; the first one from each EUI is logged
+       at warning level. Use it for any listener not bound to loopback.
+
+       With --udp-listen-fd NAME the socket is inherited from systemd socket
+       activation instead of bound. With NOTIFY_SOCKET set, READY=1,
+       STATUS=standby/active/draining and STOPPING=1 are sent (sd_notify).
+       With --handover-dir several processes can share one socket green/blue:
+       only the one holding the lock reads it, and on SIGINT/SIGTERM it
+       drains, hands its gateway table over through a snapshot and exits 0,
+       while a standby exits 0 at once. See
+       docs/adr/0003-lorawan-green-blue-deploy.md.
+
+       IPv6 addresses take a port only in full form, for example
+       0:0:0:0:0:0:0:1:1700; a short form such as ::1 uses the default port
+       1700.
+
+OPTIONS
+       --drain-timeout=SECONDS (absent=2)
+           On SIGINT/SIGTERM, how long the uplink queue may take to empty
+           after receiving stops; what is left is dropped.
+
+       --gateway=EUI
+           Serve only this gateway (16 hex digits, any case). Repeat for more
+           gateways. Datagrams from other gateways get no reply and are not
+           processed. Without it every gateway is accepted; recommended for
+           any listener not bound to loopback.
+
+       --gateway-timeout=SECONDS (absent=30)
+           How long a gateway's PULL_DATA address stays valid.
+
+       --handover-dir=DIR
+           Green/blue roles (ADR-0003): start in standby and become active
+           once this process holds the lock on DIR/active.lock; on
+           SIGINT/SIGTERM drain, write the gateway table to
+           DIR/gateways.snapshot and release the lock. DIR must exist and be
+           neither group- nor world-writable.
+
+       --udp-listen=ADDR[:PORT]
+           Listen for GWMP gateways on this UDP address (port 1700 by
+           default). Exactly one of --udp-listen and --udp-listen-fd is
+           required.
+
+       --udp-listen-fd=NAME
+           Serve GWMP on the inherited datagram socket named NAME in
+           LISTEN_FDNAMES (systemd socket activation, FileDescriptorName= in
+           the .socket unit). LISTEN_PID must be this process. Exits 1 if the
+           socket is missing or is not a bound inet datagram socket.
+
+       --udp-queue=N (absent=1024)
+           Uplink queue depth; uplinks beyond it are dropped.
+
+       --udp-recv-buffer=BYTES (absent=65535)
+           UDP receive buffer size; longer datagrams are truncated.
+
+       -v, --verbose
+           Log more: once for info (uplinks), twice for debug.
+
+COMMON OPTIONS
+       --help[=FMT] (default=auto)
+           Show this help in format FMT. The value FMT must be one of auto,
+           pager, groff or plain. With auto, the format is pager or plain
+           whenever the TERM env var is dumb or undefined.
+
+EXIT STATUS
+       cli lorawan serve exits with:
+
+       0   on success.
+
+       1   on bind or runtime failure, or an unusable inherited socket.
+
+       123 on indiscriminate errors reported on standard error.
+
+       124 on command line parsing errors.
+
+       125 on unexpected internal errors (bugs).
+
+SEE ALSO
+       cli(1)
+
+rc=0
+== lorawan serve --bogus --help
+NAME
+       cli-lorawan-serve - Run the basic LoRaWAN network server (no join
+       server, no RPC) in the foreground.
+
+SYNOPSIS
+       cli lorawan serve [OPTION]…
+
+DESCRIPTION
+       Starts only the basic LoRaWAN network server: the GWMP UDP listener
+       and gateway session handling. It runs no join server, no RPC service
+       and no storage; use cli lns serve for those.
+
+       Listens for Semtech UDP (GWMP v2) gateways on --udp-listen,
+       acknowledges PUSH_DATA and PULL_DATA, decodes the rxpk/stat and TX_ACK
+       JSON, and logs uplinks at info level (payload bytes and undecodable
+       JSON at debug level, TX_ACK errors at warning level). SIGINT or
+       SIGTERM stops the server with exit code 0.
+
+       GWMP has no authentication. With --gateway only the listed gateways
+       are served: PUSH_DATA, PULL_DATA and TX_ACK from any other gateway get
+       no reply and are not processed; the first one from each EUI is logged
+       at warning level. Use it for any listener not bound to loopback.
+
+       With --udp-listen-fd NAME the socket is inherited from systemd socket
+       activation instead of bound. With NOTIFY_SOCKET set, READY=1,
+       STATUS=standby/active/draining and STOPPING=1 are sent (sd_notify).
+       With --handover-dir several processes can share one socket green/blue:
+       only the one holding the lock reads it, and on SIGINT/SIGTERM it
+       drains, hands its gateway table over through a snapshot and exits 0,
+       while a standby exits 0 at once. See
+       docs/adr/0003-lorawan-green-blue-deploy.md.
+
+       IPv6 addresses take a port only in full form, for example
+       0:0:0:0:0:0:0:1:1700; a short form such as ::1 uses the default port
+       1700.
+
+OPTIONS
+       --drain-timeout=SECONDS (absent=2)
+           On SIGINT/SIGTERM, how long the uplink queue may take to empty
+           after receiving stops; what is left is dropped.
+
+       --gateway=EUI
+           Serve only this gateway (16 hex digits, any case). Repeat for more
+           gateways. Datagrams from other gateways get no reply and are not
+           processed. Without it every gateway is accepted; recommended for
+           any listener not bound to loopback.
+
+       --gateway-timeout=SECONDS (absent=30)
+           How long a gateway's PULL_DATA address stays valid.
+
+       --handover-dir=DIR
+           Green/blue roles (ADR-0003): start in standby and become active
+           once this process holds the lock on DIR/active.lock; on
+           SIGINT/SIGTERM drain, write the gateway table to
+           DIR/gateways.snapshot and release the lock. DIR must exist and be
+           neither group- nor world-writable.
+
+       --udp-listen=ADDR[:PORT]
+           Listen for GWMP gateways on this UDP address (port 1700 by
+           default). Exactly one of --udp-listen and --udp-listen-fd is
+           required.
+
+       --udp-listen-fd=NAME
+           Serve GWMP on the inherited datagram socket named NAME in
+           LISTEN_FDNAMES (systemd socket activation, FileDescriptorName= in
+           the .socket unit). LISTEN_PID must be this process. Exits 1 if the
+           socket is missing or is not a bound inet datagram socket.
+
+       --udp-queue=N (absent=1024)
+           Uplink queue depth; uplinks beyond it are dropped.
+
+       --udp-recv-buffer=BYTES (absent=65535)
+           UDP receive buffer size; longer datagrams are truncated.
+
+       -v, --verbose
+           Log more: once for info (uplinks), twice for debug.
+
+COMMON OPTIONS
+       --help[=FMT] (default=auto)
+           Show this help in format FMT. The value FMT must be one of auto,
+           pager, groff or plain. With auto, the format is pager or plain
+           whenever the TERM env var is dumb or undefined.
+
+EXIT STATUS
+       cli lorawan serve exits with:
+
+       0   on success.
+
+       1   on bind or runtime failure, or an unusable inherited socket.
+
+       123 on indiscriminate errors reported on standard error.
+
+       124 on command line parsing errors.
+
+       125 on unexpected internal errors (bugs).
+
+SEE ALSO
+       cli(1)
+
+rc=0
+== lorawan --help=plain serve
+NAME
+       cli-lorawan - Basic LoRaWAN network server (without join server and
+       RPC)
+
+SYNOPSIS
+       cli lorawan COMMAND …
+
+COMMANDS
+       serve [OPTION]…
+           Run the basic LoRaWAN network server (no join server, no RPC) in
+           the foreground.
+
+COMMON OPTIONS
+       --help[=FMT] (default=auto)
+           Show this help in format FMT. The value FMT must be one of auto,
+           pager, groff or plain. With auto, the format is pager or plain
+           whenever the TERM env var is dumb or undefined.
+
+EXIT STATUS
+       cli lorawan exits with:
+
+       0   on success.
+
+       1   on bind or runtime failure, or an unusable inherited socket.
+
+       123 on indiscriminate errors reported on standard error.
+
+       124 on command line parsing errors.
+
+       125 on unexpected internal errors (bugs).
+
+SEE ALSO
+       cli(1)
+
+rc=0

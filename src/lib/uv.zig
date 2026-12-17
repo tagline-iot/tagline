@@ -360,6 +360,48 @@ pub const Async = struct {
     }
 };
 
+/// `uv_signal_t`: the callback runs on the loop thread, so it may touch
+/// loop state (unlike a raw signal handler). A started handle keeps the
+/// loop alive.
+pub const Signal = struct {
+    handle: *c.uv_signal_t,
+
+    pub fn init(handle: *c.uv_signal_t, loop: Loop) !Signal {
+        try check(c.uv_signal_init(loop.handle, handle));
+        return .{ .handle = handle };
+    }
+
+    pub fn asHandle(self: Signal) *c.uv_handle_t {
+        return @ptrCast(self.handle);
+    }
+
+    pub fn start(self: Signal, comptime cb: fn (*Signal, c_int) void, signum: c_int) !void {
+        const Wrapper = struct {
+            fn callback(raw_handle: ?*c.uv_signal_t, received: c_int) callconv(.c) void {
+                var signal = Signal{ .handle = raw_handle.? };
+                cb(&signal, received);
+            }
+        };
+        try check(c.uv_signal_start(self.handle, Wrapper.callback, signum));
+    }
+
+    pub fn stop(self: Signal) void {
+        _ = c.uv_signal_stop(self.handle);
+    }
+
+    pub fn close(self: Signal, comptime cb: c.uv_close_cb) void {
+        closeHandle(self.asHandle(), cb);
+    }
+
+    pub fn setData(self: Signal, data: ?*anyopaque) void {
+        self.handle.*.data = data;
+    }
+
+    pub fn getData(self: Signal, comptime T: type) ?*T {
+        return if (self.handle.*.data) |ptr| @ptrCast(@alignCast(ptr)) else null;
+    }
+};
+
 pub const PollEvent = enum(c_int) {
     readable = c.UV_READABLE,
     writable = c.UV_WRITABLE,

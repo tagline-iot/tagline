@@ -1,0 +1,34 @@
+NAME
+       cli-lorawan - Basic LoRaWAN network server (without join server and
+       RPC)
+
+SYNOPSIS
+       cli lorawan COMMAND …
+
+COMMANDS
+       serve [OPTION]…
+           Run the basic LoRaWAN network server (no join server, no RPC) in
+           the foreground.
+
+COMMON OPTIONS
+       --help[=FMT] (default=auto)
+           Show this help in format FMT. The value FMT must be one of auto,
+           pager, groff or plain. With auto, the format is pager or plain
+           whenever the TERM env var is dumb or undefined.
+
+EXIT STATUS
+       cli lorawan exits with:
+
+       0   on success.
+
+       1   on bind or runtime failure, or an unusable inherited socket.
+
+       123 on indiscriminate errors reported on standard error.
+
+       124 on command line parsing errors.
+
+       125 on unexpected internal errors (bugs).
+
+SEE ALSO
+       cli(1)
+

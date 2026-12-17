@@ -4,6 +4,7 @@ const functions = @import("functions");
 const app_mod = @import("app.zig");
 const logger_mod = @import("lib/logger.zig");
 const server_mod = @import("app/server.zig");
+const cli_main = @import("app/lns/cli_main.zig");
 
 var gpa = std.heap.DebugAllocator(.{}){};
 const udp_health_port: u16 = 1700;
@@ -12,7 +13,20 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     // A function sandbox process (ADR-0007) is this binary re-executed:
     // it must not load configuration, open databases, or start threads.
     if (functions.sandbox.main(init.args.vector)) |status| return status;
+    // `tagline lns …` / `tagline lorawan …` (PORTING D2).
+    if (try lnsCommandLine(init.args.vector)) |status| return status;
     return serve();
+}
+
+fn lnsCommandLine(vector: []const [*:0]const u8) !?u8 {
+    if (vector.len < 2) return null;
+    var args: [256][]const u8 = undefined;
+    if (vector.len - 1 > args.len) return null;
+    for (vector[1..], 0..) |a, i| args[i] = std.mem.span(a);
+    if (!cli_main.isCommandLine(args[0 .. vector.len - 1])) return null;
+    defer _ = gpa.detectLeaks();
+    const prog = std.fs.path.basename(std.mem.span(vector[0]));
+    return cli_main.main(gpa.allocator(), prog, args[0 .. vector.len - 1]);
 }
 
 /// Returns the exit status: 1 when the server could not start, with the

@@ -304,14 +304,19 @@ pub const Listener = struct {
         } else {
             logger.debug(log_source, "udp_datagram", packetName(datagram), .{ .from = from, .bytes = datagram.len });
         }
+        var text: [192]u8 = undefined;
         if (after.gateway_table_full > before.gateway_table_full)
-            logger.warn(log_source, "udp_table_full", "gateway table full; PULL_DATA not recorded", .{ .from = from });
+            logger.warn(log_source, "udp_table_full", std.fmt.bufPrint(&text, "{s}: gateway table full; PULL_DATA not recorded", .{from}) catch "gateway table full", .{ .from = from });
         if (step.rejected) |r| {
             const hex = r.gateway.toHex();
+            // The OCaml wording: operators and the CLI oracle match on it.
+            const message = std.fmt.bufPrint(&text, "{s}: {s} from gateway {s} ignored: not on the allowlist{s}", .{
+                from, packetName(datagram), hex[0..], if (r.first) " (repeats are logged at debug level)" else "",
+            }) catch "gateway ignored: not on the allowlist";
             if (r.first) {
-                logger.warn(log_source, "udp_rejected", "gateway not on the allowlist; ignored (repeats are logged at debug level)", .{ .from = from, .packet = packetName(datagram), .gateway = hex[0..] });
+                logger.warn(log_source, "udp_rejected", message, .{ .from = from, .packet = packetName(datagram), .gateway = hex[0..] });
             } else {
-                logger.debug(log_source, "udp_rejected", "gateway not on the allowlist; ignored", .{ .from = from, .packet = packetName(datagram), .gateway = hex[0..] });
+                logger.debug(log_source, "udp_rejected", message, .{ .from = from, .packet = packetName(datagram), .gateway = hex[0..] });
             }
         }
         // Queue the uplink first: it never blocks, and the counters are
@@ -320,7 +325,8 @@ pub const Listener = struct {
         if (step.reply) |r| {
             if (self.send(r.destination, &r.datagram)) |reason| {
                 var dst_buf: [64]u8 = undefined;
-                logger.warn(log_source, "udp_reply_failed", "reply failed", .{ .to = std.fmt.bufPrint(&dst_buf, "{f}", .{r.destination}) catch "?", .reason = reason });
+                const to = std.fmt.bufPrint(&dst_buf, "{f}", .{r.destination}) catch "?";
+                logger.warn(log_source, "udp_reply_failed", std.fmt.bufPrint(&text, "reply to {s} failed: {s}", .{ to, reason }) catch "reply failed", .{ .to = to, .reason = reason });
             }
         }
     }
@@ -347,7 +353,9 @@ pub const Listener = struct {
 
     fn drop(self: *Listener, hex: *const [16]u8) void {
         self.session.recordDroppedUplink();
-        logger.warn(log_source, "udp_queue_full", "uplink queue full; dropped uplink", .{ .capacity = self.queue_capacity, .gateway = hex[0..] });
+        var text: [96]u8 = undefined;
+        const message = std.fmt.bufPrint(&text, "uplink queue full ({d}); dropped uplink from gateway {s}", .{ self.queue_capacity, hex[0..] }) catch "uplink queue full";
+        logger.warn(log_source, "udp_queue_full", message, .{ .capacity = self.queue_capacity, .gateway = hex[0..] });
     }
 
     /// Null when sent, otherwise the static failure reason.
