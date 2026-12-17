@@ -231,6 +231,23 @@ pub const Rows = struct {
     pub fn columnBlob(self: *const Rows, column: usize) []const u8 {
         return self.stmt.readBlob(column) orelse "";
     }
+
+    /// OCaml `Sqlite3.data_count`: columns in the current row, 0 when none.
+    pub fn dataCount(self: *const Rows) usize {
+        return @intCast(c.sqlite3_data_count(self.stmt.raw));
+    }
+
+    /// OCaml `Sqlite3.column`: the typed value of a column in the current
+    /// row. Text and blob slices are valid until the next `next` or `deinit`.
+    pub fn columnData(self: *const Rows, index: usize) Data {
+        return switch (self.stmt.columnType(index)) {
+            .integer => .{ .int = self.stmt.readInt64(index) },
+            .float => .{ .float = self.stmt.readDouble(index) },
+            .text => .{ .text = self.stmt.readText(index) orelse "" },
+            .blob => .{ .blob = self.stmt.readBlob(index) orelse "" },
+            .null, .other => .null,
+        };
+    }
 };
 
 /// Bind `args` to `?1..?n`. The package binds without copying: the slices
