@@ -324,7 +324,7 @@ test "otlp http exporter end to end" {
     var spins: usize = 0;
     while (exporter.stats().exported < 4) : (spins += 1) {
         if (spins > 20_000) {
-            std.debug.print("DBG phase={any} stats={any} seen={d}\n", .{ exporter.phase, exporter.stats(), collector.seen.items.len });
+            std.debug.print("timeout: phase={any} stats={any} seen={d}\n", .{ exporter.phase, exporter.stats(), collector.seen.items.len });
             return error.TestTimeout;
         }
         _ = c.uv_run(&loop, c.UV_RUN_NOWAIT);
