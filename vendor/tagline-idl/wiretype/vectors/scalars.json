@@ -1,0 +1,2069 @@
+{
+  "format": "wiretype-vectors/1",
+  "cases": [
+    {
+      "name": "integer-boundaries-big-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "uint8_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint8_max",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "int8_min",
+            "raw": -128,
+            "decimal": "-128",
+            "double_bits": "c060000000000000"
+          },
+          {
+            "path": "int8_max",
+            "raw": 127,
+            "decimal": "127",
+            "double_bits": "405fc00000000000"
+          },
+          {
+            "path": "uint16_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint16_max",
+            "raw": 65535,
+            "decimal": "65535",
+            "double_bits": "40efffe000000000"
+          },
+          {
+            "path": "int16_min",
+            "raw": -32768,
+            "decimal": "-32768",
+            "double_bits": "c0e0000000000000"
+          },
+          {
+            "path": "int16_max",
+            "raw": 32767,
+            "decimal": "32767",
+            "double_bits": "40dfffc000000000"
+          },
+          {
+            "path": "uint24_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint24_max",
+            "raw": 16777215,
+            "decimal": "16777215",
+            "double_bits": "416fffffe0000000"
+          },
+          {
+            "path": "int24_min",
+            "raw": -8388608,
+            "decimal": "-8388608",
+            "double_bits": "c160000000000000"
+          },
+          {
+            "path": "int24_max",
+            "raw": 8388607,
+            "decimal": "8388607",
+            "double_bits": "415fffffc0000000"
+          },
+          {
+            "path": "uint32_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint32_max",
+            "raw": 4294967295,
+            "decimal": "4294967295",
+            "double_bits": "41efffffffe00000"
+          },
+          {
+            "path": "int32_min",
+            "raw": -2147483648,
+            "decimal": "-2147483648",
+            "double_bits": "c1e0000000000000"
+          },
+          {
+            "path": "int32_max",
+            "raw": 2147483647,
+            "decimal": "2147483647",
+            "double_bits": "41dfffffffc00000"
+          },
+          {
+            "path": "uint40_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint40_max",
+            "raw": 1099511627775,
+            "decimal": "1099511627775",
+            "double_bits": "426fffffffffe000"
+          },
+          {
+            "path": "int40_min",
+            "raw": -549755813888,
+            "decimal": "-549755813888",
+            "double_bits": "c260000000000000"
+          },
+          {
+            "path": "int40_max",
+            "raw": 549755813887,
+            "decimal": "549755813887",
+            "double_bits": "425fffffffffc000"
+          },
+          {
+            "path": "uint48_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint48_max",
+            "raw": 281474976710655,
+            "decimal": "281474976710655",
+            "double_bits": "42efffffffffffe0"
+          },
+          {
+            "path": "int48_min",
+            "raw": -140737488355328,
+            "decimal": "-140737488355328",
+            "double_bits": "c2e0000000000000"
+          },
+          {
+            "path": "int48_max",
+            "raw": 140737488355327,
+            "decimal": "140737488355327",
+            "double_bits": "42dfffffffffffc0"
+          }
+        ],
+        "consumed_bytes": 84
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "little",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "uint8_min",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint8_max",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int8_min",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int8_max",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint16_min",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint16_max",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int16_min",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int16_max",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint24_min",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint24_max",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int24_min",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int24_max",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint32_min",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint32_max",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int32_min",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int32_max",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint40_min",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint40_max",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int40_min",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int40_max",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint48_min",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint48_max",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int48_min",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int48_max",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "big"
+            }
+          }
+        ]
+      },
+      "hex": "00ff807f0000ffff80007fff000000ffffff8000007fffff00000000ffffffff800000007fffffff0000000000ffffffffff80000000007fffffffff000000000000ffffffffffff8000000000007fffffffffff"
+    },
+    {
+      "name": "integer-boundaries-big-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "00ff807f0000ffff80007fff000000ffffff8000007fffff00000000ffffffff800000007fffffff0000000000ffffffffff80000000007fffffffff000000000000ffffffffffff8000000000007fffffffffff"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "little",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "uint8_min",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint8_max",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int8_min",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int8_max",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint16_min",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint16_max",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int16_min",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int16_max",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint24_min",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint24_max",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int24_min",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int24_max",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint32_min",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint32_max",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int32_min",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int32_max",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint40_min",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint40_max",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int40_min",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int40_max",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint48_min",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "uint48_max",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int48_min",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "big"
+            }
+          },
+          {
+            "name": "int48_max",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "big"
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "uint8_min",
+          "raw": 0
+        },
+        {
+          "path": "uint8_max",
+          "raw": 255
+        },
+        {
+          "path": "int8_min",
+          "raw": -128
+        },
+        {
+          "path": "int8_max",
+          "raw": 127
+        },
+        {
+          "path": "uint16_min",
+          "raw": 0
+        },
+        {
+          "path": "uint16_max",
+          "raw": 65535
+        },
+        {
+          "path": "int16_min",
+          "raw": -32768
+        },
+        {
+          "path": "int16_max",
+          "raw": 32767
+        },
+        {
+          "path": "uint24_min",
+          "raw": 0
+        },
+        {
+          "path": "uint24_max",
+          "raw": 16777215
+        },
+        {
+          "path": "int24_min",
+          "raw": -8388608
+        },
+        {
+          "path": "int24_max",
+          "raw": 8388607
+        },
+        {
+          "path": "uint32_min",
+          "raw": 0
+        },
+        {
+          "path": "uint32_max",
+          "raw": 4294967295
+        },
+        {
+          "path": "int32_min",
+          "raw": -2147483648
+        },
+        {
+          "path": "int32_max",
+          "raw": 2147483647
+        },
+        {
+          "path": "uint40_min",
+          "raw": 0
+        },
+        {
+          "path": "uint40_max",
+          "raw": 1099511627775
+        },
+        {
+          "path": "int40_min",
+          "raw": -549755813888
+        },
+        {
+          "path": "int40_max",
+          "raw": 549755813887
+        },
+        {
+          "path": "uint48_min",
+          "raw": 0
+        },
+        {
+          "path": "uint48_max",
+          "raw": 281474976710655
+        },
+        {
+          "path": "int48_min",
+          "raw": -140737488355328
+        },
+        {
+          "path": "int48_max",
+          "raw": 140737488355327
+        }
+      ]
+    },
+    {
+      "name": "integer-boundaries-little-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "uint8_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint8_max",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "int8_min",
+            "raw": -128,
+            "decimal": "-128",
+            "double_bits": "c060000000000000"
+          },
+          {
+            "path": "int8_max",
+            "raw": 127,
+            "decimal": "127",
+            "double_bits": "405fc00000000000"
+          },
+          {
+            "path": "uint16_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint16_max",
+            "raw": 65535,
+            "decimal": "65535",
+            "double_bits": "40efffe000000000"
+          },
+          {
+            "path": "int16_min",
+            "raw": -32768,
+            "decimal": "-32768",
+            "double_bits": "c0e0000000000000"
+          },
+          {
+            "path": "int16_max",
+            "raw": 32767,
+            "decimal": "32767",
+            "double_bits": "40dfffc000000000"
+          },
+          {
+            "path": "uint24_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint24_max",
+            "raw": 16777215,
+            "decimal": "16777215",
+            "double_bits": "416fffffe0000000"
+          },
+          {
+            "path": "int24_min",
+            "raw": -8388608,
+            "decimal": "-8388608",
+            "double_bits": "c160000000000000"
+          },
+          {
+            "path": "int24_max",
+            "raw": 8388607,
+            "decimal": "8388607",
+            "double_bits": "415fffffc0000000"
+          },
+          {
+            "path": "uint32_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint32_max",
+            "raw": 4294967295,
+            "decimal": "4294967295",
+            "double_bits": "41efffffffe00000"
+          },
+          {
+            "path": "int32_min",
+            "raw": -2147483648,
+            "decimal": "-2147483648",
+            "double_bits": "c1e0000000000000"
+          },
+          {
+            "path": "int32_max",
+            "raw": 2147483647,
+            "decimal": "2147483647",
+            "double_bits": "41dfffffffc00000"
+          },
+          {
+            "path": "uint40_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint40_max",
+            "raw": 1099511627775,
+            "decimal": "1099511627775",
+            "double_bits": "426fffffffffe000"
+          },
+          {
+            "path": "int40_min",
+            "raw": -549755813888,
+            "decimal": "-549755813888",
+            "double_bits": "c260000000000000"
+          },
+          {
+            "path": "int40_max",
+            "raw": 549755813887,
+            "decimal": "549755813887",
+            "double_bits": "425fffffffffc000"
+          },
+          {
+            "path": "uint48_min",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "uint48_max",
+            "raw": 281474976710655,
+            "decimal": "281474976710655",
+            "double_bits": "42efffffffffffe0"
+          },
+          {
+            "path": "int48_min",
+            "raw": -140737488355328,
+            "decimal": "-140737488355328",
+            "double_bits": "c2e0000000000000"
+          },
+          {
+            "path": "int48_max",
+            "raw": 140737488355327,
+            "decimal": "140737488355327",
+            "double_bits": "42dfffffffffffc0"
+          }
+        ],
+        "consumed_bytes": 84
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "uint8_min",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint8_max",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int8_min",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int8_max",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint16_min",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint16_max",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int16_min",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int16_max",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint24_min",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint24_max",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int24_min",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int24_max",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint32_min",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint32_max",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int32_min",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int32_max",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint40_min",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint40_max",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int40_min",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int40_max",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint48_min",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint48_max",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int48_min",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int48_max",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "00ff807f0000ffff0080ff7f000000ffffff000080ffff7f00000000ffffffff00000080ffffff7f0000000000ffffffffff0000000080ffffffff7f000000000000ffffffffffff000000000080ffffffffff7f"
+    },
+    {
+      "name": "integer-boundaries-little-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "00ff807f0000ffff0080ff7f000000ffffff000080ffff7f00000000ffffffff00000080ffffff7f0000000000ffffffffff0000000080ffffffff7f000000000000ffffffffffff000000000080ffffffffff7f"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "uint8_min",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint8_max",
+            "type": {
+              "kind": "uint",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int8_min",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int8_max",
+            "type": {
+              "kind": "int",
+              "bits": 8,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint16_min",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint16_max",
+            "type": {
+              "kind": "uint",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int16_min",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int16_max",
+            "type": {
+              "kind": "int",
+              "bits": 16,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint24_min",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint24_max",
+            "type": {
+              "kind": "uint",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int24_min",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int24_max",
+            "type": {
+              "kind": "int",
+              "bits": 24,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint32_min",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint32_max",
+            "type": {
+              "kind": "uint",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int32_min",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int32_max",
+            "type": {
+              "kind": "int",
+              "bits": 32,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint40_min",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint40_max",
+            "type": {
+              "kind": "uint",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int40_min",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int40_max",
+            "type": {
+              "kind": "int",
+              "bits": 40,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint48_min",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "uint48_max",
+            "type": {
+              "kind": "uint",
+              "bits": 48,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int48_min",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "little"
+            }
+          },
+          {
+            "name": "int48_max",
+            "type": {
+              "kind": "int",
+              "bits": 48,
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "uint8_min",
+          "raw": 0
+        },
+        {
+          "path": "uint8_max",
+          "raw": 255
+        },
+        {
+          "path": "int8_min",
+          "raw": -128
+        },
+        {
+          "path": "int8_max",
+          "raw": 127
+        },
+        {
+          "path": "uint16_min",
+          "raw": 0
+        },
+        {
+          "path": "uint16_max",
+          "raw": 65535
+        },
+        {
+          "path": "int16_min",
+          "raw": -32768
+        },
+        {
+          "path": "int16_max",
+          "raw": 32767
+        },
+        {
+          "path": "uint24_min",
+          "raw": 0
+        },
+        {
+          "path": "uint24_max",
+          "raw": 16777215
+        },
+        {
+          "path": "int24_min",
+          "raw": -8388608
+        },
+        {
+          "path": "int24_max",
+          "raw": 8388607
+        },
+        {
+          "path": "uint32_min",
+          "raw": 0
+        },
+        {
+          "path": "uint32_max",
+          "raw": 4294967295
+        },
+        {
+          "path": "int32_min",
+          "raw": -2147483648
+        },
+        {
+          "path": "int32_max",
+          "raw": 2147483647
+        },
+        {
+          "path": "uint40_min",
+          "raw": 0
+        },
+        {
+          "path": "uint40_max",
+          "raw": 1099511627775
+        },
+        {
+          "path": "int40_min",
+          "raw": -549755813888
+        },
+        {
+          "path": "int40_max",
+          "raw": 549755813887
+        },
+        {
+          "path": "uint48_min",
+          "raw": 0
+        },
+        {
+          "path": "uint48_max",
+          "raw": 281474976710655
+        },
+        {
+          "path": "int48_min",
+          "raw": -140737488355328
+        },
+        {
+          "path": "int48_max",
+          "raw": 140737488355327
+        }
+      ]
+    },
+    {
+      "name": "msb_first-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "flags.ok",
+            "raw": true
+          },
+          {
+            "path": "flags.signed",
+            "raw": -3,
+            "decimal": "-3",
+            "double_bits": "c008000000000000"
+          },
+          {
+            "path": "flags.reserved",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          }
+        ],
+        "consumed_bytes": 2
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "msb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "00d0"
+    },
+    {
+      "name": "msb_first-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "00d0"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "msb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "flags.ok",
+          "raw": true
+        },
+        {
+          "path": "flags.signed",
+          "raw": -3
+        }
+      ]
+    },
+    {
+      "name": "msb_first-bit-error",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "invalid_constant",
+          "path": "flags.reserved",
+          "byte_offset": 0,
+          "bit_offset": 4
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "msb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "01d0"
+    },
+    {
+      "name": "msb_first-container-truncated",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "truncated",
+          "path": "flags",
+          "byte_offset": 0,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "msb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "00"
+    },
+    {
+      "name": "lsb_first-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "flags.ok",
+            "raw": true
+          },
+          {
+            "path": "flags.signed",
+            "raw": -3,
+            "decimal": "-3",
+            "double_bits": "c008000000000000"
+          },
+          {
+            "path": "flags.reserved",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          }
+        ],
+        "consumed_bytes": 2
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "lsb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "0b00"
+    },
+    {
+      "name": "lsb_first-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0b00"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "lsb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "flags.ok",
+          "raw": true
+        },
+        {
+          "path": "flags.signed",
+          "raw": -3
+        }
+      ]
+    },
+    {
+      "name": "lsb_first-bit-error",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "invalid_constant",
+          "path": "flags.reserved",
+          "byte_offset": 0,
+          "bit_offset": 0
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "lsb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "1b00"
+    },
+    {
+      "name": "lsb_first-container-truncated",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "truncated",
+          "path": "flags",
+          "byte_offset": 0,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 16,
+              "order": "lsb_first",
+              "fields": [
+                {
+                  "name": "ok",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "signed",
+                  "type": {
+                    "kind": "int",
+                    "bits": 3
+                  }
+                },
+                {
+                  "name": "reserved",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 12
+                  },
+                  "constant": 0
+                }
+              ],
+              "endian": "little"
+            }
+          }
+        ]
+      },
+      "hex": "00"
+    },
+    {
+      "name": "decimal-rounding-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "low",
+            "raw": 3,
+            "decimal": "9007199254740993",
+            "double_bits": "4340000000000000",
+            "unit": "mV",
+            "symbol": "three"
+          },
+          {
+            "path": "high",
+            "raw": 1,
+            "decimal": "9007199254740995",
+            "double_bits": "4340000000000002"
+          },
+          {
+            "path": "negative",
+            "raw": 1,
+            "decimal": "-9007199254740995",
+            "double_bits": "c340000000000002"
+          },
+          {
+            "path": "zero",
+            "raw": 3,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "fraction",
+            "raw": 2,
+            "decimal": "-0.059",
+            "double_bits": "bfae353f7ced9168"
+          }
+        ],
+        "consumed_bytes": 5
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "low",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "3002399751580331",
+            "unit": "mV",
+            "symbols": [
+              {
+                "value": 3,
+                "name": "three"
+              }
+            ]
+          },
+          {
+            "name": "high",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "9007199254740995"
+          },
+          {
+            "name": "negative",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "-9007199254740995"
+          },
+          {
+            "name": "zero",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "0.1",
+            "offset": "-0.3"
+          },
+          {
+            "name": "fraction",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "-0.03",
+            "offset": "0.001"
+          }
+        ]
+      },
+      "hex": "0301010302"
+    },
+    {
+      "name": "decimal-rounding-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0301010302"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "low",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "3002399751580331",
+            "unit": "mV",
+            "symbols": [
+              {
+                "value": 3,
+                "name": "three"
+              }
+            ]
+          },
+          {
+            "name": "high",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "9007199254740995"
+          },
+          {
+            "name": "negative",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "-9007199254740995"
+          },
+          {
+            "name": "zero",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "0.1",
+            "offset": "-0.3"
+          },
+          {
+            "name": "fraction",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "-0.03",
+            "offset": "0.001"
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "low",
+          "raw": 3
+        },
+        {
+          "path": "high",
+          "raw": 1
+        },
+        {
+          "path": "negative",
+          "raw": 1
+        },
+        {
+          "path": "zero",
+          "raw": 3
+        },
+        {
+          "path": "fraction",
+          "raw": 2
+        }
+      ]
+    },
+    {
+      "name": "decimal-subnormal-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "subnormal",
+            "raw": 1,
+            "decimal": "0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+            "double_bits": "0000000000000002"
+          },
+          {
+            "path": "underflow",
+            "raw": 1,
+            "decimal": "-0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+            "double_bits": "8000000000000000"
+          }
+        ],
+        "consumed_bytes": 2
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "subnormal",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+          },
+          {
+            "name": "underflow",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "-0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ]
+      },
+      "hex": "0101"
+    },
+    {
+      "name": "decimal-subnormal-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0101"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "subnormal",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+          },
+          {
+            "name": "underflow",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "scale": "-0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "subnormal",
+          "raw": 1
+        },
+        {
+          "path": "underflow",
+          "raw": 1
+        }
+      ]
+    }
+  ]
+}

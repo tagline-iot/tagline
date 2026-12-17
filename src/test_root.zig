@@ -13,6 +13,9 @@ test {
     _ = @import("lib/lorawan/crypto/test/ping_slot_acceptance.zig");
     _ = @import("lib/compat/equal.zig");
     _ = @import("lib/lorawan/codec/test/phy_payload_test.zig");
+    _ = @import("lib/lorawan/basic_station/test/basic_station_test.zig");
+    _ = @import("lib/lorawan/gateway_core/test/gateway_core_test.zig");
+    _ = @import("app/lns/admin_idl.zig");
     _ = @import("lib/lorawan/codec/test/mac_command_test.zig");
     _ = @import("lib/compat/buffer.zig");
     _ = @import("lib/thrift/wire/test/thrift_wire_test.zig");

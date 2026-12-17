@@ -1,0 +1,31 @@
+# Admin SDK contract scenarios, run by both SDKs (ADR-0016 §18.6).
+# name	server admin API	action	expected
+# 1.0 reconcilers lack every slice 13 method, getReconcilerInfo included.
+# expected: ok, unsupported (typed error, nothing sent), redacted (ok and
+# the one-time secret is absent from repr/toString), station_sent.
+old-submit-1.0	1.0	submit	ok
+old-status-1.0	1.0	get_status	ok
+old-submit-1.1	1.1	submit	ok
+old-status-1.1	1.1	get_status	ok
+station-refused-1.0	1.0	submit_station	unsupported
+station-sent-1.1	1.1	submit_station	station_sent
+wait_ready-unsupported-1.0	1.0	wait_ready	unsupported
+list_tenants-unsupported-1.0	1.0	list_tenants	unsupported
+get_endpoints-unsupported-1.0	1.0	get_endpoints	unsupported
+issue_tenant_key-unsupported-1.0	1.0	issue_tenant_key	unsupported
+revoke_tenant_key-unsupported-1.0	1.0	revoke_tenant_key	unsupported
+bootstrap_lns_tenant-unsupported-1.0	1.0	bootstrap_lns_tenant	unsupported
+create_admin_key-unsupported-1.0	1.0	create_admin_key	unsupported
+list_admin_keys-unsupported-1.0	1.0	list_admin_keys	unsupported
+revoke_admin_key-unsupported-1.0	1.0	revoke_admin_key	unsupported
+get_reconciler_info-unsupported-1.0	1.0	get_reconciler_info	unsupported
+wait_ready-1.1	1.1	wait_ready	ok
+list_tenants-1.1	1.1	list_tenants	ok
+get_endpoints-1.1	1.1	get_endpoints	ok
+issue_tenant_key-1.1	1.1	issue_tenant_key	redacted
+revoke_tenant_key-1.1	1.1	revoke_tenant_key	ok
+bootstrap_lns_tenant-1.1	1.1	bootstrap_lns_tenant	ok
+create_admin_key-1.1	1.1	create_admin_key	redacted
+list_admin_keys-1.1	1.1	list_admin_keys	ok
+revoke_admin_key-1.1	1.1	revoke_admin_key	ok
+get_reconciler_info-1.1	1.1	get_reconciler_info	ok

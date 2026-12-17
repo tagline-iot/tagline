@@ -3,6 +3,7 @@
 const std = @import("std");
 
 test {
+    std.testing.refAllDecls(@import("app/lns/admin_idl.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher/notify.zig"));
     std.testing.refAllDecls(@import("app/lns/launcher/protocol.zig"));
@@ -33,6 +34,8 @@ test {
     std.testing.refAllDecls(@import("lib/loop_actor/test/supervisor_test.zig"));
     std.testing.refAllDecls(@import("lib/loop_actor/test/system_test.zig"));
     std.testing.refAllDecls(@import("lib/loop_actor/test/timer_test.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/basic_station.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/basic_station/test/basic_station_test.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/codec.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/codec/mac_command.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/codec/phy_payload.zig"));
@@ -50,6 +53,7 @@ test {
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/mic_test.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/payload_test.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/ping_slot_acceptance.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gateway_core.zig"));
     std.testing.refAllDecls(@import("lib/observability.zig"));
     std.testing.refAllDecls(@import("lib/observability/export.zig"));
     std.testing.refAllDecls(@import("lib/observability/export/export_buffer.zig"));
