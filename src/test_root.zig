@@ -29,6 +29,8 @@ test {
     _ = @import("lib/observability/test/metrics_test.zig");
     _ = @import("lib/observability.zig");
     _ = @import("lib/observability/test/observability_test.zig");
+    _ = @import("lib/observability/export/test/export_test.zig");
+    _ = @import("lib/observability/export/test/otlp_http_test.zig");
     _ = @import("lib/wiretype.zig");
     _ = @import("lib/wiretype/test/descriptor_acceptance.zig");
     _ = @import("lib/wiretype/test/decode_acceptance.zig");

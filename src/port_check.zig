@@ -51,6 +51,14 @@ test {
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/payload_test.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/ping_slot_acceptance.zig"));
     std.testing.refAllDecls(@import("lib/observability.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/export_buffer.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/exporter.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/otlp_config.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/otlp_http.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/otlp_json.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/test/export_test.zig"));
+    std.testing.refAllDecls(@import("lib/observability/export/test/otlp_http_test.zig"));
     std.testing.refAllDecls(@import("lib/observability/logs.zig"));
     std.testing.refAllDecls(@import("lib/observability/metrics.zig"));
     std.testing.refAllDecls(@import("lib/observability/test/metrics_test.zig"));
