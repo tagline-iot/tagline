@@ -19,7 +19,7 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0001](0001-keep-project-knowledge-in-markdown.md) | Accepted | Keep project knowledge in Markdown under docs/ |
 | [ADR-0002](0002-sqlite-kvstore.md) | Proposed | Shared SQLite Key-Value Storage Engine for Zig, LoRaWAN, MQTT, and QuickJS |
 | [ADR-0003](0003-transactional-outbox.md) | Proposed | Transactional Outbox for Zig Key-Value Storage |
-| [ADR-0004](0004-pigeon-lns-zig-rewrite.md) | Proposed | Pigeon LNS Zig Rewrite |
+| [ADR-0004](0004-pigeon-lns-zig-rewrite.md) | Superseded by [ADR-0017](0017-lns-zig-rewrite-from-the-ocaml-implementation.md) | Pigeon LNS Zig Rewrite |
 | [ADR-0005](0005-document-collections-and-change-feed-on-sqlite.md) | Proposed | Document collections and change feed on SQLite |
 | [ADR-0006](0006-functions-runtime-lambda-style-handlers-on-quickjs-and-sqlite.md) | Proposed | Functions runtime: Lambda-style handlers on QuickJS and SQLite |
 | [ADR-0007](0007-process-isolation-for-function-execution.md) | Proposed | Process isolation for function execution |
@@ -32,4 +32,5 @@ Add one with `dokku adr new "Title"`. Replace one with
 | [ADR-0014](0014-document-references-between-collections.md) | Accepted | Document references between collections |
 | [ADR-0015](0015-bounded-ondelete-nullify-and-cascade-through-the-outbox.md) | Accepted | Bounded onDelete nullify and cascade through the outbox |
 | [ADR-0016](0016-workflows-declared-state-machines-over-functions.md) | Proposed | Workflows: declared state machines over functions |
+| [ADR-0017](0017-lns-zig-rewrite-from-the-ocaml-implementation.md) | Accepted | LNS Zig rewrite from the OCaml implementation |
 <!-- adr-index:end -->

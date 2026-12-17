@@ -4,7 +4,7 @@
 [Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
 <!-- docs-nav:end -->
 
-**Status:** Proposed
+**Status:** Superseded by [ADR-0017](0017-lns-zig-rewrite-from-the-ocaml-implementation.md)  
 **Date:** 2026-11-12
 **Source:** `pigeon-lns-zig-rewrite/ADR-001-zig.md`
 

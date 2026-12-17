@@ -210,6 +210,14 @@ Path: `docs/adr/0016-workflows-declared-state-machines-over-functions.md`
 
 </details>
 
+### [ADR-0017: LNS Zig rewrite from the OCaml implementation](adr/0017-lns-zig-rewrite-from-the-ocaml-implementation.md)
+
+Path: `docs/adr/0017-lns-zig-rewrite-from-the-ocaml-implementation.md`
+
+- [Context](adr/0017-lns-zig-rewrite-from-the-ocaml-implementation.md#context)
+- [Decision](adr/0017-lns-zig-rewrite-from-the-ocaml-implementation.md#decision)
+- [Consequences](adr/0017-lns-zig-rewrite-from-the-ocaml-implementation.md#consequences)
+
 ### [Decision records](adr/README.md)
 
 Path: `docs/adr/README.md`
@@ -5062,6 +5070,29 @@ Path: `docs/implementation/slices/z2-protocol-crypto-parity/slice.md`
 - [Failure, restart, and resource cases](implementation/slices/z2-protocol-crypto-parity/slice.md#failure-restart-and-resource-cases)
 - [Remaining limitations](implementation/slices/z2-protocol-crypto-parity/slice.md#remaining-limitations)
 - [Proposed slices](implementation/slices/z2-protocol-crypto-parity/slice.md#proposed-slices)
+
+</details>
+
+## docs/lns-port
+
+### [PORTING.md: OCaml LNS → tagline (Zig)](lns-port/PORTING.md)
+
+Path: `docs/lns-port/PORTING.md`
+
+<details>
+<summary>Sections</summary>
+
+- [1 · Decisions](lns-port/PORTING.md#1--decisions)
+- [2 · Layout and import paths](lns-port/PORTING.md#2--layout-and-import-paths)
+- [3 · Merge list (existing tagline code the port absorbs)](lns-port/PORTING.md#3--merge-list-existing-tagline-code-the-port-absorbs)
+- [4 · Library replacements (concrete)](lns-port/PORTING.md#4--library-replacements-concrete)
+- [5 · Concurrency model](lns-port/PORTING.md#5--concurrency-model)
+- [6 · Memory and allocators](lns-port/PORTING.md#6--memory-and-allocators)
+- [7 · Errors and logging](lns-port/PORTING.md#7--errors-and-logging)
+- [8 · Byte-exact output helpers (one place each)](lns-port/PORTING.md#8--byte-exact-output-helpers-one-place-each)
+- [9 · Tests and oracles](lns-port/PORTING.md#9--tests-and-oracles)
+- [10 · Explicit divergences](lns-port/PORTING.md#10--explicit-divergences)
+- [11 · Running it](lns-port/PORTING.md#11--running-it)
 
 </details>
 
