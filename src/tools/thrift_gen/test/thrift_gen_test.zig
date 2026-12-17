@@ -209,3 +209,142 @@ test "thrift_gen service exchange" {
     const e = try wire.ApplicationException.read(&env.reader);
     try testing.expect(e.code == .unknown_method);
 }
+
+// --- generated asynchronous service ------------------------------------------
+
+/// A transport `Call` stand-in: records the completion.
+const MockCall = struct {
+    arena: std.mem.Allocator,
+    name: []const u8,
+    request: []const u8,
+    replied: ?[]const u8 = null,
+    failed: ?anyerror = null,
+
+    pub fn reply(self: *MockCall, bytes: []const u8) void {
+        std.debug.assert(self.replied == null and self.failed == null);
+        self.replied = bytes;
+    }
+
+    pub fn fail(self: *MockCall, err: anyerror) void {
+        std.debug.assert(self.replied == null and self.failed == null);
+        self.failed = err;
+    }
+};
+
+const AsyncHandler = struct {
+    const D = Example.AsyncDispatcher(AsyncHandler, MockCall);
+    sync: Handler = .{},
+    /// `get` parks here (an OCaml handler suspending on a long-poll).
+    parked: ?struct { reply: *D.get_reply, args: Example.get_args } = null,
+
+    pub fn echo(_: *AsyncHandler, reply: *D.echo_reply, args: Example.echo_args) void {
+        reply.ok(args.value);
+    }
+    pub fn get(self: *AsyncHandler, reply: *D.get_reply, args: Example.get_args) void {
+        self.parked = .{ .reply = reply, .args = args };
+    }
+    pub fn forget(self: *AsyncHandler, reply: *D.forget_reply, args: Example.forget_args) void {
+        if (args.id == -2) return reply.fail(error.HandlerFailed);
+        switch (self.sync.forget(reply.arena(), args) catch |e| return reply.fail(e)) {
+            .ok => reply.ok(),
+            .err => |failure| reply.declared(failure),
+        }
+    }
+    pub fn ping(_: *AsyncHandler, reply: *D.ping_reply, _: Example.ping_args) void {
+        reply.ok();
+    }
+
+    /// Completes the parked `get` as the synchronous handler would.
+    fn wake(self: *AsyncHandler) !void {
+        const p = self.parked.?;
+        self.parked = null;
+        switch (try self.sync.get(p.reply.arena(), p.args)) {
+            .ok => |v| p.reply.ok(v),
+            .err => |failure| p.reply.declared(failure),
+        }
+    }
+};
+
+fn callBytes(a: std.mem.Allocator, name: []const u8, seqid: i32, message_type: wire.MessageType, args: anytype, encode: anytype) ![]const u8 {
+    var b = Buffer.init(a);
+    try wire.writeMessageHeader(&b, .{ .name = name, .seqid = seqid, .message_type = message_type });
+    try encode(&b, args);
+    return b.contents();
+}
+
+test "thrift_gen async service matches the synchronous dispatcher" {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lim = wire.default_limits;
+    var sync_handler: Handler = .{};
+    const S = Example.Dispatcher(Handler);
+    const s: S = .{ .limits = lim, .handler = &sync_handler };
+    var handler: AsyncHandler = .{};
+    const d: AsyncHandler.D = .{ .limits = lim, .handler = &handler };
+    const dispatch = d.dispatch();
+
+    const requests = [_]struct { name: []const u8, bytes: []const u8 }{
+        .{ .name = "Example:echo", .bytes = try callBytes(a, "Example:echo", 1, .call, Example.echo_args{ .value = F.value }, Example.encode_echo_args) },
+        .{ .name = "forget", .bytes = try callBytes(a, "forget", 2, .call, Example.forget_args{ .id = 9 }, Example.encode_forget_args) },
+        .{ .name = "forget", .bytes = try callBytes(a, "forget", 3, .call, Example.forget_args{ .id = -1 }, Example.encode_forget_args) },
+        .{ .name = "Example:ping", .bytes = try callBytes(a, "Example:ping", 4, .call, Example.ping_args{}, Example.encode_ping_args) },
+        // Unknown service, unknown method, a non-CALL and bad arguments.
+        .{ .name = "Other:ping", .bytes = try callBytes(a, "Other:ping", 5, .call, Example.ping_args{}, Example.encode_ping_args) },
+        .{ .name = "nope", .bytes = try callBytes(a, "nope", 6, .call, Example.ping_args{}, Example.encode_ping_args) },
+        .{ .name = "ping", .bytes = try callBytes(a, "ping", 7, .reply, Example.ping_args{}, Example.encode_ping_args) },
+        .{ .name = "echo", .bytes = try callBytes(a, "echo", 8, .call, Example.ping_args{}, Example.encode_ping_args) },
+        .{ .name = "", .bytes = "\x00" },
+    };
+    for (requests) |r| {
+        var call: MockCall = .{ .arena = a, .name = r.name, .request = r.bytes };
+        dispatch.run(&call);
+        const want = try s.dispatch().run(a, r.name, r.bytes);
+        try testing.expectEqualSlices(u8, want, call.replied.?);
+    }
+    try testing.expectEqual(@as(i64, 9), handler.sync.forgotten);
+
+    // `get` completes later, after other calls were served.
+    for ([_]i64{ 5, 7 }, 10..) |id, seqid| {
+        const bytes = try callBytes(a, "get", @intCast(seqid), .call, Example.get_args{ .id = id }, Example.encode_get_args);
+        var call: MockCall = .{ .arena = a, .name = "get", .request = bytes };
+        dispatch.run(&call);
+        try testing.expect(call.replied == null and handler.parked != null);
+        var ping: MockCall = .{ .arena = a, .name = "ping", .request = requests[3].bytes };
+        dispatch.run(&ping);
+        try testing.expect(ping.replied != null);
+        try handler.wake();
+        try testing.expectEqualSlices(u8, try s.dispatch().run(a, "get", bytes), call.replied.?);
+    }
+
+    // A handler failure reaches the transport unchanged.
+    var failing: MockCall = .{ .arena = a, .name = "forget", .request = try callBytes(a, "forget", 20, .call, Example.forget_args{ .id = -2 }, Example.encode_forget_args) };
+    dispatch.run(&failing);
+    try testing.expectEqual(@as(?anyerror, error.HandlerFailed), failing.failed);
+}
+
+test "thrift_gen async router" {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const lim = wire.default_limits;
+    var handler: AsyncHandler = .{};
+    const d: AsyncHandler.D = .{ .limits = lim, .handler = &handler };
+    const R = wire.Rpc.AsyncRouter(MockCall);
+    const routes = [_]R.Route{.{ .name = "Example", .dispatch = d.dispatch() }};
+    const router: R = .{ .limits = lim, .services = &routes };
+    const sync_router: wire.Rpc.Router = .{ .limits = lim, .services = &.{} };
+    for ([_][]const u8{ "Example:ping", "Other:ping", "ping" }) |name| {
+        const bytes = try callBytes(a, name, 1, .call, Example.ping_args{}, Example.encode_ping_args);
+        var call: MockCall = .{ .arena = a, .name = name, .request = bytes };
+        router.asDispatch().run(&call);
+        var env = wire.Rpc.envelope(lim, call.replied.?).ok;
+        if (std.mem.eql(u8, name, "Example:ping")) {
+            try testing.expectEqual(wire.MessageType.reply, env.header.message_type);
+        } else {
+            // No route and no default: unknown method, as `Rpc.Router`.
+            try testing.expectEqualSlices(u8, try sync_router.route(a, name, bytes), call.replied.?);
+            try testing.expect((try wire.ApplicationException.read(&env.reader)).code == .unknown_method);
+        }
+    }
+}

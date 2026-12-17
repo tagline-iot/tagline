@@ -923,6 +923,145 @@ pub const Rpc = struct {
         }
     };
 
+    // --- asynchronous dispatch ----------------------------------------------
+    //
+    // OCaml handlers run in fibers and may suspend (a long-poll, a store
+    // call). Here the transport hands each request out as a `Call` and the
+    // handler completes it now or later. `Call` is the transport's in-flight
+    // request type (`thrift/transport.zig` `Call`); it must provide
+    // `arena: Allocator` (alive until the call completes), `name`,
+    // `request`, `reply(*Call, []const u8)` and `fail(*Call, anyerror)`.
+    // Cancellation belongs to the transport's `Call` (see its `cancel`): a
+    // handler whose call was cancelled must not complete it.
+
+    /// An asynchronous dispatcher: `start` receives each request and
+    /// completes its `Call` exactly once, now or later.
+    pub fn AsyncDispatch(comptime Call: type) type {
+        return struct {
+            const Self = @This();
+            ctx: *const anyopaque,
+            start: *const fn (ctx: *const anyopaque, call: *Call) void,
+
+            pub fn run(self: Self, call: *Call) void {
+                self.start(self.ctx, call);
+            }
+
+            /// Run a synchronous dispatcher to completion inside `start`. `d`
+            /// must outlive its use.
+            pub fn fromSync(d: *const Dispatch) Self {
+                return .{ .ctx = d, .start = struct {
+                    fn start(ctx: *const anyopaque, call: *Call) void {
+                        const sync: *const Dispatch = @ptrCast(@alignCast(ctx));
+                        const bytes = sync.run(call.arena, call.name, call.request) catch |e| return call.fail(e);
+                        call.reply(bytes);
+                    }
+                }.start };
+            }
+        };
+    }
+
+    /// The reply half of a CALL whose handler completes later: it remembers
+    /// the method name and sequence ID and writes the reply envelope into
+    /// the call's arena. Complete once with `reply`, `application` or `fail`.
+    pub fn Responder(comptime Call: type) type {
+        return struct {
+            const Self = @This();
+            call: *Call,
+            method: []const u8,
+            seqid: i32,
+
+            pub fn arena(self: Self) Allocator {
+                return self.call.arena;
+            }
+
+            /// Reply with a result struct: `encode(*Buffer, value)`.
+            pub fn reply(self: Self, encode: anytype, value: anytype) void {
+                const bytes = self.encodeReply(encode, value) catch |e| return self.call.fail(e);
+                self.call.reply(bytes);
+            }
+
+            fn encodeReply(self: Self, encode: anytype, value: anytype) ![]u8 {
+                var body = Buffer.init(self.arena());
+                defer body.deinit();
+                try encode(&body, value);
+                return encodeMessage(self.arena(), .{ .name = self.method, .seqid = self.seqid, .message_type = .reply }, body.contents());
+            }
+
+            /// Answer with a detail-free application exception.
+            pub fn application(self: Self, code: Code) void {
+                const bytes = Rpc.application(self.arena(), self.method, self.seqid, code) catch |e| return self.call.fail(e);
+                self.call.reply(bytes);
+            }
+
+            /// A handler failure (OCaml: an exception), classified by the
+            /// transport as for `Dispatch`.
+            pub fn fail(self: Self, err: anyerror) void {
+                self.call.fail(err);
+            }
+        };
+    }
+
+    pub fn Begun(comptime Call: type) type {
+        return struct { responder: Responder(Call), reader: Reader };
+    }
+
+    /// The synchronous start of an asynchronous CALL, as `dispatch` does:
+    /// decode the envelope. Anything but a readable CALL is answered with
+    /// `protocol_error` at once (null). The reader is positioned at the
+    /// arguments and borrows `call.request`.
+    pub fn beginCall(comptime Call: type, lim: Limits, call: *Call) ?Begun(Call) {
+        const env = switch (envelope(lim, call.request)) {
+            .ok => |env| env,
+            .err => {
+                const bytes = application(call.arena, "", 0, .protocol_error) catch |e| {
+                    call.fail(e);
+                    return null;
+                };
+                call.reply(bytes);
+                return null;
+            },
+        };
+        const responder: Responder(Call) = .{ .call = call, .method = nameParts(env.header.name).method, .seqid = env.header.seqid };
+        switch (env.header.message_type) {
+            .reply, .exception, .oneway => {
+                responder.application(.protocol_error);
+                return null;
+            },
+            .call => return .{ .responder = responder, .reader = env.reader },
+        }
+    }
+
+    /// `Router` for asynchronous dispatchers.
+    pub fn AsyncRouter(comptime Call: type) type {
+        return struct {
+            const Self = @This();
+            pub const Route = struct { name: []const u8, dispatch: AsyncDispatch(Call) };
+
+            limits: Limits,
+            default: ?AsyncDispatch(Call) = null,
+            services: []const Route,
+
+            pub fn route(self: *const Self, call: *Call) void {
+                const target: ?AsyncDispatch(Call) = if (nameParts(call.name).service) |service| blk: {
+                    for (self.services) |s| if (std.mem.eql(u8, s.name, service)) break :blk s.dispatch;
+                    break :blk null;
+                } else self.default;
+                if (target) |d| return d.run(call);
+                const bytes = dispatch(call.arena, self.limits, call.request, unknown_handler) catch |e| return call.fail(e);
+                call.reply(bytes);
+            }
+
+            pub fn asDispatch(self: *const Self) AsyncDispatch(Call) {
+                return .{ .ctx = self, .start = struct {
+                    fn start(ctx: *const anyopaque, call: *Call) void {
+                        const router: *const Self = @ptrCast(@alignCast(ctx));
+                        router.route(call);
+                    }
+                }.start };
+            }
+        };
+    }
+
     /// The unframed CALL message for `name` (`args.write(*Buffer)` encodes
     /// the argument struct). The client half of `invoke`, for asynchronous
     /// transports; the caller owns the bytes.

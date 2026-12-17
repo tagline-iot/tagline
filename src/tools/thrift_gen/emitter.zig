@@ -23,7 +23,9 @@
 //!   field fails with `missing_required_field`, and container depth and
 //!   collection limits apply.
 //! - Services are namespaces with the args, result and exception types,
-//!   `Dispatcher(H)` (duck-typed handler `H`), and `Client`.
+//!   `Dispatcher(H)` (duck-typed synchronous handler `H`),
+//!   `AsyncDispatcher(H, Call)` (handlers complete a per-method `<m>_reply`
+//!   now or later, over the transport's `Call`), and `Client`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -457,6 +459,8 @@ const Emitter = struct {
         args: []const u8,
         reply: []const u8,
         exception: []const u8,
+        /// The completion type of `AsyncDispatcher` for this method.
+        responder: []const u8,
         reply_fields: []const Ast.Field,
         throws: []const Ast.Field,
         returns: ?Ast.Type,
@@ -468,6 +472,7 @@ const Emitter = struct {
         var used = try scope.used.clone(e.arena);
         const client = try reserve(e.arena, &used, "Client");
         const dispatcher = try reserve(e.arena, &used, "Dispatcher");
+        const async_dispatcher = try reserve(e.arena, &used, "AsyncDispatcher");
         var rpcs: std.ArrayList(Rpc) = .empty;
         for (methods) |m| {
             const base = try clean(e.arena, m.name.value);
@@ -484,6 +489,7 @@ const Emitter = struct {
                 .args = try reserve(e.arena, &used, try std.mem.concat(e.arena, u8, &.{ base, "_args" })),
                 .reply = try reserve(e.arena, &used, try std.mem.concat(e.arena, u8, &.{ base, "_result" })),
                 .exception = try reserve(e.arena, &used, try std.mem.concat(e.arena, u8, &.{ base, "_exception" })),
+                .responder = try reserve(e.arena, &used, try std.mem.concat(e.arena, u8, &.{ base, "_reply" })),
                 .reply_fields = reply_fields.items,
                 .throws = throws,
                 .returns = m.returns,
@@ -509,6 +515,7 @@ const Emitter = struct {
             try e.emitRecordDecode(scope, rpc.reply, rpc.reply_fields, in);
         }
         try e.emitDispatcher(scope, dispatcher, service_name, rpcs.items, methods);
+        try e.emitAsyncDispatcher(scope, async_dispatcher, service_name, rpcs.items, methods);
         try e.emitClient(scope, client, service_name, rpcs.items, methods);
         try w.writeAll("        };\n");
     }
@@ -579,6 +586,103 @@ const Emitter = struct {
             try w.print("                            try encode_{s}(body, response);\n                            return .{{ .ok = {{}} }};\n                        }}\n", .{rpc.reply});
         }
         try w.writeAll("                        return .{ .err = tg_wire.Rpc.unknown(r) };\n                    }\n                };\n            }\n");
+    }
+
+    fn emitAsyncDispatcher(e: *Emitter, scope: *Scope, name: []const u8, service_name: []const u8, rpcs: []const Rpc, methods: []const Ast.Method) Error!void {
+        const w = e.w;
+        try w.print(
+            \\
+            \\            /// Serves `H` asynchronously over the transport's in-flight `Call`
+            \\            /// (see `Rpc.AsyncDispatch`). `H` has one method per RPC:
+            \\            /// `fn (self: *H, reply: *<m>_reply, args: <m>_args) void`. The handler
+            \\            /// completes `reply` exactly once, now or later, with `ok`, `declared`
+            \\            /// or `fail`, unless the call was cancelled. `reply` and `args` live in
+            \\            /// the call's arena until then. Accepts an unqualified method name or
+            \\            /// one qualified by "{s}".
+            \\            pub fn {s}(comptime H: type, comptime Call: type) type {{
+            \\                return struct {{
+            \\                    const Self = @This();
+            \\                    limits: tg_wire.Limits,
+            \\                    handler: *H,
+            \\
+            \\                    pub const Responder = tg_wire.Rpc.Responder(Call);
+            \\
+        , .{ service_name, name });
+        for (rpcs, methods) |rpc, m| {
+            const T = try e.returnType(scope, rpc);
+            try w.print(
+                \\
+                \\                    pub const {s} = struct {{
+                \\                        responder: Responder,
+                \\
+                \\                        pub fn arena(self: *const @This()) tg.Allocator {{
+                \\                            return self.responder.arena();
+                \\                        }}
+                \\
+                \\                        /// The transport's request (for its cancellation hook).
+                \\                        pub fn call(self: *const @This()) *Call {{
+                \\                            return self.responder.call;
+                \\                        }}
+                \\
+                \\                        pub fn fail(self: *const @This(), err: anyerror) void {{
+                \\                            self.responder.fail(err);
+                \\                        }}
+                \\
+                \\
+            , .{rpc.responder});
+            if (rpc.returns != null) {
+                try w.print("                        pub fn ok(self: *const @This(), value: {s}) void {{\n", .{T});
+                try w.print("                            const response: {s} = .{{ .success = {s} }};\n", .{ rpc.reply, try e.boxResponder(scope, rpc.reply_fields[0], "value") });
+            } else {
+                try w.writeAll("                        pub fn ok(self: *const @This()) void {\n");
+                try w.print("                            const response: {s} = .{{}};\n", .{rpc.reply});
+            }
+            try w.print("                            self.responder.reply(encode_{s}, response);\n                        }}\n\n", .{rpc.reply});
+            try w.print("                        pub fn declared(self: *const @This(), failure: {s}) void {{\n", .{rpc.exception});
+            if (rpc.throws.len == 0) {
+                try w.writeAll("                            _ = self;\n                            switch (failure) {}\n");
+            } else {
+                try w.print("                            const response: {s} = switch (failure) {{\n", .{rpc.reply});
+                for (rpc.throws) |t| {
+                    try w.writeAll("                                .");
+                    try writeIdent(w, t.name.value);
+                    try w.writeAll(" => |value| .{ .");
+                    try writeIdent(w, t.name.value);
+                    try w.print(" = {s} }},\n", .{try e.boxResponder(scope, t, "value")});
+                }
+                try w.print("                            }};\n                            self.responder.reply(encode_{s}, response);\n", .{rpc.reply});
+            }
+            try w.writeAll("                        }\n                    };\n");
+            _ = m;
+        }
+        try w.print(
+            \\
+            \\                    pub fn dispatch(self: *const Self) tg_wire.Rpc.AsyncDispatch(Call) {{
+            \\                        return .{{ .ctx = self, .start = start }};
+            \\                    }}
+            \\
+            \\                    fn start(ctx: *const anyopaque, c: *Call) void {{
+            \\                        const self: *const Self = @ptrCast(@alignCast(ctx));
+            \\                        var begun = tg_wire.Rpc.beginCall(Call, self.limits, c) orelse return;
+            \\                        const parts = tg_wire.Rpc.nameParts(c.name);
+            \\                        if (parts.service) |s| if (!std.mem.eql(u8, s, "{s}")) return begun.responder.application(tg_wire.Rpc.unknown(&begun.reader));
+            \\
+        , .{service_name});
+        for (rpcs, methods) |rpc, m| {
+            try w.print("                        if (std.mem.eql(u8, parts.method, \"{s}\")) {{\n", .{rpc.wire_name});
+            try w.print("                            const args = (tg_wire.Rpc.decodeArgs({s}, &begun.reader, c.arena, decode_{s}) catch |err| return begun.responder.fail(err)) orelse return begun.responder.application(.protocol_error);\n", .{ rpc.args, rpc.args });
+            try w.print("                            const reply = c.arena.create({s}) catch |err| return begun.responder.fail(err);\n", .{rpc.responder});
+            try w.writeAll("                            reply.* = .{ .responder = begun.responder };\n                            self.handler.");
+            try writeIdent(w, m.name.value);
+            try w.writeAll("(reply, args);\n                            return;\n                        }\n");
+        }
+        try w.writeAll("                        begun.responder.application(tg_wire.Rpc.unknown(&begun.reader));\n                    }\n                };\n            }\n");
+    }
+
+    /// `boxExpr` for a `Responder` method: an allocation failure fails the call.
+    fn boxResponder(e: *Emitter, scope: *Scope, f: Ast.Field, value: []const u8) Error![]const u8 {
+        if (try e.boxed(scope, f)) return std.fmt.allocPrint(e.arena, "tg.box({s}, self.arena(), {s}) catch |err| return self.responder.fail(err)", .{ try e.typeExpr(scope, f.typ), value });
+        return value;
     }
 
     fn emitClient(e: *Emitter, scope: *Scope, name: []const u8, service_name: []const u8, rpcs: []const Rpc, methods: []const Ast.Method) Error!void {
@@ -856,7 +960,8 @@ pub fn emit(arena: Allocator, resolver: Resolver, doc: *const Ast.Document) Erro
 //   exposing `Define(wire, imports)`; enums are non-exhaustive `enum(i32)`
 //   (duplicate numbers become alias decls); optional record-typed fields are
 //   boxed (`?*const T`); handlers are duck-typed `Dispatcher(H)` instead of
-//   a first-class module; the client takes a comptime `Transport` and any
+//   a first-class module, plus `AsyncDispatcher(H, Call)` for handlers that
+//   complete later (OCaml handlers suspend in their fiber); the client takes a comptime `Transport` and any
 //   `transport` with `call(gpa, request)`; names keep their IDL spelling
 //   (keywords quoted with @"..."), with collisions resolved by `_N`
 //   suffixes as in OCaml's `reserve`.

@@ -10,8 +10,9 @@
 //!   out a `Call` and the handler completes it now or later. Eio cancellation
 //!   is `Call.cancel` (an `async_core.Cancel`): the request timeout and server
 //!   shutdown fire it, and a handler that completes later must register a
-//!   hook and stop when it fires. `Dispatch.fromSync` adapts a synchronous
-//!   `wire.Rpc.Dispatch` (generated dispatchers, routers).
+//!   hook and stop when it fires. `Dispatch` is `wire.Rpc.AsyncDispatch(Call)`:
+//!   generated `AsyncDispatcher`s and `wire.Rpc.AsyncRouter` plug in directly,
+//!   and `Dispatch.fromSync` adapts a synchronous `wire.Rpc.Dispatch`.
 //! - Timeouts run on an `async_core.Clock`, so tests use `MockClock`.
 //! - The blocking `Client.call` becomes `Client.call(*Call)` with a callback;
 //!   calls are serialized FIFO, as by OCaml's mutex.
@@ -138,23 +139,10 @@ pub const Call = struct {
 };
 
 /// An asynchronous dispatcher: `start` receives each request and completes
-/// its `Call` now or later.
-pub const Dispatch = struct {
-    ctx: *const anyopaque,
-    start: *const fn (ctx: *const anyopaque, call: *Call) void,
-
-    /// Run a synchronous dispatcher to completion inside `start`. `d` must
-    /// outlive the server.
-    pub fn fromSync(d: *const wire.Rpc.Dispatch) Dispatch {
-        return .{ .ctx = d, .start = struct {
-            fn start(ctx: *const anyopaque, call: *Call) void {
-                const sync: *const wire.Rpc.Dispatch = @ptrCast(@alignCast(ctx));
-                const bytes = sync.run(call.arena, call.name, call.request) catch |e| return call.fail(e);
-                call.reply(bytes);
-            }
-        }.start };
-    }
-};
+/// its `Call` now or later. Generated `AsyncDispatcher(H, Call)`s and
+/// `wire.Rpc.AsyncRouter(Call)` produce it; `Dispatch.fromSync` adapts a
+/// synchronous `wire.Rpc.Dispatch`.
+pub const Dispatch = wire.Rpc.AsyncDispatch(Call);
 
 // ------------------------------------------------------------- listener
 

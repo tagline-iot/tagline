@@ -566,3 +566,128 @@ test "thrift_eio connection bound" {
     try env.spin(&listener_closed, isTrue);
     try env.deinit();
 }
+
+// ------------------------------------------------------------ async dispatch
+
+/// The generated `AsyncDispatcher` over the real transport. `ping`:
+/// - value -6: parks and completes one second later (an OCaml handler
+///   suspended on a long-poll), unregistering its cancellation hook;
+/// - value -4: parks until the request timeout cancels it;
+/// - otherwise as `EchoHandler`, completed at once.
+const AsyncEcho = struct {
+    const D = Echo.AsyncDispatcher(AsyncEcho, transport.Call);
+    clock: core.Clock,
+    sync: EchoHandler = .{},
+    parked: ?*D.ping_reply = null,
+    later: core.Clock.Timer = .{ .task = .{ .run = wake } },
+    hook: core.Cancel.Hook = .{ .fire = cancelled },
+    hook_fired: bool = false,
+    completed_late: bool = false,
+
+    pub fn ping(self: *AsyncEcho, reply: *D.ping_reply, args: Echo.ping_args) void {
+        if (args.value == -6 or args.value == -4) {
+            reply.call().cancel.register(&self.hook) catch return;
+            self.parked = reply;
+            if (args.value == -6) self.clock.sleep(&self.later, std.time.ns_per_s);
+            return;
+        }
+        switch (self.sync.ping(reply.arena(), args) catch |e| return reply.fail(e)) {
+            .ok => |v| reply.ok(v),
+            .err => |failure| reply.declared(failure),
+        }
+    }
+
+    fn wake(task: *core.Task) void {
+        const timer: *core.Clock.Timer = @fieldParentPtr("task", task);
+        const self: *AsyncEcho = @fieldParentPtr("later", timer);
+        const reply = self.parked orelse return;
+        self.parked = null;
+        reply.call().cancel.unregister(&self.hook);
+        self.completed_late = true;
+        reply.ok(-6);
+    }
+
+    fn cancelled(hook: *core.Cancel.Hook) void {
+        const self: *AsyncEcho = @fieldParentPtr("hook", hook);
+        self.hook_fired = true;
+        // The call is abandoned: never complete it.
+        self.parked = null;
+        self.clock.cancel(&self.later);
+    }
+};
+
+fn isParked(h: *const AsyncEcho) bool {
+    return h.parked != null;
+}
+
+test "thrift_eio async dispatcher" {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const paths = try Paths.init(a, "thrift-eio-async");
+    defer paths.remove();
+    var env: Env = .{};
+    try env.init();
+    servers_done = 0;
+    listener_closed = false;
+
+    var handler: AsyncEcho = .{ .clock = env.clock() };
+    const d: AsyncEcho.D = .{ .limits = lim, .handler = &handler };
+    const R = wire.Rpc.AsyncRouter(transport.Call);
+    const routes = [_]R.Route{.{ .name = "Echo", .dispatch = d.dispatch() }};
+    const router: R = .{ .limits = lim, .default = d.dispatch(), .services = &routes };
+
+    const listener = try transport.listenUnix(gpa, &env.loop, paths.socket, 8);
+    const server = try transport.Server.start(gpa, &env.loop, env.clock(), .{ .limits = lim }, listener, router.asDispatch());
+    const client = try transport.Client.connect(gpa, &env.loop, env.clock(), paths.socket, .{ .limits = lim });
+    const sync: Sync = .{ .env = &env, .client = client };
+    const T = transport.Error;
+
+    try testing.expectEqual(@as(i32, 47), (try Echo.Client.ping(T, a, lim, sync, true, 1, .{ .value = 42, .add = &.{ 2, 3 } })).ok);
+    try testing.expectEqual(@as(i32, 42), (try Echo.Client.ping(T, a, lim, sync, false, 2, .{ .value = 42 })).ok);
+    try testing.expectEqualStrings("rejected", (try Echo.Client.ping(T, a, lim, sync, true, 3, .{ .value = -1 })).err.declared.rejected.reason);
+    try testing.expectEqual(@as(i32, 5), (try Echo.Client.ping(T, a, lim, sync, true, 4, .{ .value = -5 })).err.declared.busy.retries);
+    try checkError((try sync.call(a, try echo(a, 5, -2))).ok, "ping", 5, .internal_error);
+    try checkError((try sync.call(a, try message(a, .call, "Missing:ping", 6, empty))).ok, "ping", 6, .unknown_method);
+    try checkError((try sync.call(a, try message(a, .call, "Echo:missing", 7, empty))).ok, "missing", 7, .unknown_method);
+
+    {
+        // Completed later, while other connections are served.
+        var slow = try Raw.connect(&env, paths.socket);
+        defer slow.close();
+        try slow.sendFrame(try echo(a, 8, -6));
+        try env.spin(&handler, isParked);
+        var other = try Raw.connect(&env, paths.socket);
+        defer other.close();
+        try other.sendFrame(try echo(a, 9, 11));
+        const quick = try other.readFrame();
+        defer gpa.free(quick);
+        try checkSuccess(quick, 9, 11);
+        env.mock.advance(std.time.ns_per_s);
+        const reply = try slow.readFrame();
+        defer gpa.free(reply);
+        try checkSuccess(reply, 8, -6);
+        try testing.expect(handler.completed_late and !handler.hook_fired);
+    }
+    {
+        // Abandoned by the request timeout: the hook fires and the
+        // transport answers.
+        var stuck = try Raw.connect(&env, paths.socket);
+        defer stuck.close();
+        try stuck.sendFrame(try echo(a, 10, -4));
+        try env.spin(&handler, isParked);
+        env.mock.advance(10 * std.time.ns_per_s);
+        const reply = try stuck.readFrame();
+        defer gpa.free(reply);
+        try checkError(reply, "ping", 10, .internal_error);
+        try testing.expect(handler.hook_fired and handler.parked == null);
+    }
+
+    client.close();
+    client.destroy();
+    server.cancel(onServerDone);
+    try env.spin(@as(usize, 1), serversDone);
+    listener.close(onListenerClosed);
+    try env.spin(&listener_closed, isTrue);
+    try env.deinit();
+}
