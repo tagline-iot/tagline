@@ -1,0 +1,204 @@
+# PORTING.md: OCaml LNS → tagline (Zig)
+
+<!-- docs-nav:start -->
+[Docs](../README.md) · [All contents](../CONTENTS.md)
+
+<details>
+<summary>On this page</summary>
+
+- [1 · Decisions](#1--decisions)
+- [2 · Layout and import paths](#2--layout-and-import-paths)
+- [3 · Merge list (existing tagline code the port absorbs)](#3--merge-list-existing-tagline-code-the-port-absorbs)
+- [4 · Library replacements (concrete)](#4--library-replacements-concrete)
+- [5 · Concurrency model](#5--concurrency-model)
+- [6 · Memory and allocators](#6--memory-and-allocators)
+- [7 · Errors and logging](#7--errors-and-logging)
+- [8 · Byte-exact output helpers (one place each)](#8--byte-exact-output-helpers-one-place-each)
+- [9 · Tests and oracles](#9--tests-and-oracles)
+- [10 · Explicit divergences](#10--explicit-divergences)
+- [11 · Running it](#11--running-it)
+
+</details>
+<!-- docs-nav:end -->
+
+**Status:** Accepted with [ADR-0017](../adr/0017-lns-zig-rewrite-from-the-ocaml-implementation.md) (the OCaml LNS is the reference)
+**Date:** 2026-12-16
+**Method:** the `zig-rewrite` skill (`~/Code/manhattan/zig-rewrite`). Read its `SKILL.md`, then `references/semantic-gotchas.md` and `references/eio-to-libuv.md`. This file is the target-specific rulebook those references defer to. Where this file and a reference disagree, **this file wins**.
+
+| | |
+|---|---|
+| Source (the spec; never edit it) | `~/Code/manhattan/tagline-lns/tagline-lns` @ `0423ce26c1b9` |
+| Target | this repository, Zig 0.17.1 |
+| File map | [`MODULES.tsv`](MODULES.tsv), generated, never hand-edited (regeneration command in §11) |
+| Ownership | `LIFETIMES.tsv` (written by phase 0) |
+| Gates | [`GATES.tsv`](GATES.tsv) (phase 2, append-only) |
+
+---
+
+## 1 · Decisions
+
+Change any of these here, **before** phase 1, and nowhere else.
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | `lib/eio_actor` → **new** `src/lib/loop_actor/`, single-threaded on the libuv loop, built on `src/lib/async/`. It is **not** `src/lib/actor/` (ZeroMQ, thread per actor) | The OCaml semantics are single-domain fibers, bounded mailboxes, `ask` with mono-clock timeouts and a supervisor tested under `Eio_mock.Clock`. Thread-per-actor would change ordering and make the tests nondeterministic |
+| D2 | One CLI: `tagline lns <cmd>` and `tagline lorawan <cmd>`, dispatched in `src/main.zig` on `argv[1]` before the existing server start. `bin/lns_join` → executable `tagline-lns-join`, `bin/lns_launcher` → `tagline-lns-launcher` | The oracles take the CLI path as argv, so `CLI=zig-out/bin/tagline` works unchanged. AppKey isolation requires the join service to be a separate process |
+| D3 | The LNS keeps **its own SQLite files**, schema and migrations (ported from `lns_store/schema.ml` and `lns_join`), opened through the `sqlite` package. tagline's `app/migrations.zig` and app DB are not used | Rollback: a database written by the OCaml build must open in the Zig build and vice versa (ADR-0017 cutover). The differential tests check this |
+| D4 | The OCaml code is **authoritative** where it overlaps `src/lib/lorawan/{binary,frame,crypto,cmac,join,eui}.zig`. Those files keep working and become re-exports of the ported modules once their callers move (§3) | The OCaml codec is the tested one (golden spec vectors, tolerant MAC parsing per ADR-0014) |
+| D5 | **ReleaseSafe** for every LNS binary | parsers handle untrusted bytes, and bounds checks must stay on |
+| D6 | Basic Station mutual TLS: extend the `lw_uv` OpenSSL shim (`src/cshim/lw_uv.{h,c}`) with client-certificate verification and a pinned CA, in tier 4 under `src/lib/tcp/`. Never write TLS or WebSocket protocol code by hand | ADR-0012 / 0019 in the source |
+| D7 | Thrift: port `lib/thrift_idl` and `tools/thrift_gen` (emitting **Zig**) by tier 1. The `kind=generated` rows are produced at build time by a `build.zig` run step from `vendor/tagline-idl/` (copied verbatim from the source, with `THRIFT_VERSION` kept) | Never hand-translate generated code |
+| D8 | `ppx_wiretype` (the ppxlib rewriter) is **not ported**. `src/lib/wiretype/derive.zig` implements the same derivation with comptime reflection, and `test/ppx_wiretype` is ported against it | The ppx has no Zig counterpart, so a comptime implementation is the faithful translation |
+
+## 2 · Layout and import paths
+
+`MODULES.tsv` is authoritative. In summary:
+
+| OCaml library | Zig root (import this) | Zig dir |
+|---|---|---|
+| `lorawan_codec` | `src/lib/lorawan/codec.zig` | `src/lib/lorawan/codec/` |
+| `lorawan_crypto` | `src/lib/lorawan/crypto.zig` (**merge**: exists, §3) | `src/lib/lorawan/crypto/` |
+| `lorawan_region` | `src/lib/lorawan/region.zig` | `…/region/` |
+| `gateway_core` | `src/lib/lorawan/gateway_core.zig` | `…/gateway_core/` |
+| `basic_station` | `src/lib/lorawan/basic_station.zig` | `…/basic_station/` |
+| `lorawan` (GWMP, UDP session and listener) | `src/lib/lorawan/gwmp.zig` | `…/gwmp/` |
+| `thrift_wire` / `thrift_idl` / `thrift_eio` | `src/lib/thrift/{wire,idl,transport}.zig` | `src/lib/thrift/…` |
+| `wiretype` / `ppx_wiretype_runtime` | `src/lib/wiretype.zig` / `src/lib/wiretype/derive.zig` | `src/lib/wiretype/` |
+| `observability` (+ `export`, `logs`) | `src/lib/observability.zig` | `src/lib/observability/` |
+| `storage` | `src/lib/db/lns_storage.zig` | thin layer over the `sqlite` package (§3) |
+| `eio_actor` | `src/lib/loop_actor.zig` | `src/lib/loop_actor/` |
+| `lns_domain`, `lns_store`, `lns_join`, `lns_join_client`, `lns_rpc`, `lns_runtime`, `lns_launcher`, `basic_station_server`, `admin_idl` | `src/app/lns/<name>.zig` | `src/app/lns/<name>/` |
+| `bin/lns`, `bin/lns-basic`, `bin/lns_join`, `bin/lns_launcher`, `bin/cli.ml` | `src/app/lns/{cli,lorawan_cli,join_main,launcher_main}`, `src/app/lns/cli_main.zig` | |
+| `tools/thrift_gen` | `src/tools/thrift_gen/` (a build-time executable) | |
+| `thrift_wire` `Rpc.dispatch` / `Router` | dispatchers return `anyerror![]u8`: an error is the OCaml exception reaching the transport (`error.Canceled` propagates, anything else answers `INTERNAL_ERROR`); `invoke` is split into `encodeCall` + `decodeReply` for asynchronous clients | no exceptions; libuv clients cannot block | `thrift_eio *`, `thrift_gen *` |
+| `thrift_eio` → `thrift/transport.zig` | `uv_pipe_t` state machines instead of flows and fibers; each connection buffers its own inbox (prefix checked before payload is kept; reading pauses during a request); dispatch is asynchronous (`Call` completed by `reply`/`fail`, Eio cancellation → `Call.cancel` hooks, `Dispatch.fromSync` for generated dispatchers); timeouts on `async_core.Clock`; `serve` → `Server.start` + `stop` (drain) / `cancel`, with `on_ended`/`failure` when a handler propagates cancellation; `Client.call` takes an `Exchange` with a callback, calls queue FIFO; the listener unlinks its socket on close; TCP/TLS listeners stay with `lns_rpc` | handlers wait (`event_service` long-poll, `lns_store` workers) and a blocking client would deadlock the loop | `thrift_eio rpc layout`, `thrift_eio unix`, `thrift_eio connection bound` |
+| `test/thrift_eio` `test_connection_bound` | real Unix sockets + `MockClock` instead of `Eio_mock.Net`; the bound is observed through `Server.accepted` (libuv defers `uv_accept`) | no mock network in libuv | `thrift_eio connection bound` |
+| `test/thrift_gen/interop_server` | `zig build thrift-interop`; serves on the default libuv loop; usage errors exit 2. `python_interop.sh` needs Apache `thrift` for Python (not installed): checked instead by a byte-for-byte differential against the OCaml `interop_server.exe` (`--golden` and 14 raw RPC exchanges, including the protocol-error closes) | — | manual differential |
+| tests `test/<x>/…` | `<dir of x>/test/…`, registered in `src/test_root.zig` | |
+
+Cross-module references import the **root** (`@import("../../lib/lorawan/codec.zig").PhyPayload`), never a sibling library's internal file. An OCaml reference `Lns_domain.Dev_eui.t` becomes `domain.DevEui` (the type `t` of module `Dev_eui` takes the module's name in TitleCase).
+
+The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codecs and infrastructure with no LNS policy, and `src/app/lns` holds policy. A `src/lib` file never imports `src/app`.
+
+## 3 · Merge list (existing tagline code the port absorbs)
+
+| existing | absorbs | rule |
+|---|---|---|
+| `src/lib/lorawan/crypto.zig` (+ `cmac.zig`, `join.zig`) | `lorawan_crypto` (`cmac`, `join`, `key`, `mic`, `payload`, `ping_slot`) | `crypto.zig` becomes the library root: it keeps its current `pub` functions (callers: `src/lib/lorawan/test/codec_crypto_test.zig`), which delegate to the ported modules, and it re-exports the OCaml surface. No second AES-CMAC |
+| `src/lib/lorawan/{binary,frame,eui}.zig` | `lorawan_codec` | the port lives in `codec/`. The old files become thin re-exports or adapters once their tests pass against the ported codec. Delete them only when they have no callers |
+| `sqlite` package, `src/lib/db.zig` | `storage` (`Db`: private paths, WAL, migrations, transactions) | port only what the package lacks (private file mode, migration runner semantics) into `src/lib/db/lns_storage/`. Never open SQLite through another binding |
+| `src/lib/logger.zig` | `logs` usage, `observability_logs` | log through `logger`, with scope = the OCaml `Logs.Src` name. Keep "no payload above debug" and "no key bytes ever" |
+| `src/lib/uv.zig`, `src/lib/udp/`, `src/lib/tcp/` | Eio net usage | extend these wrappers (Unix-domain pipes, `uv_udp_open` for inherited fds, `uv_signal_t`) rather than calling `uv_*` from `src/app/lns` |
+| `src/lib/http/`, streams WebSocket | `cohttp-eio`, `websocket` (Basic Station server, metrics server, OTLP HTTP) | reuse them. Extend `lib/http` for anything missing (for example an HTTP client for OTLP) |
+| `src/lib/async/` (copied from the zig-rewrite templates) | every Eio primitive | the only Promise/Stream/Condition/Semaphore/Cancel/Clock implementation |
+
+## 4 · Library replacements (concrete)
+
+| OCaml | tagline |
+|---|---|
+| `eio`, `eio_main`, `eio.unix` | `src/lib/async/` + `src/lib/uv.zig` (per `eio-to-libuv.md`) |
+| `eio.mock` | `async_core.MockClock` + driving the `RunQueue` by hand |
+| `mirage-crypto`, `digestif` | `std.crypto` (`core.aes`, `auth.cmac`, `hash.sha2`, `auth.hmac`) |
+| `eqaf` | `std.crypto.timing_safe.eql` |
+| `kdf.pbkdf` | `std.crypto.pwhash.pbkdf2`, run via `uv_queue_work` with `Semaphore(max_parallel)` (`lns_rpc/derivation.ml`) |
+| `mirage-crypto-rng` | `std.crypto.random` |
+| `yojson` | `std.json` to parse, plus `src/lib/compat/yojson.zig` to write wherever text is compared |
+| `angstrom` | hand-written parsers, ported test for test |
+| `base64` | `std.base64` (check `~pad` per call site) |
+| `cmdliner` | `src/app/lns/cli_main/argv.zig`: one argv parser, exit codes 0 / 1 / **124 (usage)** / 125 (internal), help and error wording identical |
+| `mtime`, `ptime` | `async_core.Clock` (monotonic) + an injected wall clock |
+| `ipaddr`, `uri`, `domain-name` | `std.Io.net` address parsing, or small ported parsers with their OCaml tests |
+| `sqlite3` | the `sqlite` package (D3) |
+| `tls`, `tls-eio`, `x509` | the `lw_uv` OpenSSL shim (D6) |
+| `unix` (fd passing, flock, `sd_notify`, socket activation) | `std.posix`, in `src/app/lns/{lorawan_cli,launcher_main}/` only (the source's "Unix code stays in bin/" rule) |
+
+## 5 · Concurrency model
+
+- **One libuv loop thread** per process runs every ported fiber (`uv_runtime.Runtime`). Every Eio switch and fiber of the OCaml main domain lives there.
+- **Storage domain** (`lns_store/service.ml`: `Domain_manager.run` with deadline and normal queues) → one `std.Thread` that owns the store's SQLite connection, with a `uv_mutex_t`-protected job queue of the **same capacities and priority order**. Completions go back through `uv_async_send` → RunQueue.
+- **PBKDF2 derivation** (`lns_rpc/derivation.ml`) → `uv_queue_work`, bounded by `Semaphore(max_parallel)`.
+- **Join service** stays a separate process, reached over the Unix-socket Thrift transport (`thrift/transport.zig` on `uv_pipe_t`).
+- Every `Eio.Time.Mono` use is a `Clock` passed in. Tests use `MockClock`.
+- `Eio.Cancel.Cancelled` → `error.Canceled`, which is never swallowed. The actor runtime reports it as `Cancelled`, not as a failure (the source's `AGENTS.md` actor rules).
+
+## 6 · Memory and allocators
+
+- `main` uses `std.heap.DebugAllocator`, as tagline does today, and leaks fail CI.
+- Per-request arenas: one per GWMP datagram, per RPC call, per join request and per Station message (`ARENA_REQUEST`). Per-connection arenas for RPC and Station connections (`ARENA_CONN`).
+- Actor and session state is `OWNED` by the actor struct and reloaded from SQLite after restart (the "actor state is a cache" rule).
+- Fixed-size identifiers are values: `DevEui`/`JoinEui`/`GatewayEui` `[8]u8`, `DevAddr` `u32`, keys `[16]u8` (`+SECRET`), MIC `[4]u8`.
+- Tests use `std.testing.allocator` only.
+
+## 7 · Errors and logging
+
+- Each library declares its error set at its root. OCaml `result` types whose `Error` carries data that callers, RPC replies or tests read → `Result(T, E)` (`src/lib/result.zig`, `union(enum) { ok, err }`). Otherwise use a Zig error union.
+- Out of memory is always a Zig error next to the domain result: `Allocator.Error!Result(T, E)`.
+- Recursive or cursor-style decoders (`let*` chains over one reader) use the **diagnostic pattern**: `error.Decode` plus the typed error stored on the cursor (`thrift/wire.zig` `Reader.failure`). The rule is one failure per cursor, then discard it.
+- A documented `Invalid_argument` on configuration input → `error.InvalidArgument`. On a range a Zig type can express (`u3` periodicity, `i8` byte, `u16` DevNonce) → the type. On a caller bug that cannot be typed (an out-of-bounds offset) → `@panic` with the OCaml message.
+- OCaml polymorphic `=` in tests → `compat/equal.zig` `eql` (structural; honours a type's own `eql`).
+- OCaml `Buffer.t` → `compat/buffer.zig` (owns its bytes; appends return `error.OutOfMemory`).
+- Records/strings decoded from input **borrow** the input (BORROW_PARAM) unless the OCaml value outlives it. Say so in the module doc. ASTs with lists take a caller arena (ARENA_REQUEST).
+- Lists bounded by the wire (at most one item per input byte, ≤255) → a fixed-capacity array (`MacCommand.CommandList`) instead of an allocator.
+- Each ported file ends with a `// PORT STATUS` block: source, todos, confidence, notes.
+- RPC error mapping (`lns_rpc/api_error.ml`) is ported exactly. Thrift exception IDs and messages are wire contract.
+- **No key bytes** in logs, errors, events, formatting or RPC replies, except the session keys in the internal join reply. `+SECRET` values are `secureZero`d before free.
+
+## 8 · Byte-exact output helpers (one place each)
+
+`src/lib/compat/`:
+
+- `yojson.zig`: compact writer matching `Yojson.Safe.to_string` (key order as inserted, escaping, float format)
+- `ocaml_fmt.zig`: `string_of_float`, `%F`, `%g`, `%S` escaping, `Int64` unsigned printing
+
+Every ported `Printf`/`Format`/Yojson output that reaches stdout, stderr, logs, files or the wire goes through these. Each helper is tested against strings captured from the OCaml binary.
+
+## 9 · Tests and oracles
+
+- Every OCaml test case → a Zig `test` with the **same name**, inputs and expected values. `test/<x>/foo_test.ml` → `<dir of x>/test/foo_test.zig`, imported from `src/test_root.zig`.
+- **Oracles** (`kind=oracle` in `MODULES.tsv`) run **unchanged** from the source tree with Zig binaries, for example:
+  `python3 ../tagline-lns/tagline-lns/test/lns/serve_cli.py zig-out/bin/tagline zig-out/bin/tagline-lns-join <source Makefile> zig-out/bin/tagline-lns-fixture`
+- The vendored IDL vectors (`vendor/tagline-idl/wiretype/vectors/*.json`) are shared test data. Copy them, never regenerate them.
+- Differential: the source build stays buildable (`opam exec -- dune build`) for side-by-side runs.
+
+## 10 · Explicit divergences
+
+Each intentional difference from the OCaml gets a row, a reason and a test.
+
+| where | divergence | reason | test |
+|---|---|---|---|
+| all fixed-seed property tests | `std.Random.DefaultPrng` instead of OCaml `Random.State`; same seed constant, different sequence | OCaml's generator is not reproducible outside OCaml; the property is kept, not the exact inputs | every `test_random`/`test_round_trips`/`test_fuzz` |
+| `lorawan/crypto/ping_slot.zig` | `periodicity: u3` instead of `int` + `Invalid_argument` | range is a type | `ping slot offsets` |
+| `lorawan/crypto/payload.zig` | writes into a caller buffer `out` (may alias the input) | no allocation on the radio path | `test_vectors`, `test_limits` |
+| `lorawan/crypto/key.zig` | `wipe` (secureZero) and a redacting `format` added | `+SECRET` rule (§7) | — |
+| `lorawan/codec/phy_payload.zig` | DevNonce/NetID/RJcount typed `u16`/`u24` (OCaml checked `int` ranges in `make`); slices borrow `raw`; `encode` into `*[255]u8` | range is a type; no allocation | `test_validation` |
+| `lorawan/codec/mac_command.zig` | bounded-int modules → Zig int types + `ofInt`; lists → `CommandList`; encode into caller slice (≥ 6 bytes per command) | range is a type; ≤255 commands | `test_bounds` |
+| `thrift/wire.zig` | `writeByte`/`writeI16`/field header take `i8`/`i16`; `Frame.Step.frame.payload` borrows the decoder until the next `feed`; `Rpc` closures → `Dispatch`/`Handler` structs, `method_` → `decodeArgs`, the deferred reply writer → a body buffer the handler fills | no closures in Zig; zero-copy framing | `test_frames`; Rpc via the `lns_rpc` port |
+| `db/lns_storage/db.zig` | built on the shared `sqlite` package: `SQLiteDb` connection, `Statement`, `Transaction` (no direct `sqlite3_*` calls, like `kvstore`); keeps only the private-path checks, WAL check, `user_version` migrations and diagnostics; `open` takes an allocator; `sql()` exposes the package `Db` to repositories; `query` args are bound without copying and must outlive `Rows`; `Unix` stat/open/chmod → libc (`statx` on Linux, `Db.Info`); `Error` messages inline `[240]u8`; `protect` maps any Zig error to `Storage (@errorName)` | AGENTS.md: one SQLite layer for app, kvstore and LNS; no exceptions; no allocation in error paths | `storage db` |
+| `compat/yojson.zig` | `Yojson.Safe` subset: same accepted language and compact output, but error texts differ and nesting > 4096 is a syntax error (OCaml: `Stack_overflow`) | bounded stack | goldens captured from yojson 3.0.0 |
+| `compat/ocaml_fmt.zig` | `%.Ng` reimplemented with exact big-int digits (glibc half-even) | Zig `{e}` is shortest-round-trip, not `%g` | goldens captured from OCaml printf |
+| `app/lns/launcher/*` | decoders take an arena; encoders return caller-owned bytes; `Lines.create` → `Lines.init(gpa, n)`/`deinit`; `Socket_handoff` encode/decode into caller buffers; `Invalid_argument` → `error.InvalidArgument` | no GC | `launcher protocol`, `launcher windows codecs` |
+| `observability.zig` | closures → `Observer{ctx, vtable}`, `Combined`, `MetricsObserver`, `Memory` (owned link copies; entries dropped on OOM); `with_span` callback `f(ctx, child)` returns `Result` or `E!Result` (Zig error = `Raised`, propagated); `random_bytes n` fills a buffer | no closures/exceptions | `observability *`; `json` → with observability_logs, `fibers` → with loop_actor |
+| `observability/trace_context.zig` | IDs are fixed hex arrays; `root`/`child` take `[16]u8`/`[8]u8` (length `Invalid_argument` is a type); tracestate borrows input | no allocation | `trace context *` |
+| `observability/metrics.zig` | `init(gpa)`/`deinit`; updates return `Allocator.Error`; render sorts series (Hashtbl order unspecified) | deterministic output | `metrics *` |
+| `wiretype/*` | errors are `{kind, location/path/pointer}` structs; schema, decode and encode results live in a caller arena; `Schema` accessors → public fields; reference/record identity (`==`) → lookup by JSON pointer/site; encode plan closures → a `Plan` tree; OCaml `Map` order kept by sorted child lists; `Canonical.content_hash` → std Sha256; cyclic-list hardening inputs → finite repetitions | no GC/closures | `wiretype *` (all vectors; benchmark.ml not ported) |
+| `eio_actor/*` → `loop_actor/*` | `handle` is synchronous (ADR §5.2); an OCaml handler that suspended becomes an effect: `init`/`onEffect` may return `.pending` and resume via `ctx.complete`, registering on `ctx.cancel`; `on_stop` is synchronous; `Eio.Switch` → `Scope` (enter/exit/fail, no `run`); fibers' promises/conditions/timers → caller-owned waiters and `Call`/`Watcher` structs; `spawn`/`Supervisor.create`/`System.create` heap-allocate and need explicit `destroy`; restart `History` bounded at 64 entries; `Actor_system.run` dropped, `shutdown` parks a Promise waiter and caller cancellation of a pending shutdown is not modelled; `Invalid_argument` → `error.InvalidArgument`; exceptions → Zig errors (`error.Canceled` = cancelled) | no fibers/effects, no GC | `loop_actor *` (all eio_actor tests; supervised timer restart moved to supervisor_test; `test_run_reraises` → parent-scope failure) |
+| `observability/logs` | no global `Logs`: an explicit `Reporter` (per-source levels, trusted components, clock, output sink) and an `Adapter` observer; untyped messages are `Reporter.message(component, level, text)` with no header or tags; records over 4096 bytes are dropped | no global logging library in Zig | `observability json` |
+| `observability` test `fibers` | two interleaved RunQueue tasks instead of `Fiber.pair`; the root spans are recorded up front because a Zig span callback cannot suspend | no fibers | `observability fibers` |
+| `ppx_wiretype` / `ppx_wiretype_runtime` → `wiretype/derive.zig` | attributes are `wiretype`/`wiretype_fields` declarations checked at comptime (ppx diagnostics are compile errors; `diagnostics.py` not ported); typed `encode`/`decode` go through `toValue` + `Interp`, not the generated `Codec.Read`/`Codec.Write` fast path; schemas are built into a caller arena (`Codec.init`), not at module initialization; the descriptor type name comes from `Options.name` (default: the Zig type name); benchmark not ported | no ppx in Zig; the interpreter is the spec the fast path is tested against | `wiretype derive *` (vector descriptors, round trips, all 26 differentials) |
+| `tools/thrift_gen` | emits Zig (`zig --out DIR`): one self-contained file per IDL with `Define(wire, imports)`; enums are non-exhaustive `enum(i32)`; optional record-typed fields are boxed `?*const T`; strings are copied into the decode arena; handlers are duck-typed `Dispatcher(H)`; clients take a comptime `Transport`; fixtures are generated at build time and attached as anonymous imports; handler methods may return any error (a handler failure for the transport) | D7 | `thrift_gen *` (round trips, hardening, in-process RPC exchange, `compat`) |
+
+## 11 · Running it
+
+```sh
+# from ~/Code/manhattan
+python3 zig-rewrite/scripts/map_ocaml_modules.py --src tagline-lns/tagline-lns \
+  --map zig-rewrite/targets/tagline-lns/map.json --target tagline --out tagline/docs/lns-port/MODULES.tsv
+# from tagline/: regenerate the check root for tier N, then type-check it
+python3 ../zig-rewrite/scripts/gen_check_root.py --modules docs/lns-port/MODULES.tsv --target . \
+  --gates docs/lns-port/GATES.tsv --max-tier N
+zig build -Dsrc-dir=$PWD/src/ port-check
+```
+
+Workflows: copy `zig-rewrite/workflows/*.js` to `.claude/workflows/` and pass `args.repo=<this repo>`, `args.srcRepo=<source>`, `args.port='lns-port'`, `args.skillDir=<zig-rewrite>`, and rows of `MODULES.tsv` (`exists=y` rows run in merge mode).
+
+Order: **prep review of this file → trial (3 tier-0 files: `lorawan_crypto/key.ml`, `lorawan_crypto/ping_slot.ml`, `wiretype/canonical.ml`) → phase 0 → 1 → 2 (tier by tier) → 3 → 4 → 5 → 6.**

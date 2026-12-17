@@ -1,0 +1,1758 @@
+{
+  "format": "wiretype-vectors/1",
+  "cases": [
+    {
+      "name": "version-at-bound",
+      "kind": "descriptor",
+      "expect": {
+        "canonical": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":2147483647}",
+        "hash": "sha256:6ee9a2b0f12afab7f96dfd49bff4b4fbbf1bb2db26f5499bc82f5a3b95f784a3"
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":2147483647}"
+    },
+    {
+      "name": "version-above-bound",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_value",
+          "pointer": "/version"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":2147483648}"
+    },
+    {
+      "name": "printable-ascii-boundaries",
+      "kind": "descriptor",
+      "expect": {
+        "canonical": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\" ~\",\"name\":\"a\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}",
+        "hash": "sha256:074d2b6390a458c80aeea907db62f7f86b226eff0f4b748af7b4896bec6ed3fb"
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\" ~\",\"name\":\"a\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "ascii-control-character",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_value",
+          "pointer": "/fields/0/description"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"\\u001f\",\"name\":\"a\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "ascii-del-character",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_value",
+          "pointer": "/fields/0/description"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"\\u007f\",\"name\":\"a\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "referenced-count-at-bound",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "n",
+            "raw": 256,
+            "decimal": "256",
+            "double_bits": "4070000000000000"
+          },
+          {
+            "path": "entries[0]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[1]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[2]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[3]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[4]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[5]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[6]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[7]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[8]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[9]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[10]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[11]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[12]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[13]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[14]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[15]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[16]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[17]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[18]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[19]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[20]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[21]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[22]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[23]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[24]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[25]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[26]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[27]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[28]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[29]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[30]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[31]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[32]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[33]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[34]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[35]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[36]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[37]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[38]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[39]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[40]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[41]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[42]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[43]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[44]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[45]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[46]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[47]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[48]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[49]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[50]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[51]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[52]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[53]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[54]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[55]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[56]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[57]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[58]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[59]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[60]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[61]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[62]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[63]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[64]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[65]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[66]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[67]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[68]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[69]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[70]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[71]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[72]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[73]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[74]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[75]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[76]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[77]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[78]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[79]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[80]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[81]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[82]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[83]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[84]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[85]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[86]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[87]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[88]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[89]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[90]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[91]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[92]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[93]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[94]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[95]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[96]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[97]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[98]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[99]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[100]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[101]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[102]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[103]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[104]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[105]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[106]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[107]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[108]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[109]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[110]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[111]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[112]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[113]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[114]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[115]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[116]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[117]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[118]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[119]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[120]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[121]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[122]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[123]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[124]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[125]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[126]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[127]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[128]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[129]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[130]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[131]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[132]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[133]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[134]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[135]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[136]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[137]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[138]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[139]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[140]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[141]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[142]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[143]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[144]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[145]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[146]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[147]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[148]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[149]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[150]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[151]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[152]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[153]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[154]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[155]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[156]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[157]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[158]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[159]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[160]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[161]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[162]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[163]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[164]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[165]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[166]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[167]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[168]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[169]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[170]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[171]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[172]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[173]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[174]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[175]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[176]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[177]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[178]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[179]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[180]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[181]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[182]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[183]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[184]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[185]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[186]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[187]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[188]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[189]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[190]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[191]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[192]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[193]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[194]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[195]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[196]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[197]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[198]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[199]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[200]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[201]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[202]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[203]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[204]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[205]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[206]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[207]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[208]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[209]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[210]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[211]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[212]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[213]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[214]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[215]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[216]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[217]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[218]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[219]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[220]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[221]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[222]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[223]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[224]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[225]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[226]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[227]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[228]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[229]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[230]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[231]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[232]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[233]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[234]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[235]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[236]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[237]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[238]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[239]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[240]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[241]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[242]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[243]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[244]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[245]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[246]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[247]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[248]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[249]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[250]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[251]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[252]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[253]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[254]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          },
+          {
+            "path": "entries[255]",
+            "raw": 255,
+            "decimal": "255",
+            "double_bits": "406fe00000000000"
+          }
+        ],
+        "consumed_bytes": 258
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 16
+            }
+          },
+          {
+            "name": "entries",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 256,
+              "count_field": "n"
+            }
+          }
+        ]
+      },
+      "hex": "0100ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "name": "referenced-count-above-bound",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "count_exceeds_max",
+          "path": "entries",
+          "byte_offset": 2,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 16
+            }
+          },
+          {
+            "name": "entries",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 256,
+              "count_field": "n"
+            }
+          }
+        ]
+      },
+      "hex": "0101ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "name": "referenced-length-at-maximum-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "n",
+            "raw": 10,
+            "decimal": "10",
+            "double_bits": "4024000000000000"
+          },
+          {
+            "path": "data",
+            "raw": "ffffffffffffffffffff"
+          }
+        ],
+        "consumed_bytes": 11
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          }
+        ]
+      },
+      "hex": "0affffffffffffffffffff"
+    },
+    {
+      "name": "referenced-length-at-maximum-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0affffffffffffffffffff"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "data",
+          "raw": "ffffffffffffffffffff"
+        }
+      ]
+    }
+  ]
+}

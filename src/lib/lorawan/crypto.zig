@@ -1,6 +1,19 @@
+//! LoRaWAN cryptography: the `lorawan_crypto` library root.
+//!
+//! The re-exports below are the port of the OCaml library (docs/lns-port,
+//! authoritative per PORTING.md D4). The buffer-based functions further down
+//! predate the port and are kept for their existing callers.
+
 const std = @import("std");
 const aes = std.crypto.core.aes.Aes128;
 const cmac_impl = @import("cmac.zig");
+
+pub const Key = @import("crypto/key.zig");
+pub const Cmac = @import("crypto/cmac.zig");
+pub const Join = @import("crypto/join.zig");
+pub const Mic = @import("crypto/mic.zig");
+pub const Payload = @import("crypto/payload.zig");
+pub const PingSlot = @import("crypto/ping_slot.zig");
 
 pub const Error = error{ InvalidKeyLength, InvalidMessageLength, InvalidNonceLength, InvalidDirection, InvalidCounter, InvalidDevAddr, InvalidOutput, InvalidJoinAcceptLength, BadMic };
 pub const Direction = enum(u8) { up = 0, down = 1 };

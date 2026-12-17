@@ -1,0 +1,2296 @@
+{
+  "format": "wiretype-vectors/1",
+  "cases": [
+    {
+      "name": "bytes-modes-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "fixed",
+            "raw": "cafe"
+          },
+          {
+            "path": "empty",
+            "raw": ""
+          },
+          {
+            "path": "n",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "data",
+            "raw": "ab"
+          },
+          {
+            "path": "tail",
+            "raw": "cd00"
+          }
+        ],
+        "consumed_bytes": 6
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "bytes",
+              "length": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "bytes",
+              "length": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "bytes",
+              "rest": true,
+              "max_length": 2
+            }
+          }
+        ]
+      },
+      "hex": "cafe01abcd00"
+    },
+    {
+      "name": "bytes-modes-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "cafe01abcd00"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "bytes",
+              "length": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "bytes",
+              "length": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "bytes",
+              "rest": true,
+              "max_length": 2
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "fixed",
+          "raw": "cafe"
+        },
+        {
+          "path": "empty",
+          "raw": ""
+        },
+        {
+          "path": "data",
+          "raw": "ab"
+        },
+        {
+          "path": "tail",
+          "raw": "cd00"
+        }
+      ]
+    },
+    {
+      "name": "length_exceeds_max",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "length_exceeds_max",
+          "path": "data",
+          "byte_offset": 3,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "bytes",
+              "length": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "bytes",
+              "length": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "bytes",
+              "rest": true,
+              "max_length": 2
+            }
+          }
+        ]
+      },
+      "hex": "cafe0b"
+    },
+    {
+      "name": "rest-too-long",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "length_exceeds_max",
+          "path": "tail",
+          "byte_offset": 3,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "bytes",
+              "length": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "bytes",
+              "length": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "bytes",
+              "rest": true,
+              "max_length": 2
+            }
+          }
+        ]
+      },
+      "hex": "cafe00abcdef"
+    },
+    {
+      "name": "shared-fixed-size-error",
+      "kind": "encode",
+      "expect": {
+        "error": {
+          "code": "inconsistent_length",
+          "path": "empty"
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "bytes",
+              "length": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "bytes",
+              "length": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "bytes",
+              "rest": true,
+              "max_length": 2
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "fixed",
+          "raw": "cafe"
+        },
+        {
+          "path": "empty",
+          "raw": "ab"
+        },
+        {
+          "path": "n",
+          "raw": 1
+        },
+        {
+          "path": "data",
+          "raw": "ab"
+        },
+        {
+          "path": "tail",
+          "raw": "cd00"
+        }
+      ]
+    },
+    {
+      "name": "array-modes-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "fixed[0]",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "fixed[1]",
+            "raw": 2,
+            "decimal": "2",
+            "double_bits": "4000000000000000"
+          },
+          {
+            "path": "n",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "data[0]",
+            "raw": 3,
+            "decimal": "3",
+            "double_bits": "4008000000000000"
+          },
+          {
+            "path": "tail[0]",
+            "raw": 258,
+            "decimal": "258",
+            "double_bits": "4070200000000000"
+          }
+        ],
+        "consumed_bytes": 6
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count_field": "n"
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 16
+              },
+              "max_count": 2,
+              "until_end": true
+            }
+          }
+        ]
+      },
+      "hex": "010201030102"
+    },
+    {
+      "name": "array-modes-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "010201030102"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count_field": "n"
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 16
+              },
+              "max_count": 2,
+              "until_end": true
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "fixed[0]",
+          "raw": 1
+        },
+        {
+          "path": "fixed[1]",
+          "raw": 2
+        },
+        {
+          "path": "data[0]",
+          "raw": 3
+        },
+        {
+          "path": "tail[0]",
+          "raw": 258
+        }
+      ]
+    },
+    {
+      "name": "count_exceeds_max",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "count_exceeds_max",
+          "path": "data",
+          "byte_offset": 3,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count_field": "n"
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 16
+              },
+              "max_count": 2,
+              "until_end": true
+            }
+          }
+        ]
+      },
+      "hex": "010203"
+    },
+    {
+      "name": "until-end-partial",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "truncated",
+          "path": "tail[0]",
+          "byte_offset": 3,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count_field": "n"
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 16
+              },
+              "max_count": 2,
+              "until_end": true
+            }
+          }
+        ]
+      },
+      "hex": "01020001"
+    },
+    {
+      "name": "until-end-maximum",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "count_exceeds_max",
+          "path": "tail",
+          "byte_offset": 7,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count_field": "n"
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 16
+              },
+              "max_count": 2,
+              "until_end": true
+            }
+          }
+        ]
+      },
+      "hex": "0102000102030405"
+    },
+    {
+      "name": "sparse-variable-array",
+      "kind": "encode",
+      "expect": {
+        "error": {
+          "code": "missing_value",
+          "path": "data[0]"
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "fixed",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 2
+            }
+          },
+          {
+            "name": "empty",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count": 0
+            }
+          },
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "data",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 8
+              },
+              "max_count": 2,
+              "count_field": "n"
+            }
+          },
+          {
+            "name": "tail",
+            "type": {
+              "kind": "array",
+              "of": {
+                "kind": "uint",
+                "bits": 16
+              },
+              "max_count": 2,
+              "until_end": true
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "fixed[0]",
+          "raw": 1
+        },
+        {
+          "path": "fixed[1]",
+          "raw": 2
+        },
+        {
+          "path": "data[1]",
+          "raw": 3
+        }
+      ]
+    },
+    {
+      "name": "shared-length-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "n",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "a",
+            "raw": "ab"
+          },
+          {
+            "path": "b",
+            "raw": "cd"
+          }
+        ],
+        "consumed_bytes": 3
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "a",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "b",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          }
+        ]
+      },
+      "hex": "01abcd"
+    },
+    {
+      "name": "shared-length-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "01abcd"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "a",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "b",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "a",
+          "raw": "ab"
+        },
+        {
+          "path": "b",
+          "raw": "cd"
+        }
+      ]
+    },
+    {
+      "name": "inconsistent_length",
+      "kind": "encode",
+      "expect": {
+        "error": {
+          "code": "inconsistent_length",
+          "path": "n"
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "a",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "b",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "n",
+          "raw": 2
+        },
+        {
+          "path": "a",
+          "raw": "ab"
+        },
+        {
+          "path": "b",
+          "raw": "cd"
+        }
+      ]
+    },
+    {
+      "name": "conflicting-derivations",
+      "kind": "encode",
+      "expect": {
+        "error": {
+          "code": "inconsistent_length",
+          "path": "n"
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "n",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            }
+          },
+          {
+            "name": "a",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          },
+          {
+            "name": "b",
+            "type": {
+              "kind": "bytes",
+              "length_field": "n",
+              "max_length": 10
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "a",
+          "raw": "ab"
+        },
+        {
+          "path": "b",
+          "raw": "cdef"
+        }
+      ]
+    },
+    {
+      "name": "records-and-conditions-true-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "flag",
+            "raw": true
+          },
+          {
+            "path": "header.kind",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "header.n",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "body.kind",
+            "raw": 2,
+            "decimal": "2",
+            "double_bits": "4000000000000000"
+          },
+          {
+            "path": "body.optional",
+            "raw": 4,
+            "decimal": "4",
+            "double_bits": "4010000000000000"
+          },
+          {
+            "path": "body.data",
+            "raw": "ab"
+          },
+          {
+            "path": "body.selected",
+            "raw": false
+          },
+          {
+            "path": "choice",
+            "raw": 16,
+            "decimal": "16",
+            "double_bits": "4030000000000000"
+          }
+        ],
+        "consumed_bytes": 9
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "hex": "0101010204ab000010"
+    },
+    {
+      "name": "records-and-conditions-true-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0101010204ab000010"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "leaves": [
+        {
+          "path": "flag",
+          "raw": true
+        },
+        {
+          "path": "header.kind",
+          "raw": 1
+        },
+        {
+          "path": "body.kind",
+          "raw": 2
+        },
+        {
+          "path": "body.optional",
+          "raw": 4
+        },
+        {
+          "path": "body.data",
+          "raw": "ab"
+        },
+        {
+          "path": "body.selected",
+          "raw": false
+        },
+        {
+          "path": "choice",
+          "raw": 16
+        }
+      ]
+    },
+    {
+      "name": "records-and-conditions-false-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "flag",
+            "raw": false
+          },
+          {
+            "path": "header.kind",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "header.n",
+            "raw": 6,
+            "decimal": "6",
+            "double_bits": "4018000000000000"
+          },
+          {
+            "path": "body.kind",
+            "raw": 1,
+            "decimal": "1",
+            "double_bits": "3ff0000000000000"
+          },
+          {
+            "path": "body.selected",
+            "raw": true
+          },
+          {
+            "path": "choice",
+            "raw": "ab"
+          }
+        ],
+        "consumed_bytes": 6
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "hex": "0001060101ab"
+    },
+    {
+      "name": "records-and-conditions-false-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0001060101ab"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "leaves": [
+        {
+          "path": "flag",
+          "raw": false
+        },
+        {
+          "path": "header.kind",
+          "raw": 1
+        },
+        {
+          "path": "header.n",
+          "raw": 6
+        },
+        {
+          "path": "body.kind",
+          "raw": 1
+        },
+        {
+          "path": "body.selected",
+          "raw": true
+        },
+        {
+          "path": "choice",
+          "raw": "ab"
+        }
+      ]
+    },
+    {
+      "name": "unknown_case",
+      "kind": "decode",
+      "expect": {
+        "error": {
+          "code": "unknown_case",
+          "path": "body.selected",
+          "byte_offset": 4,
+          "bit_offset": null
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "hex": "00020601"
+    },
+    {
+      "name": "missing-switch-branch",
+      "kind": "encode",
+      "expect": {
+        "error": {
+          "code": "missing_value",
+          "path": "body.selected"
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "leaves": [
+        {
+          "path": "flag",
+          "raw": false
+        },
+        {
+          "path": "header.kind",
+          "raw": 2
+        },
+        {
+          "path": "header.n",
+          "raw": 6
+        },
+        {
+          "path": "body.kind",
+          "raw": 1
+        }
+      ]
+    },
+    {
+      "name": "inactive-field",
+      "kind": "encode",
+      "expect": {
+        "error": {
+          "code": "unexpected_value",
+          "path": "body.optional"
+        }
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flag",
+            "type": {
+              "kind": "bool"
+            }
+          },
+          {
+            "name": "header",
+            "type": {
+              "kind": "record",
+              "ref": "header"
+            }
+          },
+          {
+            "name": "body",
+            "type": {
+              "kind": "record",
+              "ref": "body"
+            }
+          },
+          {
+            "name": "choice",
+            "type": {
+              "kind": "switch",
+              "on": "flag",
+              "cases": [
+                {
+                  "value": true,
+                  "type": {
+                    "kind": "uint",
+                    "bits": 16
+                  }
+                }
+              ],
+              "default": {
+                "kind": "bytes",
+                "length": 1
+              }
+            }
+          }
+        ],
+        "types": {
+          "header": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "n",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              }
+            ]
+          },
+          "body": {
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                }
+              },
+              {
+                "name": "optional",
+                "type": {
+                  "kind": "uint",
+                  "bits": 8
+                },
+                "when": {
+                  "field": "kind",
+                  "in": [
+                    2,
+                    3
+                  ]
+                }
+              },
+              {
+                "name": "data",
+                "type": {
+                  "kind": "bytes",
+                  "length_field": "header.n",
+                  "max_length": 10
+                },
+                "when": {
+                  "field": "flag",
+                  "equals": true
+                }
+              },
+              {
+                "name": "selected",
+                "type": {
+                  "kind": "switch",
+                  "on": "header.kind",
+                  "cases": [
+                    {
+                      "value": 1,
+                      "type": {
+                        "kind": "bool"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "leaves": [
+        {
+          "path": "flag",
+          "raw": false
+        },
+        {
+          "path": "header.kind",
+          "raw": 1
+        },
+        {
+          "path": "header.n",
+          "raw": 6
+        },
+        {
+          "path": "body.kind",
+          "raw": 1
+        },
+        {
+          "path": "body.selected",
+          "raw": true
+        },
+        {
+          "path": "choice",
+          "raw": "ab"
+        },
+        {
+          "path": "body.optional",
+          "raw": 4
+        }
+      ]
+    },
+    {
+      "name": "dotted-bit-reference-decode",
+      "kind": "decode",
+      "expect": {
+        "leaves": [
+          {
+            "path": "flags.go",
+            "raw": true
+          },
+          {
+            "path": "flags.padding",
+            "raw": 0,
+            "decimal": "0",
+            "double_bits": "0000000000000000"
+          },
+          {
+            "path": "value",
+            "raw": 7,
+            "decimal": "7",
+            "double_bits": "401c000000000000"
+          }
+        ],
+        "consumed_bytes": 2
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 8,
+              "order": "lsb_first",
+              "fields": [
+                {
+                  "name": "go",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "padding",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 7
+                  },
+                  "constant": 0
+                }
+              ]
+            }
+          },
+          {
+            "name": "value",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "when": {
+              "field": "flags.go",
+              "equals": true
+            }
+          }
+        ]
+      },
+      "hex": "0107"
+    },
+    {
+      "name": "dotted-bit-reference-encode",
+      "kind": "encode",
+      "expect": {
+        "hex": "0107"
+      },
+      "schema": {
+        "format": "wiretype/1",
+        "id": "golden",
+        "version": 1,
+        "byte_order": "big",
+        "max_length": 1024,
+        "fields": [
+          {
+            "name": "flags",
+            "type": {
+              "kind": "bits",
+              "bits": 8,
+              "order": "lsb_first",
+              "fields": [
+                {
+                  "name": "go",
+                  "type": {
+                    "kind": "bool"
+                  }
+                },
+                {
+                  "name": "padding",
+                  "type": {
+                    "kind": "uint",
+                    "bits": 7
+                  },
+                  "constant": 0
+                }
+              ]
+            }
+          },
+          {
+            "name": "value",
+            "type": {
+              "kind": "uint",
+              "bits": 8
+            },
+            "when": {
+              "field": "flags.go",
+              "equals": true
+            }
+          }
+        ]
+      },
+      "leaves": [
+        {
+          "path": "flags.go",
+          "raw": true
+        },
+        {
+          "path": "value",
+          "raw": 7
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,250 @@
+{
+  "format": "wiretype-vectors/1",
+  "cases": [
+    {
+      "name": "explicit-defaults",
+      "kind": "descriptor",
+      "expect": {
+        "canonical": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"quote \\\" slash \\\\\",\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}",
+        "hash": "sha256:383724633b7ff3fa70c017e3da9601efec754e5a99dbeb50868a328549daa811"
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"quote \\\" slash \\\\\",\"max\":255,\"min\":0,\"name\":\"x\",\"offset\":\"0\",\"scale\":\"1\",\"symbols\":[],\"type\":{\"bits\":8,\"endian\":\"big\",\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"trailing\":\"reject\",\"types\":{},\"version\":1}"
+    },
+    {
+      "name": "implicit-defaults",
+      "kind": "descriptor",
+      "expect": {
+        "canonical": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"quote \\\" slash \\\\\",\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}",
+        "hash": "sha256:383724633b7ff3fa70c017e3da9601efec754e5a99dbeb50868a328549daa811"
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"quote \\\" slash \\\\\",\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "json-escape",
+      "kind": "descriptor",
+      "expect": {
+        "canonical": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"quote \\\" slash \\\\\",\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}",
+        "hash": "sha256:383724633b7ff3fa70c017e3da9601efec754e5a99dbeb50868a328549daa811"
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"description\":\"quote \\\" slash \\\\\",\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"\\u0067olden\",\"max_length\":1024,\"version\":1,\"trailing\":\"reject\"}"
+    },
+    {
+      "name": "integer-negative-zero",
+      "kind": "descriptor",
+      "expect": {
+        "canonical": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":0,\"version\":1}",
+        "hash": "sha256:18eec89052d4568cd1df6dad66788360a28a5cdf2faea08cd9148dfc36f062dd"
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":-0,\"version\":1}"
+    },
+    {
+      "name": "invalid_json",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_json",
+          "pointer": ""
+        }
+      },
+      "input": "{"
+    },
+    {
+      "name": "unsupported_format",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "unsupported_format",
+          "pointer": "/format"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/2\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "unknown_attribute",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "unknown_attribute",
+          "pointer": "/a~1b~0c"
+        }
+      },
+      "input": "{\"a/b~c\":1,\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "missing_attribute",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "missing_attribute",
+          "pointer": "/byte_order"
+        }
+      },
+      "input": "{\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "invalid_value",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_value",
+          "pointer": "/fields/0/unit"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"},\"unit\":\"\\u00b5\"}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "invalid_name",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_name",
+          "pointer": "/fields/0/name"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"X\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "duplicate_name",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "duplicate_name",
+          "pointer": "/fields/1/name"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}},{\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "duplicate-json-key",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "duplicate_name",
+          "pointer": "/format"
+        }
+      },
+      "input": "{\"format\":\"wiretype/1\",\"format\":\"wiretype/1\"}"
+    },
+    {
+      "name": "duplicate_value",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "duplicate_value",
+          "pointer": "/fields/0/symbols/1/value"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"symbols\":[{\"name\":\"a\",\"value\":0},{\"name\":\"b\",\"value\":0}],\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "unknown_type",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "unknown_type",
+          "pointer": "/fields/0/type/ref"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"type\":{\"kind\":\"record\",\"ref\":\"missing\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "recursive_type",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "recursive_type",
+          "pointer": "/types/a/fields/0/type/ref"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"types\":{\"a\":{\"fields\":[{\"name\":\"x\",\"type\":{\"kind\":\"record\",\"ref\":\"a\"}}]}},\"version\":1}"
+    },
+    {
+      "name": "unresolved_reference",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "unresolved_reference",
+          "pointer": "/fields/0/type/length_field"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"b\",\"type\":{\"kind\":\"bytes\",\"length_field\":\"x\",\"max_length\":10}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "forward_reference",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "forward_reference",
+          "pointer": "/fields/0/type/length_field"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"b\",\"type\":{\"kind\":\"bytes\",\"length_field\":\"x\",\"max_length\":10}},{\"name\":\"x\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "reference_type_mismatch",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "reference_type_mismatch",
+          "pointer": "/fields/1/type/length_field"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"type\":{\"kind\":\"bool\"}},{\"name\":\"b\",\"type\":{\"kind\":\"bytes\",\"length_field\":\"x\",\"max_length\":10}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "invalid_width",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_width",
+          "pointer": "/fields/0/type/bits"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"type\":{\"bits\":12,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "bit_group_mismatch",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "bit_group_mismatch",
+          "pointer": "/fields/0/type/fields"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"type\":{\"bits\":8,\"fields\":[{\"name\":\"a\",\"type\":{\"bits\":7,\"kind\":\"uint\"}}],\"kind\":\"bits\",\"order\":\"msb_first\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "invalid_decimal",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "invalid_decimal",
+          "pointer": "/fields/0/scale"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"x\",\"scale\":\"0\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "misplaced_rest",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "misplaced_rest",
+          "pointer": "/fields/0/type/rest"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"a\",\"type\":{\"kind\":\"bytes\",\"max_length\":1,\"rest\":true}},{\"name\":\"b\",\"type\":{\"bits\":8,\"kind\":\"uint\"}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    },
+    {
+      "name": "zero_width_element",
+      "kind": "descriptor",
+      "expect": {
+        "error": {
+          "code": "zero_width_element",
+          "pointer": "/fields/0/type/of"
+        }
+      },
+      "input": "{\"byte_order\":\"big\",\"fields\":[{\"name\":\"a\",\"type\":{\"count\":1,\"kind\":\"array\",\"max_count\":1,\"of\":{\"kind\":\"bytes\",\"length\":0}}}],\"format\":\"wiretype/1\",\"id\":\"golden\",\"max_length\":1024,\"version\":1}"
+    }
+  ]
+}
