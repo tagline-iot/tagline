@@ -34,6 +34,16 @@ test {
     _ = @import("lib/db/lns_storage/test/db_test.zig");
     _ = @import("lib/compat/ocaml_fmt.zig");
     _ = @import("lib/compat/yojson.zig");
+    _ = @import("app/lns/domain.zig");
+    _ = @import("app/lns/domain/test/identifiers_test.zig");
+    _ = @import("app/lns/domain/test/fcnt_up_test.zig");
+    _ = @import("app/lns/domain/test/join_allocation_test.zig");
+    _ = @import("app/lns/domain/test/dedup_resolution_test.zig");
+    _ = @import("app/lns/domain/test/downlink_test.zig");
+    _ = @import("app/lns/domain/test/payload_acceptance.zig");
+    _ = @import("app/lns/domain/test/tx_reservation_acceptance.zig");
+    _ = @import("app/lns/domain/test/class_b_acceptance.zig");
+    _ = @import("app/lns/domain/test/class_c_acceptance.zig");
     _ = @import("app/lns/launcher.zig");
     _ = @import("app/lns/launcher/test/protocol_test.zig");
     _ = @import("app/lns/launcher/test/windows_codec_test.zig");
