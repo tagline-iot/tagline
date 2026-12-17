@@ -37,6 +37,26 @@ pub const Socket = struct {
         };
     }
 
+    /// Binds to an IPv4 or IPv6 `sockaddr`.
+    pub fn bindAddress(self: Socket, address: *const uv_mod.c.sockaddr) BindError!void {
+        self.state.handle.bind(address) catch |err| switch (err) {
+            error.AddressInUse => return error.AddressInUse,
+            else => return error.BindFailed,
+        };
+    }
+
+    /// Adopts an inherited, already bound datagram socket (for example from
+    /// systemd socket activation). `close` closes `fd`.
+    pub fn open(self: Socket, fd: std.posix.socket_t) !void {
+        try self.state.handle.open(fd);
+    }
+
+    /// Sends now, without queueing: `error.WouldBlock` when the kernel
+    /// buffer is full.
+    pub fn trySend(self: Socket, address: *const uv_mod.c.sockaddr, data: []const u8) !void {
+        try self.state.handle.trySend(address, data);
+    }
+
     pub fn setData(self: Socket, data: ?*anyopaque) void {
         self.state.data = data;
     }

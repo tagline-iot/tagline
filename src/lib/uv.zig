@@ -222,6 +222,17 @@ pub const Udp = struct {
         try check(c.uv_udp_bind(self.handle, @ptrCast(&addr), c.UV_UDP_REUSEADDR));
     }
 
+    /// Binds to an IPv4 or IPv6 `sockaddr` (no `SO_REUSEADDR`).
+    pub fn bind(self: Udp, addr: *const c.sockaddr) !void {
+        try check(c.uv_udp_bind(self.handle, addr, 0));
+    }
+
+    /// Adopts an existing, already bound datagram socket (`uv_udp_open`).
+    /// Closing the handle closes `fd`.
+    pub fn open(self: Udp, fd: std.posix.socket_t) !void {
+        try check(c.uv_udp_open(self.handle, @intCast(fd)));
+    }
+
     pub fn fileno(self: Udp) !std.posix.socket_t {
         var fd: c.uv_os_fd_t = undefined;
         try check(c.uv_fileno(self.asHandle(), &fd));

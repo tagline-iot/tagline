@@ -23,6 +23,8 @@ test {
     _ = @import("lib/lorawan/gwmp/udp_uplink.zig");
     _ = @import("lib/lorawan/gwmp/test/sd_daemon_test.zig");
     _ = @import("lib/lorawan/gwmp/test/udp_session_test.zig");
+    _ = @import("lib/lorawan/gwmp/test/gateway_snapshot_test.zig");
+    _ = @import("lib/lorawan/gwmp/test/udp_listener_test.zig");
     _ = @import("lib/lorawan/codec/test/mac_command_test.zig");
     _ = @import("lib/compat/buffer.zig");
     _ = @import("lib/thrift/wire/test/thrift_wire_test.zig");

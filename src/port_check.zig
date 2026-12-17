@@ -54,6 +54,17 @@ test {
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/payload_test.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/crypto/test/ping_slot_acceptance.zig"));
     std.testing.refAllDecls(@import("lib/lorawan/gateway_core.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/gateway_snapshot.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/gwmp.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/gwmp_json.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/sd_daemon.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/udp_listener.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/udp_session.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/gwmp/udp_uplink.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/region.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/region/airtime.zig"));
+    std.testing.refAllDecls(@import("lib/lorawan/region/eu868.zig"));
     std.testing.refAllDecls(@import("lib/observability.zig"));
     std.testing.refAllDecls(@import("lib/observability/export.zig"));
     std.testing.refAllDecls(@import("lib/observability/export/export_buffer.zig"));

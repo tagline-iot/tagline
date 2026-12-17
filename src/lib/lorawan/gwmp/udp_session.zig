@@ -218,10 +218,13 @@ pub const Session = struct {
     /// An independent copy (OCaml values are persistent).
     pub fn clone(self: *const Session) Allocator.Error!Session {
         var s = self.*;
+        // `clone` sizes for the current count: restore the preallocation.
         s.gateways = try self.gateways.clone(self.gpa);
         errdefer s.gateways.deinit(self.gpa);
+        try s.gateways.ensureTotalCapacity(self.gpa, self.max_gateways);
         s.rejected_seen = try self.rejected_seen.clone(self.gpa);
         errdefer s.rejected_seen.deinit(self.gpa);
+        try s.rejected_seen.ensureTotalCapacity(self.gpa, self.max_gateways);
         if (self.allowlist) |a| s.allowlist = try a.clone(self.gpa);
         return s;
     }
