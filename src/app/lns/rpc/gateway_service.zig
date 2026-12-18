@@ -8,8 +8,7 @@ const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const Notifier = @import("notifier.zig");
-const HandoffGuard = @import("handoff_guard.zig").HandoffGuard;
-const HandoffDecision = @import("handoff_guard.zig").Decision;
+const JoinClient = @import("../join_client.zig");
 const Authenticator = @import("authenticator.zig").Authenticator;
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -105,10 +104,10 @@ pub const Service = struct {
     services: *ServiceEnv,
     authenticator: *Authenticator,
     notifier: Notifier.Notifier,
-    handoffs: HandoffGuard,
+    join_client: *JoinClient.Client,
 
-    pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator, notifier: Notifier.Notifier, handoffs: HandoffGuard) Service {
-        return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator, .notifier = notifier, .handoffs = handoffs };
+    pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator, notifier: Notifier.Notifier, join_client: *JoinClient.Client) Service {
+        return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator, .notifier = notifier, .join_client = join_client };
     }
     pub fn handler(self: *Service) Handler {
         return .{ .service = self };
@@ -189,6 +188,11 @@ fn CallState(comptime Call: type) type {
         write_value: ?InputWrite = null,
         auth_pending: bool = true,
         store_pending: bool = false,
+        join_pending: bool = false,
+        delete_lease_active: bool = false,
+        delete_lease_token: ?[]const u8 = null,
+        pending_response: ?Response = null,
+        pending_error: ?ApiError = null,
         completed: bool = false,
         handler_done: ?*const fn (*Operation, anyerror!Result(Response, ApiError)) void = null,
         authorized: ?RequestContext.Authorized = null,
@@ -279,7 +283,65 @@ fn CallState(comptime Call: type) type {
             const parsed = self.parseId();
             if (parsed == .err) return self.finishApi(parsed.err);
             self.id = parsed.ok;
-            self.startStore(.write);
+            self.beginDeleteLease();
+        }
+
+        fn beginDeleteLease(self: *Self) void {
+            self.join_pending = true;
+            self.service.join_client.beginGatewayHandoffQuiescence(self.arena(), self.authorized.?.trace, self.authorized.?.request_id, self.authorized.?.tenant, self.id.?, self, deleteLeaseAcquired);
+        }
+
+        fn deleteLeaseAcquired(raw: ?*anyopaque, result: Result(JoinClient.Join.GatewayHandoffQuiescence, JoinClient.CommissioningError)) void {
+            const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.join_pending = false;
+            switch (result) {
+                .err => self.pending_error = joinError(self.arena(), result.err),
+                .ok => |lease| {
+                    self.delete_lease_token = self.arena().dupe(u8, lease.token) catch {
+                        self.pending_error = .internal;
+                        self.releaseDeleteLease(lease.token);
+                        return;
+                    };
+                    self.delete_lease_active = true;
+                    if (lease.retained_handoff_ids.len != 0) {
+                        const refs = self.arena().alloc(ApiErrors.ResourceRef, lease.retained_handoff_ids.len) catch {
+                            self.pending_error = .internal;
+                            self.releaseDeleteLease(lease.token);
+                            return;
+                        };
+                        for (lease.retained_handoff_ids, refs) |id, *ref| ref.* = .{ .resource = "join_accept_handoff", .id = id };
+                        self.pending_error = .{ .resource_in_use = refs };
+                        self.releaseDeleteLease(lease.token);
+                    } else if (!self.isActive()) {
+                        self.releaseDeleteLease(lease.token);
+                    } else {
+                        self.startStore(.write);
+                    }
+                },
+            }
+            if (self.pending_error != null and self.delete_lease_active == false) self.finishDeleteSequence();
+            self.maybeDestroy();
+        }
+
+        fn releaseDeleteLease(self: *Self, token: []const u8) void {
+            self.join_pending = true;
+            self.service.join_client.endGatewayHandoffQuiescence(self.arena(), self.authorized.?.trace, self.authorized.?.request_id, self.authorized.?.tenant, self.id.?, token, self, deleteLeaseReleased);
+        }
+
+        fn deleteLeaseReleased(raw: ?*anyopaque, result: Result(void, JoinClient.CommissioningError)) void {
+            const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.join_pending = false;
+            self.delete_lease_active = false;
+            if (result == .err and self.pending_error == null) self.pending_error = joinError(self.arena(), result.err);
+            self.finishDeleteSequence();
+            self.maybeDestroy();
+        }
+
+        fn finishDeleteSequence(self: *Self) void {
+            if (self.completed) return;
+            if (self.pending_error) |err| self.finishApi(err) else if (self.pending_response) |response| {
+                if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .ok = response });
+            }
         }
 
         fn startStore(self: *Self, mode: StoreCall.Mode) void {
@@ -367,40 +429,30 @@ fn CallState(comptime Call: type) type {
             };
         }
         fn writeDelete(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
-            const Ctx = struct { self: *Self, db: *Store.T };
-            const context = Ctx{ .self = self, .db = db };
-            const decision = self.service.handoffs.run(self.authorized.?.tenant, self.id.?, @constCast(&context), struct {
-                fn visit(raw: *anyopaque, ids: []const []const u8) HandoffDecision {
-                    const c: *const Ctx = @ptrCast(@alignCast(raw));
-                    if (ids.len != 0) {
-                        const refs = c.self.arena().alloc(ApiErrors.ResourceRef, ids.len) catch return .{ .err = .internal };
-                        for (ids, refs) |id, *ref| ref.* = .{ .resource = "join_accept_handoff", .id = id };
-                        return .{ .err = .{ .resource_in_use = refs } };
-                    }
-                    const row = Store.Management.Gateways.get(c.db, c.self.arena(), c.self.authorized.?.tenant, c.self.id.?);
-                    const value = switch (row) {
-                        .ok => |v| v,
-                        .err => |e| return .{ .err = ApiErrors.ofManagement(.{ .resource = "gateway", .id = c.self.raw_id.?, .field = "gateway_eui" }, e) },
-                    };
-                    return switch (Store.Management.Gateways.delete(c.db, c.self.arena(), c.self.authorized.?.tenant, c.self.management_context.?, c.self.id.?, value.revision)) {
-                        .ok => .{ .ok = {} },
-                        .err => |e| if (e == .resource_in_use)
-                            .{ .err = .{ .resource_in_use = gatewayDependents(c.self.arena(), c.db, c.self.authorized.?.tenant, c.self.id.?) catch return .{ .err = .internal } } }
-                        else
-                            .{ .err = ApiErrors.ofManagement(.{ .resource = "gateway", .id = c.self.raw_id.?, .field = "gateway_eui" }, e) },
-                    };
-                }
-            }.visit);
-            return switch (decision) {
+            const row = Store.Management.Gateways.get(db, self.arena(), self.authorized.?.tenant, self.id.?);
+            const value = switch (row) {
+                .ok => |v| v,
+                .err => |e| return .{ .ok = .{ .err = ApiErrors.ofManagement(.{ .resource = "gateway", .id = self.raw_id.?, .field = "gateway_eui" }, e) } },
+            };
+            return switch (Store.Management.Gateways.delete(db, self.arena(), self.authorized.?.tenant, self.management_context.?, self.id.?, value.revision)) {
                 .ok => .{ .ok = .{ .ok = .{ .deleted = {} } } },
-                .err => |e| .{ .ok = .{ .err = e } },
+                .err => |e| if (e == .resource_in_use)
+                    .{ .ok = .{ .err = .{ .resource_in_use = gatewayDependents(self.arena(), db, self.authorized.?.tenant, self.id.?) catch return .{ .ok = .{ .err = .internal } } } } }
+                else
+                    .{ .ok = .{ .err = ApiErrors.ofManagement(.{ .resource = "gateway", .id = self.raw_id.?, .field = "gateway_eui" }, e) } },
             };
         }
 
         fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
             const outcome = result catch {
-                self.handler_done.?(&self.operation, error.StorageFailed);
                 self.store_pending = false;
+                if (self.method == .delete) {
+                    self.pending_error = .{ .unavailable = .storage_unavailable };
+                    self.releaseDeleteLease(self.delete_lease_token.?);
+                    self.maybeDestroy();
+                    return;
+                }
+                self.handler_done.?(&self.operation, error.StorageFailed);
                 self.maybeDestroy();
                 return;
             };
@@ -412,6 +464,19 @@ fn CallState(comptime Call: type) type {
                     else => unreachable,
                 } } });
             }
+            if (self.method == .delete) {
+                switch (outcome) {
+                    .err => |err| self.pending_error = err,
+                    .ok => |inner| switch (inner) {
+                        .ok => |v| self.pending_response = v,
+                        .err => |err| self.pending_error = err,
+                    },
+                }
+                self.store_pending = false;
+                self.releaseDeleteLease(self.delete_lease_token.?);
+                self.maybeDestroy();
+                return;
+            }
             switch (outcome) {
                 .err => |err| self.handler_done.?(&self.operation, .{ .err = err }),
                 .ok => |inner| switch (inner) {
@@ -422,6 +487,7 @@ fn CallState(comptime Call: type) type {
             self.store_pending = false;
             self.maybeDestroy();
         }
+
         fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "gateway", .id = "", .field = "" }, err);
         }
@@ -506,7 +572,7 @@ fn CallState(comptime Call: type) type {
             self.maybeDestroy();
         }
         fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending or self.store_pending) return;
+            if (!self.completed or self.auth_pending or self.store_pending or self.join_pending) return;
             self.arena_state.deinit();
             self.service.allocator.destroy(self);
         }
@@ -581,6 +647,19 @@ fn copyInputWrite(arena: Allocator, value: anytype) Allocator.Error!InputWrite {
         .enabled = value.enabled,
         .beacon_enabled = value.beacon_enabled,
         .class_b_downlink = value.class_b_downlink,
+    };
+}
+
+fn joinError(arena: Allocator, err: JoinClient.CommissioningError) ApiError {
+    return switch (err) {
+        .unavailable, .timeout, .not_found, .conflict => .{ .unavailable = .join_service_unavailable },
+        .invalid_argument => |v| .{ .invalid = .{ .field = v.field, .reason = v.reason } },
+        .overloaded => |v| .{ .overloaded = .{ .retry_after_ms = v.retry_after_ms } },
+        .resource_in_use => |refs| blk: {
+            const out = arena.alloc(ApiErrors.ResourceRef, refs.len) catch break :blk .internal;
+            for (refs, out) |ref, *dest| dest.* = .{ .resource = ref.resource, .id = ref.id };
+            break :blk .{ .resource_in_use = out };
+        },
     };
 }
 

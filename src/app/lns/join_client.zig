@@ -210,7 +210,7 @@ pub const Client = struct {
                 const gateway = v.gateway.toString();
                 return .{ .ctx = ctx, .tenant_id = try a.dupe(u8, v.tenant.toString()), .gateway_eui = try a.dupe(u8, &gateway) };
             }
-        }.args, .{ .tenant = tenant_id, .gateway = gateway_eui });
+        }.args, GatewayLease{ .tenant = tenant_id, .gateway = gateway_eui });
     }
 
     /// Release a gateway handoff lease. Releasing after a lost reply is safe.
