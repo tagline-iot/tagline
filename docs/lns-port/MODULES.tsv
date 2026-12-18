@@ -215,7 +215,7 @@ lib/lns_rpc/auth_limit.ml	y	89	module	library:lns_rpc	7	src/app/lns/rpc/auth_lim
 lib/lns_rpc/authenticator.ml	y	193	module	library:lns_rpc	7	src/app/lns/rpc/authenticator.zig	y
 lib/lns_rpc/derivation.ml	y	32	module	library:lns_rpc	7	src/app/lns/rpc/derivation.zig	y
 lib/lns_rpc/device_group_service.ml	y	270	module	library:lns_rpc	7	src/app/lns/rpc/device_group_service.zig	y
-lib/lns_rpc/device_profile_service.ml	y	359	module	library:lns_rpc	7	src/app/lns/rpc/device_profile_service.zig	n
+lib/lns_rpc/device_profile_service.ml	y	359	module	library:lns_rpc	7	src/app/lns/rpc/device_profile_service.zig	y
 lib/lns_rpc/device_service.ml	y	577	module	library:lns_rpc	7	src/app/lns/rpc/device_service.zig	n
 lib/lns_rpc/downlink_service.ml	y	661	module	library:lns_rpc	7	src/app/lns/rpc/downlink_service.zig	n
 lib/lns_rpc/event_service.ml	y	322	module	library:lns_rpc	7	src/app/lns/rpc/event_service.zig	n
