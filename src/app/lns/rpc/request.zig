@@ -84,6 +84,7 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
         const AuthOperation = Authenticator.Operation(*Self);
         const HandlerDone = *const fn (*Self, anyerror!Result(T, ApiError.ApiError)) void;
         const Handler = *const fn (Context, RequestContext.Authorized, HandlerDone) void;
+        pub const Retired = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
         auth_operation: AuthOperation = undefined,
         timer: AsyncCore.Clock.Timer = .{ .task = .{ .run = timerFired } },
@@ -101,6 +102,8 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
         finished: bool = false,
         span_started: bool = false,
         required_scope: ?Scope = null,
+        retired: ?Retired = null,
+        auth_retired: bool = false,
 
         pub fn start(
             self: *Self,
@@ -112,6 +115,7 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
             limiter: ?*AuthLimit.Limiter,
             deadline_seconds: ?f64,
             thrift_context: ?*const Common.RequestContext,
+            retired: ?Retired,
             handler: Handler,
             done: *const fn (Context, Outcome(T, Exc)) void,
         ) error{InvalidArgument}!void {
@@ -123,10 +127,12 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
                 .done = done,
                 .handler = handler,
                 .required_scope = required,
+                .retired = retired,
             };
             const validated = RequestContext.validate(scoping, env.generator, thrift_context);
             switch (validated) {
                 .err => |err| {
+                    self.retireAuth();
                     self.finishApiError(err, null, false);
                     return;
                 },
@@ -153,6 +159,7 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
         }
 
         fn authDone(self: *Self, result: Result(Principal, ApiError.ApiError)) void {
+            defer self.retireAuth();
             if (self.finished) return;
             switch (result) {
                 .err => |err| self.finishApiError(err, .rejected, true),
@@ -161,6 +168,12 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
                     .ok => |authorized| self.handler(self.context, authorized.withTrace(self.trace_context), handlerDone),
                 },
             }
+        }
+
+        fn retireAuth(self: *Self) void {
+            if (self.auth_retired) return;
+            self.auth_retired = true;
+            if (self.retired) |callback| callback.call(callback.context);
         }
 
         fn timerFired(task: *AsyncCore.Task) void {
