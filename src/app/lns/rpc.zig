@@ -7,6 +7,7 @@ pub const StringListJson = @import("rpc/string_list_json.zig");
 pub const SecretHash = @import("rpc/secret_hash.zig");
 pub const Timestamp = @import("rpc/timestamp.zig");
 pub const AuthLimit = @import("rpc/auth_limit.zig");
+pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
 pub const Principal = @import("rpc/principal.zig").Principal;
 pub const ApiError = @import("rpc/api_error.zig");

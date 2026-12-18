@@ -70,6 +70,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/rpc/common.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/derivation.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/devices.zig"));
+    std.testing.refAllDecls(@import("app/lns/rpc/key_cache.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/log.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/network.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/notifier.zig"));
