@@ -209,7 +209,7 @@ lib/lns_runtime/lns_runtime.ml	y	3529	root	library:lns_runtime	7	src/app/lns/run
 lib/lns_rpc/api_error.ml	y	248	module	library:lns_rpc	7	src/app/lns/rpc/api_error.zig	y
 lib/lns_rpc/api_key.ml	y	72	module	library:lns_rpc	7	src/app/lns/rpc/api_key.zig	y
 lib/lns_rpc/api_key_service.ml	y	284	module	library:lns_rpc	7	src/app/lns/rpc/api_key_service.zig	y
-lib/lns_rpc/application_service.ml	y	249	module	library:lns_rpc	7	src/app/lns/rpc/application_service.zig	n
+lib/lns_rpc/application_service.ml	y	249	module	library:lns_rpc	7	src/app/lns/rpc/application_service.zig	y
 lib/lns_rpc/area_service.ml	y	255	module	library:lns_rpc	7	src/app/lns/rpc/area_service.zig	n
 lib/lns_rpc/auth_limit.ml	y	89	module	library:lns_rpc	7	src/app/lns/rpc/auth_limit.zig	y
 lib/lns_rpc/authenticator.ml	y	193	module	library:lns_rpc	7	src/app/lns/rpc/authenticator.zig	y
