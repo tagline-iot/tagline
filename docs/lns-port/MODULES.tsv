@@ -220,7 +220,7 @@ lib/lns_rpc/device_service.ml	y	577	module	library:lns_rpc	7	src/app/lns/rpc/dev
 lib/lns_rpc/downlink_service.ml	y	661	module	library:lns_rpc	7	src/app/lns/rpc/downlink_service.zig	y
 lib/lns_rpc/event_service.ml	y	322	module	library:lns_rpc	7	src/app/lns/rpc/event_service.zig	y
 lib/lns_rpc/gateway_service.ml	y	433	module	library:lns_rpc	7	src/app/lns/rpc/gateway_service.zig	y
-lib/lns_rpc/handler_support.ml	y	211	module	library:lns_rpc	7	src/app/lns/rpc/handler_support.zig	n
+lib/lns_rpc/handler_support.ml	y	211	module	library:lns_rpc	7	src/app/lns/rpc/handler_support.zig	y
 lib/lns_rpc/key_cache.ml	y	117	module	library:lns_rpc	7	src/app/lns/rpc/key_cache.zig	y
 lib/lns_rpc/log.ml	n	7	module	library:lns_rpc	7	src/app/lns/rpc/log.zig	y
 lib/lns_rpc/network_policy_service.ml	y	298	module	library:lns_rpc	7	src/app/lns/rpc/network_policy_service.zig	y

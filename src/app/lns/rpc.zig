@@ -21,6 +21,7 @@ pub const DownlinkService = @import("rpc/downlink_service.zig");
 pub const EventService = @import("rpc/event_service.zig");
 pub const GatewayService = @import("rpc/gateway_service.zig");
 pub const UplinkService = @import("rpc/uplink_service.zig");
+pub const HandlerSupport = @import("rpc/handler_support.zig");
 pub const Request = @import("rpc/request.zig");
 pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
@@ -104,6 +105,7 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(UplinkService.Service);
     std.testing.refAllDecls(UplinkService.Handler);
     std.testing.refAllDecls(Traffic.UplinkService.AsyncDispatcher(UplinkService.Handler, @import("../../lib/thrift/transport.zig").Call));
+    std.testing.refAllDecls(HandlerSupport);
     std.testing.refAllDecls(EventService.Pollers);
     std.testing.refAllDecls(EventService.Service);
     std.testing.refAllDecls(EventService.Handler);
