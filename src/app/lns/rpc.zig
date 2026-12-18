@@ -8,6 +8,7 @@ pub const SecretHash = @import("rpc/secret_hash.zig");
 pub const Timestamp = @import("rpc/timestamp.zig");
 pub const AuthLimit = @import("rpc/auth_limit.zig");
 pub const Authenticator = @import("rpc/authenticator.zig").Authenticator;
+pub const ApiKeyService = @import("rpc/api_key_service.zig");
 pub const Request = @import("rpc/request.zig");
 pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
@@ -40,6 +41,7 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(Authenticator.Operation(void));
     std.testing.refAllDecls(Request);
     std.testing.refAllDecls(Request.Operation(void, void, union(enum) { none: void }));
+    std.testing.refAllDecls(ApiKeyService);
     std.testing.refAllDecls(Derivation.Pool);
     std.testing.refAllDecls(Principal);
     std.testing.refAllDecls(ApiError);
