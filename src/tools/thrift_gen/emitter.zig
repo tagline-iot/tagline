@@ -39,16 +39,16 @@ pub const Error = Allocator.Error || Writer.Error;
 // --- names ------------------------------------------------------------------
 
 const keywords = [_][]const u8{
-    "addrspace",  "align",     "allowzero", "and",       "anyframe",    "anytype",  "asm",        "break",
-    "callconv",   "catch",     "comptime",  "const",     "continue",    "defer",    "else",       "enum",
-    "errdefer",   "error",     "export",    "extern",    "fn",          "for",      "if",         "inline",
-    "linksection", "noalias",  "noinline",  "nosuspend", "opaque",      "or",       "orelse",     "packed",
-    "pub",        "resume",    "return",    "struct",    "suspend",     "switch",   "test",       "threadlocal",
-    "try",        "union",     "unreachable", "var",     "volatile",    "while",    "true",       "false",
-    "null",       "undefined", "bool",      "void",      "type",        "anyerror", "anyopaque",  "noreturn",
-    "isize",      "usize",     "comptime_int", "comptime_float", "c_int", "c_uint", "c_long", "c_ulong",
-    "c_short",    "c_ushort",  "c_longlong", "c_ulonglong", "c_char",   "c_longdouble", "f16", "f32",
-    "f64",        "f80",       "f128",
+    "addrspace",   "align",     "allowzero",    "and",            "anyframe", "anytype",      "asm",       "break",
+    "callconv",    "catch",     "comptime",     "const",          "continue", "defer",        "else",      "enum",
+    "errdefer",    "error",     "export",       "extern",         "fn",       "for",          "if",        "inline",
+    "linksection", "noalias",   "noinline",     "nosuspend",      "opaque",   "or",           "orelse",    "packed",
+    "pub",         "resume",    "return",       "struct",         "suspend",  "switch",       "test",      "threadlocal",
+    "try",         "union",     "unreachable",  "var",            "volatile", "while",        "true",      "false",
+    "null",        "undefined", "bool",         "void",           "type",     "anyerror",     "anyopaque", "noreturn",
+    "isize",       "usize",     "comptime_int", "comptime_float", "c_int",    "c_uint",       "c_long",    "c_ulong",
+    "c_short",     "c_ushort",  "c_longlong",   "c_ulonglong",    "c_char",   "c_longdouble", "f16",       "f32",
+    "f64",         "f80",       "f128",
 };
 
 /// Names the generated file defines itself; IDL names never take them.
@@ -384,7 +384,7 @@ const Emitter = struct {
         try w.print("{s}    try r.enter();\n{s}    defer r.leave();\n", .{ indent, indent });
         for (fields, 0..) |f, i| {
             const T = try e.typeExpr(scope, f.typ);
-            try w.print("{s}    var f{d}: ?{s}{s} = null;\n", .{ indent, i, if (try e.boxed(scope, f)) "*const " else "", T });
+            try w.print("{s}    var v{d}: ?{s}{s} = null;\n", .{ indent, i, if (try e.boxed(scope, f)) "*const " else "", T });
         }
         try w.print("{s}    while (true) {{\n{s}        switch (try r.readFieldHeader()) {{\n{s}            .stop => break,\n{s}            .field => |h| {{\n", .{ indent, indent, indent, indent });
         for (fields, 0..) |f, i| {
@@ -394,7 +394,7 @@ const Emitter = struct {
                 try std.fmt.allocPrint(e.arena, "try tg.box({s}, arena, try {s}(r, arena))", .{ T, dec })
             else
                 try std.fmt.allocPrint(e.arena, "try {s}(r, arena)", .{dec});
-            try w.print("{s}                if (h.id == {d} and h.ty == {s}) {{\n{s}                    f{d} = {s};\n{s}                    continue;\n{s}                }}\n", .{ indent, f.id.value, try e.wireType(scope, f.typ), indent, i, value, indent, indent });
+            try w.print("{s}                if (h.id == {d} and h.ty == {s}) {{\n{s}                    v{d} = {s};\n{s}                    continue;\n{s}                }}\n", .{ indent, f.id.value, try e.wireType(scope, f.typ), indent, i, value, indent, indent });
         }
         try w.print("{s}                try r.skip(h.ty);\n{s}            }},\n{s}        }}\n{s}    }}\n", .{ indent, indent, indent, indent });
         try w.print("{s}    return .{{", .{indent});
@@ -404,9 +404,9 @@ const Emitter = struct {
                 try w.print("{s}        .", .{indent});
                 try writeIdent(w, f.name.value);
                 if (optional(f))
-                    try w.print(" = f{d},\n", .{i})
+                    try w.print(" = v{d},\n", .{i})
                 else
-                    try w.print(" = f{d} orelse return r.fail(.{{ .missing_required_field = {d} }}),\n", .{ i, f.id.value });
+                    try w.print(" = v{d} orelse return r.fail(.{{ .missing_required_field = {d} }}),\n", .{ i, f.id.value });
             }
             try w.print("{s}    }};\n", .{indent});
         }
@@ -619,7 +619,8 @@ const Emitter = struct {
                 \\                            return self.responder.arena();
                 \\                        }}
                 \\
-                \\                        /// The transport's request (for its cancellation hook).
+                \\                        /// The transport's request, for registering cancellation. Complete through
+                \\                        /// this reply object; it rejects completions from a reused request slot.
                 \\                        pub fn call(self: *const @This()) *Call {{
                 \\                            return self.responder.call;
                 \\                        }}

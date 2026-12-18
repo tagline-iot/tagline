@@ -15,7 +15,6 @@ fn reader(lim: wire.Limits, bytes: []const u8) wire.Reader {
     return wire.Reader.init(lim, bytes).ok;
 }
 
-
 fn roundTrip(comptime T: type, encode: anytype, decode: anytype, value: T) !void {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
@@ -57,8 +56,8 @@ test "thrift_gen enums" {
     defer b.deinit();
     try wire.writeI32(&b, -12345);
     var r = reader(wire.default_limits, b.contents());
-    try testing.expectEqual(@as(sample.Mode, @enumFromInt(-12345)), try sample.decode_Mode(&r, arena.allocator()));
-    try roundTrip(sample.Mode, sample.encode_Mode, sample.decode_Mode, @enumFromInt(99));
+    try testing.expectEqual(@as(sample.Mode, @fromBackingInt(@intCast(-12345))), try sample.decode_Mode(&r, arena.allocator()));
+    try roundTrip(sample.Mode, sample.encode_Mode, sample.decode_Mode, @fromBackingInt(@intCast(99)));
     // Apache Thrift Binary protocol, Enum encoding: a big-endian signed i32.
     const on = try encoded(sample.Mode, sample.encode_Mode, .On);
     defer gpa.free(on);
@@ -217,6 +216,7 @@ const MockCall = struct {
     arena: std.mem.Allocator,
     name: []const u8,
     request: []const u8,
+    generation: u64 = 1,
     replied: ?[]const u8 = null,
     failed: ?anyerror = null,
 
@@ -228,6 +228,16 @@ const MockCall = struct {
     pub fn fail(self: *MockCall, err: anyerror) void {
         std.debug.assert(self.replied == null and self.failed == null);
         self.failed = err;
+    }
+
+    pub fn replyFor(self: *MockCall, generation: u64, bytes: []const u8) void {
+        if (self.generation != generation) return;
+        self.reply(bytes);
+    }
+
+    pub fn failFor(self: *MockCall, generation: u64, err: anyerror) void {
+        if (self.generation != generation) return;
+        self.fail(err);
     }
 };
 

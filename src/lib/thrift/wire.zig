@@ -554,7 +554,7 @@ pub fn readMessageHeader(r: *Reader) DecodeError!MessageHeader {
     if (wire_version != version) return r.fail(.{ .unsupported_version = @bitCast(wire_version) });
     const type_id: u8 = @truncate(@as(u32, @bitCast(tag)));
     const message_type: MessageType = switch (type_id) {
-        1...4 => @enumFromInt(type_id),
+        1...4 => @fromBackingInt(@intCast(type_id)),
         else => return r.fail(.{ .unknown_message_type = type_id }),
     };
     const name = try r.readString();
@@ -563,7 +563,7 @@ pub fn readMessageHeader(r: *Reader) DecodeError!MessageHeader {
 }
 
 pub fn writeMessageHeader(b: *Buffer, header: MessageHeader) Allocator.Error!void {
-    try writeI32(b, @bitCast(version | @intFromEnum(header.message_type)));
+    try writeI32(b, @bitCast(version | @backingInt(header.message_type)));
     try writeString(b, header.name);
     try writeI32(b, header.seqid);
 }
@@ -967,6 +967,9 @@ pub const Rpc = struct {
         return struct {
             const Self = @This();
             call: *Call,
+            /// Identity of the in-flight use of `call`; protects against a
+            /// completion arriving after cancellation and storage reuse.
+            generation: u64,
             method: []const u8,
             seqid: i32,
 
@@ -976,8 +979,8 @@ pub const Rpc = struct {
 
             /// Reply with a result struct: `encode(*Buffer, value)`.
             pub fn reply(self: Self, encode: anytype, value: anytype) void {
-                const bytes = self.encodeReply(encode, value) catch |e| return self.call.fail(e);
-                self.call.reply(bytes);
+                const bytes = self.encodeReply(encode, value) catch |e| return self.call.failFor(self.generation, e);
+                self.call.replyFor(self.generation, bytes);
             }
 
             fn encodeReply(self: Self, encode: anytype, value: anytype) ![]u8 {
@@ -989,14 +992,14 @@ pub const Rpc = struct {
 
             /// Answer with a detail-free application exception.
             pub fn application(self: Self, code: Code) void {
-                const bytes = Rpc.application(self.arena(), self.method, self.seqid, code) catch |e| return self.call.fail(e);
-                self.call.reply(bytes);
+                const bytes = Rpc.application(self.arena(), self.method, self.seqid, code) catch |e| return self.call.failFor(self.generation, e);
+                self.call.replyFor(self.generation, bytes);
             }
 
             /// A handler failure (OCaml: an exception), classified by the
             /// transport as for `Dispatch`.
             pub fn fail(self: Self, err: anyerror) void {
-                self.call.fail(err);
+                self.call.failFor(self.generation, err);
             }
         };
     }
@@ -1021,7 +1024,7 @@ pub const Rpc = struct {
                 return null;
             },
         };
-        const responder: Responder(Call) = .{ .call = call, .method = nameParts(env.header.name).method, .seqid = env.header.seqid };
+        const responder: Responder(Call) = .{ .call = call, .generation = call.generation, .method = nameParts(env.header.name).method, .seqid = env.header.seqid };
         switch (env.header.message_type) {
             .reply, .exception, .oneway => {
                 responder.application(.protocol_error);

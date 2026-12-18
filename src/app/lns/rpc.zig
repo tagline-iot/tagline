@@ -1,0 +1,42 @@
+//! LNS Thrift management API server (OCaml `lib/lns_rpc`). Ported
+//! bottom-up; modules are re-exported as they land.
+
+pub const Scope = @import("rpc/scope.zig").Scope;
+pub const ApiKey = @import("rpc/api_key.zig");
+pub const StringListJson = @import("rpc/string_list_json.zig");
+pub const SecretHash = @import("rpc/secret_hash.zig");
+pub const Timestamp = @import("rpc/timestamp.zig");
+pub const AuthLimit = @import("rpc/auth_limit.zig");
+pub const Derivation = @import("rpc/derivation.zig");
+pub const Principal = @import("rpc/principal.zig").Principal;
+pub const ApiError = @import("rpc/api_error.zig");
+pub const Notifier = @import("rpc/notifier.zig");
+pub const Validate = @import("rpc/validate.zig");
+
+// The generated v1 contract.
+pub const Common = @import("rpc/common.zig").Common;
+pub const System = @import("rpc/system.zig").System;
+pub const Tenancy = @import("rpc/tenancy.zig").Tenancy;
+pub const Network = @import("rpc/network.zig").Network;
+pub const Devices = @import("rpc/devices.zig").Devices;
+pub const Applications = @import("rpc/applications.zig").Applications;
+pub const Payloads = @import("rpc/payloads.zig").Payloads;
+pub const Traffic = @import("rpc/traffic.zig").Traffic;
+
+test "lns_rpc TEMP refall" {
+    const std = @import("std");
+    std.testing.refAllDecls(@This());
+    std.testing.refAllDecls(Scope);
+    std.testing.refAllDecls(SecretHash.Verifier);
+    std.testing.refAllDecls(AuthLimit.Limiter);
+    std.testing.refAllDecls(Derivation.Pool);
+    std.testing.refAllDecls(Principal);
+    std.testing.refAllDecls(ApiError);
+    std.testing.refAllDecls(Notifier);
+    std.testing.refAllDecls(Notifier.Notifier);
+    std.testing.refAllDecls(Validate);
+}
+
+// PORT STATUS
+// source: lib/lns_rpc (library root)
+// todos: rest of the library    confidence: medium

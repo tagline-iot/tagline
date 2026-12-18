@@ -115,6 +115,10 @@ pub const Call = struct {
     arena: Allocator,
     name: []const u8,
     request: []const u8,
+    /// Monotonic identity for this use of the connection's reusable Call
+    /// storage. Async responders capture it so a completion retained past
+    /// cancellation cannot answer a later request on the same connection.
+    generation: u64,
     /// Fired when the transport abandons the request (request timeout,
     /// server cancellation). After its hook fired a handler must not complete
     /// the call.
@@ -129,12 +133,24 @@ pub const Call = struct {
         call.conn.completed(.{ .reply = bytes });
     }
 
+    /// Complete only if this is still the same in-flight request.
+    pub fn replyFor(call: *Call, generation: u64, bytes: []const u8) void {
+        if (call.generation != generation) return;
+        call.reply(bytes);
+    }
+
     /// A handler failure (OCaml: an exception). `error.Canceled` propagates
     /// and cancels the server; anything else answers `INTERNAL_ERROR`.
     pub fn fail(call: *Call, err: anyerror) void {
         if (call.done) return;
         call.done = true;
         call.conn.completed(.{ .failed = err });
+    }
+
+    /// Fail only if this is still the same in-flight request.
+    pub fn failFor(call: *Call, generation: u64, err: anyerror) void {
+        if (call.generation != generation) return;
+        call.fail(err);
     }
 };
 
@@ -215,7 +231,7 @@ pub fn listenUnix(gpa: Allocator, loop: *c.uv_loop_t, path: []const u8, backlog:
     defer gpa.free(dir);
     if (std.c.mkdir(dir.ptr, 0o700) == 0) {
         if (std.c.chmod(dir.ptr, 0o700) != 0) return error.SystemError;
-    } else if (std.c._errno().* != @intFromEnum(std.c.E.EXIST)) return error.SystemError;
+    } else if (std.c._errno().* != @backingInt(std.c.E.EXIST)) return error.SystemError;
     const info = lstatInfo(dir.ptr) orelse return error.SystemError;
     if (info.mode & 0o170000 != 0o040000 or info.uid != std.c.geteuid() or info.mode & 0o7777 != 0o700)
         return error.UnsafeDirectory;
@@ -374,6 +390,7 @@ const Connection = struct {
     reading: bool = false,
     arena: std.heap.ArenaAllocator,
     call: Call = undefined,
+    call_generation: u64 = 0,
     write_req: c.uv_write_t = undefined,
     out: []u8 = &.{},
     closes_after: bool = false,
@@ -453,7 +470,9 @@ const Connection = struct {
         const env = wire.Rpc.envelope(self.limits(), request);
         if (env != .ok or env.ok.header.message_type != .call) return self.answerCode(request, .protocol_error);
         self.state = .dispatching;
-        self.call = .{ .arena = a, .name = env.ok.header.name, .request = request, .conn = self };
+        self.call_generation +%= 1;
+        if (self.call_generation == 0) self.call_generation = 1;
+        self.call = .{ .arena = a, .name = env.ok.header.name, .request = request, .generation = self.call_generation, .conn = self };
         self.arm(self.server.options.request_timeout_ns);
         self.server.dispatch.start(self.server.dispatch.ctx, &self.call);
     }

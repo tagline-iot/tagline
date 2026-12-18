@@ -57,6 +57,9 @@ test {
     _ = @import("app/lns/join/test/service_test.zig");
     _ = @import("app/lns/join_main/test/main_test.zig");
     _ = @import("app/lns/join/test/client_test.zig");
+    _ = @import("app/lns/rpc.zig");
+    _ = @import("app/lns/rpc/test/auth_unit_test.zig");
+    _ = @import("app/lns/rpc/test/mapping_test.zig");
     _ = @import("app/lns/domain.zig");
     _ = @import("app/lns/domain/test/identifiers_test.zig");
     _ = @import("app/lns/domain/test/fcnt_up_test.zig");

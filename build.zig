@@ -132,9 +132,17 @@ pub fn build(b: *std.Build) void {
     join_idl_run.addArgs(&.{ "zig", "--out" });
     const join_idl_dir = join_idl_run.addOutputDirectoryArg("join_idl");
     join_idl_run.addFileArg(b.path("vendor/tagline-idl/tagline/internal/join.thrift"));
+    // Generated public management API (lib/lns_rpc/dune) from the vendored
+    // v1 contract; each file is bound in src/app/lns/rpc/<name>.zig.
+    const lns_v1_run = b.addRunArtifact(thrift_gen);
+    lns_v1_run.addArgs(&.{ "zig", "--out" });
+    const lns_v1_dir = lns_v1_run.addOutputDirectoryArg("lns_v1_idl");
+    const lns_v1_files = [_][]const u8{ "common", "system", "tenancy", "network", "devices", "applications", "payloads", "traffic" };
+    for (lns_v1_files) |name| lns_v1_run.addFileArg(b.path(b.fmt("vendor/tagline-idl/tagline/v1/{s}.thrift", .{name})));
     for ([_]*std.Build.Module{unit_tests.root_module}) |m| {
         m.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
         m.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
+        for (lns_v1_files) |name| m.addAnonymousImport(b.fmt("lns_v1_{s}", .{name}), .{ .root_source_file = lns_v1_dir.path(b, b.fmt("{s}.zig", .{name})) });
         m.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
         m.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
         m.addAnonymousImport("thrift_eio_fixture", .{ .root_source_file = thrift_fixture_dir.path(b, "fixture.zig") });
@@ -164,6 +172,7 @@ pub fn build(b: *std.Build) void {
     port_check.root_module.addCSourceFile(.{ .file = b.path("src/cshim/lw_tls_fixture.c"), .flags = &.{} });
     port_check.root_module.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
     port_check.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
+    for (lns_v1_files) |name| port_check.root_module.addAnonymousImport(b.fmt("lns_v1_{s}", .{name}), .{ .root_source_file = lns_v1_dir.path(b, b.fmt("{s}.zig", .{name})) });
     port_check.root_module.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
     port_check.root_module.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
     port_check.root_module.addAnonymousImport("thrift_eio_fixture", .{ .root_source_file = thrift_fixture_dir.path(b, "fixture.zig") });
