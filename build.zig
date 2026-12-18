@@ -126,8 +126,15 @@ pub fn build(b: *std.Build) void {
     admin_idl_run.addArgs(&.{ "zig", "--out" });
     const admin_idl_dir = admin_idl_run.addOutputDirectoryArg("admin_idl");
     admin_idl_run.addFileArg(b.path("vendor/tagline-idl/tagline/admin/v1/orchestrator.thrift"));
+    // Generated private JoinService API (lib/lns_join/dune) from the
+    // vendored contract.
+    const join_idl_run = b.addRunArtifact(thrift_gen);
+    join_idl_run.addArgs(&.{ "zig", "--out" });
+    const join_idl_dir = join_idl_run.addOutputDirectoryArg("join_idl");
+    join_idl_run.addFileArg(b.path("vendor/tagline-idl/tagline/internal/join.thrift"));
     for ([_]*std.Build.Module{unit_tests.root_module}) |m| {
         m.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
+        m.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
         m.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
         m.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
         m.addAnonymousImport("thrift_eio_fixture", .{ .root_source_file = thrift_fixture_dir.path(b, "fixture.zig") });
@@ -156,6 +163,7 @@ pub fn build(b: *std.Build) void {
     // Test-only OpenSSL fixtures for the Station transport tests.
     port_check.root_module.addCSourceFile(.{ .file = b.path("src/cshim/lw_tls_fixture.c"), .flags = &.{} });
     port_check.root_module.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
+    port_check.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
     port_check.root_module.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
     port_check.root_module.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
     port_check.root_module.addAnonymousImport("thrift_eio_fixture", .{ .root_source_file = thrift_fixture_dir.path(b, "fixture.zig") });

@@ -3,3 +3,4 @@
 //! Application schemas and queries stay in their own libraries.
 
 pub const Db = @import("lns_storage/db.zig");
+pub const Query = @import("lns_storage/query.zig");

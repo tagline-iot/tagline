@@ -51,6 +51,9 @@ test {
     _ = @import("app/lns/store/test/schema_downlink_test.zig");
     _ = @import("app/lns/store/test/schema_payload_test.zig");
     _ = @import("app/lns/store/test/schema_join_test.zig");
+    _ = @import("app/lns/join.zig");
+    _ = @import("app/lns/join/test/commissioning_test.zig");
+    _ = @import("app/lns/join/test/join_transaction_test.zig");
     _ = @import("app/lns/domain.zig");
     _ = @import("app/lns/domain/test/identifiers_test.zig");
     _ = @import("app/lns/domain/test/fcnt_up_test.zig");

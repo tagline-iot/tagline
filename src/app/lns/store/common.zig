@@ -41,12 +41,10 @@ pub const SessionKeys = struct {
     application_session_key: []const u8,
 };
 
+const query = @import("../../../lib/db/lns_storage.zig").Query;
 /// A body's failure; `protectResult` makes every fault `unavailable`.
-pub const Fault = Db.Fail || Allocator.Error;
-
-pub fn storageFail(db: *Db, message: []const u8) error{Db} {
-    return db.fail(Db.Error.storageText(message));
-}
+pub const Fault = query.Fault;
+pub const storageFail = query.storageFail;
 
 /// OCaml `checked`.
 pub fn checked(db: *Db, value: anytype) error{Db}!@typeInfo(@TypeOf(value)).error_union.payload {
@@ -58,14 +56,7 @@ pub fn protectResult(comptime T: type, result: Fault!Result(T, Error)) Result(T,
     return result catch .{ .err = .unavailable };
 }
 
-/// OCaml `Storage.Db.tx`: commit when `f` returns, roll back on a fault.
-pub fn inTx(db: *Db, comptime T: type, comptime f: anytype, args: anytype) Fault!T {
-    try db.begin();
-    errdefer db.rollback();
-    const result = try @call(.auto, f, args);
-    try db.commit();
-    return result;
-}
+pub const inTx = query.inTx;
 
 pub fn one(comptime T: type, items: []const T) Result(T, Error) {
     return switch (items.len) {
@@ -75,48 +66,14 @@ pub fn one(comptime T: type, items: []const T) Result(T, Error) {
     };
 }
 
-/// OCaml `query`: read every row with `reader.read(arena, rows)`.
-pub fn collect(comptime T: type, arena: Allocator, db: *Db, sql: []const u8, args: []const Data, reader: anytype) Fault![]T {
-    var rows = try db.query(sql, args);
-    defer rows.deinit();
-    var out: std.ArrayList(T) = .empty;
-    while (try rows.next()) try out.append(arena, try reader.read(arena, &rows));
-    return out.items;
-}
+pub const collect = query.collect;
+pub const countRows = query.countRows;
+pub const int_reader = query.int_reader;
+pub const text_reader = query.text_reader;
 
-/// Rows of a query, counted (OCaml `query db sql args (fun _ -> ())`).
-pub fn countRows(db: *Db, sql: []const u8, args: []const Data) Fault!usize {
-    var rows = try db.query(sql, args);
-    defer rows.deinit();
-    var n: usize = 0;
-    while (try rows.next()) n += 1;
-    return n;
-}
-
-pub const int_reader = struct {
-    pub fn read(_: @This(), _: Allocator, rows: *const Db.Rows) Fault!i64 {
-        return rows.columnInt(0);
-    }
-}{};
-
-pub const text_reader = struct {
-    pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault![]const u8 {
-        return arena.dupe(u8, rows.columnText(0));
-    }
-}{};
-
-/// A nullable integer column.
-pub fn optionalNumber(rows: *const Db.Rows, i: usize) ?i64 {
-    return if (rows.isNull(i)) null else rows.columnInt(i);
-}
-
-pub fn nullableInt(value: ?i64) Data {
-    return if (value) |v| Db.int(v) else .null;
-}
-
-pub fn blob(bytes: []const u8) Data {
-    return .{ .blob = bytes };
-}
+pub const optionalNumber = query.optionalNumber;
+pub const nullableInt = query.nullableInt;
+pub const blob = query.blob;
 
 pub fn tenantText(arena: Allocator, tenant: TenantId) Allocator.Error![]const u8 {
     return arena.dupe(u8, tenant.toString());
