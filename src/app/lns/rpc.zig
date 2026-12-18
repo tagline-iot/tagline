@@ -10,6 +10,7 @@ pub const AuthLimit = @import("rpc/auth_limit.zig");
 pub const Authenticator = @import("rpc/authenticator.zig").Authenticator;
 pub const ApiKeyService = @import("rpc/api_key_service.zig");
 pub const SystemService = @import("rpc/system_service.zig");
+pub const TenantService = @import("rpc/tenant_service.zig");
 pub const Request = @import("rpc/request.zig");
 pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
@@ -51,6 +52,10 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(SystemService.Service);
     std.testing.refAllDecls(SystemService.Handler);
     std.testing.refAllDecls(System.SystemService.AsyncDispatcher(SystemService.Handler, @import("../../lib/thrift/transport.zig").Call));
+    std.testing.refAllDecls(TenantService);
+    std.testing.refAllDecls(TenantService.Service);
+    std.testing.refAllDecls(TenantService.Handler);
+    std.testing.refAllDecls(Tenancy.TenantService.AsyncDispatcher(TenantService.Handler, @import("../../lib/thrift/transport.zig").Call));
     std.testing.refAllDecls(Derivation.Pool);
     std.testing.refAllDecls(Principal);
     std.testing.refAllDecls(ApiError);
