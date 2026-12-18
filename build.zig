@@ -215,6 +215,29 @@ pub fn build(b: *std.Build) void {
     const thrift_interop_step = b.step("thrift-interop", "Build the thrift_gen interop server");
     thrift_interop_step.dependOn(&b.addInstallArtifact(thrift_interop, .{}).step);
 
+    // bin/lns_join (D2): the private join service as its own process, so
+    // AppKeys never enter the LNS address space.
+    const lns_join_exe = b.addExecutable(.{
+        .name = "tagline-lns-join",
+        .root_module = b.createModule(.{
+            .root_source_file = .{ .cwd_relative = b.fmt("{s}/lns_join_main.zig", .{src_dir}) },
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        }),
+        .use_llvm = true,
+    });
+    lns_join_exe.linker_allow_shlib_undefined = true;
+    lns_join_exe.allow_so_scripts = true;
+    configureNativeDeps(b, lns_join_exe, native, libuv_lib, sqlite_module, uv_c.createModule(), lw_uv_c.createModule(), openssl, kvstore);
+    lns_join_exe.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
+    b.installArtifact(lns_join_exe);
+    // test/lns_join/service_test runs the executable (dune `%{exe:...}`).
+    const lns_test_paths = b.addOptions();
+    lns_test_paths.addOptionPath("lns_join_exe", lns_join_exe.getEmittedBin());
+    unit_tests.root_module.addOptions("lns_test_paths", lns_test_paths);
+    port_check.root_module.addOptions("lns_test_paths", lns_test_paths);
+
     const outbox_benchmark = b.addExecutable(.{
         .name = "tagline-outbox-benchmark",
         .root_module = b.createModule(.{
