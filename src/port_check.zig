@@ -67,6 +67,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/rpc/api_key.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/applications.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/auth_limit.zig"));
+    std.testing.refAllDecls(@import("app/lns/rpc/authenticator.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/common.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/derivation.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/devices.zig"));

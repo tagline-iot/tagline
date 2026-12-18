@@ -212,7 +212,7 @@ lib/lns_rpc/api_key_service.ml	y	284	module	library:lns_rpc	7	src/app/lns/rpc/ap
 lib/lns_rpc/application_service.ml	y	249	module	library:lns_rpc	7	src/app/lns/rpc/application_service.zig	n
 lib/lns_rpc/area_service.ml	y	255	module	library:lns_rpc	7	src/app/lns/rpc/area_service.zig	n
 lib/lns_rpc/auth_limit.ml	y	89	module	library:lns_rpc	7	src/app/lns/rpc/auth_limit.zig	y
-lib/lns_rpc/authenticator.ml	y	193	module	library:lns_rpc	7	src/app/lns/rpc/authenticator.zig	n
+lib/lns_rpc/authenticator.ml	y	193	module	library:lns_rpc	7	src/app/lns/rpc/authenticator.zig	y
 lib/lns_rpc/derivation.ml	y	32	module	library:lns_rpc	7	src/app/lns/rpc/derivation.zig	y
 lib/lns_rpc/device_group_service.ml	y	270	module	library:lns_rpc	7	src/app/lns/rpc/device_group_service.zig	n
 lib/lns_rpc/device_profile_service.ml	y	359	module	library:lns_rpc	7	src/app/lns/rpc/device_profile_service.zig	n
