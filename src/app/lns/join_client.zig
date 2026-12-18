@@ -198,6 +198,31 @@ pub const Client = struct {
             }
         }.args, page);
     }
+
+    const GatewayLease = struct { tenant: domain.TenantId, gateway: domain.Eui64 };
+
+    /// Atomically pause new Join-Accept handoffs for this gateway and return
+    /// the IDs already retained by JoinService. The caller must release the
+    /// lease after its guarded gateway operation completes.
+    pub fn beginGatewayHandoffQuiescence(self: *Client, arena: Allocator, trace: O.Context, request_id: []const u8, tenant_id: domain.TenantId, gateway_eui: domain.Eui64, context: ?*anyopaque, on_done: Callback(Join.GatewayHandoffQuiescence, CommissioningError)) void {
+        Commissioning("beginGatewayHandoffQuiescence", Join.GatewayHandoffQuiescence).start(self, arena, context, on_done, request_id, trace, struct {
+            fn args(a: Allocator, ctx: *const Join.RequestContext, v: GatewayLease) Allocator.Error!Rpc.beginGatewayHandoffQuiescence_args {
+                const gateway = v.gateway.toString();
+                return .{ .ctx = ctx, .tenant_id = try a.dupe(u8, v.tenant.toString()), .gateway_eui = try a.dupe(u8, &gateway) };
+            }
+        }.args, .{ .tenant = tenant_id, .gateway = gateway_eui });
+    }
+
+    /// Release a gateway handoff lease. Releasing after a lost reply is safe.
+    pub fn endGatewayHandoffQuiescence(self: *Client, arena: Allocator, trace: O.Context, request_id: []const u8, tenant_id: domain.TenantId, gateway_eui: domain.Eui64, token: []const u8, context: ?*anyopaque, on_done: Callback(void, CommissioningError)) void {
+        const Lease = struct { gateway: GatewayLease, token: []const u8 };
+        Commissioning("endGatewayHandoffQuiescence", void).start(self, arena, context, on_done, request_id, trace, struct {
+            fn args(a: Allocator, ctx: *const Join.RequestContext, v: Lease) Allocator.Error!Rpc.endGatewayHandoffQuiescence_args {
+                const gateway = v.gateway.gateway.toString();
+                return .{ .ctx = ctx, .tenant_id = try a.dupe(u8, v.gateway.tenant.toString()), .gateway_eui = try a.dupe(u8, &gateway), .token = try a.dupe(u8, v.token) };
+            }
+        }.args, Lease{ .gateway = .{ .tenant = tenant_id, .gateway = gateway_eui }, .token = token });
+    }
 };
 
 fn boxed(arena: Allocator, value: anytype) Allocator.Error!*const @TypeOf(value) {

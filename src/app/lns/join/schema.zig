@@ -249,7 +249,20 @@ const v8 =
         \\
     );
 
-pub const migrations = [_][]const u8{ v1, v2, v3, v4, v5, v6, v7, v8 };
+const v9 =
+    (
+        \\
+        \\CREATE TABLE gateway_handoff_quiescence (
+        \\  tenant_id TEXT NOT NULL,
+        \\  gateway_eui TEXT NOT NULL,
+        \\  token TEXT NOT NULL UNIQUE,
+        \\  created_at INTEGER NOT NULL,
+        \\  PRIMARY KEY (tenant_id, gateway_eui)
+        \\);
+        \\
+    );
+
+pub const migrations = [_][]const u8{ v1, v2, v3, v4, v5, v6, v7, v8, v9 };
 
 // PORT STATUS
 // source: lib/lns_join/schema.ml (+ .mli)

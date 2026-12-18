@@ -790,6 +790,10 @@ fn handleJoinBody(db: *Db, arena: Allocator, boot_id: ?[]const u8, clock: Clock,
         .err => |e| return .{ .err = e },
     };
     defer app_key.wipe();
+    const gateway = request.rx1_plan.gateway_eui.toString();
+    if (try query.countRows(db, "SELECT 1 FROM gateway_handoff_quiescence WHERE tenant_id = ? AND gateway_eui = ? AND created_at > ?", &.{ scope[0], Db.text(&gateway), Db.int(Db.nowMs() - gateway_quiescence_lease_ms) }) != 0) {
+        return .{ .err = .{ .request_error = .unavailable } };
+    }
     const states = try query.collect(JoinState, arena, db, "SELECT join_nonce, last_dev_nonce FROM device_join_state " ++
         "WHERE tenant_id = ? AND dev_eui = ?", &scope, join_state_reader);
     const state: JoinState = switch (states.len) {
@@ -835,6 +839,51 @@ pub const PendingHandoff = struct {
     rx1_plan: Rx1Plan,
     status: PendingStatus,
 };
+
+/// A gateway deletion lease plus every retained Join-Accept handoff for that
+/// gateway. The lease blocks new matching handoffs until released.
+pub const GatewayHandoffQuiescence = struct {
+    token: []const u8,
+    retained_ids: []const []const u8,
+};
+
+/// Stale gateway leases are reclaimed after process loss. GatewayService
+/// operations are short storage jobs; callers must finish or release well
+/// inside this bound.
+const gateway_quiescence_lease_ms: i64 = 10 * 60 * 1000;
+
+const GatewayQuiescenceArgs = struct { tenant: TenantId, gateway: Eui64 };
+
+fn beginGatewayQuiescenceBody(db: *Db, arena: Allocator, args: GatewayQuiescenceArgs) Fault!Result(GatewayHandoffQuiescence, Error) {
+    const tenant_text = args.tenant.toString();
+    const gateway_text = args.gateway.toString();
+    try db.run("DELETE FROM gateway_handoff_quiescence WHERE tenant_id = ? AND gateway_eui = ? AND created_at <= ?", &.{ Db.text(tenant_text), Db.text(&gateway_text), Db.int(Db.nowMs() - gateway_quiescence_lease_ms) });
+    const generated = try query.collect([]const u8, arena, db, "SELECT lower(hex(randomblob(16)))", &.{}, query.text_reader);
+    if (generated.len != 1) return corrupt(db);
+    const token = generated[0];
+    try db.run("INSERT INTO gateway_handoff_quiescence (tenant_id, gateway_eui, token, created_at) VALUES (?, ?, ?, ?)", &.{ Db.text(tenant_text), Db.text(&gateway_text), Db.text(token), Db.int(Db.nowMs()) });
+    const ids = try query.collect([]const u8, arena, db,
+        \\SELECT id FROM join_accept_handoffs
+        \\WHERE tenant_id = ? AND gateway_eui = ?
+        \\ORDER BY id LIMIT 20
+    , &.{ Db.text(tenant_text), Db.text(&gateway_text) }, query.text_reader);
+    return .{ .ok = .{ .token = token, .retained_ids = ids } };
+}
+
+/// Atomically blocks new handoffs for a tenant/gateway and snapshots retained
+/// IDs. Keep this lease until the corresponding gateway delete has finished.
+pub fn beginGatewayHandoffQuiescence(db: *Db, arena: Allocator, tenant_id: TenantId, gateway: Eui64) Result(GatewayHandoffQuiescence, Error) {
+    return query.inTx(db, Result(GatewayHandoffQuiescence, Error), beginGatewayQuiescenceBody, .{ db, arena, GatewayQuiescenceArgs{ .tenant = tenant_id, .gateway = gateway } }) catch .{ .err = .unavailable };
+}
+
+/// Release a previously acquired gateway deletion lease. A stale token is a
+/// no-op so retries after a lost reply are safe.
+pub fn endGatewayHandoffQuiescence(db: *Db, tenant_id: TenantId, gateway: Eui64, token: []const u8) Result(void, Error) {
+    const tenant_text = tenant_id.toString();
+    const gateway_text = gateway.toString();
+    db.run("DELETE FROM gateway_handoff_quiescence WHERE tenant_id = ? AND gateway_eui = ? AND token = ?", &.{ Db.text(tenant_text), Db.text(&gateway_text), Db.text(token) }) catch return .{ .err = .unavailable };
+    return .{ .ok = {} };
+}
 
 pub const HandoffStatus = union(enum) {
     pending: PendingStatus,

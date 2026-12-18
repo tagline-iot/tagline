@@ -284,6 +284,51 @@ pub const Handler = struct {
     clock: C.Clock,
     db: *Db,
 
+    pub fn beginGatewayHandoffQuiescence(self: *Handler, arena: Allocator, args: Rpc.beginGatewayHandoffQuiescence_args) !Result(idl.GatewayHandoffQuiescence, Rpc.beginGatewayHandoffQuiescence_exception) {
+        switch (requestId(args.ctx)) {
+            .ok => {},
+            .err => |e| return .{ .err = .{ .invalid = .{ .field = e.invalid_argument.field, .reason = e.invalid_argument.reason } } },
+        }
+        const raw_tenant = args.tenant_id orelse return .{ .err = .{ .invalid = .{ .field = "tenant_id", .reason = "missing" } } };
+        const raw_gateway = args.gateway_eui orelse return .{ .err = .{ .invalid = .{ .field = "gateway_eui", .reason = "missing" } } };
+        const tenant_id = switch (tenant("tenant_id", raw_tenant)) {
+            .ok => |v| v,
+            .err => |e| return .{ .err = .{ .invalid = .{ .field = e.invalid_argument.field, .reason = e.invalid_argument.reason } } },
+        };
+        const gateway_eui = switch (eui("gateway_eui", raw_gateway)) {
+            .ok => |v| v,
+            .err => |e| return .{ .err = .{ .invalid = .{ .field = e.invalid_argument.field, .reason = e.invalid_argument.reason } } },
+        };
+        const acquired = C.beginGatewayHandoffQuiescence(self.db, arena, tenant_id, gateway_eui);
+        return switch (acquired) {
+            .ok => |lease| .{ .ok = .{ .token = lease.token, .retained_handoff_ids = lease.retained_ids } },
+            .err => .{ .err = .{ .unavailable = storage_unavailable } },
+        };
+    }
+
+    pub fn endGatewayHandoffQuiescence(self: *Handler, arena: Allocator, args: Rpc.endGatewayHandoffQuiescence_args) !Result(void, Rpc.endGatewayHandoffQuiescence_exception) {
+        _ = arena;
+        switch (requestId(args.ctx)) {
+            .ok => {},
+            .err => |e| return .{ .err = .{ .invalid = .{ .field = e.invalid_argument.field, .reason = e.invalid_argument.reason } } },
+        }
+        const raw_tenant = args.tenant_id orelse return .{ .err = .{ .invalid = .{ .field = "tenant_id", .reason = "missing" } } };
+        const raw_gateway = args.gateway_eui orelse return .{ .err = .{ .invalid = .{ .field = "gateway_eui", .reason = "missing" } } };
+        const tenant_id = switch (tenant("tenant_id", raw_tenant)) {
+            .ok => |v| v,
+            .err => |e| return .{ .err = .{ .invalid = .{ .field = e.invalid_argument.field, .reason = e.invalid_argument.reason } } },
+        };
+        const gateway_eui = switch (eui("gateway_eui", raw_gateway)) {
+            .ok => |v| v,
+            .err => |e| return .{ .err = .{ .invalid = .{ .field = e.invalid_argument.field, .reason = e.invalid_argument.reason } } },
+        };
+        const token = args.token orelse return .{ .err = .{ .invalid = .{ .field = "token", .reason = "missing" } } };
+        return switch (C.endGatewayHandoffQuiescence(self.db, tenant_id, gateway_eui, token)) {
+            .ok => .{ .ok = {} },
+            .err => .{ .err = .{ .unavailable = storage_unavailable } },
+        };
+    }
+
     /// Run `f(self, arena, args)` in a `join_service` span.
     fn traced(self: *Handler, ctx: ?*const idl.RequestContext, arena: Allocator, args: anytype, comptime f: anytype) @typeInfo(@TypeOf(f)).@"fn".return_type.? {
         const Call = struct {
