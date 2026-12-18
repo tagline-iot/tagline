@@ -432,7 +432,9 @@ fn CallState(comptime Call: type) type {
             const inner = switch (result_value) {
                 .err => |e| {
                     raw.store_pending = false;
-                    raw.finishApi(e);
+                    if (raw.stage == .update_write and raw.old_row.?.join_eui.eql(raw.update.?.join_eui) == false) {
+                        raw.rollbackJoinEui(e);
+                    } else raw.finishApi(e);
                     return;
                 },
                 .ok => |v| v,
@@ -528,6 +530,20 @@ fn CallState(comptime Call: type) type {
             }
             self.maybeDestroy();
         }
+        fn rollbackJoinEui(self: *Self, err: ApiError) void {
+            self.pending_error = err;
+            self.join_pending = true;
+            self.service.join_client.updateCredentialJoinEui(self.arena(), self.authorized.?.trace, self.authorized.?.request_id, self.authorized.?.tenant, self.dev_eui.?, self.old_row.?.join_credential_ref, self.old_row.?.join_eui, self, updateRolledBack);
+        }
+        fn updateRolledBack(raw: ?*anyopaque, result: Result(JoinClient.Join.Credential, JoinClient.CommissioningError)) void {
+            const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.join_pending = false;
+            // Preserve the storage error even if compensation also fails. The
+            // latter is operationally visible through JoinService monitoring.
+            _ = result;
+            self.finishError(self.pending_error orelse .internal);
+            self.maybeDestroy();
+        }
         fn deleteCredential(self: *Self) void {
             self.join_pending = true;
             self.service.join_client.deleteCredential(self.arena(), self.authorized.?.trace, self.authorized.?.request_id, self.authorized.?.tenant, self.dev_eui.?, self.old_row.?.join_credential_ref, self, credentialDeleted);
@@ -547,6 +563,8 @@ fn CallState(comptime Call: type) type {
                 self.pending_error = .{ .unavailable = .storage_unavailable };
                 self.join_pending = true;
                 self.service.join_client.deleteCredential(self.arena(), self.authorized.?.trace, self.authorized.?.request_id, self.authorized.?.tenant, self.create.?.dev_eui, self.credential_ref.?, self, cleanupCredential);
+            } else if (self.stage == .update_write and !self.old_row.?.join_eui.eql(self.update.?.join_eui)) {
+                self.rollbackJoinEui(.{ .unavailable = .storage_unavailable });
             } else self.finishError(.{ .unavailable = .storage_unavailable });
             self.maybeDestroy();
         }
@@ -563,7 +581,7 @@ fn CallState(comptime Call: type) type {
             self.store_pending = true;
             if (self.storage.start(&self.service.services.store, mode, self.authorized.?.trace)) |err| {
                 self.store_pending = false;
-                self.finishError(err);
+                if (stage == .update_write and !self.old_row.?.join_eui.eql(self.update.?.join_eui)) self.rollbackJoinEui(err) else self.finishError(err);
             }
         }
         fn mapStoreError(err: Store.Management.Error) ApiError {
