@@ -77,6 +77,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/rpc/notifier.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/payloads.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/principal.zig"));
+    std.testing.refAllDecls(@import("app/lns/rpc/request.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/request_context.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/scope.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/secret_hash.zig"));

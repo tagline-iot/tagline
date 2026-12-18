@@ -227,7 +227,7 @@ lib/lns_rpc/network_policy_service.ml	y	298	module	library:lns_rpc	7	src/app/lns
 lib/lns_rpc/notifier.ml	y	120	module	library:lns_rpc	7	src/app/lns/rpc/notifier.zig	y
 lib/lns_rpc/principal.ml	y	23	module	library:lns_rpc	7	src/app/lns/rpc/principal.zig	y
 lib/lns_rpc/processor.ml	y	196	module	library:lns_rpc	7	src/app/lns/rpc/processor.zig	n
-lib/lns_rpc/request.ml	y	142	module	library:lns_rpc	7	src/app/lns/rpc/request.zig	n
+lib/lns_rpc/request.ml	y	142	module	library:lns_rpc	7	src/app/lns/rpc/request.zig	y
 lib/lns_rpc/request_context.ml	y	166	module	library:lns_rpc	7	src/app/lns/rpc/request_context.zig	y
 lib/lns_rpc/scope.ml	y	146	module	library:lns_rpc	7	src/app/lns/rpc/scope.zig	y
 lib/lns_rpc/secret_hash.ml	y	137	module	library:lns_rpc	7	src/app/lns/rpc/secret_hash.zig	y

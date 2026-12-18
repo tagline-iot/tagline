@@ -74,6 +74,27 @@ pub const Context = struct {
     }
 };
 
+/// Create the context a span will carry, preserving the no-op fast path.
+pub fn childContext(observer: Observer, level: Level, event: Event, parent: Context) Context {
+    if (!observer.enabled(level, event)) return parent;
+    return parent.child(observer);
+}
+
+/// Emit a span completion using a child context created earlier by
+/// `childContext`; this lets callback-based operations retain one trace ID.
+pub fn recordSpanContext(observer: Observer, level: Level, event: Event, child: Context, duration_ns: i64, outcome: Outcome, parent: Context) void {
+    if (!observer.enabled(level, event)) return;
+    const entry: Entry = .{
+        .level = level,
+        .event = event,
+        .context = child,
+        .parent = parent,
+        .links = &.{},
+        .fields = .{ .outcome = outcome, .duration_ns = duration_ns },
+    };
+    observer.emit(&entry);
+}
+
 pub const Level = enum { err, warning, info, debug };
 
 pub const Event = union(enum) {
