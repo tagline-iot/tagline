@@ -26,6 +26,7 @@ pub const Event = union(enum) {
     /// Sent after the write committed.
     configuration_changed: struct { tenant: domain.TenantId, target: Target, change: Change },
     downlink_queued: struct { tenant: domain.TenantId, downlink_id: []const u8, device: domain.Eui64 },
+    application_events_committed: struct { tenant: domain.TenantId },
 
     /// A stable text form for logs and tests, e.g.
     /// "acme gateway/0102030405060708 updated". Only identifiers.
@@ -47,6 +48,7 @@ pub const Event = union(enum) {
                 const device = d.device.toString();
                 try w.print("{s} downlink/{s} {s} queued", .{ d.tenant.toString(), d.downlink_id, &device });
             },
+            .application_events_committed => |e| try w.print("{s} application events committed", .{e.tenant.toString()}),
         }
     }
 };

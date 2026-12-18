@@ -17,6 +17,7 @@ pub const AreaService = @import("rpc/area_service.zig");
 pub const DeviceGroupService = @import("rpc/device_group_service.zig");
 pub const DeviceProfileService = @import("rpc/device_profile_service.zig");
 pub const DeviceService = @import("rpc/device_service.zig");
+pub const DownlinkService = @import("rpc/downlink_service.zig");
 pub const Request = @import("rpc/request.zig");
 pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
@@ -86,6 +87,10 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(DeviceService.Service);
     std.testing.refAllDecls(DeviceService.Handler);
     std.testing.refAllDecls(Devices.DeviceService.AsyncDispatcher(DeviceService.Handler, @import("../../lib/thrift/transport.zig").Call));
+    std.testing.refAllDecls(DownlinkService);
+    std.testing.refAllDecls(DownlinkService.Service);
+    std.testing.refAllDecls(DownlinkService.Handler);
+    std.testing.refAllDecls(Traffic.DownlinkService.AsyncDispatcher(DownlinkService.Handler, @import("../../lib/thrift/transport.zig").Call));
     std.testing.refAllDecls(Derivation.Pool);
     std.testing.refAllDecls(Principal);
     std.testing.refAllDecls(ApiError);

@@ -1558,7 +1558,14 @@ pub const Downlinks = struct {
             \\RETURNING id, activation_id, created_at_ms
             \\
         , &args, enqueued_reader);
-        return one(Enqueued, found);
+        const inserted = one(Enqueued, found);
+        switch (inserted) {
+            .err => return inserted,
+            .ok => |receipt| {
+                try db.run("INSERT INTO audit_events (id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, correlation_id, result, detail_json, created_at) VALUES (lower(hex(randomblob(16))), ?, 'api_key', ?, 'enqueue', 'downlink', ?, ?, 'success', '{\"fields\":[\"dev_eui\",\"correlation_id\",\"fport\",\"payload\",\"priority\",\"expires_at\"]}', strftime('%Y-%m-%d %H:%M:%f', ? / 1000.0, 'unixepoch'))", &.{ try tenantValue(arena, tenant), Db.text(context.key_id.toString()), Db.text(try decimal(arena, receipt.id)), Db.text(try decimal(arena, context.correlation_id.toInt64())), int64(context.now_ms) });
+                return inserted;
+            },
+        }
     }
 
     fn enqueueBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, request: Request) Fault!Result(Enqueued, Error) {
