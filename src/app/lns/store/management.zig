@@ -32,6 +32,7 @@ const Revision = domain.Revision;
 const CorrelationId = domain.CorrelationId;
 const ActivationId = domain.ActivationId;
 const Eui64 = domain.Eui64;
+const DevAddr = domain.DevAddr;
 const PayloadSchemaRef = domain.PayloadSchemaRef;
 const PayloadBindingKey = domain.PayloadBinding;
 const rows_mod = @import("rows.zig");
@@ -1204,6 +1205,89 @@ pub const DeviceProfiles = struct {
     pub fn create(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, id: Id, value: Write) Result(R.C, Error) {
         const f = fields(arena, value) catch return .{ .err = .unavailable };
         return R.create(db, arena, tenant, context, idempotency, id, value.profile_revision, true, f);
+    }
+};
+
+/// Safe, non-secret projection of the active device session used by the
+/// management RPC. Session keys, nonces, ADR state and pending MAC commands
+/// are deliberately omitted.
+pub const DeviceSession = struct {
+    activation_id: ActivationId,
+    tenant_id: TenantId,
+    dev_eui: Eui64,
+    dev_addr: DevAddr,
+    fcnt_up: i64,
+    n_fcnt_down: i64,
+    a_fcnt_down: i64,
+    conf_fcnt: i64,
+    last_seen_at: ?[]const u8,
+    version: Revision,
+    class_b_active: ?bool,
+    ping_slot_periodicity: ?i64,
+    last_class_b_uplink_at: ?i64,
+};
+
+pub const DeviceSessions = struct {
+    const Reader = struct {
+        fn optionalInt(rows: *const Db.Rows, index: usize) Fault!?i64 {
+            return switch (rows.columnData(index)) {
+                .null => null,
+                .int => |value| value,
+                else => storageFail(rows.db, "invalid device session projection"),
+            };
+        }
+
+        fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!DeviceSession {
+            const db = rows.db;
+            const class_b = if (try optionalInt(rows, 10)) |value| switch (value) {
+                0 => false,
+                1 => true,
+                else => return storageFail(db, "invalid Class B state"),
+            } else null;
+            const seen = switch (rows.columnData(8)) {
+                .null => null,
+                .text => |value| try arena.dupe(u8, value),
+                else => return storageFail(db, "invalid last_seen_at"),
+            };
+            return .{
+                .activation_id = ActivationId.ofInt64(rows.columnInt(0)) catch return storageFail(db, "invalid persisted management value"),
+                .tenant_id = TenantId.ofString(rows.columnText(1)) catch return storageFail(db, "invalid persisted management value"),
+                .dev_eui = Eui64.ofString(rows.columnText(2)) catch return storageFail(db, "invalid persisted management value"),
+                .dev_addr = DevAddr.ofInt64(rows.columnInt(3)) catch return storageFail(db, "invalid persisted management value"),
+                .fcnt_up = rows.columnInt(4),
+                .n_fcnt_down = rows.columnInt(5),
+                .a_fcnt_down = rows.columnInt(6),
+                .conf_fcnt = rows.columnInt(7),
+                .last_seen_at = seen,
+                .version = Revision.ofInt64(rows.columnInt(9)) catch return storageFail(db, "invalid persisted management value"),
+                .class_b_active = class_b,
+                .ping_slot_periodicity = try optionalInt(rows, 11),
+                .last_class_b_uplink_at = try optionalInt(rows, 12),
+            };
+        }
+    }{};
+
+    pub fn get(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui64) Result(DeviceSession, Error) {
+        const tenant_arg = tenantValue(arena, tenant) catch return .{ .err = .unavailable };
+        const dev_eui_arg = eui(arena, dev_eui) catch return .{ .err = .unavailable };
+        const args = [_]Data{ tenant_arg, dev_eui_arg };
+        const query =
+            "SELECT s.activation_id, s.tenant_id, s.dev_eui, s.dev_addr, s.fcnt_up, " ++
+            "s.n_fcnt_down, s.a_fcnt_down, s.conf_fcnt, s.last_seen_at, a.version, " ++
+            "CASE WHEN p.device_class = 'B' THEN coalesce(c.class_b_bit, 0) ELSE NULL END, " ++
+            "CASE WHEN p.device_class = 'B' THEN coalesce(c.ping_slot_periodicity, p.ping_slot_periodicity) ELSE NULL END, " ++
+            "c.last_class_b_uplink_ms FROM device_sessions s " ++
+            "JOIN device_activations a USING (tenant_id, activation_id) " ++
+            "JOIN devices d ON d.tenant_id = s.tenant_id AND d.dev_eui = s.dev_eui " ++
+            "JOIN device_profiles p ON p.tenant_id = d.tenant_id AND p.id = d.device_profile_id " ++
+            "LEFT JOIN device_class_b_state c USING (tenant_id, activation_id) " ++
+            "WHERE s.tenant_id = ? AND s.dev_eui = ? AND s.active = 1 AND a.ended_at IS NULL";
+        const found = collect(DeviceSession, arena, db, query, &args, Reader) catch return .{ .err = .unavailable };
+        return switch (found.len) {
+            0 => .{ .err = .not_found },
+            1 => .{ .ok = found[0] },
+            else => .{ .err = .unavailable },
+        };
     }
 };
 
