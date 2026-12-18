@@ -78,6 +78,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/rpc/request_context.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/scope.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/secret_hash.zig"));
+    std.testing.refAllDecls(@import("app/lns/rpc/service_env.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/store_call.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/string_list_json.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/system.zig"));

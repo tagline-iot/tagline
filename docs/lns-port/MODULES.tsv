@@ -232,7 +232,7 @@ lib/lns_rpc/request_context.ml	y	166	module	library:lns_rpc	7	src/app/lns/rpc/re
 lib/lns_rpc/scope.ml	y	146	module	library:lns_rpc	7	src/app/lns/rpc/scope.zig	y
 lib/lns_rpc/secret_hash.ml	y	137	module	library:lns_rpc	7	src/app/lns/rpc/secret_hash.zig	y
 lib/lns_rpc/server.ml	y	183	module	library:lns_rpc	7	src/app/lns/rpc/server.zig	n
-lib/lns_rpc/service_env.ml	y	79	module	library:lns_rpc	7	src/app/lns/rpc/service_env.zig	n
+lib/lns_rpc/service_env.ml	y	79	module	library:lns_rpc	7	src/app/lns/rpc/service_env.zig	y
 lib/lns_rpc/store_call.ml	y	74	module	library:lns_rpc	7	src/app/lns/rpc/store_call.zig	y
 lib/lns_rpc/string_list_json.ml	y	21	module	library:lns_rpc	7	src/app/lns/rpc/string_list_json.zig	y
 lib/lns_rpc/system_service.ml	y	192	module	library:lns_rpc	7	src/app/lns/rpc/system_service.zig	n
