@@ -82,7 +82,7 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
     return struct {
         const Self = @This();
         const AuthOperation = Authenticator.Operation(*Self);
-        const HandlerDone = *const fn (*Self, anyerror!Result(T, ApiError.ApiError)) void;
+        pub const HandlerDone = *const fn (*Self, anyerror!Result(T, ApiError.ApiError)) void;
         const Handler = *const fn (Context, RequestContext.Authorized, HandlerDone) void;
         pub const Retired = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 

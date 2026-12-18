@@ -42,6 +42,9 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(Request);
     std.testing.refAllDecls(Request.Operation(void, void, union(enum) { none: void }));
     std.testing.refAllDecls(ApiKeyService);
+    std.testing.refAllDecls(ApiKeyService.Service);
+    std.testing.refAllDecls(ApiKeyService.Handler);
+    std.testing.refAllDecls(Tenancy.ApiKeyService.AsyncDispatcher(ApiKeyService.Handler, @import("../../lib/thrift/transport.zig").Call));
     std.testing.refAllDecls(Derivation.Pool);
     std.testing.refAllDecls(Principal);
     std.testing.refAllDecls(ApiError);

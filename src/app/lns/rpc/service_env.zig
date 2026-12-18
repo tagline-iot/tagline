@@ -9,7 +9,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const store = @import("../store.zig");
 const domain = @import("../domain.zig");
-const StoreCall = @import("store_call.zig").StoreCall;
+const StoreCallModule = @import("store_call.zig");
+const StoreCall = StoreCallModule.StoreCall;
 const Derivation = @import("derivation.zig");
 const SecretHash = @import("secret_hash.zig");
 const observability = @import("../../../lib/observability.zig");
@@ -26,7 +27,7 @@ pub const WallClock = struct {
 pub const ServiceEnv = struct {
     store: StoreCall,
     clock: WallClock,
-    random: StoreCall.Random,
+    random: StoreCallModule.Random,
     derivation: Derivation.Derivation,
     iterations: u32,
     observer: observability.Observer,
@@ -34,7 +35,7 @@ pub const ServiceEnv = struct {
     pub fn init(
         service: *store.Service.Service,
         clock: WallClock,
-        random: StoreCall.Random,
+        random: StoreCallModule.Random,
         derivation: Derivation.Derivation,
         iterations: u32,
         retry_after_ms: i64,
