@@ -85,6 +85,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/rpc/tenancy.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/timestamp.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/traffic.zig"));
+    std.testing.refAllDecls(@import("app/lns/rpc/traffic_cursor.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/validate.zig"));
     std.testing.refAllDecls(@import("app/lns/station_server.zig"));
     std.testing.refAllDecls(@import("app/lns/station_server/policy.zig"));

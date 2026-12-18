@@ -14,6 +14,7 @@ pub const Notifier = @import("rpc/notifier.zig");
 pub const Validate = @import("rpc/validate.zig");
 pub const StoreCall = @import("rpc/store_call.zig").StoreCall;
 pub const ServiceEnv = @import("rpc/service_env.zig").ServiceEnv;
+pub const TrafficCursor = @import("rpc/traffic_cursor.zig").TrafficCursor;
 
 // The generated v1 contract.
 pub const Common = @import("rpc/common.zig").Common;
