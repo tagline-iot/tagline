@@ -22,6 +22,7 @@ pub const EventService = @import("rpc/event_service.zig");
 pub const GatewayService = @import("rpc/gateway_service.zig");
 pub const UplinkService = @import("rpc/uplink_service.zig");
 pub const HandlerSupport = @import("rpc/handler_support.zig");
+pub const Processor = @import("rpc/processor.zig");
 pub const Request = @import("rpc/request.zig");
 pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
@@ -106,6 +107,16 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(UplinkService.Handler);
     std.testing.refAllDecls(Traffic.UplinkService.AsyncDispatcher(UplinkService.Handler, @import("../../lib/thrift/transport.zig").Call));
     std.testing.refAllDecls(HandlerSupport);
+    std.testing.refAllDecls(Processor);
+    std.testing.refAllDecls(Processor.Services(@import("../../lib/thrift/transport.zig").Call));
+    std.testing.refAllDecls(Processor.Processor(@import("../../lib/thrift/transport.zig").Call));
+    const RpcCall = @import("../../lib/thrift/transport.zig").Call;
+    const processor = Processor.Processor(RpcCall).noServices(@import("../../lib/thrift/wire.zig").default_limits);
+    if (false) {
+        processor.dispatch(@ptrFromInt(0));
+        _ = processor.asDispatch();
+        _ = Processor.Services(RpcCall).noServices().with("SystemService", undefined);
+    }
     std.testing.refAllDecls(EventService.Pollers);
     std.testing.refAllDecls(EventService.Service);
     std.testing.refAllDecls(EventService.Handler);
