@@ -12,6 +12,7 @@ pub const Principal = @import("rpc/principal.zig").Principal;
 pub const ApiError = @import("rpc/api_error.zig");
 pub const Notifier = @import("rpc/notifier.zig");
 pub const Validate = @import("rpc/validate.zig");
+pub const StoreCall = @import("rpc/store_call.zig").StoreCall;
 
 // The generated v1 contract.
 pub const Common = @import("rpc/common.zig").Common;
