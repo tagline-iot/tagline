@@ -113,6 +113,38 @@ pub fn authenticate(
     } };
 }
 
+/// Resolve trusted gateway ownership from the Store and authenticate a
+/// deduplicated uplink. Call from the Store read worker; gateway lookup and
+/// session/key reads then use the same read connection and arena.
+pub fn authenticateFromStore(
+    arena: Allocator,
+    db: *Store.T,
+    logical: Dedup.LogicalUplink,
+) Allocator.Error!Result(Authenticated, Rejection) {
+    const receptions = logical.receptions.slice();
+    if (receptions.len == 0 or receptions.len > Domain.Dedup.max_observations) {
+        return .{ .err = .tenant_mismatch };
+    }
+    var gateways: [Domain.Dedup.max_observations]GatewayEvidence = undefined;
+    for (receptions, 0..) |reception, index| {
+        const gateway_id: Domain.Eui64 = .{ .bits = reception.uplink.gateway };
+        const row = switch (Store.resolveGateway(db, arena, gateway_id)) {
+            .ok => |value| value,
+            .err => |err| if (err == .not_found)
+                return .{ .err = .tenant_mismatch }
+            else
+                return .{ .err = .{ .storage = err } },
+        };
+        gateways[index] = .{
+            .gateway = row.gateway_eui,
+            .tenant = .{ .owner = row.tenant_id, .authorized_tenants = &.{} },
+            .revision = row.revision,
+        };
+    }
+    const evidence = gateways[0..receptions.len];
+    return authenticate(arena, db, logical, evidence, evidence[0]);
+}
+
 // PORT STATUS
 // source: `authenticate` in lib/lns_runtime/lns_runtime.ml
 // status: frame validation, session MIC resolution and tenant reception
