@@ -23,7 +23,7 @@ pub const Callbacks = struct {
     transmit_ready: ?*const fn (*anyopaque, u64) void = null,
 };
 
-pub const Error = enum { wrong_timing, late, no_listener, no_path, invalid, send_failed };
+pub const Error = error{ wrong_timing, late, no_listener, no_path, invalid, send_failed };
 
 pub const Counters = struct {
     push_data_undecodable: u64 = 0,

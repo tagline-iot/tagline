@@ -15,6 +15,7 @@ const Station = @import("../station_server.zig");
 const StationListener = @import("../station_listener.zig");
 const LnsRuntime = @import("../runtime.zig");
 const StationRuntime = @import("../runtime/station_runtime.zig");
+const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
 const RpcServer = @import("../rpc/server.zig");
@@ -43,6 +44,7 @@ const Serve = struct {
     rpc_servers: Rpc.ServerSet = undefined,
     rpc_servers_ready: bool = false,
     correlation_id: i64 = 0,
+    class_c_pending: usize = 0,
     stopping: bool = false,
     released: bool = false,
     exit_code: u8 = 0,
@@ -183,7 +185,7 @@ const Serve = struct {
         if (!self.stopping or self.released) return;
         const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
-        if (rpc_drained and lns_drained) self.release();
+        if (rpc_drained and lns_drained and self.class_c_pending == 0) self.release();
     }
 
     fn release(self: *Serve) void {
@@ -234,7 +236,23 @@ const Serve = struct {
         };
     }
 
-    fn ingressDone(_: *anyopaque, _: @import("../runtime/uplink_ingress.zig").Outcome) void {}
+    fn ingressDone(context: *anyopaque, outcome: @import("../runtime/uplink_ingress.zig").Outcome) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        if (self.stopping) return;
+        if (outcome != .class_c_discovered) return;
+        const discovered = outcome.class_c_discovered;
+        const work = discovered.work orelse return;
+        if (work.gateways.len == 0) return;
+        const gateway = self.lns orelse return;
+        const bridge = gateway.gateway orelse return;
+        if (ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending += 1;
+    }
+
+    fn classCComplete(context: *anyopaque) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        std.debug.assert(self.class_c_pending > 0);
+        self.class_c_pending -= 1;
+    }
 
     fn stationWallNow() f64 {
         return @as(f64, @floatFromInt(time.milliTimestamp())) / 1000.0;
