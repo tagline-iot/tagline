@@ -12,6 +12,8 @@ const UdpListener = @import("../../lib/lorawan/gwmp/udp_listener.zig");
 const UdpSession = @import("../../lib/lorawan/gwmp/udp_session.zig");
 const CliConfig = @import("cli/config.zig");
 
+pub const JoinClientRuntime = @import("runtime/join_client_runtime.zig").Runtime;
+
 pub const Config = struct {
     store: Store.Service.Config,
     station: ?Station.Service.Config = null,

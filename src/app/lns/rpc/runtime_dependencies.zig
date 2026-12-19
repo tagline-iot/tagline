@@ -22,6 +22,8 @@ const ServiceOwner = @import("service_owner.zig");
 const SystemService = @import("system_service.zig");
 const JoinClient = @import("../join_client.zig").Client;
 const Notifier = @import("notifier.zig").Notifier;
+const JoinRuntime = @import("../runtime/join_client_runtime.zig").Runtime;
+const System = @import("system.zig").System;
 
 pub const Config = struct {
     derivation_parallelism: usize = 4,
@@ -38,6 +40,8 @@ pub const Config = struct {
 pub const Runtime = struct {
     gpa: Allocator,
     clock: AsyncCore.Clock,
+    store: *Store.Service.Service,
+    join_runtime: ?*JoinRuntime = null,
     request_id: [32]u8 = undefined,
     cursor_key: [32]u8 = undefined,
     derivation_pool: Derivation.Pool,
@@ -64,6 +68,7 @@ pub const Runtime = struct {
         self.* = .{
             .gpa = gpa,
             .clock = clock,
+            .store = store,
             .request_id = undefined,
             .cursor_key = undefined,
             .derivation_pool = undefined,
@@ -129,6 +134,58 @@ pub const Runtime = struct {
             .cursor = &self.cursor,
             .notifier = notifier,
             .event_pollers = &self.event_pollers,
+        };
+    }
+
+    pub fn serviceDependenciesWithJoin(
+        self: *Runtime,
+        system_config: *const SystemService.Config,
+        join_runtime: *JoinRuntime,
+        notifier: Notifier,
+    ) ServiceOwner.Dependencies {
+        self.join_runtime = join_runtime;
+        return self.serviceDependencies(system_config, join_runtime.client, notifier);
+    }
+
+    /// Build SystemService's synchronous health providers over the live Store
+    /// and Join runtime. A socket JoinClient has no health RPC, so its status
+    /// remains UNKNOWN rather than claiming the remote process is reachable.
+    pub fn systemConfig(
+        self: *Runtime,
+        feature_flags: []const []const u8,
+        server_version: ?[]const u8,
+        started_ns: u64,
+        listeners: SystemService.Listeners,
+    ) (Allocator.Error || error{InvalidArgument})!SystemService.Config {
+        if (self.join_runtime == null) return error.InvalidArgument;
+        return SystemService.Config.init(
+            self.gpa,
+            feature_flags,
+            server_version,
+            .{ .context = self, .now_ms = wallNow },
+            started_ns,
+            .{ .context = self, .check = storageHealth },
+            .{ .context = self, .check = joinHealth },
+            listeners,
+            null,
+            null,
+        );
+    }
+
+    fn storageHealth(context: *anyopaque) System.ComponentHealth {
+        const self: *Runtime = @ptrCast(@alignCast(context));
+        return .{
+            .state = if (self.store.stopping) .UNAVAILABLE else .OK,
+            .checked_at = time.milliTimestamp(),
+        };
+    }
+
+    fn joinHealth(context: *anyopaque) System.ComponentHealth {
+        const self: *Runtime = @ptrCast(@alignCast(context));
+        const join = self.join_runtime orelse return .{ .state = .UNKNOWN, .checked_at = time.milliTimestamp() };
+        return .{
+            .state = if (join.db != null) .OK else .UNKNOWN,
+            .checked_at = time.milliTimestamp(),
         };
     }
 
