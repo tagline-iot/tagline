@@ -1,8 +1,7 @@
 //! LNS RPC listener and server configuration.
 //! OCaml `lib/lns_rpc/server.ml`.
 //!
-//! The current Thrift transport exposes Unix and TCP listeners. TLS listener
-//! support belongs in `lib/thrift/transport.zig` and remains a migration gap.
+//! Unix, TCP, and TLS listeners use the shared Thrift transport.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -10,15 +9,16 @@ const AsyncCore = @import("../../../lib/async/async_core.zig");
 const c = @import("uv_c");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const Wire = @import("../../../lib/thrift/wire.zig");
+const TcpNet = @import("../../../lib/tcp/stream_listener.zig");
 const AuthLimit = @import("auth_limit.zig");
 
 pub const Listener = union(enum) {
     unix_socket: []const u8,
     tcp: struct { host: []const u8, port: u16 },
-    tls_tcp: struct { host: []const u8, port: u16, config: *anyopaque },
+    tls_tcp: struct { host: []const u8, port: u16, config: TcpNet.TlsServer },
 };
 
-pub const ListenError = error{ PlaintextNonLoopback, UnsupportedListener } || Thrift.ListenError;
+pub const ListenError = error{PlaintextNonLoopback} || Thrift.ListenError;
 
 /// IPv4 loopback (127/8) and the IPv6 loopback address (::1).
 pub fn isLoopback(host: []const u8) bool {
@@ -30,12 +30,12 @@ pub fn isLoopback(host: []const u8) bool {
     return false;
 }
 
-/// Bind Unix or TCP sockets. Plain TCP is restricted to loopback addresses.
+/// Bind Unix, TCP, or TLS TCP sockets. Plain TCP is loopback-only.
 pub fn listen(allocator: Allocator, loop: *c.uv_loop_t, backlog: c_int, listener: Listener) ListenError!*Thrift.Listener {
     return switch (listener) {
         .unix_socket => |path| Thrift.listenUnix(allocator, loop, path, backlog),
         .tcp => |tcp| if (isLoopback(tcp.host)) Thrift.listenTcp(allocator, loop, tcp.host, tcp.port, backlog) else error.PlaintextNonLoopback,
-        .tls_tcp => error.UnsupportedListener,
+        .tls_tcp => |tcp| Thrift.listenTlsTcp(allocator, loop, tcp.host, tcp.port, backlog, tcp.config),
     };
 }
 
@@ -77,10 +77,9 @@ fn limiterFactory(config: AuthLimit.Config) Thrift.ConnectionContextFactory {
     return factory;
 }
 
-/// Start the bounded Thrift server on a previously bound Unix listener.
+/// Start the bounded Thrift server on a previously bound listener.
 /// Per-connection authentication limiting is attached to each accepted call.
-/// TLS handshake bounds require the TLS listener transport, which is not yet
-/// available.
+/// TLS handshakes share the idle timeout and close after protocol errors.
 pub fn serve(
     allocator: Allocator,
     loop: *c.uv_loop_t,
@@ -101,5 +100,5 @@ pub fn serve(
 
 // PORT STATUS
 // source: lib/lns_rpc/server.ml (+ .mli)
-// status: Unix/TCP serving and per-connection authentication limiter ported;
-//         TLS and cross-listener semaphore limiting remain.
+// status: Unix/TCP/TLS serving and per-connection authentication limiter
+//         ported; cross-listener semaphore limiting remains.

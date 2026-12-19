@@ -28,6 +28,9 @@ const c = @import("uv_c");
 const core = @import("../async/async_core.zig");
 const wire = @import("wire.zig");
 const Result = @import("../result.zig").Result;
+const TcpNet = @import("../tcp/stream_listener.zig");
+var unused_tls_close_context: u8 = 0;
+fn ignoreTlsClosed(_: *u8) void {}
 
 const List = std.DoublyLinkedList;
 
@@ -105,11 +108,12 @@ fn handle(pipe: *c.uv_pipe_t) *c.uv_handle_t {
     return @ptrCast(pipe);
 }
 
-const Stream = union(enum) { pipe: c.uv_pipe_t, tcp: c.uv_tcp_t };
+const Stream = union(enum) { pipe: c.uv_pipe_t, tcp: c.uv_tcp_t, tls: TcpNet.Stream };
 fn streamRef(socket: *Stream) *c.uv_stream_t {
     return switch (socket.*) {
         .pipe => |*v| @ptrCast(v),
         .tcp => |*v| @ptrCast(v),
+        .tls => unreachable,
     };
 }
 fn handleRef(socket: *Stream) *c.uv_handle_t {
@@ -191,6 +195,8 @@ pub const ListenError = error{
 pub const Listener = struct {
     gpa: Allocator,
     socket: Stream,
+    tls_listener: ?TcpNet.Listener = null,
+    tls_pending: ?TcpNet.Stream = null,
     path: ?[:0]u8 = null,
     server: ?*Server = null,
     /// libuv announced a connection that is not accepted yet; libuv stops
@@ -205,17 +211,42 @@ pub const Listener = struct {
         if (self.server) |s| s.acceptPending();
     }
 
+    fn onTlsAccept(self: *Listener, accepted: ?TcpNet.Stream) void {
+        const stream_value = accepted orelse return;
+        const server = self.server orelse return closeUnclaimedTls(self, stream_value);
+        if (server.state != .serving or server.open >= server.options.max_connections)
+            return closeUnclaimedTls(self, stream_value);
+        self.tls_pending = stream_value;
+        self.pending = true;
+        server.acceptPending();
+    }
+
+    fn closeUnclaimedTls(self: *Listener, stream_value: TcpNet.Stream) void {
+        _ = self;
+        stream_value.close(u8, &unused_tls_close_context, ignoreTlsClosed);
+    }
+
     /// Close the socket and remove its path; `on_closed` runs, then the
     /// listener is freed. Stop or cancel its server first.
     pub fn close(self: *Listener, on_closed: ?*const fn (*Listener) void) void {
         std.debug.assert(self.server == null);
         self.on_closed = on_closed;
         if (self.path) |path| _ = std.c.unlink(path.ptr);
-        c.uv_close(handleRef(&self.socket), onClose);
+        if (self.tls_listener) |listener| {
+            listener.close(Listener, self, onTlsClosed);
+        } else c.uv_close(handleRef(&self.socket), onClose);
     }
 
     fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
         const self: *Listener = @ptrCast(@alignCast(raw.*.data));
+        self.finishClose();
+    }
+
+    fn onTlsClosed(self: *Listener) void {
+        self.finishClose();
+    }
+
+    fn finishClose(self: *Listener) void {
         if (self.on_closed) |cb| cb(self);
         if (self.path) |path| self.gpa.free(path);
         self.gpa.destroy(self);
@@ -294,6 +325,19 @@ pub fn listenTcp(gpa: Allocator, loop: *c.uv_loop_t, host: []const u8, port: u16
         self.close(null);
         return error.Uv;
     }
+    return self;
+}
+
+/// Bind a TLS TCP listener using the shared OpenSSL and libuv stream layer.
+pub fn listenTlsTcp(gpa: Allocator, loop: *c.uv_loop_t, host: []const u8, port: u16, backlog: c_int, tls: TcpNet.TlsServer) ListenError!*Listener {
+    const host_z = try gpa.dupeSentinel(u8, host, 0);
+    defer gpa.free(host_z);
+    const self = try gpa.create(Listener);
+    self.* = .{ .gpa = gpa, .socket = .{ .tcp = undefined } };
+    self.tls_listener = TcpNet.Listener.listen(loop, host_z, port, backlog, tls, Listener, self, Listener.onTlsAccept) catch {
+        gpa.destroy(self);
+        return error.Uv;
+    };
     return self;
 }
 
@@ -397,8 +441,13 @@ pub const Server = struct {
     fn acceptPending(self: *Server) void {
         if (self.state != .serving or !self.listener.pending or self.open >= self.options.max_connections) return;
         self.listener.pending = false;
-        const conn = Connection.create(self) catch return;
-        if (c.uv_accept(streamRef(&self.listener.socket), streamRef(&conn.socket)) != 0) {
+        const tls_stream = self.listener.tls_pending;
+        self.listener.tls_pending = null;
+        const conn = Connection.create(self, tls_stream) catch {
+            if (tls_stream) |tls| tls.close(u8, &unused_tls_close_context, ignoreTlsClosed);
+            return;
+        };
+        if (tls_stream == null and c.uv_accept(streamRef(&self.listener.socket), streamRef(&conn.socket)) != 0) {
             conn.close();
             return;
         }
@@ -451,7 +500,7 @@ const Connection = struct {
     timer: core.Clock.Timer = .{ .task = .{ .run = onTimer } },
     state: enum { reading, dispatching, writing, closing } = .reading,
 
-    fn create(server: *Server) Allocator.Error!*Connection {
+    fn create(server: *Server, tls_stream: ?TcpNet.Stream) Allocator.Error!*Connection {
         const context_factory = server.options.connection_context;
         const connection_context = if (context_factory) |factory|
             factory.create(server.gpa, factory.payload[0..factory.payload_len]) catch return error.OutOfMemory
@@ -459,10 +508,12 @@ const Connection = struct {
             null;
         errdefer if (connection_context) |context| if (context_factory) |factory| factory.destroy(server.gpa, context);
         const self = try server.gpa.create(Connection);
-        self.* = .{ .server = server, .arena = .init(server.gpa), .socket = switch (server.listener.socket) {
+        const socket: Stream = if (tls_stream) |tls| .{ .tls = tls } else switch (server.listener.socket) {
             .pipe => .{ .pipe = undefined },
             .tcp => .{ .tcp = undefined },
-        }, .connection_context = connection_context };
+            .tls => unreachable,
+        };
+        self.* = .{ .server = server, .arena = .init(server.gpa), .socket = socket, .connection_context = connection_context };
         switch (self.socket) {
             .pipe => {
                 _ = c.uv_pipe_init(server.loop, &self.socket.pipe, 0);
@@ -472,6 +523,7 @@ const Connection = struct {
                 _ = c.uv_tcp_init(server.loop, &self.socket.tcp);
                 self.socket.tcp.data = self;
             },
+            .tls => |tls| tls.onDrain(Connection, self, onTlsDrain),
         }
         server.connections.append(&self.node);
         server.open += 1;
@@ -498,8 +550,16 @@ const Connection = struct {
         }
         self.arm(self.server.options.idle_timeout_ns);
         if (!self.reading) {
-            if (c.uv_read_start(streamRef(&self.socket), onAlloc, onRead) != 0) return self.close();
-            self.reading = true;
+            switch (self.socket) {
+                .tls => |tls| {
+                    tls.readStart(Connection, self, onTlsRead) catch return self.close();
+                    self.reading = true;
+                },
+                else => {
+                    if (c.uv_read_start(streamRef(&self.socket), onAlloc, onRead) != 0) return self.close();
+                    self.reading = true;
+                },
+            }
         }
     }
 
@@ -512,7 +572,16 @@ const Connection = struct {
         const self: *Connection = @ptrCast(@alignCast(raw.*.data));
         if (nread < 0) return self.close(); // EOF or I/O error ends the loop
         if (nread == 0) return;
-        self.inbox.append(self.server.gpa, buf.*.base[0..@intCast(nread)]) catch return self.close();
+        self.received(buf.*.base[0..@intCast(nread)]);
+    }
+
+    fn onTlsRead(self: *Connection, data: []const u8, status: i64) void {
+        if (status < 0) return self.close();
+        if (data.len > 0) self.received(data);
+    }
+
+    fn received(self: *Connection, data: []const u8) void {
+        self.inbox.append(self.server.gpa, data) catch return self.close();
         if (self.state != .reading) {
             if (self.inbox.full(self.limits())) self.pauseReading();
             return;
@@ -526,7 +595,10 @@ const Connection = struct {
 
     fn pauseReading(self: *Connection) void {
         if (!self.reading) return;
-        _ = c.uv_read_stop(streamRef(&self.socket));
+        switch (self.socket) {
+            .tls => |tls| tls.readStop(),
+            else => _ = c.uv_read_stop(streamRef(&self.socket)),
+        }
         self.reading = false;
     }
 
@@ -576,11 +648,19 @@ const Connection = struct {
             .err => return self.close(),
         };
         self.arm(self.server.options.idle_timeout_ns);
-        const buf = c.uv_buf_init(self.out.ptr, @intCast(self.out.len));
-        self.write_req.data = self;
-        if (c.uv_write(&self.write_req, streamRef(&self.socket), &buf, 1, onWrite) != 0) {
-            self.freeOut();
-            self.close();
+        switch (self.socket) {
+            .tls => |tls| tls.write(self.out) catch {
+                self.freeOut();
+                self.close();
+            },
+            else => {
+                const buf = c.uv_buf_init(self.out.ptr, @intCast(self.out.len));
+                self.write_req.data = self;
+                if (c.uv_write(&self.write_req, streamRef(&self.socket), &buf, 1, onWrite) != 0) {
+                    self.freeOut();
+                    self.close();
+                }
+            },
         }
     }
 
@@ -591,6 +671,14 @@ const Connection = struct {
 
     fn onWrite(req: [*c]c.uv_write_t, status: c_int) callconv(.c) void {
         const self: *Connection = @ptrCast(@alignCast(req.*.data));
+        self.writeDone(status);
+    }
+
+    fn onTlsDrain(self: *Connection) void {
+        self.writeDone(0);
+    }
+
+    fn writeDone(self: *Connection, status: c_int) void {
         self.freeOut();
         if (self.state == .closing) return;
         if (status != 0 or self.closes_after) return self.close();
@@ -624,11 +712,22 @@ const Connection = struct {
             self.call.done = true;
             self.call.cancel.cancel();
         }
-        c.uv_close(handleRef(&self.socket), onClose);
+        switch (self.socket) {
+            .tls => |tls| tls.close(Connection, self, onTlsClosed),
+            else => c.uv_close(handleRef(&self.socket), onClose),
+        }
     }
 
     fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
         const self: *Connection = @ptrCast(@alignCast(raw.*.data));
+        self.finishClose();
+    }
+
+    fn onTlsClosed(self: *Connection) void {
+        self.finishClose();
+    }
+
+    fn finishClose(self: *Connection) void {
         const server = self.server;
         self.inbox.deinit(server.gpa);
         self.arena.deinit();
