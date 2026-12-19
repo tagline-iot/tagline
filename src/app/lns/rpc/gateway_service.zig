@@ -500,7 +500,7 @@ fn CallState(comptime Call: type) type {
             if (self.isActive()) switch (outcome) {
                 .ok => |v| self.sendResponse(v),
                 .declared => |v| self.sendDeclared(v),
-                .failed => self.responder.fail(error.RequestFailed),
+                .failed => |request_id| self.responder.internalError(request_id),
             };
             self.maybeDestroy();
         }

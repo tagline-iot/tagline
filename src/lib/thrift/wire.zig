@@ -824,6 +824,15 @@ pub const Rpc = struct {
         return b.toOwnedSlice();
     }
 
+    /// Build INTERNAL_ERROR with only the request ID in its message field.
+    pub fn internalError(gpa: Allocator, name: []const u8, seqid: i32, request_id: []const u8) Allocator.Error![]u8 {
+        var b = Buffer.init(gpa);
+        errdefer b.deinit();
+        try writeMessageHeader(&b, .{ .name = name, .seqid = seqid, .message_type = .exception });
+        try ApplicationException.write(&b, .{ .message = request_id, .code = .internal_error });
+        return b.toOwnedSlice();
+    }
+
     /// Build a detail-free application exception for a request. If the
     /// envelope is unreadable, use an empty name and sequence ID zero.
     pub fn errorReply(gpa: Allocator, lim: Limits, request: []const u8, code: Code) Allocator.Error![]u8 {
@@ -993,6 +1002,12 @@ pub const Rpc = struct {
             /// Answer with a detail-free application exception.
             pub fn application(self: Self, code: Code) void {
                 const bytes = Rpc.application(self.arena(), self.method, self.seqid, code) catch |e| return self.call.failFor(self.generation, e);
+                self.call.replyFor(self.generation, bytes);
+            }
+
+            /// Reply with INTERNAL_ERROR carrying a request ID and no details.
+            pub fn internalError(self: Self, request_id: []const u8) void {
+                const bytes = Rpc.internalError(self.arena(), self.method, self.seqid, request_id) catch |e| return self.call.failFor(self.generation, e);
                 self.call.replyFor(self.generation, bytes);
             }
 

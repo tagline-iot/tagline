@@ -18,6 +18,16 @@ pub const service_names = [_][]const u8{
 pub fn Services(comptime Call: type) type {
     const Dispatch = Rpc.AsyncDispatch(Call);
     return struct {
+        const Self = @This();
+        pub const Configuration = struct {
+            tenant: ?Dispatch = null,
+            network_policy: ?Dispatch = null,
+            area: ?Dispatch = null,
+            gateway: ?Dispatch = null,
+            device_group: ?Dispatch = null,
+            device_profile: ?Dispatch = null,
+            application: ?Dispatch = null,
+        };
         system: ?Dispatch = null,
         tenant: ?Dispatch = null,
         user: ?Dispatch = null,
@@ -33,8 +43,8 @@ pub fn Services(comptime Call: type) type {
         downlink: ?Dispatch = null,
         event: ?Dispatch = null,
 
-        pub fn noServices() @This() { return .{}; }
-        pub fn with(self: @This(), comptime name: []const u8, dispatcher: Dispatch) @This() {
+        pub fn noServices() Self { return .{}; }
+        pub fn with(self: Self, comptime name: []const u8, dispatcher: Dispatch) Self {
             var result = self;
             if (comptime std.mem.eql(u8, name, "SystemService")) result.system = dispatcher else
             if (comptime std.mem.eql(u8, name, "TenantService")) result.tenant = dispatcher else
@@ -50,6 +60,35 @@ pub fn Services(comptime Call: type) type {
             if (comptime std.mem.eql(u8, name, "UplinkService")) result.uplink = dispatcher else
             if (comptime std.mem.eql(u8, name, "DownlinkService")) result.downlink = dispatcher else
             if (comptime std.mem.eql(u8, name, "EventService")) result.event = dispatcher;
+            return result;
+        }
+        /// Install the configuration handlers after their services have been
+        /// constructed with the desired environment and storage dependencies.
+        pub fn withConfiguration(self: Self, handlers: Configuration) Self {
+            var result = self;
+            if (handlers.tenant) |d| result.tenant = d;
+            if (handlers.network_policy) |d| result.network_policy = d;
+            if (handlers.area) |d| result.area = d;
+            if (handlers.gateway) |d| result.gateway = d;
+            if (handlers.device_group) |d| result.device_group = d;
+            if (handlers.device_profile) |d| result.device_profile = d;
+            if (handlers.application) |d| result.application = d;
+            return result;
+        }
+        pub fn withDevices(self: Self, device: ?Dispatch) Self {
+            var result = self;
+            if (device) |d| result.device = d;
+            return result;
+        }
+        pub fn withTrafficReads(self: Self, uplink: ?Dispatch, event: ?Dispatch) Self {
+            var result = self;
+            if (uplink) |d| result.uplink = d;
+            if (event) |d| result.event = d;
+            return result;
+        }
+        pub fn withTraffic(self: Self, downlink: ?Dispatch) Self {
+            var result = self;
+            if (downlink) |d| result.downlink = d;
             return result;
         }
     };
@@ -105,11 +144,7 @@ pub fn internalError(allocator: Allocator, limits: Wire.Limits, request: []const
     const envelope = Rpc.envelope(limits, request);
     if (envelope == .err) return Rpc.errorReply(allocator, limits, request, .internal_error);
     const name = Rpc.nameParts(envelope.ok.header.name).method;
-    var buffer = Wire.Buffer.init(allocator);
-    defer buffer.deinit();
-    try Wire.writeMessageHeader(&buffer, .{ .name = name, .seqid = envelope.ok.header.seqid, .message_type = .exception });
-    try Wire.ApplicationException.write(&buffer, .{ .message = request_id, .code = .internal_error });
-    return buffer.toOwnedSlice();
+    return Rpc.internalError(allocator, name, envelope.ok.header.seqid, request_id);
 }
 
 // PORT STATUS

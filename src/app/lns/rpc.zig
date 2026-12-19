@@ -115,7 +115,8 @@ test "lns_rpc TEMP refall" {
     if (false) {
         processor.dispatch(@ptrFromInt(0));
         _ = processor.asDispatch();
-        _ = Processor.Services(RpcCall).noServices().with("SystemService", undefined);
+        const services = Processor.Services(RpcCall).noServices().with("SystemService", undefined);
+        _ = services.withConfiguration(.{}).withDevices(null).withTrafficReads(null, null).withTraffic(null);
     }
     std.testing.refAllDecls(EventService.Pollers);
     std.testing.refAllDecls(EventService.Service);

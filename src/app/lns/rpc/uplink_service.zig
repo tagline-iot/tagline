@@ -227,7 +227,7 @@ fn CallState(comptime Call: type) type {
         fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
             if (self.completed) return;
             self.completed = true;
-            if (self.isActive()) switch (outcome) { .ok => |v| self.sendResponse(v), .declared => |v| self.sendDeclared(v), .failed => self.responder.fail(error.RequestFailed) };
+            if (self.isActive()) switch (outcome) { .ok => |v| self.sendResponse(v), .declared => |v| self.sendDeclared(v), .failed => |request_id| self.responder.internalError(request_id) };
             self.maybeDestroy();
         }
         fn finishApi(self: *Self, err: ApiError) void { if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .err = err }); }
