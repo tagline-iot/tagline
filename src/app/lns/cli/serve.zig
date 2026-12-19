@@ -6,6 +6,7 @@ const c = @import("uv_c");
 const uv = @import("../../../lib/uv.zig");
 const UvRuntime = @import("../../../lib/async/uv_runtime.zig");
 const core = @import("../../../lib/async/async_core.zig");
+const Actors = @import("../../../lib/loop_actor.zig");
 const time = @import("../../../lib/time.zig");
 const observability = @import("../../../lib/observability.zig");
 const GwmpUdp = @import("../../../lib/lorawan/gwmp/udp_listener.zig");
@@ -16,6 +17,7 @@ const StationListener = @import("../station_listener.zig");
 const LnsRuntime = @import("../runtime.zig");
 const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
+const TxSchedule = @import("../runtime/tx_schedule.zig");
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
 const RpcServer = @import("../rpc/server.zig");
@@ -27,6 +29,14 @@ const Serve = struct {
     loop_initialized: bool = false,
     uv_runtime: UvRuntime.Runtime = undefined,
     uv_runtime_initialized: bool = false,
+    actor_scope: Actors.Scope = undefined,
+    actor_system: *Actors.ActorSystem.System = undefined,
+    actor_system_initialized: bool = false,
+    actor_shutdown_started: bool = false,
+    actor_shutdown_complete: bool = false,
+    actor_shutdown_waiter: core.Promise(Actors.ActorSystem.Report).Waiter = .{ .task = .{ .run = onActorShutdown } },
+    tx_schedule: TxSchedule.Schedule = undefined,
+    tx_schedule_initialized: bool = false,
     signals: [2]c.uv_signal_t = undefined,
     signals_initialized: usize = 0,
     poll_timer: c.uv_timer_t = undefined,
@@ -64,7 +74,12 @@ const Serve = struct {
             _ = c.uv_loop_close(&self.loop);
             return 1;
         };
-        self.startServices() catch |err| {
+        if (self.config.udp != null) self.setupTxSchedule() catch {
+            self.report("TX scheduler startup failed", .{});
+            self.exit_code = 1;
+            self.requestStop();
+        };
+        if (!self.stopping) self.startServices() catch |err| {
             self.report("startup failed: {s}", .{@errorName(err)});
             self.exit_code = 1;
             self.requestStop();
@@ -157,6 +172,24 @@ const Serve = struct {
         }, null);
     }
 
+    fn setupTxSchedule(self: *Serve) anyerror!void {
+        const clock = self.uv_runtime.clock();
+        self.actor_scope = Actors.Scope.init(&self.uv_runtime.queue);
+        self.actor_system = try Actors.ActorSystem.System.create(self.gpa, &self.uv_runtime.queue, &self.actor_scope, clock, .{ .name = "lns-serve", .max_children = 256 });
+        self.actor_system_initialized = true;
+        self.tx_schedule = try TxSchedule.Schedule.create(self.gpa, self.actor_system, clock, 256, .{ .context = self, .call = scheduleNow }, .{ .context = self, .call = rebuildReservations });
+        self.tx_schedule_initialized = true;
+    }
+
+    fn scheduleNow(context: *anyopaque) i64 {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        return @intCast(self.uv_runtime.clock().now() / std.time.ns_per_us);
+    }
+
+    fn rebuildReservations(_: *anyopaque, _: Allocator, _: @import("../domain.zig").Eui64, _: @import("../domain.zig").TenantId) anyerror![]const TxSchedule.Interval {
+        return &.{};
+    }
+
     fn attachUdp(self: *Serve) !void {
         const udp_config = self.config.udp orelse return;
         const listener_config = GwmpUdp.default_config;
@@ -185,7 +218,32 @@ const Serve = struct {
         if (!self.stopping or self.released) return;
         const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
-        if (rpc_drained and lns_drained and self.class_c_pending == 0) self.release();
+        if (!rpc_drained or !lns_drained or self.class_c_pending != 0) return;
+        if (self.actor_system_initialized) {
+            if (!self.actor_shutdown_started) {
+                self.actor_shutdown_started = true;
+                const shutdown_report = self.actor_system.shutdown(null, &self.actor_shutdown_waiter) catch {
+                    self.actor_shutdown_complete = true;
+                    return;
+                };
+                if (shutdown_report != null) self.actor_shutdown_complete = true;
+                return;
+            }
+            if (!self.actor_shutdown_complete) return;
+            self.actor_system.destroy();
+            self.actor_system_initialized = false;
+            if (self.tx_schedule_initialized) {
+                self.tx_schedule.deinit();
+                self.tx_schedule_initialized = false;
+            }
+        }
+        self.release();
+    }
+
+    fn onActorShutdown(task: *core.Task) void {
+        const waiter: *core.Promise(Actors.ActorSystem.Report).Waiter = @fieldParentPtr("task", task);
+        const self: *Serve = @fieldParentPtr("actor_shutdown_waiter", waiter);
+        self.actor_shutdown_complete = true;
     }
 
     fn release(self: *Serve) void {
@@ -245,7 +303,9 @@ const Serve = struct {
         if (work.gateways.len == 0) return;
         const gateway = self.lns orelse return;
         const bridge = gateway.gateway orelse return;
-        if (ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending += 1;
+        if (!self.tx_schedule_initialized) return;
+        self.class_c_pending += 1;
+        if (!ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending -= 1;
     }
 
     fn classCComplete(context: *anyopaque) void {
