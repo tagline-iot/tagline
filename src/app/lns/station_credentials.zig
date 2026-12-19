@@ -27,7 +27,10 @@ pub const Credentials = struct {
         std.crypto.hash.sha2.Sha256.hash(bearer, &digest, .{});
         const verifier = std.fmt.bytesToHex(digest, .lower);
         var matched: ?u64 = null;
-        for (self.entries.keys(), self.entries.values()) |gateway, expected| {
+        var iterator = self.entries.iterator();
+        while (iterator.next()) |entry| {
+            const gateway = entry.key_ptr.*;
+            const expected = entry.value_ptr.*;
             if (std.crypto.timing_safe.eql([64]u8, verifier, expected)) matched = gateway;
         }
         return matched;

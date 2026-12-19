@@ -11,6 +11,7 @@ const Allocator = std.mem.Allocator;
 const argv = @import("cli_main/argv.zig");
 const lorawan = @import("lorawan_cli.zig").Command;
 const lns = @import("cli/command.zig");
+const lns_serve = @import("cli/serve.zig");
 
 /// The `lns` application with its validated serve command.
 pub const lns_cmd: argv.Command = lns.cmd;
@@ -102,12 +103,7 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
     return switch (prepared) {
         .exit => |code| code,
         .lorawan_serve => |a| lorawan.runServe(gpa, a),
-        .lns_serve => blk: {
-            err.clearRetainingCapacity();
-            err.writer.print("{s}: the lns serve runtime is not available in this build\n", .{prog}) catch {};
-            writeAll(2, err.written());
-            break :blk 1;
-        },
+        .lns_serve => |config| lns_serve.run(gpa, config),
         .lns => blk: {
             err.clearRetainingCapacity();
             err.writer.print("{s}: the lns application is not available in this build\n", .{prog}) catch {};

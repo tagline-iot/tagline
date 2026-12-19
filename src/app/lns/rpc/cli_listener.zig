@@ -31,9 +31,11 @@ pub fn listen(gpa: Allocator, loop: *uv_c.uv_loop_t, config: Cli.Rpc, backlog: c
             break :blk Server.listen(gpa, loop, backlog, .{ .tcp = .{ .host = host, .port = endpoint.port } });
         },
         .tls => |tls_config| blk: {
-            const cert = try std.fs.cwd().readFileAlloc(gpa, tls_config.cert, max_pem_bytes);
+            var io_backend = std.Io.Threaded.init(gpa, .{});
+            defer io_backend.deinit();
+            const cert = try std.Io.Dir.cwd().readFileAlloc(io_backend.io(), tls_config.cert, gpa, .limited(max_pem_bytes));
             defer gpa.free(cert);
-            const key = try std.fs.cwd().readFileAlloc(gpa, tls_config.key, max_pem_bytes);
+            const key = try std.Io.Dir.cwd().readFileAlloc(io_backend.io(), tls_config.key, gpa, .limited(max_pem_bytes));
             defer gpa.free(key);
             const tls = try Tcp.TlsServer.init(.{ .cert_pem = cert, .key_pem = key });
             defer tls.deinit();

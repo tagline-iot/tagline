@@ -139,6 +139,8 @@ pub fn build(b: *std.Build) void {
     const lns_v1_dir = lns_v1_run.addOutputDirectoryArg("lns_v1_idl");
     const lns_v1_files = [_][]const u8{ "common", "system", "tenancy", "network", "devices", "applications", "payloads", "traffic" };
     for (lns_v1_files) |name| lns_v1_run.addFileArg(b.path(b.fmt("vendor/tagline-idl/tagline/v1/{s}.thrift", .{name})));
+    exe.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
+    for (lns_v1_files) |name| exe.root_module.addAnonymousImport(b.fmt("lns_v1_{s}", .{name}), .{ .root_source_file = lns_v1_dir.path(b, b.fmt("{s}.zig", .{name})) });
     for ([_]*std.Build.Module{unit_tests.root_module}) |m| {
         m.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
         m.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });

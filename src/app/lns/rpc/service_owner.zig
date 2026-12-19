@@ -38,8 +38,7 @@ const Idl = struct {
     const Traffic = @import("traffic.zig").Traffic;
 };
 
-fn Bound(comptime Service: type, comptime Interface: type) type {
-    const Handler = Service.Handler;
+fn Bound(comptime Service: type, comptime Handler: type, comptime Interface: type) type {
     const Dispatch = Interface.AsyncDispatcher(Handler, Thrift.Call);
     return struct {
         service: Service,
@@ -58,20 +57,20 @@ fn Bound(comptime Service: type, comptime Interface: type) type {
     };
 }
 
-const SystemBound = Bound(System.Service, Idl.System);
-const TenantBound = Bound(Tenant.Service, Idl.Tenancy.TenantService);
-const UserBound = Bound(User.Service, Idl.Tenancy.UserService);
-const ApiKeyBound = Bound(ApiKey.Service, Idl.Tenancy.ApiKeyService);
-const NetworkPolicyBound = Bound(NetworkPolicy.Service, Idl.Network.NetworkPolicyService);
-const AreaBound = Bound(Area.Service, Idl.Network.AreaService);
-const GatewayBound = Bound(Gateway.Service, Idl.Network.GatewayService);
-const DeviceGroupBound = Bound(DeviceGroup.Service, Idl.Devices.DeviceGroupService);
-const DeviceProfileBound = Bound(DeviceProfile.Service, Idl.Devices.DeviceProfileService);
-const DeviceBound = Bound(Device.Service, Idl.Devices.DeviceService);
-const ApplicationBound = Bound(Application.Service, Idl.Applications.ApplicationService);
-const UplinkBound = Bound(Uplink.Service, Idl.Traffic.UplinkService);
-const DownlinkBound = Bound(Downlink.Service, Idl.Traffic.DownlinkService);
-const EventBound = Bound(Event.Service, Idl.Traffic.EventService);
+const SystemBound = Bound(System.Service, System.Handler, Idl.System);
+const TenantBound = Bound(Tenant.Service, Tenant.Handler, Idl.Tenancy.TenantService);
+const UserBound = Bound(User.Service, User.Handler, Idl.Tenancy.UserService);
+const ApiKeyBound = Bound(ApiKey.Service, ApiKey.Handler, Idl.Tenancy.ApiKeyService);
+const NetworkPolicyBound = Bound(NetworkPolicy.Service, NetworkPolicy.Handler, Idl.Network.NetworkPolicyService);
+const AreaBound = Bound(Area.Service, Area.Handler, Idl.Network.AreaService);
+const GatewayBound = Bound(Gateway.Service, Gateway.Handler, Idl.Network.GatewayService);
+const DeviceGroupBound = Bound(DeviceGroup.Service, DeviceGroup.Handler, Idl.Devices.DeviceGroupService);
+const DeviceProfileBound = Bound(DeviceProfile.Service, DeviceProfile.Handler, Idl.Devices.DeviceProfileService);
+const DeviceBound = Bound(Device.Service, Device.Handler, Idl.Devices.DeviceService);
+const ApplicationBound = Bound(Application.Service, Application.Handler, Idl.Applications.ApplicationService);
+const UplinkBound = Bound(Uplink.Service, Uplink.Handler, Idl.Traffic.UplinkService);
+const DownlinkBound = Bound(Downlink.Service, Downlink.Handler, Idl.Traffic.DownlinkService);
+const EventBound = Bound(Event.Service, Event.Handler, Idl.Traffic.EventService);
 
 pub const Dependencies = struct {
     allocator: Allocator,

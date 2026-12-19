@@ -1,0 +1,319 @@
+//! Foreground `lns serve` coordinator for the currently ported runtime layers.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
+const UvRuntime = @import("../../../lib/async/uv_runtime.zig");
+const core = @import("../../../lib/async/async_core.zig");
+const time = @import("../../../lib/time.zig");
+const observability = @import("../../../lib/observability.zig");
+const GwmpUdp = @import("../../../lib/lorawan/gwmp/udp_listener.zig");
+const Systemd = @import("../lorawan_cli/systemd.zig");
+const CliConfig = @import("config.zig");
+const Station = @import("../station_server.zig");
+const StationListener = @import("../station_listener.zig");
+const LnsRuntime = @import("../runtime.zig");
+const StationRuntime = @import("../runtime/station_runtime.zig");
+const Store = @import("../store.zig");
+const Rpc = @import("../rpc.zig");
+const RpcServer = @import("../rpc/server.zig");
+
+const Serve = struct {
+    gpa: Allocator,
+    config: CliConfig.Config,
+    loop: c.uv_loop_t = undefined,
+    loop_initialized: bool = false,
+    uv_runtime: UvRuntime.Runtime = undefined,
+    uv_runtime_initialized: bool = false,
+    signals: [2]c.uv_signal_t = undefined,
+    signals_initialized: usize = 0,
+    poll_timer: c.uv_timer_t = undefined,
+    poll_initialized: bool = false,
+    poll_started: bool = false,
+    station_loaded: ?StationListener.Loaded = null,
+    lns: ?*LnsRuntime.Runtime = null,
+    join_runtime: LnsRuntime.JoinClientRuntime = undefined,
+    join_ready: bool = false,
+    dependencies: Rpc.RuntimeDependencies.Runtime = undefined,
+    dependencies_ready: bool = false,
+    system_config: ?Rpc.SystemService.Config = null,
+    owner: Rpc.ServiceOwner.Owner = undefined,
+    owner_ready: bool = false,
+    rpc_servers: Rpc.ServerSet = undefined,
+    rpc_servers_ready: bool = false,
+    correlation_id: i64 = 0,
+    stopping: bool = false,
+    released: bool = false,
+    exit_code: u8 = 0,
+
+    fn run(gpa: Allocator, config: CliConfig.Config) u8 {
+        var self: Serve = .{ .gpa = gpa, .config = config };
+        if (c.uv_loop_init(&self.loop) != 0) return 1;
+        self.loop_initialized = true;
+        self.uv_runtime.init(&self.loop) catch {
+            _ = c.uv_loop_close(&self.loop);
+            return 1;
+        };
+        self.uv_runtime_initialized = true;
+        self.setupLoopHandles() catch {
+            self.closeLoopHandles();
+            _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
+            _ = c.uv_loop_close(&self.loop);
+            return 1;
+        };
+        self.startServices() catch |err| {
+            self.report("startup failed: {s}", .{@errorName(err)});
+            self.exit_code = 1;
+            self.requestStop();
+        };
+        _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
+        if (!self.released) {
+            // A loop exit with live owners is a lifecycle bug; clean up only
+            // resources whose callbacks have already drained.
+            self.exit_code = 1;
+        }
+        _ = c.uv_loop_close(&self.loop);
+        return self.exit_code;
+    }
+
+    fn setupLoopHandles(self: *Serve) error{Uv}!void {
+        for (&self.signals, [_]c_int{ @backingInt(std.posix.SIG.INT), @backingInt(std.posix.SIG.TERM) }) |*signal, signum| {
+            if (c.uv_signal_init(&self.loop, signal) != 0) return error.Uv;
+            self.signals_initialized += 1;
+            signal.data = self;
+            if (c.uv_signal_start(signal, onSignal, signum) != 0) return error.Uv;
+        }
+        if (c.uv_timer_init(&self.loop, &self.poll_timer) != 0) return error.Uv;
+        self.poll_initialized = true;
+        self.poll_timer.data = self;
+        if (c.uv_timer_start(&self.poll_timer, onPoll, 10, 10) != 0) return error.Uv;
+        self.poll_started = true;
+    }
+
+    fn startServices(self: *Serve) anyerror!void {
+        const clock = self.uv_runtime.clock();
+        const uv_loop: uv.Loop = .{ .handle = &self.loop };
+        if (self.config.station) |station_config| self.station_loaded = try StationListener.load(self.gpa, station_config);
+        const lns_config: LnsRuntime.Config = .{
+            .store = .{
+                .path = self.config.db,
+                .deadline_capacity = 256,
+                .normal_capacity = 1024,
+                .read_capacity = 1024,
+                .reader_count = 2,
+            },
+            .station = if (self.station_loaded) |loaded| loaded.config else null,
+            .station_options = .{
+                .queue = &self.uv_runtime.queue,
+                .clock = clock,
+                .wall_now = stationWallNow,
+                .utc_gps_offset_s = self.config.utc_gps_offset_s,
+            },
+            .ingress = .{
+                .max_pending_uplinks = 4096,
+                .metadata = .{ .context = self, .call = metadata },
+                .completion = .{ .context = self, .call = ingressDone },
+            },
+        };
+        const station_callbacks = if (self.station_loaded) |*loaded| loaded.callbacks() else nullStationCallbacks(self);
+        self.lns = try LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks);
+        try self.attachUdp();
+
+        try self.join_runtime.init(
+            self.gpa,
+            &self.loop,
+            clock,
+            self.config.join,
+            self.config.join_timeout,
+            observability.noop,
+        );
+        self.join_ready = true;
+        try self.dependencies.init(self.gpa, &self.loop, clock, self.lns.?.storeService(), observability.noop, .{});
+        self.dependencies_ready = true;
+
+        self.system_config = try self.dependencies.systemConfig(
+            &.{},
+            null,
+            clock.now(),
+            .{ .context = self, .snapshot = listenerSnapshot },
+        );
+        const owner_dependencies = self.dependencies.serviceDependenciesWithJoin(
+            &self.system_config.?,
+            &self.join_runtime,
+            .ignore,
+        );
+        self.owner.init(owner_dependencies, @import("../../../lib/thrift/wire.zig").default_limits);
+        self.owner_ready = true;
+        try self.rpc_servers.init(self.gpa, &self.loop, self.config.rpc, &self.owner, 64);
+        self.rpc_servers_ready = true;
+        try self.rpc_servers.start(&self.loop, clock, .{
+            .max_connections = 64,
+            .idle_timeout_ns = 60 * std.time.ns_per_s,
+            .request_timeout_ns = 10 * std.time.ns_per_s,
+            .auth_failures = .{ .max_failures = 10, .window = 60 },
+        }, null);
+    }
+
+    fn attachUdp(self: *Serve) !void {
+        const udp_config = self.config.udp orelse return;
+        const listener_config = GwmpUdp.default_config;
+        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self };
+        switch (udp_config) {
+            .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
+            .fd => |name| {
+                const inherited = switch (Systemd.takeListenFd(name)) {
+                    .ok => |value| value,
+                    .err => return error.InheritedSocketUnavailable,
+                };
+                defer _ = std.c.close(inherited.fd);
+                try self.lns.?.attachUdpSocket(listener_config, @intCast(inherited.fd), callbacks);
+            },
+        }
+    }
+
+    fn requestStop(self: *Serve) void {
+        if (self.stopping) return;
+        self.stopping = true;
+        if (self.rpc_servers_ready) self.rpc_servers.stop();
+        if (self.lns) |lns| lns.stop();
+    }
+
+    fn poll(self: *Serve) void {
+        if (!self.stopping or self.released) return;
+        const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
+        const lns_drained = if (self.lns) |lns| lns.drained() else true;
+        if (rpc_drained and lns_drained) self.release();
+    }
+
+    fn release(self: *Serve) void {
+        if (self.released) return;
+        self.released = true;
+        if (self.rpc_servers_ready) self.rpc_servers.deinit();
+        if (self.system_config) |*system_config| system_config.deinit();
+        if (self.dependencies_ready) self.dependencies.deinit();
+        if (self.join_ready) self.join_runtime.deinit();
+        if (self.lns) |lns| {
+            lns.destroy();
+            self.lns = null;
+        }
+        if (self.station_loaded) |*loaded| loaded.deinit();
+        self.closeLoopHandles();
+    }
+
+    fn closeLoopHandles(self: *Serve) void {
+        if (self.poll_initialized) {
+            if (self.poll_started) _ = c.uv_timer_stop(&self.poll_timer);
+            c.uv_close(@ptrCast(&self.poll_timer), null);
+            self.poll_initialized = false;
+        }
+        for (self.signals[0..self.signals_initialized]) |*signal| {
+            _ = c.uv_signal_stop(signal);
+            c.uv_close(@ptrCast(signal), null);
+        }
+        self.signals_initialized = 0;
+        if (self.uv_runtime_initialized) {
+            self.uv_runtime.close(null);
+            self.uv_runtime_initialized = false;
+        }
+    }
+
+    fn metadata(context: *anyopaque, arena: Allocator, _: @import("../domain.zig").Dedup.LogicalUplink) anyerror!@import("../runtime/uplink_ingress.zig").Metadata {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        self.correlation_id +%= 1;
+        if (self.correlation_id <= 0) self.correlation_id = 1;
+        const correlation = try @import("../domain.zig").CorrelationId.ofInt64(self.correlation_id);
+        const now_ms = time.milliTimestamp();
+        var stamp: [23]u8 = undefined;
+        const received_at = try arena.dupe(u8, try @import("../rpc/timestamp.zig").toSql(now_ms, &stamp));
+        return .{
+            .correlation_id = correlation,
+            .received_at = received_at,
+            .ack_expires_at_ms = std.math.add(i64, now_ms, 86_400_000) catch std.math.maxInt(i64),
+            .class_b_periodicity = null,
+        };
+    }
+
+    fn ingressDone(_: *anyopaque, _: @import("../runtime/uplink_ingress.zig").Outcome) void {}
+
+    fn stationWallNow() f64 {
+        return @as(f64, @floatFromInt(time.milliTimestamp())) / 1000.0;
+    }
+
+    fn nullStationCallbacks(self: *Serve) Station.Service.Callbacks {
+        return .{
+            .context = self,
+            .authentication = .bearer,
+            .authenticate = noStationAuthentication,
+            .router_config = noRouterConfig,
+            .submit_uplink = noStationSubmit,
+            .on_message = noStationMessage,
+            .on_outcome = noStationOutcome,
+            .on_close = noStationClose,
+        };
+    }
+
+    fn noStationAuthentication(_: *anyopaque, _: []const u8) ?u64 {
+        return null;
+    }
+    fn noRouterConfig(_: *anyopaque, _: u64) ?Station.Service.RouterSetup {
+        return null;
+    }
+    fn noStationSubmit(_: *anyopaque, submission: *Station.Service.Submission) void {
+        submission.done();
+    }
+    fn noStationMessage(_: *anyopaque, _: u64, _: @import("../../../lib/lorawan/basic_station.zig").Incoming) void {}
+    fn noStationOutcome(_: *anyopaque, _: u64, _: i64, _: Station.Outcome) void {}
+    fn noStationClose(_: *anyopaque, _: ?u64, _: Station.Termination) void {}
+
+    fn listenerSnapshot(context: *anyopaque, arena: Allocator) Allocator.Error![]const Rpc.System.ListenerHealth {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        const has_udp = self.config.udp != null;
+        const count = self.config.rpc.len + @as(usize, if (has_udp) 1 else 0);
+        const result = try arena.alloc(Rpc.System.ListenerHealth, count);
+        var index: usize = 0;
+        for (self.config.rpc) |listener| {
+            switch (listener) {
+                .unix => |path| {
+                    result[index] = .{ .kind = .RPC_UNIX, .state = .OK, .endpoint = path, .tls = false };
+                },
+                .tcp => |endpoint| {
+                    result[index] = .{ .kind = .RPC_TCP, .state = .OK, .endpoint = try CliConfig.endpointToString(arena, endpoint), .tls = false };
+                },
+                .tls => |endpoint| {
+                    result[index] = .{ .kind = .RPC_TCP, .state = .OK, .endpoint = try CliConfig.endpointToString(arena, endpoint.endpoint), .tls = true };
+                },
+            }
+            index += 1;
+        }
+        if (self.config.udp) |udp| {
+            const endpoint = switch (udp) {
+                .bind => |value| try CliConfig.endpointToString(arena, value),
+                .fd => |name| try std.fmt.allocPrint(arena, "fd {s}", .{name}),
+            };
+            result[index] = .{ .kind = .GATEWAY_UDP, .state = .OK, .endpoint = endpoint, .tls = false };
+        }
+        return result;
+    }
+
+    fn report(self: *Serve, comptime format: []const u8, args: anytype) void {
+        _ = self;
+        var buf: [512]u8 = undefined;
+        const message = std.fmt.bufPrint(&buf, "lns: " ++ format ++ "\n", args) catch "lns: error\n";
+        _ = std.c.write(std.posix.STDERR_FILENO, message.ptr, message.len);
+    }
+
+    fn onSignal(raw: ?*c.uv_signal_t, _: c_int) callconv(.c) void {
+        const self: *Serve = @ptrCast(@alignCast(raw.?.data));
+        self.requestStop();
+    }
+
+    fn onPoll(raw: ?*c.uv_timer_t) callconv(.c) void {
+        const self: *Serve = @ptrCast(@alignCast(raw.?.data));
+        self.poll();
+    }
+};
+
+pub fn run(gpa: Allocator, config: CliConfig.Config) u8 {
+    return Serve.run(gpa, config);
+}
