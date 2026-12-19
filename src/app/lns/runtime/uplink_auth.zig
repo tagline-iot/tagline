@@ -30,11 +30,18 @@ pub const Authenticated = struct {
     candidate: Domain.Resolution.Candidate,
     frame: Frame,
     fcnt: i64,
+    activation_version: Domain.Revision,
+    uplink_counter: Domain.FcntUp.State,
     best: Dedup.Reception,
     other_receptions: []const Dedup.Reception,
 };
 
-const CandidateAuth = struct { candidate: Domain.Resolution.Candidate, fcnt: ?i64 };
+const CandidateAuth = struct {
+    candidate: Domain.Resolution.Candidate,
+    fcnt: ?i64,
+    activation_version: Domain.Revision,
+    uplink_counter: Domain.FcntUp.State,
+};
 
 /// Decode, identify candidate sessions by DevAddr, verify their MICs, resolve
 /// tenant ownership once across the deduplicated gateways, and retain only
@@ -73,7 +80,12 @@ pub fn authenticate(
         };
         defer network.wipe();
         const fcnt = frame.authenticate(session.uplink_counter, &network);
-        authenticated[auth_len] = .{ .candidate = session.candidate, .fcnt = fcnt };
+        authenticated[auth_len] = .{
+            .candidate = session.candidate,
+            .fcnt = fcnt,
+            .activation_version = session.version,
+            .uplink_counter = session.uplink_counter,
+        };
         checked[auth_len] = .{ .candidate = session.candidate, .mic = if (fcnt != null) .verified else .failed };
         auth_len += 1;
     }
@@ -90,13 +102,19 @@ pub fn authenticate(
     };
 
     var fcnt: ?i64 = null;
+    var activation_version: ?Domain.Revision = null;
+    var uplink_counter: ?Domain.FcntUp.State = null;
     for (authenticated[0..auth_len]) |entry| {
         if (entry.candidate.tenant_id.eql(selected.tenant_id) and entry.candidate.activation_id.eql(selected.activation_id)) {
             fcnt = entry.fcnt;
+            activation_version = entry.activation_version;
+            uplink_counter = entry.uplink_counter;
             break;
         }
     }
     const accepted_fcnt = fcnt orelse return .{ .err = .authentication_failed };
+    const accepted_version = activation_version orelse return .{ .err = .authentication_failed };
+    const accepted_counter = uplink_counter orelse return .{ .err = .authentication_failed };
     const receptions = logical.receptions.slice();
     if (receptions.len != gateways.len) return .{ .err = .tenant_mismatch };
     var retained: std.ArrayList(Dedup.Reception) = .empty;
@@ -108,6 +126,8 @@ pub fn authenticate(
         .candidate = selected,
         .frame = frame,
         .fcnt = accepted_fcnt,
+        .activation_version = accepted_version,
+        .uplink_counter = accepted_counter,
         .best = retained.items[0],
         .other_receptions = retained.items[1..],
     } };

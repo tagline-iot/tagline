@@ -114,7 +114,7 @@ pub const Frame = struct {
             application,
             network,
             self.data.fhdr.dev_addr,
-            @truncate(fcnt),
+            @intCast(fcnt),
             port.?,
             self.data.frm_payload,
         );
