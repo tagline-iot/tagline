@@ -10,6 +10,7 @@ const StationListener = @import("station_listener.zig");
 const GatewayBridge = @import("gateway_bridge.zig");
 const UdpListener = @import("../../lib/lorawan/gwmp/udp_listener.zig");
 const UdpSession = @import("../../lib/lorawan/gwmp/udp_session.zig");
+const CliConfig = @import("cli/config.zig");
 
 pub const Config = struct {
     store: Store.Service.Config,
@@ -109,6 +110,20 @@ pub const Runtime = struct {
             &self.uplink,
             callbacks,
         );
+    }
+
+    /// Attach the UDP bind endpoint from validated `lns serve` configuration.
+    /// The CLI's IP representation stores IPv6 as host-order groups; convert
+    /// it to the network-order octets expected by the GWMP listener here.
+    pub fn attachUdpEndpoint(
+        self: *Runtime,
+        listener_config: UdpListener.Config,
+        endpoint: CliConfig.Endpoint,
+        callbacks: GatewayBridge.Callbacks,
+    ) !void {
+        var octets: [16]u8 = undefined;
+        const address = UdpSession.Address.v(endpoint.host.octets(&octets), endpoint.port) orelse return error.InvalidArgument;
+        try self.attachUdp(listener_config, address, callbacks);
     }
 
     /// Attach a duplicated, already-bound systemd datagram socket.
