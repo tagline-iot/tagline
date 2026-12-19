@@ -14,6 +14,8 @@ const Route = @import("gateway_route.zig");
 const Domain = @import("domain.zig");
 const logger = @import("../../lib/logger.zig");
 const StationRuntime = @import("runtime/station_runtime.zig");
+const Store = @import("store.zig");
+const UplinkStream = core.Stream(ListenerMod.QueuedUplink);
 
 pub const Callbacks = struct {
     context: *anyopaque,
@@ -40,6 +42,9 @@ pub const Bridge = struct {
     callbacks: Callbacks,
     pending: Route.Pending = .{},
     counters: Counters = .{},
+    pending_tx_acks: usize = 0,
+    running_consumer: bool = false,
+    taker: UplinkStream.Taker = .{ .task = .{ .run = onQueueItem } },
 
     /// Create and start a bound Semtech listener. The listener and its queue
     /// stay owned by this bridge until `destroy`.
@@ -63,6 +68,7 @@ pub const Bridge = struct {
         errdefer listener.destroy();
         self.* = .{ .gpa = gpa, .listener = listener, .runtime = runtime, .callbacks = callbacks };
         try listener.run();
+        self.startConsumer();
         return self;
     }
 
@@ -88,13 +94,58 @@ pub const Bridge = struct {
         errdefer listener.destroy();
         self.* = .{ .gpa = gpa, .listener = listener, .runtime = runtime, .callbacks = callbacks };
         try listener.run();
+        self.startConsumer();
         return self;
     }
 
     pub fn destroy(self: *Bridge) void {
         const gpa = self.gpa;
+        self.stopConsumer();
+        self.listener.stop();
+        std.debug.assert(self.drained());
         self.listener.destroy();
         gpa.destroy(self);
+    }
+
+    pub fn stop(self: *Bridge) void {
+        self.stopConsumer();
+        self.listener.stop();
+    }
+
+    pub fn drained(self: *const Bridge) bool {
+        return !self.running_consumer and self.pending_tx_acks == 0;
+    }
+
+    /// Begin consuming queued datagrams on the listener's shared RunQueue.
+    pub fn startConsumer(self: *Bridge) void {
+        if (self.running_consumer) return;
+        self.running_consumer = true;
+        self.consumeAvailable();
+    }
+
+    /// Stop the consumer and discard an item already handed to its taker.
+    pub fn stopConsumer(self: *Bridge) void {
+        if (!self.running_consumer) return;
+        self.running_consumer = false;
+        if (self.listener.uplinks.withdrawTaker(&self.taker)) |item| item.deinit(self.gpa);
+    }
+
+    fn consumeAvailable(self: *Bridge) void {
+        while (self.running_consumer) {
+            const item = self.listener.uplinks.take(&self.taker) orelse return;
+            self.handle(item, @intCast(self.listener.clock.now()));
+        }
+    }
+
+    fn onQueueItem(task: *core.Task) void {
+        const taker: *UplinkStream.Taker = @fieldParentPtr("task", task);
+        const self: *Bridge = @fieldParentPtr("taker", taker);
+        if (!self.running_consumer) {
+            taker.item.deinit(self.gpa);
+            return;
+        }
+        self.handle(taker.item, @intCast(self.listener.clock.now()));
+        self.consumeAvailable();
     }
 
     pub fn tryTake(self: *Bridge) ?ListenerMod.QueuedUplink {
@@ -154,7 +205,7 @@ pub const Bridge = struct {
                         if (self.callbacks.tx_ack) |callback| {
                             callback(self.callbacks.context, data.tenant, data.attempt_id, value);
                             self.counters.tx_acks_applied += 1;
-                        } else self.counters.tx_acks_ignored += 1;
+                        } else self.recordOutcome(data.tenant, data.attempt_id, value, now_ns);
                     },
                 }
             },
@@ -204,6 +255,95 @@ pub const Bridge = struct {
     fn onTransmitReady(context: ?*anyopaque, gateway: Gwmp.GatewayEui) void {
         const self: *Bridge = @ptrCast(@alignCast(context.?));
         if (self.callbacks.transmit_ready) |callback| callback(self.callbacks.context, gateway.toU64());
+    }
+
+    const AckRequest = struct {
+        gpa: Allocator,
+        bridge: *Bridge,
+        tenant: Domain.TenantId,
+        attempt_id: i64,
+        now_ms: i64,
+        now_mono_ms: i64,
+        outcome: Domain.Attempt.Outcome,
+        unknown_code: ?[]u8,
+        operation: *AckOperation,
+    };
+    const AckOperation = Store.Service.Op(*AckRequest, bool, void);
+
+    fn recordOutcome(self: *Bridge, tenant: Domain.TenantId, attempt_id: i64, outcome: Domain.Attempt.Outcome, now_ns: i64) void {
+        const request = self.gpa.create(AckRequest) catch {
+            self.counters.tx_acks_ignored += 1;
+            return;
+        };
+        const operation = self.gpa.create(AckOperation) catch {
+            self.gpa.destroy(request);
+            self.counters.tx_acks_ignored += 1;
+            return;
+        };
+        var owned_outcome = outcome;
+        var unknown_code: ?[]u8 = null;
+        if (outcome == .rejected and outcome.rejected == .unknown) {
+            unknown_code = self.gpa.dupe(u8, outcome.rejected.unknown) catch {
+                self.gpa.destroy(operation);
+                self.gpa.destroy(request);
+                self.counters.tx_acks_ignored += 1;
+                return;
+            };
+            owned_outcome.rejected.unknown = unknown_code.?;
+        }
+        const wall_ms_f = self.runtime.wall_now() * 1000;
+        if (!std.math.isFinite(wall_ms_f) or wall_ms_f < 0 or wall_ms_f >= 0x1p63) {
+            if (unknown_code) |code| self.gpa.free(code);
+            self.gpa.destroy(operation);
+            self.gpa.destroy(request);
+            self.counters.tx_acks_ignored += 1;
+            return;
+        }
+        request.* = .{
+            .gpa = self.gpa,
+            .bridge = self,
+            .tenant = tenant,
+            .attempt_id = attempt_id,
+            .now_ms = @intFromFloat(wall_ms_f),
+            .now_mono_ms = @divTrunc(now_ns, 1_000_000),
+            .outcome = owned_outcome,
+            .unknown_code = unknown_code,
+            .operation = operation,
+        };
+        operation.* = .{ .context = request, .operation = runAck, .done = doneAck };
+        self.pending_tx_acks += 1;
+        if (operation.write(self.runtime.ingress.store, .deadline) != null) {
+            self.pending_tx_acks -= 1;
+            self.counters.tx_acks_ignored += 1;
+            destroyAck(request);
+        }
+    }
+
+    fn runAck(request: *AckRequest, db: *Store.T) anyerror!@import("../../lib/result.zig").Result(bool, void) {
+        return switch (Store.DownlinkTx.recordOutcome(db, request.gpa, request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome)) {
+            .ok => |value| .{ .ok = value },
+            .err => .{ .err = {} },
+        };
+    }
+
+    fn doneAck(request: *AckRequest, result: AckOperation.Outcome) void {
+        const self = request.bridge;
+        self.pending_tx_acks -= 1;
+        if (result) |stored| switch (stored) {
+            .ok => |applied| if (applied) {
+                self.counters.tx_acks_applied += 1;
+            } else {
+                self.counters.tx_acks_ignored += 1;
+            },
+            .err => self.counters.tx_acks_ignored += 1,
+        } else |_| self.counters.tx_acks_ignored += 1;
+        destroyAck(request);
+    }
+
+    fn destroyAck(request: *AckRequest) void {
+        if (request.unknown_code) |code| request.gpa.free(code);
+        request.gpa.destroy(request.operation);
+        request.gpa.destroy(request);
     }
 };
 

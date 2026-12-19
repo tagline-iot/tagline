@@ -25,6 +25,7 @@ pub const Config = struct {
 pub const Runtime = struct {
     gpa: Allocator,
     clock: core.Clock,
+    wall_now: *const fn () f64,
     ingress: IngressMod.Ingress,
     adapter: StationIngress.Adapter,
     forwarded: Server.Service.Callbacks,
@@ -38,6 +39,7 @@ pub const Runtime = struct {
         self: *Runtime,
         gpa: Allocator,
         clock: core.Clock,
+        wall_now: *const fn () f64,
         store: *Store.Service.Service,
         upstream: Server.Service.Callbacks,
         config: Config,
@@ -46,6 +48,7 @@ pub const Runtime = struct {
         self.* = .{
             .gpa = gpa,
             .clock = clock,
+            .wall_now = wall_now,
             .ingress = ingress,
             .adapter = undefined,
             .forwarded = upstream,

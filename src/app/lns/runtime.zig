@@ -55,7 +55,7 @@ pub const Runtime = struct {
             .station = undefined,
             .uplink = undefined,
         };
-        try self.uplink.init(gpa, config.station_options.clock, store_service, upstream, config.ingress);
+        try self.uplink.init(gpa, config.station_options.clock, config.station_options.wall_now, store_service, upstream, config.ingress);
         errdefer self.uplink.deinit();
         self.station.init(gpa, @ptrCast(loop.handle), config.station, self.uplink.callbacks(), config.station_options) catch |err| return switch (err) {
             error.InvalidArgument => error.InvalidArgument,
