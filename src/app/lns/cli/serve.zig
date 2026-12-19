@@ -194,7 +194,7 @@ const Serve = struct {
             var rows = try db.query("SELECT DISTINCT a.tenant_id,a.gateway_eui FROM downlink_attempts a " ++
                 "JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id " ++
                 "WHERE ((a.status='planned' AND q.status='scheduled') OR (a.status='submitted' AND q.status='sent') OR " ++
-                "(a.status='accepted' AND a.deadline_monotonic_ms>?1)) AND (a.immediate IS 1 OR a.gps_time_us IS NOT NULL) " ++
+                "(a.status='accepted' AND a.deadline_monotonic_ms>?1)) " ++
                 "ORDER BY a.tenant_id,a.gateway_eui", &.{.{ .int = now_ms }});
             defer rows.deinit();
             var items: std.ArrayList(GatewayTenant) = .empty;
