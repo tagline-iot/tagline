@@ -17,8 +17,8 @@ pub const Rejection = union(enum) {
 };
 
 /// Decrypt and persist the authenticated uplink. `received_at` and ACK
-/// expiry are supplied by the runtime clock; `class_b_periodicity` comes
-/// from the active device profile. Store.UplinkTx.accept performs the frame,
+/// expiry are supplied by the runtime clock; Class B periodicity comes from
+/// the active device profile resolved during authentication. Store.UplinkTx.accept performs the frame,
 /// reception, counter, ACK and application event writes in one transaction.
 pub fn accept(
     arena: Allocator,
@@ -27,7 +27,6 @@ pub fn accept(
     correlation_id: Domain.CorrelationId,
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
-    class_b_periodicity: ?i64,
 ) Allocator.Error!Result(Store.UplinkTx.Accepted, Rejection) {
     const counter = switch (Domain.FcntUp.decide(
         authenticated.uplink_counter,
@@ -83,7 +82,7 @@ pub fn accept(
     return switch (Store.UplinkTx.accept(
         db,
         arena,
-        .{ .bit = authenticated.frame.classB(), .periodicity = class_b_periodicity },
+        .{ .bit = authenticated.frame.classB(), .periodicity = authenticated.class_b_periodicity },
         authenticated.candidate.tenant_id,
         .{ .id = authenticated.candidate.activation_id, .expected_version = authenticated.activation_version },
         .{

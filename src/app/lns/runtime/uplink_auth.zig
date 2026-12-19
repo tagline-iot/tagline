@@ -32,6 +32,7 @@ pub const Authenticated = struct {
     fcnt: i64,
     activation_version: Domain.Revision,
     uplink_counter: Domain.FcntUp.State,
+    class_b_periodicity: ?i64,
     best: Dedup.Reception,
     other_receptions: []const Dedup.Reception,
 };
@@ -115,6 +116,15 @@ pub fn authenticate(
     const accepted_fcnt = fcnt orelse return .{ .err = .authentication_failed };
     const accepted_version = activation_version orelse return .{ .err = .authentication_failed };
     const accepted_counter = uplink_counter orelse return .{ .err = .authentication_failed };
+    const profile = Store.Management.DeviceSessions.get(db, arena, selected.tenant_id, selected.dev_eui);
+    const class_b_periodicity = switch (profile) {
+        .ok => |value| value.ping_slot_periodicity,
+        .err => |err| return .{ .err = .{ .storage = switch (err) {
+            .not_found => .not_found,
+            .unavailable => .unavailable,
+            else => .unavailable,
+        } } },
+    };
     const receptions = logical.receptions.slice();
     if (receptions.len != gateways.len) return .{ .err = .tenant_mismatch };
     var retained: std.ArrayList(Dedup.Reception) = .empty;
@@ -128,6 +138,7 @@ pub fn authenticate(
         .fcnt = accepted_fcnt,
         .activation_version = accepted_version,
         .uplink_counter = accepted_counter,
+        .class_b_periodicity = class_b_periodicity,
         .best = retained.items[0],
         .other_receptions = retained.items[1..],
     } };

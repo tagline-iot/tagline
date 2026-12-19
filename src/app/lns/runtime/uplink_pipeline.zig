@@ -21,7 +21,6 @@ pub const Request = struct {
     correlation_id: Domain.CorrelationId,
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
-    class_b_periodicity: ?i64,
 };
 
 /// Directly usable as the operation for `Store.Service.Op(Request, Outcome, void)`.
@@ -33,7 +32,6 @@ pub fn run(request: Request, db: *Store.T) Allocator.Error!Result(Outcome, void)
         request.correlation_id,
         request.received_at,
         request.ack_expires_at_ms,
-        request.class_b_periodicity,
     ) };
 }
 
@@ -49,7 +47,6 @@ pub fn process(
     correlation_id: Domain.CorrelationId,
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
-    class_b_periodicity: ?i64,
 ) Allocator.Error!Outcome {
     const authenticated = switch (try Auth.authenticateFromStore(arena, db, logical)) {
         .ok => |value| value,
@@ -62,7 +59,6 @@ pub fn process(
         correlation_id,
         received_at,
         ack_expires_at_ms,
-        class_b_periodicity,
     )) {
         .ok => |value| .{ .accepted = value },
         .err => |err| .{ .persistence_rejected = err },

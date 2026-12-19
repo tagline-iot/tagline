@@ -10,7 +10,6 @@ pub const Metadata = struct {
     correlation_id: Domain.CorrelationId,
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
-    class_b_periodicity: ?i64,
 };
 
 pub const MetadataProvider = struct {
@@ -54,7 +53,6 @@ const Submitted = struct {
             self.request.correlation_id,
             self.request.received_at,
             self.request.ack_expires_at_ms,
-            self.request.class_b_periodicity,
         ) };
     }
 
@@ -230,7 +228,6 @@ pub const Ingress = struct {
                 return;
             },
             .ack_expires_at_ms = metadata.ack_expires_at_ms,
-            .class_b_periodicity = metadata.class_b_periodicity,
         };
         const operation = self.gpa.create(WorkerOp) catch {
             completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
