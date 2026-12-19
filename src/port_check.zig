@@ -8,6 +8,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/runtime/data_frame.zig"));
     std.testing.refAllDecls(@import("app/lns/runtime/tx_schedule.zig"));
     std.testing.refAllDecls(@import("app/lns/runtime/tx_schedule.zig").Schedule);
+    std.testing.refAllDecls(@import("app/lns/runtime/class_a.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/activation_id.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/attempt.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/class_b.zig"));
