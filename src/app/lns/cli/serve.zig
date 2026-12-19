@@ -18,6 +18,10 @@ const LnsRuntime = @import("../runtime.zig");
 const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
+const ClassB = @import("../runtime/class_b.zig");
+
+const CachedReservation = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId, interval: TxSchedule.Interval };
+const GatewayTenant = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId };
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
 const RpcServer = @import("../rpc/server.zig");
@@ -37,6 +41,7 @@ const Serve = struct {
     actor_shutdown_waiter: core.Promise(Actors.ActorSystem.Report).Waiter = .{ .task = .{ .run = onActorShutdown } },
     tx_schedule: TxSchedule.Schedule = undefined,
     tx_schedule_initialized: bool = false,
+    reservation_snapshot: []CachedReservation = &.{},
     signals: [2]c.uv_signal_t = undefined,
     signals_initialized: usize = 0,
     poll_timer: c.uv_timer_t = undefined,
@@ -73,11 +78,6 @@ const Serve = struct {
             _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
             _ = c.uv_loop_close(&self.loop);
             return 1;
-        };
-        if (self.config.udp != null) self.setupTxSchedule() catch {
-            self.report("TX scheduler startup failed", .{});
-            self.exit_code = 1;
-            self.requestStop();
         };
         if (!self.stopping) self.startServices() catch |err| {
             self.report("startup failed: {s}", .{@errorName(err)});
@@ -135,6 +135,7 @@ const Serve = struct {
         };
         const station_callbacks = if (self.station_loaded) |*loaded| loaded.callbacks() else nullStationCallbacks(self);
         self.lns = try LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks);
+        if (self.config.udp != null) try self.setupTxSchedule();
         try self.attachUdp();
 
         try self.join_runtime.init(
@@ -173,6 +174,7 @@ const Serve = struct {
     }
 
     fn setupTxSchedule(self: *Serve) anyerror!void {
+        try self.loadReservationSnapshot();
         const clock = self.uv_runtime.clock();
         self.actor_scope = Actors.Scope.init(&self.uv_runtime.queue);
         self.actor_system = try Actors.ActorSystem.System.create(self.gpa, &self.uv_runtime.queue, &self.actor_scope, clock, .{ .name = "lns-serve", .max_children = 256 });
@@ -181,13 +183,57 @@ const Serve = struct {
         self.tx_schedule_initialized = true;
     }
 
+    fn loadReservationSnapshot(self: *Serve) anyerror!void {
+        var db = switch (Store.openDb(self.gpa, self.config.db)) {
+            .ok => |value| value,
+            .err => return error.StoreUnavailable,
+        };
+        defer db.close();
+        const now_ms = @divTrunc(@as(i64, @intCast(self.uv_runtime.clock().now())), std.time.ns_per_ms);
+        const keys = blk: {
+            var rows = try db.query("SELECT DISTINCT a.tenant_id,a.gateway_eui FROM downlink_attempts a " ++
+                "JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id " ++
+                "WHERE ((a.status='planned' AND q.status='scheduled') OR (a.status='submitted' AND q.status='sent') OR " ++
+                "(a.status='accepted' AND a.deadline_monotonic_ms>?1)) AND (a.immediate IS 1 OR a.gps_time_us IS NOT NULL) " ++
+                "ORDER BY a.tenant_id,a.gateway_eui", &.{.{ .int = now_ms }});
+            defer rows.deinit();
+            var items: std.ArrayList(GatewayTenant) = .empty;
+            defer items.deinit(self.gpa);
+            while (try rows.next()) {
+                const tenant = @import("../domain.zig").TenantId.ofString(rows.columnText(0)) catch return error.InvalidReservation;
+                const gateway = @import("../domain.zig").Eui64.ofString(rows.columnText(1)) catch return error.InvalidReservation;
+                try items.append(self.gpa, .{ .gateway = gateway, .tenant = tenant });
+            }
+            break :blk try items.toOwnedSlice(self.gpa);
+        };
+        defer self.gpa.free(keys);
+        var arena_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena_state.deinit();
+        var snapshot: std.ArrayList(CachedReservation) = .empty;
+        defer snapshot.deinit(self.gpa);
+        const immediate: ClassB.ImmediateConfig = .{ .immediate_slack_us = 500_000, .guard_us = 100_000 };
+        for (keys) |key| {
+            const reservations = switch (ClassB.reservations(arena_state.allocator(), &db, key.gateway, key.tenant, null, immediate.guard_us, immediate, now_ms)) {
+                .ok => |value| value,
+                .err => return error.StoreUnavailable,
+            };
+            for (reservations) |interval| try snapshot.append(self.gpa, .{ .gateway = key.gateway, .tenant = key.tenant, .interval = interval });
+        }
+        self.reservation_snapshot = try snapshot.toOwnedSlice(self.gpa);
+    }
+
     fn scheduleNow(context: *anyopaque) i64 {
         const self: *Serve = @ptrCast(@alignCast(context));
         return @intCast(self.uv_runtime.clock().now() / std.time.ns_per_us);
     }
 
-    fn rebuildReservations(_: *anyopaque, _: Allocator, _: @import("../domain.zig").Eui64, _: @import("../domain.zig").TenantId) anyerror![]const TxSchedule.Interval {
-        return &.{};
+    fn rebuildReservations(context: *anyopaque, arena: Allocator, gateway: @import("../domain.zig").Eui64, _: @import("../domain.zig").TenantId) anyerror![]const TxSchedule.Interval {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        var intervals: std.ArrayList(TxSchedule.Interval) = .empty;
+        for (self.reservation_snapshot) |saved| {
+            if (saved.gateway.eql(gateway)) try intervals.append(arena, saved.interval);
+        }
+        return intervals.toOwnedSlice(arena);
     }
 
     fn attachUdp(self: *Serve) !void {
@@ -258,6 +304,8 @@ const Serve = struct {
             self.lns = null;
         }
         if (self.station_loaded) |*loaded| loaded.deinit();
+        self.gpa.free(self.reservation_snapshot);
+        self.reservation_snapshot = &.{};
         self.closeLoopHandles();
     }
 
