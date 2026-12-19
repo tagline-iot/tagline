@@ -18,6 +18,7 @@ pub const Accepted = struct {
     decrypted: @import("data_frame.zig").Frame.Decrypted,
     candidate: Domain.Resolution.Candidate,
     best_reception: Domain.Dedup.Reception,
+    receptions: []const Domain.Dedup.Reception,
     gps_anchor: ?@import("class_b.zig").Anchor,
     profile_class: Domain.ClassC.ProfileClass,
 };
@@ -69,7 +70,12 @@ pub fn process(
         received_at,
         ack_expires_at_ms,
     )) {
-        .ok => |value| .{ .accepted = .{ .persisted = value.persisted, .decrypted = value.decrypted, .candidate = authenticated.candidate, .best_reception = authenticated.best, .gps_anchor = findGpsAnchor(authenticated.best, authenticated.other_receptions), .profile_class = authenticated.profile_class } },
+        .ok => |value| blk: {
+            const receptions = try arena.alloc(Domain.Dedup.Reception, 1 + authenticated.other_receptions.len);
+            receptions[0] = authenticated.best;
+            @memcpy(receptions[1..], authenticated.other_receptions);
+            break :blk .{ .accepted = .{ .persisted = value.persisted, .decrypted = value.decrypted, .candidate = authenticated.candidate, .best_reception = authenticated.best, .receptions = receptions, .gps_anchor = findGpsAnchor(authenticated.best, authenticated.other_receptions), .profile_class = authenticated.profile_class } };
+        },
         .err => |err| .{ .persistence_rejected = err },
     };
 }

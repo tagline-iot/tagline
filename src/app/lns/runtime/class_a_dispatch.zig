@@ -25,6 +25,9 @@ const Dispatch = struct {
     counted: bool = false,
     candidate: Domain.Resolution.Candidate,
     reception: Domain.Dedup.Reception,
+    plans: [Domain.Dedup.max_observations]Plan = undefined,
+    plan_len: usize = 0,
+    plan_index: usize = 0,
     gateway: Domain.Eui64,
     radio: Domain.Rx1Plan,
     rx1_mono_ns: i64,
@@ -46,6 +49,9 @@ const Dispatch = struct {
     outcome_deadline_ms: i64 = 0,
     answers: []const Mac.Downlink,
     uplink_id: i64,
+    retry_after_release: bool = false,
+
+    const Plan = struct { reception: Domain.Dedup.Reception, radio: Domain.Rx1Plan };
 
     fn answerFopts(self: *Dispatch, has_port: bool, payload_length: usize, initial: []const u8) ![]const u8 {
         var buffer: [15]u8 = undefined;
@@ -123,8 +129,8 @@ const Dispatch = struct {
 
     fn onPrepared(context: *anyopaque, decision: TxSchedule.Decision) void {
         const self: *Dispatch = @ptrCast(@alignCast(context));
-        if (decision != .reserved) return self.enqueueRelease();
-        self.reservation_held = true;
+        if (decision == .busy) return self.enqueueRelease(true);
+        self.reservation_held = decision == .reserved;
         const op = self.gpa.create(CommitOp) catch return self.destroy();
         self.commit_op = op;
         op.* = .{ .context = self, .operation = runCommit, .done = doneCommit };
@@ -139,7 +145,10 @@ const Dispatch = struct {
         switch (result) {
             .err => self.destroy(),
             .ok => |ready| {
-                if (!ready) return self.destroy();
+                if (!ready) {
+                    _ = self.beginNext();
+                    return;
+                }
                 const claim = self.claim orelse return self.destroy();
                 const phy = self.phy_payload orelse return self.destroy();
                 const guard_us = @divTrunc(Domain.Rx1Plan.default_guard_ns, std.time.ns_per_us);
@@ -178,11 +187,11 @@ const Dispatch = struct {
         self.commit_op = null;
         self.gpa.destroy(op);
         const result = outcome catch {
-            self.enqueueRelease();
+            self.enqueueRelease(false);
             return;
         };
         switch (result) {
-            .err => self.enqueueRelease(),
+            .err => self.enqueueRelease(false),
             .ok => {
                 const phy = self.phy_payload orelse return self.destroy();
                 const claim = self.claim orelse return self.destroy();
@@ -227,6 +236,13 @@ const Dispatch = struct {
     }
 
     fn doneFinish(self: *Dispatch, outcome: FinishOp.Outcome) void {
+        if (self.retry_after_release) {
+            const result = outcome catch return self.destroy();
+            if (result == .err) return self.destroy();
+            self.retry_after_release = false;
+            _ = self.beginNext();
+            return;
+        }
         _ = outcome catch {};
         self.destroy();
     }
@@ -238,15 +254,53 @@ const Dispatch = struct {
         if (op.write(self.service, .deadline) != null) self.destroy();
     }
 
-    fn enqueueRelease(self: *Dispatch) void {
+    fn enqueueRelease(self: *Dispatch, retry: bool) void {
         if (self.reservation_held) {
             self.schedule.release(self.gateway, .{ .tenant = self.candidate.tenant_id, .attempt = self.claim.?.id });
             self.reservation_held = false;
         }
         const op = self.gpa.create(FinishOp) catch return self.destroy();
         self.finish_op = op;
+        self.retry_after_release = retry;
         op.* = .{ .context = self, .operation = runRelease, .done = doneFinish };
         if (op.write(self.service, .normal) != null) self.destroy();
+    }
+
+    fn beginNext(self: *Dispatch) bool {
+        if (self.claim_payload) |bytes| {
+            self.gpa.free(bytes);
+            self.claim_payload = null;
+        }
+        self.claim = null;
+        self.activation_version = null;
+        self.phy_payload = null;
+        self.attempt_id = null;
+        self.reservation_held = false;
+        self.keep_reservation = false;
+        while (self.plan_index < self.plan_len) : (self.plan_index += 1) {
+            const candidate_plan = self.plans[self.plan_index];
+            const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
+            if (candidate_plan.radio.feasible(Domain.Rx1Plan.default_guard_ns, now_ns, candidate_plan.reception.received_mono_ns) == .missed_window) continue;
+            self.reception = candidate_plan.reception;
+            self.radio = candidate_plan.radio;
+            self.gateway = .{ .bits = candidate_plan.reception.uplink.gateway };
+            self.rx1_mono_ns = candidate_plan.reception.received_mono_ns +% candidate_plan.radio.delay_ns;
+            self.plan_index += 1;
+            const op = self.gpa.create(PrepareOp) catch {
+                self.destroy();
+                return false;
+            };
+            self.prepare_op = op;
+            op.* = .{ .context = self, .operation = runPrepare, .done = donePrepare };
+            if (op.write(self.service, .normal) != null) {
+                self.prepare_op = null;
+                self.gpa.destroy(op);
+                continue;
+            }
+            return true;
+        }
+        self.destroy();
+        return false;
     }
 
     fn destroy(self: *Dispatch) void {
@@ -283,30 +337,33 @@ fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decr
     return answers.toOwnedSlice(arena);
 }
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, reception: Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
-    const radio = Domain.Rx1Plan.plan(.data, reception.uplink) catch return false;
-    if (reception.uplink.counter == null) return false;
-    if (reception.uplink.counter.? != .tmst) return false;
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
+    if (receptions.len == 0) return false;
     const dispatch = gpa.create(Dispatch) catch return false;
-    const op = gpa.create(PrepareOp) catch {
+    const now_ns: i64 = @intCast(bridge.listener.clock.now());
+    var plans: [Domain.Dedup.max_observations]Dispatch.Plan = undefined;
+    var plan_len: usize = 0;
+    for (receptions) |reception| {
+        const radio = Domain.Rx1Plan.plan(.data, reception.uplink) catch continue;
+        if (reception.uplink.counter.? != .tmst) continue;
+        plans[plan_len] = .{ .reception = reception, .radio = radio };
+        plan_len += 1;
+    }
+    if (plan_len == 0) {
         gpa.destroy(dispatch);
         return false;
-    };
-    const now_ns: i64 = @intCast(bridge.listener.clock.now());
+    }
+    const reception = plans[0].reception;
+    const radio = plans[0].radio;
     const rx1_mono_ns = reception.received_mono_ns +% radio.delay_ns;
     var arena = std.heap.ArenaAllocator.init(gpa);
     const answers = makeAnswers(arena.allocator(), decrypted, reception, gps_anchor) catch {
         arena.deinit();
-        gpa.destroy(op);
         gpa.destroy(dispatch);
         return false;
     };
-    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .prepare_op = op, .answers = answers, .uplink_id = uplink_id };
-    op.* = .{ .context = dispatch, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
-    if (op.write(service, .normal) != null) {
-        dispatch.destroy();
-        return false;
-    }
+    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .prepare_op = null, .answers = answers, .uplink_id = uplink_id };
+    if (!dispatch.beginNext()) return false;
     dispatch.counted = true;
     return true;
 }
