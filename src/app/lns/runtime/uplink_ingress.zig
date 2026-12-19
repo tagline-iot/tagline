@@ -29,9 +29,14 @@ pub const Outcome = union(enum) {
     worker_failed: anyerror,
 };
 
-pub const Ingested = enum { started, aggregated, dropped_observation_limit, dropped_capacity };
+pub const Ingested = enum { started, aggregated, dropped_observation_limit, dropped_capacity, dropped_allocation_failure };
 
 const WorkerOp = Store.Service.Op(*Submitted, Pipeline.Outcome, void);
+
+const OwnedAggregate = struct {
+    value: Domain.Dedup,
+    phy_payload: []u8,
+};
 
 const Submitted = struct {
     gpa: Allocator,
@@ -39,6 +44,7 @@ const Submitted = struct {
     request: Pipeline.Request,
     completion: Completion,
     operation: *WorkerOp,
+    owned_payload: []u8,
 
     fn run(self: *Submitted, db: *Store.T) Allocator.Error!@import("../../../lib/result.zig").Result(Pipeline.Outcome, void) {
         return .{ .ok = try Pipeline.process(
@@ -72,6 +78,7 @@ const Submitted = struct {
     fn destroy(self: *Submitted) void {
         const gpa = self.gpa;
         self.arena.deinit();
+        gpa.free(self.owned_payload);
         gpa.destroy(self.operation);
         gpa.destroy(self);
     }
@@ -86,7 +93,7 @@ pub const Ingress = struct {
     store: *Store.Service.Service,
     metadata: MetadataProvider,
     window_ns: i64,
-    pending: []?Domain.Dedup,
+    pending: []?OwnedAggregate,
     count: usize = 0,
 
     pub const Error = Allocator.Error || error{InvalidArgument};
@@ -99,12 +106,13 @@ pub const Ingress = struct {
         metadata: MetadataProvider,
     ) Error!Ingress {
         if (max_pending == 0 or window_ns <= 0) return error.InvalidArgument;
-        const pending = try gpa.alloc(?Domain.Dedup, max_pending);
+        const pending = try gpa.alloc(?OwnedAggregate, max_pending);
         @memset(pending, null);
         return .{ .gpa = gpa, .store = store, .metadata = metadata, .window_ns = window_ns, .pending = pending };
     }
 
     pub fn deinit(self: *Ingress) void {
+        for (self.pending) |slot| if (slot) |owned| self.gpa.free(owned.phy_payload);
         self.gpa.free(self.pending);
         self.* = undefined;
     }
@@ -112,7 +120,8 @@ pub const Ingress = struct {
     /// Earliest monotonic deadline for the event loop timer.
     pub fn nextDeadlineNs(self: *const Ingress) ?i64 {
         var earliest: ?i64 = null;
-        for (self.pending) |slot| if (slot) |aggregate| {
+        for (self.pending) |slot| if (slot) |owned| {
+            const aggregate = owned.value;
             const deadline = std.math.add(i64, aggregate.started_at, aggregate.window_ns) catch std.math.maxInt(i64);
             if (earliest == null or deadline < earliest.?) earliest = deadline;
         };
@@ -124,36 +133,59 @@ pub const Ingress = struct {
     pub fn expire(self: *Ingress, now_ns: i64, completion: Completion) void {
         var index: usize = 0;
         while (index < self.pending.len) {
-            const aggregate = self.pending[index] orelse {
+            const owned = self.pending[index] orelse {
                 index += 1;
                 continue;
             };
+            const aggregate = owned.value;
             if (!aggregate.due(now_ns)) {
                 index += 1;
                 continue;
             }
-            self.remove(index);
-            self.submit(aggregate.finalize(), completion);
+            _ = self.remove(index);
+            self.submit(owned, completion);
         }
     }
 
     /// Add one validated radio observation, first emitting windows already
     /// due at its monotonic receive time.
     pub fn ingest(self: *Ingress, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64, completion: Completion) Ingested {
+        const payload = self.gpa.dupe(u8, uplink.phy_payload) catch return .dropped_allocation_failure;
+        return self.ingestOwned(uplink, payload, received_mono_ns, completion);
+    }
+
+    /// Add an observation whose packet bytes are already owned by the caller.
+    /// Ownership transfers to this function; the bytes are freed or retained
+    /// by an aggregate regardless of the result.
+    pub fn ingestOwned(
+        self: *Ingress,
+        uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink,
+        owned_payload: []u8,
+        received_mono_ns: i64,
+        completion: Completion,
+    ) Ingested {
+        var payload_transferred = false;
+        defer if (!payload_transferred) self.gpa.free(owned_payload);
+        var owned_uplink = uplink;
+        owned_uplink.phy_payload = owned_payload;
         self.expire(received_mono_ns, completion);
-        for (self.pending) |*slot| if (slot.*) |aggregate| {
-            if (!std.mem.eql(u8, aggregate.phy_payload, uplink.phy_payload)) continue;
-            slot.* = aggregate.add(.{ .uplink = uplink, .received_mono_ns = received_mono_ns }) catch |err| switch (err) {
+        for (self.pending) |*slot| if (slot.*) |*owned| {
+            const aggregate = owned.value;
+            if (!std.mem.eql(u8, aggregate.phy_payload, owned_payload)) continue;
+            var reception = owned_uplink;
+            reception.phy_payload = owned.phy_payload;
+            owned.value = aggregate.add(.{ .uplink = reception, .received_mono_ns = received_mono_ns }) catch |err| switch (err) {
                 error.ObservationLimit => return .dropped_observation_limit,
                 error.PayloadMismatch, error.WindowClosed => unreachable,
             };
             return .aggregated;
         };
         if (self.count == self.pending.len) return .dropped_capacity;
-        const aggregate = Domain.Dedup.start(self.window_ns, received_mono_ns, uplink) catch unreachable;
+        const aggregate = Domain.Dedup.start(self.window_ns, received_mono_ns, owned_uplink) catch unreachable;
         for (self.pending) |*slot| if (slot.* == null) {
-            slot.* = aggregate;
+            slot.* = .{ .value = aggregate, .phy_payload = owned_payload };
             self.count += 1;
+            payload_transferred = true;
             return .started;
         };
         unreachable;
@@ -163,38 +195,35 @@ pub const Ingress = struct {
     pub fn flushAll(self: *Ingress, completion: Completion) void {
         var index: usize = 0;
         while (index < self.pending.len) {
-            if (self.pending[index]) |aggregate| {
-                self.remove(index);
-                self.submit(aggregate.finalize(), completion);
+            if (self.pending[index]) |owned| {
+                _ = self.remove(index);
+                self.submit(owned, completion);
             } else index += 1;
         }
     }
 
-    fn remove(self: *Ingress, index: usize) void {
+    fn remove(self: *Ingress, index: usize) ?OwnedAggregate {
+        const owned = self.pending[index];
         self.pending[index] = null;
         self.count -= 1;
+        return owned;
     }
 
-    fn submit(self: *Ingress, logical: Domain.Dedup.LogicalUplink, completion: Completion) void {
+    fn submit(self: *Ingress, owned_aggregate: OwnedAggregate, completion: Completion) void {
+        var payload_transferred = false;
+        defer if (!payload_transferred) self.gpa.free(owned_aggregate.phy_payload);
+        const logical = owned_aggregate.value.finalize();
         var arena = std.heap.ArenaAllocator.init(self.gpa);
         var transferred = false;
         defer if (!transferred) arena.deinit();
         const allocator = arena.allocator();
-        var owned = logical;
-        const phy_payload = allocator.dupe(u8, logical.phy_payload) catch {
-            completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
-            return;
-        };
-        owned.phy_payload = phy_payload;
-        for (owned.receptions.items[0..owned.receptions.len]) |*reception| reception.uplink.phy_payload = phy_payload;
-        owned.best.uplink.phy_payload = phy_payload;
-        const metadata = self.metadata.call(self.metadata.context, allocator, owned) catch |err| {
+        const metadata = self.metadata.call(self.metadata.context, allocator, logical) catch |err| {
             completion.call(completion.context, .{ .worker_failed = err });
             return;
         };
         const request: Pipeline.Request = .{
             .arena = allocator,
-            .logical = owned,
+            .logical = logical,
             .correlation_id = metadata.correlation_id,
             .received_at = allocator.dupe(u8, metadata.received_at) catch {
                 completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
@@ -212,16 +241,19 @@ pub const Ingress = struct {
             completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
             return;
         };
-        submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .operation = operation };
+        submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .operation = operation, .owned_payload = owned_aggregate.phy_payload };
         operation.* = .{ .context = submitted, .operation = Submitted.run, .done = Submitted.done };
         if (operation.write(self.store, .normal)) |rejected| switch (rejected) {
             .overloaded => completion.call(completion.context, .{ .queue_rejected = .overloaded }),
             .unavailable => completion.call(completion.context, .{ .queue_rejected = .unavailable }),
+            .job_error => completion.call(completion.context, .{ .worker_failed = error.UnexpectedJobError }),
         } else {
             transferred = true;
+            payload_transferred = true;
             return;
         }
         transferred = true;
+        payload_transferred = true;
         submitted.destroy();
     }
 };
