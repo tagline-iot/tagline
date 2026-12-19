@@ -267,6 +267,12 @@ pub fn ingressWork(self: *const Service) usize {
     return self.ingress_work;
 }
 
+/// True after cancellation has closed every connection and completed all
+/// ingress and outbound submissions. Useful before `deinit`.
+pub fn drained(self: *const Service) bool {
+    return self.connections.items.len == 0 and self.ingress_work == 0 and self.outbound_work == 0;
+}
+
 pub fn outboundWork(self: *const Service) usize {
     return self.outbound_work;
 }
