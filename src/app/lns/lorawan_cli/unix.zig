@@ -61,14 +61,14 @@ pub fn pathZ(buf: []u8, path: []const u8) error{NameTooLong}![:0]const u8 {
 }
 
 /// The `stat` fields used here (Zig has no `struct stat` on Linux).
-pub const Stat = struct { mode: u32, size: u64 };
+pub const Stat = struct { mode: u32, size: u64, uid: u32 };
 
 const AT_EMPTY_PATH = 0x1000;
 
 fn statxAt(dirfd: c_int, path: [*:0]const u8, flags: u32) ?Stat {
     var sx: std.os.linux.Statx = undefined;
-    if (std.c.statx(dirfd, path, flags, .{ .TYPE = true, .MODE = true, .SIZE = true }, &sx) != 0) return null;
-    return .{ .mode = sx.mode, .size = sx.size };
+    if (std.c.statx(dirfd, path, flags, .{ .TYPE = true, .MODE = true, .SIZE = true, .UID = true }, &sx) != 0) return null;
+    return .{ .mode = sx.mode, .size = sx.size, .uid = sx.uid };
 }
 
 /// `stat(2)`: null with `errno` set on failure.
