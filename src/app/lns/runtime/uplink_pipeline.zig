@@ -18,6 +18,7 @@ pub const Accepted = struct {
     decrypted: @import("data_frame.zig").Frame.Decrypted,
     candidate: Domain.Resolution.Candidate,
     best_reception: Domain.Dedup.Reception,
+    gps_anchor: ?@import("class_b.zig").Anchor,
     profile_class: Domain.ClassC.ProfileClass,
 };
 
@@ -68,9 +69,15 @@ pub fn process(
         received_at,
         ack_expires_at_ms,
     )) {
-        .ok => |value| .{ .accepted = .{ .persisted = value.persisted, .decrypted = value.decrypted, .candidate = authenticated.candidate, .best_reception = authenticated.best, .profile_class = authenticated.profile_class } },
+        .ok => |value| .{ .accepted = .{ .persisted = value.persisted, .decrypted = value.decrypted, .candidate = authenticated.candidate, .best_reception = authenticated.best, .gps_anchor = findGpsAnchor(authenticated.best, authenticated.other_receptions), .profile_class = authenticated.profile_class } },
         .err => |err| .{ .persistence_rejected = err },
     };
+}
+
+fn findGpsAnchor(best: Domain.Dedup.Reception, others: []const Domain.Dedup.Reception) ?@import("class_b.zig").Anchor {
+    if (best.uplink.gps_time_us) |gps_us| if (Domain.ClassB.GpsTime.ofUs(gps_us)) |gps| return .{ .gps_us = gps, .mono_ns = best.received_mono_ns };
+    for (others) |reception| if (reception.uplink.gps_time_us) |gps_us| if (Domain.ClassB.GpsTime.ofUs(gps_us)) |gps| return .{ .gps_us = gps, .mono_ns = reception.received_mono_ns };
+    return null;
 }
 
 // PORT STATUS

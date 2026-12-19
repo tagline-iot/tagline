@@ -261,9 +261,14 @@ const Dispatch = struct {
     }
 };
 
-fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_us: ?i64) Allocator.Error![]const Mac.Downlink {
+fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decrypted, reception: Domain.Dedup.Reception, gps_anchor: ?@import("class_b.zig").Anchor) Allocator.Error![]const Mac.Downlink {
     var answers: std.ArrayList(Mac.Downlink) = .empty;
-    const gps = if (gps_us) |us| Domain.ClassB.GpsTime.ofUs(us) else null;
+    const gps = if (reception.uplink.gps_time_us) |us|
+        Domain.ClassB.GpsTime.ofUs(us)
+    else if (gps_anchor) |anchor|
+        Domain.ClassB.GpsTime.ofUs(anchor.gps_us.toUs() +% @divTrunc(reception.received_mono_ns -% anchor.mono_ns, 1_000))
+    else
+        null;
     const commands = decrypted.fopts.commands.items();
     for (commands) |command| switch (command) {
         .device_time_req => if (gps) |time_value| try answers.append(arena, Domain.ClassB.deviceTimeAns(time_value)),
@@ -278,7 +283,7 @@ fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decr
     return answers.toOwnedSlice(arena);
 }
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, reception: Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, uplink_id: i64, now_ms: i64) bool {
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, reception: Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
     const radio = Domain.Rx1Plan.plan(.data, reception.uplink) catch return false;
     if (reception.uplink.counter == null) return false;
     if (reception.uplink.counter.? != .tmst) return false;
@@ -290,7 +295,7 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
     const now_ns: i64 = @intCast(bridge.listener.clock.now());
     const rx1_mono_ns = reception.received_mono_ns +% radio.delay_ns;
     var arena = std.heap.ArenaAllocator.init(gpa);
-    const answers = makeAnswers(arena.allocator(), decrypted, reception.uplink.gps_time_us) catch {
+    const answers = makeAnswers(arena.allocator(), decrypted, reception, gps_anchor) catch {
         arena.deinit();
         gpa.destroy(op);
         gpa.destroy(dispatch);

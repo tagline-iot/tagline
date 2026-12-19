@@ -353,7 +353,7 @@ const Serve = struct {
             const bridge = gateway_runtime.gateway orelse return;
             if (!self.tx_schedule_initialized) return;
             self.class_c_pending += 1;
-            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.best_reception, discovered.accepted.decrypted, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
+            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.best_reception, discovered.accepted.decrypted, discovered.accepted.gps_anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
             return;
         }
         const work = discovered.work orelse return;
