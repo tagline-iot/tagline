@@ -56,6 +56,7 @@ pub const Claimed = struct {
     fport: ?i64,
     payload: []const u8,
     ack_required: bool,
+    fopts: []const u8 = "",
 };
 
 pub const Plan = struct {
@@ -365,6 +366,7 @@ const claimed_reader = struct {
             .fport = common.optionalNumber(rows, 1),
             .payload = try arena.dupe(u8, rows.columnBlob(2)),
             .ack_required = rows.columnInt(3) == 1,
+            .fopts = try arena.dupe(u8, rows.columnBlob(4)),
         };
     }
 }{};
@@ -377,7 +379,7 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
     try releasePiggyback(db, arena, tenant, now_ms);
     const application_deferred = if (rx1_mono_ms) |rx1| try deferApplication(db, arena, tenant, activation, now_ms, rx1) else false;
     const tenant_data = Db.text(try common.tenantText(arena, tenant));
-    const candidates = try common.collect(Claimed, arena, db, "SELECT id, fport, payload, ack_required FROM downlink_queue " ++
+    const candidates = try common.collect(Claimed, arena, db, "SELECT id, fport, payload, ack_required, mac_fopts FROM downlink_queue " ++
         "WHERE tenant_id = ? AND dev_eui = ? AND status = 'queued' AND " ++
         "(activation_id IS NULL OR activation_id = ?) AND " ++
         "(expires_at_ms IS NULL OR expires_at_ms > ?) AND " ++
@@ -412,7 +414,7 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
                 .ok => |v| v,
                 .err => |e| return .{ .err = e },
             };
-            return .{ .ok = Claimed{ .id = id, .fport = null, .payload = "", .ack_required = false } };
+            return .{ .ok = Claimed{ .id = id, .fport = null, .payload = "", .ack_required = false, .fopts = m.fopts } };
         },
         1 => {
             const claimed = candidates[0];

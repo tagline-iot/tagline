@@ -77,7 +77,7 @@ const Dispatch = struct {
             std.crypto.secureZero(u8, @constCast(keys.network_session_key));
             std.crypto.secureZero(u8, @constCast(keys.application_session_key));
         }
-        const encoded = switch (try ClassA.frame(self.arena.allocator(), self.claim.?, self.radio.data_rate, "", session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key)) {
+        const encoded = switch (try ClassA.frame(self.arena.allocator(), self.claim.?, self.radio.data_rate, self.claim.?.fopts, session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key)) {
             .ok => |value| value,
             .err => |err| {
                 self.releaseClaim(db);
