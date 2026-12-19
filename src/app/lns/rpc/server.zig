@@ -87,6 +87,7 @@ pub fn serve(
     limits: Limits,
     listener: *Thrift.Listener,
     dispatch: Thrift.Dispatch,
+    connection_limit: ?*Thrift.ConnectionSemaphore,
 ) ServeError!*Thrift.Server {
     try limits.check();
     return Thrift.Server.start(allocator, loop, clock, .{
@@ -95,10 +96,11 @@ pub fn serve(
         .idle_timeout_ns = limits.idle_timeout_ns,
         .request_timeout_ns = limits.request_timeout_ns,
         .connection_context = limiterFactory(limits.auth_failures),
+        .connection_semaphore = connection_limit,
     }, listener, dispatch);
 }
 
 // PORT STATUS
 // source: lib/lns_rpc/server.ml (+ .mli)
-// status: Unix/TCP/TLS serving and per-connection authentication limiter
-//         ported; cross-listener semaphore limiting remains.
+// status: Unix/TCP/TLS serving, shared connection limits, and per-connection
+//         authentication limiter ported.

@@ -214,10 +214,9 @@ pub const Listener = struct {
     fn onTlsAccept(self: *Listener, accepted: ?TcpNet.Stream) void {
         const stream_value = accepted orelse return;
         const server = self.server orelse return closeUnclaimedTls(self, stream_value);
-        if (server.state != .serving or server.open >= server.options.max_connections)
+        if (server.state != .serving or server.open >= server.options.max_connections or self.tls_pending != null)
             return closeUnclaimedTls(self, stream_value);
         self.tls_pending = stream_value;
-        self.pending = true;
         server.acceptPending();
     }
 
@@ -226,11 +225,19 @@ pub const Listener = struct {
         stream_value.close(u8, &unused_tls_close_context, ignoreTlsClosed);
     }
 
+    fn discardTlsPending(self: *Listener) void {
+        if (self.tls_pending) |tls| {
+            self.tls_pending = null;
+            tls.close(u8, &unused_tls_close_context, ignoreTlsClosed);
+        }
+    }
+
     /// Close the socket and remove its path; `on_closed` runs, then the
     /// listener is freed. Stop or cancel its server first.
     pub fn close(self: *Listener, on_closed: ?*const fn (*Listener) void) void {
         std.debug.assert(self.server == null);
         self.on_closed = on_closed;
+        self.discardTlsPending();
         if (self.path) |path| _ = std.c.unlink(path.ptr);
         if (self.tls_listener) |listener| {
             listener.close(Listener, self, onTlsClosed);
@@ -343,6 +350,67 @@ pub fn listenTlsTcp(gpa: Allocator, loop: *c.uv_loop_t, host: []const u8, port: 
 
 // ------------------------------------------------------------- server
 
+/// A shared cap for servers on the same event loop. Waiting listeners keep
+/// their pending accept and are resumed in registration order when a slot is
+/// released. This is intentionally single-loop, like `Server` itself.
+pub const ConnectionSemaphore = struct {
+    limit: usize,
+    used: usize = 0,
+    servers: ?*Server = null,
+    tail: ?*Server = null,
+
+    pub fn init(limit: usize) error{InvalidArgument}!ConnectionSemaphore {
+        if (limit == 0) return error.InvalidArgument;
+        return .{ .limit = limit };
+    }
+
+    fn register(self: *ConnectionSemaphore, server: *Server) void {
+        server.semaphore_next = null;
+        server.semaphore_registered = true;
+        if (self.tail) |tail| {
+            tail.semaphore_next = server;
+        } else {
+            self.servers = server;
+        }
+        self.tail = server;
+    }
+
+    fn unregister(self: *ConnectionSemaphore, server: *Server) void {
+        if (!server.semaphore_registered) return;
+        var link = &self.servers;
+        var previous: ?*Server = null;
+        while (link.*) |current| {
+            if (current == server) {
+                link.* = current.semaphore_next;
+                if (self.tail == current) self.tail = previous;
+                break;
+            }
+            previous = current;
+            link = &current.semaphore_next;
+        }
+        server.semaphore_next = null;
+        server.semaphore_registered = false;
+    }
+
+    fn acquire(self: *ConnectionSemaphore) bool {
+        if (self.used >= self.limit) return false;
+        self.used += 1;
+        return true;
+    }
+
+    fn release(self: *ConnectionSemaphore) void {
+        std.debug.assert(self.used > 0);
+        self.used -= 1;
+        var current = self.servers;
+        while (current) |server| {
+            const next = server.semaphore_next;
+            if (server.state == .serving) server.acceptPending();
+            if (self.used == self.limit) break;
+            current = next;
+        }
+    }
+};
+
 pub const Options = struct {
     limits: wire.Limits = wire.default_limits,
     max_connections: usize = 64,
@@ -350,6 +418,7 @@ pub const Options = struct {
     /// Bounds each wait for a request and each reply write.
     idle_timeout_ns: u64 = 60 * std.time.ns_per_s,
     connection_context: ?ConnectionContextFactory = null,
+    connection_semaphore: ?*ConnectionSemaphore = null,
 };
 
 /// Factory for one opaque value per accepted connection. Payload bytes are
@@ -385,6 +454,8 @@ pub const Server = struct {
     /// Runs when the server ends on its own (a handler propagated
     /// cancellation, see `failure`); the owner then calls `stop` to free it.
     on_ended: ?*const fn (*Server) void = null,
+    semaphore_next: ?*Server = null,
+    semaphore_registered: bool = false,
 
     pub const StartError = error{ InvalidArgument, OutOfMemory };
 
@@ -396,6 +467,7 @@ pub const Server = struct {
         std.debug.assert(listener.server == null);
         const self = try gpa.create(Server);
         self.* = .{ .gpa = gpa, .loop = loop, .clock = clock, .options = options, .listener = listener, .dispatch = dispatch };
+        if (options.connection_semaphore) |semaphore| semaphore.register(self);
         listener.server = self;
         self.acceptPending();
         return self;
@@ -406,7 +478,9 @@ pub const Server = struct {
     /// if it already ended).
     pub fn stop(self: *Server, on_done: ?*const fn (*Server) void) void {
         self.on_done = on_done;
+        if (self.options.connection_semaphore) |semaphore| semaphore.unregister(self);
         self.listener.server = null;
+        self.listener.discardTlsPending();
         switch (self.state) {
             .serving => self.state = .stopping,
             .stopping => {},
@@ -439,11 +513,14 @@ pub const Server = struct {
     }
 
     fn acceptPending(self: *Server) void {
-        if (self.state != .serving or !self.listener.pending or self.open >= self.options.max_connections) return;
-        self.listener.pending = false;
+        if (self.state != .serving or self.open >= self.options.max_connections) return;
         const tls_stream = self.listener.tls_pending;
+        if (tls_stream == null and !self.listener.pending) return;
+        if (self.options.connection_semaphore) |semaphore| if (!semaphore.acquire()) return;
+        if (tls_stream == null) self.listener.pending = false;
         self.listener.tls_pending = null;
         const conn = Connection.create(self, tls_stream) catch {
+            if (self.options.connection_semaphore) |semaphore| semaphore.release();
             if (tls_stream) |tls| tls.close(u8, &unused_tls_close_context, ignoreTlsClosed);
             return;
         };
@@ -464,6 +541,7 @@ pub const Server = struct {
 
     fn connectionClosed(self: *Server) void {
         self.open -= 1;
+        if (self.options.connection_semaphore) |semaphore| semaphore.release();
         self.acceptPending();
         self.finishIfIdle();
     }

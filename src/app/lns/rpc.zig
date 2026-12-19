@@ -113,6 +113,7 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(Processor.Processor(@import("../../lib/thrift/transport.zig").Call));
     std.testing.refAllDecls(Server);
     std.testing.refAllDecls(Server.Limits);
+    std.testing.refAllDecls(@import("../../lib/thrift/transport.zig").ConnectionSemaphore);
     const RpcCall = @import("../../lib/thrift/transport.zig").Call;
     const processor = Processor.Processor(RpcCall).noServices(@import("../../lib/thrift/wire.zig").default_limits);
     if (false) {
