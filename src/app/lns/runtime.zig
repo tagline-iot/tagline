@@ -13,7 +13,7 @@ const UdpSession = @import("../../lib/lorawan/gwmp/udp_session.zig");
 
 pub const Config = struct {
     store: Store.Service.Config,
-    station: Station.Service.Config,
+    station: ?Station.Service.Config = null,
     station_options: Station.Service.Options,
     ingress: StationRuntime.Config,
 };
@@ -24,8 +24,9 @@ pub const Config = struct {
 pub const Runtime = struct {
     gpa: Allocator,
     loop: uv.Loop,
+    queue: *@import("../../lib/async/async_core.zig").RunQueue,
     store: *Store.Service.Service,
-    station: Station.Service,
+    station: ?Station.Service = null,
     uplink: StationRuntime.Runtime,
     gateway: ?*GatewayBridge.Bridge = null,
     stopped: bool = false,
@@ -57,17 +58,21 @@ pub const Runtime = struct {
         self.* = .{
             .gpa = gpa,
             .loop = loop,
+            .queue = config.station_options.queue,
             .store = store_service,
-            .station = undefined,
             .uplink = undefined,
         };
         try self.uplink.init(gpa, config.station_options.clock, config.station_options.wall_now, store_service, upstream, config.ingress);
         errdefer self.uplink.deinit();
-        self.station.init(gpa, @ptrCast(loop.handle), config.station, self.uplink.callbacks(), config.station_options) catch |err| return switch (err) {
-            error.InvalidArgument => error.InvalidArgument,
-            error.OutOfMemory => error.OutOfMemory,
-            error.Uv => error.Uv,
-        };
+        if (config.station) |station_config| {
+            var station: Station.Service = undefined;
+            station.init(gpa, @ptrCast(loop.handle), station_config, self.uplink.callbacks(), config.station_options) catch |err| return switch (err) {
+                error.InvalidArgument => error.InvalidArgument,
+                error.OutOfMemory => error.OutOfMemory,
+                error.Uv => error.Uv,
+            };
+            self.station = station;
+        }
         return self;
     }
 
@@ -99,7 +104,7 @@ pub const Runtime = struct {
             self.loop.handle,
             config,
             address,
-            self.station.queue,
+            self.queue,
             self.uplink.clock,
             &self.uplink,
             callbacks,
@@ -119,7 +124,7 @@ pub const Runtime = struct {
             self.loop.handle,
             config,
             fd,
-            self.station.queue,
+            self.queue,
             self.uplink.clock,
             &self.uplink,
             callbacks,
@@ -130,12 +135,14 @@ pub const Runtime = struct {
         return self.store;
     }
 
-    pub fn stationService(self: *Runtime) *Station.Service {
-        return &self.station;
+    pub fn stationService(self: *Runtime) ?*Station.Service {
+        if (self.station) |*station| return station;
+        return null;
     }
 
-    pub fn listeningPort(self: *const Runtime) u16 {
-        return self.station.listeningPort();
+    pub fn listeningPort(self: *const Runtime) ?u16 {
+        if (self.station) |station| return station.listeningPort();
+        return null;
     }
 
     /// Stop accepting Station connections, cancel active connections and
@@ -144,14 +151,14 @@ pub const Runtime = struct {
         if (self.stopped) return;
         self.stopped = true;
         if (self.gateway) |gateway| gateway.stop();
-        self.station.cancel();
+        if (self.station) |*station| station.cancel();
         self.uplink.flushAll();
     }
 
     /// True when Station has closed all connection work. Once true after
     /// `stop`, `destroy` can safely tear down the listener and Store jobs.
     pub fn drained(self: *const Runtime) bool {
-        return self.stopped and self.station.drained() and (self.gateway == null or self.gateway.?.drained());
+        return self.stopped and (self.station == null or self.station.?.drained()) and (self.gateway == null or self.gateway.?.drained());
     }
 
     /// Call on the loop after `stop` and `drained`. Store shutdown drains
@@ -161,7 +168,7 @@ pub const Runtime = struct {
         std.debug.assert(self.drained());
         const gpa = self.gpa;
         if (self.gateway) |gateway| gateway.destroy();
-        self.station.deinit();
+        if (self.station) |*station| station.deinit();
         self.store.destroy();
         self.uplink.deinit();
         gpa.destroy(self);
