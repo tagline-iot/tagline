@@ -1,0 +1,49 @@
+//! Bind an RPC listener from the validated `lns serve` CLI configuration.
+//! TLS material is loaded into the transport's owned TLS context before the
+//! temporary PEM buffers are released.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Cli = @import("../cli/config.zig");
+const Server = @import("server.zig");
+const Tcp = @import("../../../lib/tcp/stream_listener.zig");
+const Thrift = @import("../../../lib/thrift/transport.zig");
+const uv_c = @import("uv_c");
+
+const max_pem_bytes = 1_048_576;
+
+fn hostText(gpa: Allocator, endpoint: Cli.Endpoint) Allocator.Error![]u8 {
+    return switch (endpoint.host) {
+        .v4 => |ip| std.fmt.allocPrint(gpa, "{d}.{d}.{d}.{d}", .{ ip[0], ip[1], ip[2], ip[3] }),
+        .v6 => std.fmt.allocPrint(gpa, "{f}", .{endpoint.host}),
+    };
+}
+
+/// Bind one configured Unix, loopback TCP, or TLS TCP RPC listener.
+/// The returned listener owns its socket and TLS reference; close it only
+/// after stopping the server that serves it.
+pub fn listen(gpa: Allocator, loop: *uv_c.uv_loop_t, config: Cli.Rpc, backlog: c_int) !*Thrift.Listener {
+    return switch (config) {
+        .unix => |path| Server.listen(gpa, loop, backlog, .{ .unix_socket = path }),
+        .tcp => |endpoint| blk: {
+            const host = try hostText(gpa, endpoint);
+            defer gpa.free(host);
+            break :blk Server.listen(gpa, loop, backlog, .{ .tcp = .{ .host = host, .port = endpoint.port } });
+        },
+        .tls => |tls_config| blk: {
+            const cert = try std.fs.cwd().readFileAlloc(gpa, tls_config.cert, max_pem_bytes);
+            defer gpa.free(cert);
+            const key = try std.fs.cwd().readFileAlloc(gpa, tls_config.key, max_pem_bytes);
+            defer gpa.free(key);
+            const tls = try Tcp.TlsServer.init(.{ .cert_pem = cert, .key_pem = key });
+            defer tls.deinit();
+            const host = try hostText(gpa, tls_config.endpoint);
+            defer gpa.free(host);
+            break :blk Server.listen(gpa, loop, backlog, .{ .tls_tcp = .{
+                .host = host,
+                .port = tls_config.endpoint.port,
+                .config = tls,
+            } });
+        },
+    };
+}

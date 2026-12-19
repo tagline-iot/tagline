@@ -25,6 +25,7 @@ pub const UserService = @import("rpc/user_service.zig");
 pub const HandlerSupport = @import("rpc/handler_support.zig");
 pub const Processor = @import("rpc/processor.zig");
 pub const Server = @import("rpc/server.zig");
+pub const CliListener = @import("rpc/cli_listener.zig");
 pub const Request = @import("rpc/request.zig");
 pub const KeyCache = @import("rpc/key_cache.zig").KeyCache;
 pub const Derivation = @import("rpc/derivation.zig");
