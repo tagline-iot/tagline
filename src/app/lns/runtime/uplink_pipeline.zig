@@ -15,6 +15,7 @@ pub const Outcome = union(enum) {
 
 pub const Accepted = struct {
     persisted: Store.UplinkTx.Accepted,
+    decrypted: @import("data_frame.zig").Frame.Decrypted,
     candidate: Domain.Resolution.Candidate,
     best_reception: Domain.Dedup.Reception,
     profile_class: Domain.ClassC.ProfileClass,
@@ -67,7 +68,7 @@ pub fn process(
         received_at,
         ack_expires_at_ms,
     )) {
-        .ok => |value| .{ .accepted = .{ .persisted = value, .candidate = authenticated.candidate, .best_reception = authenticated.best, .profile_class = authenticated.profile_class } },
+        .ok => |value| .{ .accepted = .{ .persisted = value.persisted, .decrypted = value.decrypted, .candidate = authenticated.candidate, .best_reception = authenticated.best, .profile_class = authenticated.profile_class } },
         .err => |err| .{ .persistence_rejected = err },
     };
 }

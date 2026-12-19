@@ -16,6 +16,11 @@ pub const Rejection = union(enum) {
     storage: Store.Error,
 };
 
+pub const Accepted = struct {
+    persisted: Store.UplinkTx.Accepted,
+    decrypted: Frame.Decrypted,
+};
+
 /// Decrypt and persist the authenticated uplink. `received_at` and ACK
 /// expiry are supplied by the runtime clock; Class B periodicity comes from
 /// the active device profile resolved during authentication. Store.UplinkTx.accept performs the frame,
@@ -27,7 +32,7 @@ pub fn accept(
     correlation_id: Domain.CorrelationId,
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
-) Allocator.Error!Result(Store.UplinkTx.Accepted, Rejection) {
+) Allocator.Error!Result(Accepted, Rejection) {
     const counter = switch (Domain.FcntUp.decide(
         authenticated.uplink_counter,
         authenticated.frame.data.fhdr.fcnt16,
@@ -79,7 +84,7 @@ pub fn accept(
     receptions[0] = authenticated.best.uplink;
     for (authenticated.other_receptions, 1..) |reception, index| receptions[index] = reception.uplink;
 
-    return switch (Store.UplinkTx.accept(
+    const persisted = switch (Store.UplinkTx.accept(
         db,
         arena,
         .{ .bit = authenticated.frame.classB(), .periodicity = authenticated.class_b_periodicity },
@@ -96,9 +101,10 @@ pub fn accept(
         },
         receptions,
     )) {
-        .ok => |value| .{ .ok = value },
-        .err => |err| .{ .err = .{ .storage = err } },
+        .ok => |value| value,
+        .err => |err| return .{ .err = .{ .storage = err } },
     };
+    return .{ .ok = .{ .persisted = persisted, .decrypted = decrypted } };
 }
 
 // PORT STATUS

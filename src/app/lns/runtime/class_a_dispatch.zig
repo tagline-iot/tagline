@@ -9,6 +9,7 @@ const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const Route = @import("../gateway_route.zig");
 const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
+const Mac = @import("../../../lib/lorawan/codec/mac_command.zig");
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool, Store.Error);
 const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);
@@ -43,6 +44,26 @@ const Dispatch = struct {
     attempt_id: ?i64 = null,
     handoff_deadline_ms: i64 = 0,
     outcome_deadline_ms: i64 = 0,
+    answers: []const Mac.Downlink,
+    uplink_id: i64,
+
+    fn answerFopts(self: *Dispatch, has_port: bool, payload_length: usize, initial: []const u8) ![]const u8 {
+        var buffer: [15]u8 = undefined;
+        if (initial.len > buffer.len) return error.TooManyMacAnswers;
+        @memcpy(buffer[0..initial.len], initial);
+        var used = initial.len;
+        // A MAC-only claim already contains the packed answers used to
+        // create it. Do not append the same answer commands a second time.
+        if (initial.len != 0) return self.arena.allocator().dupe(u8, initial);
+        for (self.answers) |answer| {
+            var encoded: [Mac.max_command_bytes]u8 = undefined;
+            const bytes = Mac.encodeDownlink(&.{answer}, &encoded);
+            if (!ClassA.fits(self.radio.data_rate, has_port, @intCast(payload_length), @intCast(used + bytes.len))) break;
+            @memcpy(buffer[used .. used + bytes.len], bytes);
+            used += bytes.len;
+        }
+        return self.arena.allocator().dupe(u8, buffer[0..used]);
+    }
 
     fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(bool, Store.Error) {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
@@ -54,7 +75,9 @@ const Dispatch = struct {
             .err => |err| return .{ .err = err },
         };
         const rx1_mono_ms = @divTrunc(self.rx1_mono_ns, std.time.ns_per_ms);
-        const claimed = switch (Store.DownlinkTx.claimNext(db, self.arena.allocator(), null, rx1_mono_ms, self.candidate.tenant_id, self.candidate.activation_id, self.now_ms)) {
+        const mac_fopts = try self.answerFopts(false, 0, "");
+        const mac_only: ?Store.DownlinkTx.MacOnly = if (mac_fopts.len == 0) null else .{ .uplink_id = self.uplink_id, .fopts = mac_fopts, .handoff_deadline_ms = @divTrunc(self.rx1_mono_ns -% Domain.Rx1Plan.default_guard_ns, std.time.ns_per_ms) };
+        const claimed = switch (Store.DownlinkTx.claimNext(db, self.arena.allocator(), mac_only, rx1_mono_ms, self.candidate.tenant_id, self.candidate.activation_id, self.now_ms)) {
             .ok => |value| value orelse return .{ .ok = false },
             .err => |err| return .{ .err = err },
         };
@@ -77,7 +100,8 @@ const Dispatch = struct {
             std.crypto.secureZero(u8, @constCast(keys.network_session_key));
             std.crypto.secureZero(u8, @constCast(keys.application_session_key));
         }
-        const encoded = switch (try ClassA.frame(self.arena.allocator(), self.claim.?, self.radio.data_rate, self.claim.?.fopts, session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key)) {
+        const fopts = try self.answerFopts(self.claim.?.fport != null, self.claim.?.payload.len, self.claim.?.fopts);
+        const encoded = switch (try ClassA.frame(self.arena.allocator(), self.claim.?, self.radio.data_rate, fopts, session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key)) {
             .ok => |value| value,
             .err => |err| {
                 self.releaseClaim(db);
@@ -237,7 +261,24 @@ const Dispatch = struct {
     }
 };
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, reception: Domain.Dedup.Reception, now_ms: i64) bool {
+fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_us: ?i64) Allocator.Error![]const Mac.Downlink {
+    var answers: std.ArrayList(Mac.Downlink) = .empty;
+    const gps = if (gps_us) |us| Domain.ClassB.GpsTime.ofUs(us) else null;
+    const commands = decrypted.fopts.commands.items();
+    for (commands) |command| switch (command) {
+        .device_time_req => if (gps) |time_value| try answers.append(arena, Domain.ClassB.deviceTimeAns(time_value)),
+        .ping_slot_info_req => try answers.append(arena, .ping_slot_info_ans),
+        else => {},
+    };
+    if (decrypted.port0) |port0| for (port0.commands.items()) |command| switch (command) {
+        .device_time_req => if (gps) |time_value| try answers.append(arena, Domain.ClassB.deviceTimeAns(time_value)),
+        .ping_slot_info_req => try answers.append(arena, .ping_slot_info_ans),
+        else => {},
+    };
+    return answers.toOwnedSlice(arena);
+}
+
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, reception: Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, uplink_id: i64, now_ms: i64) bool {
     const radio = Domain.Rx1Plan.plan(.data, reception.uplink) catch return false;
     if (reception.uplink.counter == null) return false;
     if (reception.uplink.counter.? != .tmst) return false;
@@ -248,7 +289,14 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
     };
     const now_ns: i64 = @intCast(bridge.listener.clock.now());
     const rx1_mono_ns = reception.received_mono_ns +% radio.delay_ns;
-    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = std.heap.ArenaAllocator.init(gpa), .prepare_op = op };
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    const answers = makeAnswers(arena.allocator(), decrypted, reception.uplink.gps_time_us) catch {
+        arena.deinit();
+        gpa.destroy(op);
+        gpa.destroy(dispatch);
+        return false;
+    };
+    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .prepare_op = op, .answers = answers, .uplink_id = uplink_id };
     op.* = .{ .context = dispatch, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
     if (op.write(service, .normal) != null) {
         dispatch.destroy();
