@@ -7,6 +7,9 @@ const Store = @import("store.zig");
 const Station = @import("station_server.zig");
 const StationRuntime = @import("runtime/station_runtime.zig");
 const StationListener = @import("station_listener.zig");
+const GatewayBridge = @import("gateway_bridge.zig");
+const UdpListener = @import("../../lib/lorawan/gwmp/udp_listener.zig");
+const UdpSession = @import("../../lib/lorawan/gwmp/udp_session.zig");
 
 pub const Config = struct {
     store: Store.Service.Config,
@@ -20,9 +23,11 @@ pub const Config = struct {
 /// once and keep it at the returned stable address.
 pub const Runtime = struct {
     gpa: Allocator,
+    loop: uv.Loop,
     store: *Store.Service.Service,
     station: Station.Service,
     uplink: StationRuntime.Runtime,
+    gateway: ?*GatewayBridge.Bridge = null,
     stopped: bool = false,
 
     pub const CreateError = Allocator.Error || error{
@@ -51,6 +56,7 @@ pub const Runtime = struct {
         errdefer store_service.destroy();
         self.* = .{
             .gpa = gpa,
+            .loop = loop,
             .store = store_service,
             .station = undefined,
             .uplink = undefined,
@@ -79,6 +85,47 @@ pub const Runtime = struct {
         return create(gpa, loop, config, loaded.callbacks());
     }
 
+    /// Attach the bound UDP listener to the same runtime ingress used by
+    /// Station. The bridge owns its receive handle and queue consumer.
+    pub fn attachUdp(
+        self: *Runtime,
+        config: UdpListener.Config,
+        address: UdpSession.Address,
+        callbacks: GatewayBridge.Callbacks,
+    ) !void {
+        if (self.gateway != null) return error.AlreadyAttached;
+        self.gateway = try GatewayBridge.Bridge.create(
+            self.gpa,
+            self.loop.handle,
+            config,
+            address,
+            self.station.queue,
+            self.uplink.clock,
+            &self.uplink,
+            callbacks,
+        );
+    }
+
+    /// Attach a duplicated, already-bound systemd datagram socket.
+    pub fn attachUdpSocket(
+        self: *Runtime,
+        config: UdpListener.Config,
+        fd: std.posix.socket_t,
+        callbacks: GatewayBridge.Callbacks,
+    ) !void {
+        if (self.gateway != null) return error.AlreadyAttached;
+        self.gateway = try GatewayBridge.Bridge.ofSocket(
+            self.gpa,
+            self.loop.handle,
+            config,
+            fd,
+            self.station.queue,
+            self.uplink.clock,
+            &self.uplink,
+            callbacks,
+        );
+    }
+
     pub fn storeService(self: *Runtime) *Store.Service.Service {
         return self.store;
     }
@@ -96,6 +143,7 @@ pub const Runtime = struct {
     pub fn stop(self: *Runtime) void {
         if (self.stopped) return;
         self.stopped = true;
+        if (self.gateway) |gateway| gateway.stop();
         self.station.cancel();
         self.uplink.flushAll();
     }
@@ -103,7 +151,7 @@ pub const Runtime = struct {
     /// True when Station has closed all connection work. Once true after
     /// `stop`, `destroy` can safely tear down the listener and Store jobs.
     pub fn drained(self: *const Runtime) bool {
-        return self.stopped and self.station.drained();
+        return self.stopped and self.station.drained() and (self.gateway == null or self.gateway.?.drained());
     }
 
     /// Call on the loop after `stop` and `drained`. Store shutdown drains
@@ -112,6 +160,7 @@ pub const Runtime = struct {
     pub fn destroy(self: *Runtime) void {
         std.debug.assert(self.drained());
         const gpa = self.gpa;
+        if (self.gateway) |gateway| gateway.destroy();
         self.station.deinit();
         self.store.destroy();
         self.uplink.deinit();
