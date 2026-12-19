@@ -247,7 +247,7 @@ lib/lns_runtime/class_a.ml	y	107	module	library:lns_runtime	7	src/app/lns/runtim
 lib/lns_runtime/class_b.ml	y	559	module	library:lns_runtime	7	src/app/lns/runtime/class_b.zig	n
 lib/lns_runtime/class_c.ml	y	326	module	library:lns_runtime	7	src/app/lns/runtime/class_c.zig	n
 lib/lns_runtime/data_frame.ml	y	139	module	library:lns_runtime	7	src/app/lns/runtime/data_frame.zig	y
-lib/lns_runtime/tx_schedule.ml	y	257	module	library:lns_runtime	7	src/app/lns/runtime/tx_schedule.zig	n
+lib/lns_runtime/tx_schedule.ml	y	257	module	library:lns_runtime	7	src/app/lns/runtime/tx_schedule.zig	y
 lib/lns_rpc/applications.ml	n	0	generated	library:lns_rpc	7	src/app/lns/rpc/applications.zig	y
 lib/lns_rpc/common.ml	n	0	generated	library:lns_rpc	7	src/app/lns/rpc/common.zig	y
 lib/lns_rpc/devices.ml	n	0	generated	library:lns_rpc	7	src/app/lns/rpc/devices.zig	y
