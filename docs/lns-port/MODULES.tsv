@@ -244,7 +244,7 @@ lib/lns_rpc/uplink_service.ml	y	132	module	library:lns_rpc	7	src/app/lns/rpc/upl
 lib/lns_rpc/user_service.ml	y	322	module	library:lns_rpc	7	src/app/lns/rpc/user_service.zig	y
 lib/lns_rpc/validate.ml	y	332	module	library:lns_rpc	7	src/app/lns/rpc/validate.zig	y
 lib/lns_runtime/class_a.ml	y	107	module	library:lns_runtime	7	src/app/lns/runtime/class_a.zig	y
-lib/lns_runtime/class_b.ml	y	559	module	library:lns_runtime	7	src/app/lns/runtime/class_b.zig	n
+lib/lns_runtime/class_b.ml	y	559	module	library:lns_runtime	7	src/app/lns/runtime/class_b.zig	y
 lib/lns_runtime/class_c.ml	y	326	module	library:lns_runtime	7	src/app/lns/runtime/class_c.zig	n
 lib/lns_runtime/data_frame.ml	y	139	module	library:lns_runtime	7	src/app/lns/runtime/data_frame.zig	y
 lib/lns_runtime/tx_schedule.ml	y	257	module	library:lns_runtime	7	src/app/lns/runtime/tx_schedule.zig	y
