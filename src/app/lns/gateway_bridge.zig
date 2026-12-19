@@ -221,6 +221,19 @@ pub const Bridge = struct {
         return self.send(now_ns, coding_rate, power_dbm, downlink, target);
     }
 
+    /// Send an immediate Class C data downlink through the normal data
+    /// acknowledgment route. The monotonic deadline limits how long the
+    /// gateway may wait before handoff; the gateway transmits as soon as it
+    /// can after accepting the packet.
+    pub fn sendImmediateData(self: *Bridge, now_ns: i64, deadline_mono_ms: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
+        switch (downlink.timing) {
+            .immediate => {},
+            .concentrator, .gps => return error.wrong_timing,
+        }
+        if (@divTrunc(now_ns, 1_000_000) >= deadline_mono_ms) return error.late;
+        return self.send(now_ns, coding_rate, power_dbm, downlink, target);
+    }
+
     pub fn sendJoin(self: *Bridge, now_ns: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink) Error!void {
         switch (downlink.timing) {
             .concentrator => |counter| if (counter == .xtime) return error.wrong_timing,
