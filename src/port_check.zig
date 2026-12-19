@@ -18,6 +18,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/station_credentials.zig"));
     std.testing.refAllDecls(@import("app/lns/station_admission.zig"));
     std.testing.refAllDecls(@import("app/lns/runtime/station_admission.zig"));
+    std.testing.refAllDecls(@import("app/lns/station_listener.zig"));
     std.testing.refAllDecls(@import("app/lns/runtime/tx_schedule.zig"));
     std.testing.refAllDecls(@import("app/lns/runtime/tx_schedule.zig").Schedule);
     std.testing.refAllDecls(@import("app/lns/runtime/class_a.zig"));

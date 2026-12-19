@@ -6,6 +6,7 @@ const uv = @import("../../lib/uv.zig");
 const Store = @import("store.zig");
 const Station = @import("station_server.zig");
 const StationRuntime = @import("runtime/station_runtime.zig");
+const StationListener = @import("station_listener.zig");
 
 pub const Config = struct {
     store: Store.Service.Config,
@@ -62,6 +63,20 @@ pub const Runtime = struct {
             error.Uv => error.Uv,
         };
         return self;
+    }
+
+    /// Create the runtime directly from a loaded Station listener. Keep
+    /// `loaded` at a stable address and alive until this Runtime is drained
+    /// and destroyed; its credentials back authentication callbacks.
+    pub fn createWithStation(
+        gpa: Allocator,
+        loop: uv.Loop,
+        base: Config,
+        loaded: *StationListener.Loaded,
+    ) CreateError!*Runtime {
+        var config = base;
+        config.station = loaded.config;
+        return create(gpa, loop, config, loaded.callbacks());
     }
 
     pub fn storeService(self: *Runtime) *Store.Service.Service {
