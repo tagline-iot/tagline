@@ -1,0 +1,111 @@
+//! Semtech UDP gateway packet adapters used by the LNS gateway bridge.
+//! Port of `bin/lns/gateway_route.ml`.
+
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Result = @import("../../lib/result.zig").Result;
+const Gwmp = @import("../../lib/lorawan/gwmp/gwmp.zig");
+const Json = @import("../../lib/lorawan/gwmp/gwmp_json.zig");
+const UdpUplink = @import("../../lib/lorawan/gwmp/udp_uplink.zig");
+const Core = @import("../../lib/lorawan/gateway_core.zig");
+const Domain = @import("domain.zig");
+
+pub fn gatewayId(eui: Gwmp.GatewayEui) i64 {
+    return @bitCast(eui.toU64());
+}
+
+pub fn gatewayEui(id: i64) Gwmp.GatewayEui {
+    var bytes: [8]u8 = undefined;
+    std.mem.writeInt(u64, &bytes, @as(u64, @bitCast(id)), .big);
+    return .{ .bytes = bytes };
+}
+
+pub const PushData = struct { uplinks: []const Core.Uplink, rejected: usize };
+
+/// Decode every `rxpk`, preserving order and counting only invalid radio
+/// records as rejected. A malformed JSON envelope is returned to the caller.
+pub fn pushData(arena: Allocator, gateway: Gwmp.GatewayEui, json: []const u8) Allocator.Error!Result(PushData, Json.Error) {
+    const body = switch (try Json.decodePushData(arena, json)) {
+        .ok => |value| value,
+        .err => |err| return .{ .err = err },
+    };
+    var uplinks: std.ArrayList(Core.Uplink) = .empty;
+    var rejected: usize = 0;
+    for (body.rxpk) |rx| switch (UdpUplink.toUplink(gateway, rx)) {
+        .ok => |uplink| try uplinks.append(arena, uplink),
+        .err => rejected += 1,
+    };
+    return .{ .ok = .{ .uplinks = try uplinks.toOwnedSlice(arena), .rejected = rejected } };
+}
+
+pub fn txpk(arena: Allocator, downlink: Core.Downlink, coding_rate: ?Json.CodingRate, power_dbm: i64) Allocator.Error!Result(Json.Txpk, UdpUplink.Error) {
+    return UdpUplink.toTxpk(arena, .{
+        .powe = power_dbm,
+        .ipol = true,
+        .coding_rate = coding_rate,
+        .fdev = switch (downlink.data_rate) {
+            .fsk => 25_000,
+            .lora => null,
+        },
+        .rfch = 0,
+    }, downlink);
+}
+
+pub fn txAckOutcome(arena: Allocator, json: []const u8) Allocator.Error!Result(Domain.Attempt.Outcome, Json.Error) {
+    const decoded = try Json.decodeTxAck(arena, json);
+    return switch (decoded) {
+        .err => |err| .{ .err = err },
+        .ok => |ack| .{ .ok = switch (ack) {
+            .no_error => .accepted,
+            else => Domain.TxAck.ofString(ack.toString()),
+        } },
+    };
+}
+
+pub const Target = union(enum) {
+    data: struct { tenant: Domain.TenantId, attempt_id: i64 },
+    join,
+};
+
+/// Bounded `(gateway, token)` routing table with oldest-first eviction and
+/// expiry. Capacity defaults to the OCaml bridge's 4096 entries.
+pub const Pending = struct {
+    pub const capacity = 4096;
+    pub const max_age_ns: i64 = 30_000_000_000;
+    const Entry = struct { gateway: u64, token: Gwmp.Token, added: i64, target: Target, sequence: u64 };
+    entries: [capacity]?Entry = @splat(null),
+    next_sequence: u64 = 0,
+
+    pub fn add(self: *Pending, now: i64, gateway: u64, token: Gwmp.Token, target: Target) void {
+        var available: ?usize = null;
+        var oldest: ?usize = null;
+        for (&self.entries, 0..) |*slot, i| {
+            if (slot.*) |entry| {
+                if (entry.gateway == gateway and entry.token == token) {
+                    available = i;
+                    break;
+                }
+                if (oldest == null or entry.sequence < self.entries[oldest.?].?.sequence) oldest = i;
+            } else if (available == null) available = i;
+        }
+        const index = available orelse oldest.?;
+        self.entries[index] = .{ .gateway = gateway, .token = token, .added = now, .target = target, .sequence = self.next_sequence };
+        self.next_sequence +%= 1;
+    }
+
+    pub fn take(self: *Pending, now: i64, gateway: u64, token: Gwmp.Token) ?Target {
+        for (&self.entries) |*slot| if (slot.*) |entry| {
+            if (entry.gateway == gateway and entry.token == token) {
+                slot.* = null;
+                if (now -% entry.added > max_age_ns) return null;
+                return entry.target;
+            }
+        };
+        return null;
+    }
+};
+
+// PORT STATUS
+// source: bin/lns/gateway_route.ml
+// status: PUSH_DATA decoding, gateway IDs, TX_ACK translation and bounded
+//         downlink token routing ported; exact diagnostic formatting pending.
