@@ -1222,6 +1222,7 @@ pub const DeviceSession = struct {
     conf_fcnt: i64,
     last_seen_at: ?[]const u8,
     version: Revision,
+    device_class: domain.ClassC.ProfileClass,
     class_b_active: ?bool,
     ping_slot_periodicity: ?i64,
     last_class_b_uplink_at: ?i64,
@@ -1239,7 +1240,8 @@ pub const DeviceSessions = struct {
 
         fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!DeviceSession {
             const db = rows.db;
-            const class_b = if (try optionalInt(rows, 10)) |value| switch (value) {
+            const device_class = if (std.mem.eql(u8, rows.columnText(10), "A")) domain.ClassC.ProfileClass.a else if (std.mem.eql(u8, rows.columnText(10), "B")) domain.ClassC.ProfileClass.b else if (std.mem.eql(u8, rows.columnText(10), "C")) domain.ClassC.ProfileClass.c else return storageFail(db, "invalid device class");
+            const class_b = if (try optionalInt(rows, 11)) |value| switch (value) {
                 0 => false,
                 1 => true,
                 else => return storageFail(db, "invalid Class B state"),
@@ -1261,8 +1263,9 @@ pub const DeviceSessions = struct {
                 .last_seen_at = seen,
                 .version = Revision.ofInt64(rows.columnInt(9)) catch return storageFail(db, "invalid persisted management value"),
                 .class_b_active = class_b,
-                .ping_slot_periodicity = try optionalInt(rows, 11),
-                .last_class_b_uplink_at = try optionalInt(rows, 12),
+                .device_class = device_class,
+                .ping_slot_periodicity = try optionalInt(rows, 12),
+                .last_class_b_uplink_at = try optionalInt(rows, 13),
             };
         }
     }{};
@@ -1274,6 +1277,7 @@ pub const DeviceSessions = struct {
         const query =
             "SELECT s.activation_id, s.tenant_id, s.dev_eui, s.dev_addr, s.fcnt_up, " ++
             "s.n_fcnt_down, s.a_fcnt_down, s.conf_fcnt, s.last_seen_at, a.version, " ++
+            "p.device_class, " ++
             "CASE WHEN p.device_class = 'B' THEN coalesce(c.class_b_bit, 0) ELSE NULL END, " ++
             "CASE WHEN p.device_class = 'B' THEN coalesce(c.ping_slot_periodicity, p.ping_slot_periodicity) ELSE NULL END, " ++
             "c.last_class_b_uplink_ms FROM device_sessions s " ++

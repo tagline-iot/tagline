@@ -17,6 +17,7 @@ const StationListener = @import("../station_listener.zig");
 const LnsRuntime = @import("../runtime.zig");
 const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
+const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 
@@ -347,6 +348,14 @@ const Serve = struct {
         if (self.stopping) return;
         if (outcome != .class_c_discovered) return;
         const discovered = outcome.class_c_discovered;
+        if (discovered.accepted.profile_class == .a) {
+            const gateway_runtime = self.lns orelse return;
+            const bridge = gateway_runtime.gateway orelse return;
+            if (!self.tx_schedule_initialized) return;
+            self.class_c_pending += 1;
+            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.best_reception, time.milliTimestamp())) self.class_c_pending -= 1;
+            return;
+        }
         const work = discovered.work orelse return;
         if (work.gateways.len == 0) return;
         const gateway = self.lns orelse return;

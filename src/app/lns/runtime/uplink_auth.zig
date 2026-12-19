@@ -33,6 +33,7 @@ pub const Authenticated = struct {
     activation_version: Domain.Revision,
     uplink_counter: Domain.FcntUp.State,
     class_b_periodicity: ?i64,
+    profile_class: Domain.ClassC.ProfileClass,
     best: Dedup.Reception,
     other_receptions: []const Dedup.Reception,
 };
@@ -139,6 +140,10 @@ pub fn authenticate(
         .activation_version = accepted_version,
         .uplink_counter = accepted_counter,
         .class_b_periodicity = class_b_periodicity,
+        .profile_class = switch (profile) {
+            .ok => |value| value.device_class,
+            .err => unreachable,
+        },
         .best = retained.items[0],
         .other_receptions = retained.items[1..],
     } };

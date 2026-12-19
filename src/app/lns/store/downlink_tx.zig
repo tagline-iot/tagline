@@ -874,6 +874,11 @@ pub fn missGps(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now
     return common.protectResult(bool, common.inTx(db, Result(bool, Error), missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .gps }));
 }
 
+/// Finish a planned RX1 attempt whose gateway handoff failed.
+pub fn missRx1(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Result(bool, Error) {
+    return common.protectResult(bool, common.inTx(db, Result(bool, Error), missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .rx1 }));
+}
+
 /// Finish a planned immediate attempt after a missed handoff or on
 /// recovery, writing its application outcome event with the terminal state.
 pub fn missImmediate(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Result(bool, Error) {
@@ -914,12 +919,10 @@ fn expireDueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_m
         const queue = e.queue orelse return common.storageFail(db, "expected active downlink");
         const s = try scope(arena, tenant, e.id);
         const missed = try common.countRows(db, "SELECT 1 FROM downlink_attempts WHERE tenant_id = ? " ++
-            "AND downlink_id = ? AND (gps_time_us IS NOT NULL OR " ++
-            "immediate IS 1) AND status = 'planned'", &s) != 0;
+            "AND downlink_id = ? AND status = 'planned'", &s) != 0;
         if (missed) try db.run("UPDATE downlink_attempts SET status = 'rejected', " ++
             "tx_ack_code = 'TOO_LATE', completed_at_ms = ? WHERE " ++
-            "tenant_id = ? AND downlink_id = ? AND (gps_time_us IS " ++
-            "NOT NULL OR immediate IS 1) AND status = 'planned'", &.{ Db.int(now_ms), s[0], s[1] });
+            "tenant_id = ? AND downlink_id = ? AND status = 'planned'", &.{ Db.int(now_ms), s[0], s[1] });
         try setTerminal(db, arena, tenant, e.id, now_ms, null, try advance(db, queue, if (missed) .fail else .expire));
     }
     return .{ .ok = count + @as(i64, @intCast(expired.len)) };
