@@ -56,6 +56,17 @@ pub const Config = struct {
 /// A router configuration and its DR table, borrowed for the call.
 pub const RouterSetup = struct { config: Bs.RouterConfig, data_rates: []const Bs.DataRate };
 
+/// A callback completed after an asynchronous Store read. The setup only
+/// needs to remain valid until `complete` returns.
+pub const RouterAdmission = struct {
+    context: *anyopaque,
+    complete: *const fn (*anyopaque, ?RouterSetup) void,
+};
+pub const RouterAdmissionRequest = struct {
+    context: *anyopaque,
+    request: *const fn (*anyopaque, u64, RouterAdmission) void,
+};
+
 /// Runs once per confirmed downlink (OCaml `on_confirm`).
 pub const Confirm = struct {
     context: *anyopaque,
@@ -83,6 +94,7 @@ pub const Callbacks = struct {
     authentication: root.Authentication,
     authenticate: *const fn (*anyopaque, bearer: []const u8) ?u64,
     router_config: *const fn (*anyopaque, router: u64) ?RouterSetup,
+    router_config_async: ?RouterAdmissionRequest = null,
     submit_uplink: *const fn (*anyopaque, *Submission) void,
     on_message: *const fn (*anyopaque, router: u64, Bs.Incoming) void,
     on_outcome: *const fn (*anyopaque, router: u64, diid: i64, root.Outcome) void,
@@ -138,6 +150,7 @@ port: u16 = 0,
 stopped: bool = false,
 work_changed: core.Condition,
 ingress_work: usize = 0,
+admission_work: usize = 0,
 outbound_work: usize = 0,
 /// Accepted connections not yet closed (`run`'s `connections`).
 connections: std.ArrayList(*Connection) = .empty,
@@ -220,6 +233,7 @@ pub fn init(self: *Service, gpa: Allocator, loop: ?*anyopaque, config: Config, c
 /// Every connection must have closed (`cancel`, then run the loop).
 pub fn deinit(self: *Service) void {
     std.debug.assert(self.connections.items.len == 0);
+    std.debug.assert(self.admission_work == 0);
     self.connections.deinit(self.gpa);
     self.closures.deinit(self.gpa);
     self.active.deinit(self.gpa);
@@ -270,7 +284,7 @@ pub fn ingressWork(self: *const Service) usize {
 /// True after cancellation has closed every connection and completed all
 /// ingress and outbound submissions. Useful before `deinit`.
 pub fn drained(self: *const Service) bool {
-    return self.connections.items.len == 0 and self.ingress_work == 0 and self.outbound_work == 0;
+    return self.connections.items.len == 0 and self.ingress_work == 0 and self.admission_work == 0 and self.outbound_work == 0;
 }
 
 pub fn outboundWork(self: *const Service) usize {
@@ -561,8 +575,11 @@ pub const Connection = struct {
     /// A message whose processing waits for its submission.
     held: ?Bs.Incoming = null,
     processing: bool = false,
+    admission_pending: bool = false,
+    transport_closed: bool = false,
+    accept_key: [24]u8 = undefined,
 
-    const State = enum { http, discovery, discovery_await_close, await_version, active, done };
+    const State = enum { http, admission, discovery, discovery_await_close, await_version, active, done };
 
     fn create(service: *Service, transport: Transport) !*Connection {
         const gpa = service.gpa;
@@ -724,6 +741,7 @@ pub const Connection = struct {
         while (self.live() and self.submission == null) {
             const progressed = switch (self.state) {
                 .http => self.processHttp(),
+                .admission => false,
                 .discovery, .discovery_await_close, .await_version, .active => self.processFrame(),
                 .done => false,
             };
@@ -794,6 +812,15 @@ pub const Connection = struct {
         } else {
             const path = service.base.endpointPath(self.arena.allocator(), router) catch return self.reject(.transport_error);
             if (!std.mem.eql(u8, request.resource, path)) return self.httpReject("403 Forbidden", .router_mismatch);
+            if (service.callbacks.router_config_async) |admission| {
+                self.admission_pending = true;
+                self.accept_key = key.?[0..24].*;
+                self.state = .admission;
+                service.admission_work += 1;
+                self.transport.vtable.read_stop(self.transport.context);
+                admission.request(admission.context, router, .{ .context = self, .complete = onRouterAdmission });
+                return;
+            }
             const setup = service.callbacks.router_config(service.callbacks.context, router) orelse
                 return self.httpReject("403 Forbidden", .unknown_router);
             const gpa = service.gpa;
@@ -806,6 +833,31 @@ pub const Connection = struct {
             .{ "Sec-WebSocket-Accept", &Ws.acceptKey(key.?) },
         });
         self.state = if (self.discovery) .discovery else .await_version;
+    }
+
+    fn onRouterAdmission(context: *anyopaque, setup: ?RouterSetup) void {
+        const self: *Connection = @ptrCast(@alignCast(context));
+        const service = self.service;
+        if (!self.admission_pending) return;
+        self.admission_pending = false;
+        service.admission_work -= 1;
+        service.work_changed.broadcast();
+        if (!self.live()) {
+            if (self.transport_closed) self.destroy();
+            return;
+        }
+        const admitted = setup orelse return self.httpReject("403 Forbidden", .unknown_router);
+        self.router_config = service.gpa.dupe(u8, admitted.config.json) catch return self.reject(.transport_error);
+        self.data_rates = service.gpa.dupe(Bs.DataRate, admitted.data_rates) catch return self.reject(.transport_error);
+        self.httpResponse("101 Switching Protocols", &.{
+            .{ "Connection", "Upgrade" },
+            .{ "Upgrade", "websocket" },
+            .{ "Sec-WebSocket-Accept", &Ws.acceptKey(&self.accept_key) },
+        });
+        if (!self.live()) return;
+        self.state = .await_version;
+        self.transport.vtable.read_start(self.transport.context, self);
+        self.process();
     }
 
     /// One frame through `read_frame`/`read_text`; false when waiting.
@@ -1325,7 +1377,8 @@ pub const Connection = struct {
     }
 
     pub fn transportClosed(self: *Connection) void {
-        self.destroy();
+        self.transport_closed = true;
+        if (!self.admission_pending) self.destroy();
     }
 };
 

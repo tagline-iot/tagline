@@ -7,6 +7,7 @@ const Store = @import("../store.zig");
 const Server = @import("../station_server.zig");
 const IngressMod = @import("uplink_ingress.zig");
 const StationIngress = @import("station_ingress.zig");
+const Admission = @import("station_admission.zig");
 
 pub const Config = struct {
     max_pending_uplinks: usize,
@@ -27,6 +28,7 @@ pub const Runtime = struct {
     ingress: IngressMod.Ingress,
     adapter: StationIngress.Adapter,
     forwarded: Server.Service.Callbacks,
+    admission: Admission.Adapter,
     timer: core.Clock.Timer = .{ .task = .{ .run = onTimer } },
     stopped: bool = false,
 
@@ -47,6 +49,7 @@ pub const Runtime = struct {
             .ingress = ingress,
             .adapter = undefined,
             .forwarded = upstream,
+            .admission = .{ .gpa = gpa, .store = store },
         };
         self.adapter = .{
             .gpa = gpa,
@@ -84,6 +87,7 @@ pub const Runtime = struct {
         result.authenticate = authenticate;
         result.router_config = routerConfig;
         result.submit_uplink = submitUplink;
+        result.router_config_async = self.admission.callbacks();
         result.on_message = onMessage;
         result.on_outcome = onOutcome;
         result.on_close = onClose;
