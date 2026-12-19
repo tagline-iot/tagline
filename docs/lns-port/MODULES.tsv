@@ -241,7 +241,7 @@ lib/lns_rpc/timestamp.ml	y	110	module	library:lns_rpc	7	src/app/lns/rpc/timestam
 lib/lns_rpc/traffic_cursor.ml	y	80	module	library:lns_rpc	7	src/app/lns/rpc/traffic_cursor.zig	y
 lib/lns_rpc/traffic_read.ml	y	32	module	library:lns_rpc	7	src/app/lns/rpc/traffic_read.zig	y
 lib/lns_rpc/uplink_service.ml	y	132	module	library:lns_rpc	7	src/app/lns/rpc/uplink_service.zig	y
-lib/lns_rpc/user_service.ml	y	322	module	library:lns_rpc	7	src/app/lns/rpc/user_service.zig	n
+lib/lns_rpc/user_service.ml	y	322	module	library:lns_rpc	7	src/app/lns/rpc/user_service.zig	y
 lib/lns_rpc/validate.ml	y	332	module	library:lns_rpc	7	src/app/lns/rpc/validate.zig	y
 lib/lns_runtime/class_a.ml	y	107	module	library:lns_runtime	7	src/app/lns/runtime/class_a.zig	n
 lib/lns_runtime/class_b.ml	y	559	module	library:lns_runtime	7	src/app/lns/runtime/class_b.zig	n
