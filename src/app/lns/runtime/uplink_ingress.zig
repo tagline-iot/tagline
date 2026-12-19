@@ -5,10 +5,12 @@ const Allocator = std.mem.Allocator;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Pipeline = @import("uplink_pipeline.zig");
+const ClassC = @import("class_c.zig");
 
 pub const Metadata = struct {
     correlation_id: Domain.CorrelationId,
     received_at: []const u8,
+    now_ms: i64,
     ack_expires_at_ms: ?i64,
 };
 
@@ -22,8 +24,12 @@ pub const Completion = struct {
     call: *const fn (*anyopaque, Outcome) void,
 };
 
+/// `class_c_discovered.work` is valid only for the duration of the callback;
+/// consumers that retain it must copy the payload and gateway list.
 pub const Outcome = union(enum) {
     processed: Pipeline.Outcome,
+    class_c_discovered: struct { accepted: Pipeline.Accepted, work: ?ClassC.Work },
+    class_c_discovery_failed: Store.Error,
     queue_rejected: enum { overloaded, unavailable },
     worker_failed: anyerror,
 };
@@ -42,6 +48,8 @@ const Submitted = struct {
     arena: std.heap.ArenaAllocator,
     request: Pipeline.Request,
     completion: Completion,
+    now_ms: i64,
+    store: *Store.Service.Service,
     operation: *WorkerOp,
     owned_payload: []u8,
 
@@ -63,7 +71,14 @@ const Submitted = struct {
             return;
         };
         switch (result) {
-            .ok => |processed| self.completion.call(self.completion.context, .{ .processed = processed }),
+            .ok => |processed| switch (processed) {
+                .accepted => |accepted| {
+                    self.discoverClassC(accepted);
+                    self.destroy();
+                    return;
+                },
+                else => self.completion.call(self.completion.context, .{ .processed = processed }),
+            },
             .err => |err| switch (err) {
                 .overloaded => self.completion.call(self.completion.context, .{ .queue_rejected = .overloaded }),
                 .unavailable => self.completion.call(self.completion.context, .{ .queue_rejected = .unavailable }),
@@ -71,6 +86,68 @@ const Submitted = struct {
             },
         }
         self.destroy();
+    }
+
+    const DiscoveryOp = Store.Service.Op(*Discovery, ?ClassC.Work, Store.Error);
+    const Discovery = struct {
+        submitted: *Submitted,
+        accepted: Pipeline.Accepted,
+        arena: std.heap.ArenaAllocator,
+        operation: *DiscoveryOp,
+
+        fn run(self: *Discovery, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(?ClassC.Work, Store.Error) {
+            return ClassC.queued(self.arena.allocator(), db, self.accepted.candidate.tenant_id, self.accepted.candidate.dev_eui, self.accepted.candidate.activation_id, self.submitted.now_ms);
+        }
+
+        fn done(self: *Discovery, outcome: DiscoveryOp.Outcome) void {
+            const submitted = self.submitted;
+            const result = outcome catch {
+                submitted.completion.call(submitted.completion.context, .{ .worker_failed = error.UnexpectedJobError });
+                self.cleanup();
+                return;
+            };
+            switch (result) {
+                .ok => |work| submitted.completion.call(submitted.completion.context, .{ .class_c_discovered = .{ .accepted = self.accepted, .work = work } }),
+                .err => |err| switch (err) {
+                    .job_error => |store_err| submitted.completion.call(submitted.completion.context, .{ .class_c_discovery_failed = store_err }),
+                    .overloaded => submitted.completion.call(submitted.completion.context, .{ .worker_failed = error.StoreQueueOverloaded }),
+                    .unavailable => submitted.completion.call(submitted.completion.context, .{ .worker_failed = error.StoreUnavailable }),
+                },
+            }
+            self.cleanup();
+        }
+
+        fn cleanup(self: *Discovery) void {
+            const submitted = self.submitted;
+            self.arena.deinit();
+            submitted.gpa.destroy(self.operation);
+            submitted.gpa.destroy(self);
+            submitted.destroy();
+        }
+    };
+
+    fn discoverClassC(self: *Submitted, accepted: Pipeline.Accepted) void {
+        const discovery = self.gpa.create(Discovery) catch {
+            self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
+            return;
+        };
+        const operation = self.gpa.create(DiscoveryOp) catch {
+            self.gpa.destroy(discovery);
+            self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
+            return;
+        };
+        discovery.* = .{ .submitted = self, .accepted = accepted, .arena = std.heap.ArenaAllocator.init(self.gpa), .operation = operation };
+        operation.* = .{ .context = discovery, .operation = Discovery.run, .done = Discovery.done };
+        if (operation.read(self.store)) |rejected| {
+            self.gpa.destroy(operation);
+            self.gpa.destroy(discovery);
+            self.completion.call(self.completion.context, .{ .worker_failed = switch (rejected) {
+                .overloaded => error.StoreQueueOverloaded,
+                .unavailable => error.StoreUnavailable,
+                .job_error => error.UnexpectedJobError,
+            } });
+            return;
+        }
     }
 
     fn destroy(self: *Submitted) void {
@@ -238,7 +315,7 @@ pub const Ingress = struct {
             completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
             return;
         };
-        submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .operation = operation, .owned_payload = owned_aggregate.phy_payload };
+        submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .now_ms = metadata.now_ms, .store = self.store, .operation = operation, .owned_payload = owned_aggregate.phy_payload };
         operation.* = .{ .context = submitted, .operation = Submitted.run, .done = Submitted.done };
         if (operation.write(self.store, .normal)) |rejected| switch (rejected) {
             .overloaded => completion.call(completion.context, .{ .queue_rejected = .overloaded }),
@@ -258,4 +335,5 @@ pub const Ingress = struct {
 // PORT STATUS
 // source: gateway actor deduplication and Store handoff in lib/lns_runtime/lns_runtime.ml
 // status: bounded aggregate lifecycle and asynchronous writer submission ported;
-//         the gateway actor must drive ingest/expire and provide runtime metadata.
+//         accepted uplinks now trigger async Class C queue discovery; the
+//         completion consumer must still claim, schedule and transmit work.

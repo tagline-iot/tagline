@@ -229,6 +229,7 @@ const Serve = struct {
         return .{
             .correlation_id = correlation,
             .received_at = received_at,
+            .now_ms = now_ms,
             .ack_expires_at_ms = std.math.add(i64, now_ms, 86_400_000) catch std.math.maxInt(i64),
         };
     }

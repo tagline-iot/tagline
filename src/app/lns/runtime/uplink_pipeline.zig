@@ -10,7 +10,12 @@ const Commit = @import("uplink_commit.zig");
 pub const Outcome = union(enum) {
     authentication_rejected: Auth.Rejection,
     persistence_rejected: Commit.Rejection,
-    accepted: Store.UplinkTx.Accepted,
+    accepted: Accepted,
+};
+
+pub const Accepted = struct {
+    persisted: Store.UplinkTx.Accepted,
+    candidate: Domain.Resolution.Candidate,
 };
 
 /// Store.Service operation context. The caller must keep `logical`'s packet
@@ -60,7 +65,7 @@ pub fn process(
         received_at,
         ack_expires_at_ms,
     )) {
-        .ok => |value| .{ .accepted = value },
+        .ok => |value| .{ .accepted = .{ .persisted = value, .candidate = authenticated.candidate } },
         .err => |err| .{ .persistence_rejected = err },
     };
 }
