@@ -10,14 +10,10 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const argv = @import("cli_main/argv.zig");
 const lorawan = @import("lorawan_cli.zig").Command;
+const lns = @import("cli/command.zig");
 
-/// The `lns` application (tier 8). Listed so that help and errors match the
-/// OCaml command line; it has no commands in this build yet.
-pub const lns_cmd: argv.Command = .{
-    .name = "lns",
-    .doc = "LoRaWAN network server with storage, join service and RPC",
-    .group = true,
-};
+/// The `lns` application with its validated serve command.
+pub const lns_cmd: argv.Command = lns.cmd;
 
 pub fn root(prog: []const u8) argv.Command {
     return .{
@@ -48,6 +44,7 @@ pub const Prepared = union(enum) {
     /// Help or a usage error was written: exit with this status.
     exit: u8,
     lorawan_serve: lorawan.ServeArgs,
+    lns_serve: @import("cli/config.zig").Config,
     lns,
 };
 
@@ -66,6 +63,18 @@ pub fn prepare(arena: Allocator, prog: []const u8, args: []const []const u8, out
             return .{ .exit = argv.exit_usage };
         },
         .run => |r| {
+            if (r.path.len >= 2 and r.path.items[1] == &lns.cmd) {
+                if (r.path.len < 3 or r.path.items[2] != &lns.serve_cmd) return .lns;
+                var matches = r.matches;
+                const config = lns.serveArgs(&matches) catch |e| switch (e) {
+                    error.Usage => {
+                        try argv.writeUsageError(err, prog, r.path, matches.message);
+                        return .{ .exit = argv.exit_usage };
+                    },
+                    error.OutOfMemory => return error.OutOfMemory,
+                };
+                return .{ .lns_serve = config };
+            }
             if (r.path.len < 2 or r.path.items[1] != &lorawan.cmd) return .lns;
             var matches = r.matches;
             const serve = lorawan.serveArgs(&matches) catch |e| switch (e) {
@@ -93,6 +102,12 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
     return switch (prepared) {
         .exit => |code| code,
         .lorawan_serve => |a| lorawan.runServe(gpa, a),
+        .lns_serve => blk: {
+            err.clearRetainingCapacity();
+            err.writer.print("{s}: the lns serve runtime is not available in this build\n", .{prog}) catch {};
+            writeAll(2, err.written());
+            break :blk 1;
+        },
         .lns => blk: {
             err.clearRetainingCapacity();
             err.writer.print("{s}: the lns application is not available in this build\n", .{prog}) catch {};
