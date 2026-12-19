@@ -207,7 +207,7 @@ fn CallState(comptime Call: type) type {
                 self.arena(),
                 .global,
                 if (self.method == .status) .operator else null,
-                null,
+                Request.connectionLimiter(self.responder.call.connection_context),
                 null,
                 self.request_context,
                 .{ .context = self, .call = authRetired },

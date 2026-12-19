@@ -232,7 +232,7 @@ fn CallState(comptime Call: type) type {
             self.request_context = copy;
         }
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get or self.method == .session) .devices_read else .devices_write, null, null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get or self.method == .session) .devices_read else .devices_write, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
         }
         fn isActive(self: *Self) bool {
             const call = self.responder.call;

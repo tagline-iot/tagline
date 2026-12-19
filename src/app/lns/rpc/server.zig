@@ -1,7 +1,7 @@
 //! LNS RPC listener and server configuration.
 //! OCaml `lib/lns_rpc/server.ml`.
 //!
-//! The current Thrift transport exposes a Unix listener. TCP and TLS listener
+//! The current Thrift transport exposes Unix and TCP listeners. TLS listener
 //! support belongs in `lib/thrift/transport.zig` and remains a migration gap.
 
 const std = @import("std");
@@ -30,12 +30,11 @@ pub fn isLoopback(host: []const u8) bool {
     return false;
 }
 
-/// Bind Unix sockets using the transport's directory and mode checks.
-/// TCP variants are represented for API parity, but need a TCP transport.
+/// Bind Unix or TCP sockets. Plain TCP is restricted to loopback addresses.
 pub fn listen(allocator: Allocator, loop: *c.uv_loop_t, backlog: c_int, listener: Listener) ListenError!*Thrift.Listener {
     return switch (listener) {
         .unix_socket => |path| Thrift.listenUnix(allocator, loop, path, backlog),
-        .tcp => |tcp| if (isLoopback(tcp.host)) error.UnsupportedListener else error.PlaintextNonLoopback,
+        .tcp => |tcp| if (isLoopback(tcp.host)) Thrift.listenTcp(allocator, loop, tcp.host, tcp.port, backlog) else error.PlaintextNonLoopback,
         .tls_tcp => error.UnsupportedListener,
     };
 }
@@ -54,11 +53,34 @@ pub const Limits = struct {
     }
 };
 
-pub const ServeError = error{InvalidArgument, OutOfMemory};
+pub const ServeError = error{ InvalidArgument, OutOfMemory };
+
+const AuthPayload = struct { max_failures: i64, window: f64 };
+fn createLimiter(allocator: Allocator, bytes: []const u8) anyerror!*anyopaque {
+    if (bytes.len != @sizeOf(AuthPayload)) return error.InvalidArgument;
+    var config: AuthPayload = undefined;
+    @memcpy(std.mem.asBytes(&config), bytes);
+    const limiter = try allocator.create(AuthLimit.Limiter);
+    errdefer allocator.destroy(limiter);
+    limiter.* = try AuthLimit.Limiter.init(.{ .max_failures = config.max_failures, .window = config.window });
+    return limiter;
+}
+fn destroyLimiter(allocator: Allocator, context: *anyopaque) void {
+    const limiter: *AuthLimit.Limiter = @ptrCast(@alignCast(context));
+    allocator.destroy(limiter);
+}
+fn limiterFactory(config: AuthLimit.Config) Thrift.ConnectionContextFactory {
+    const payload = AuthPayload{ .max_failures = config.max_failures, .window = config.window };
+    var factory: Thrift.ConnectionContextFactory = .{ .create = createLimiter, .destroy = destroyLimiter };
+    @memcpy(factory.payload[0..@sizeOf(AuthPayload)], std.mem.asBytes(&payload));
+    factory.payload_len = @intCast(@sizeOf(AuthPayload));
+    return factory;
+}
 
 /// Start the bounded Thrift server on a previously bound Unix listener.
-/// Per-connection auth limiter injection and TLS handshake bounds require
-/// transport hooks that are not available in the Zig listener yet.
+/// Per-connection authentication limiting is attached to each accepted call.
+/// TLS handshake bounds require the TLS listener transport, which is not yet
+/// available.
 pub fn serve(
     allocator: Allocator,
     loop: *c.uv_loop_t,
@@ -73,10 +95,11 @@ pub fn serve(
         .max_connections = limits.max_connections,
         .idle_timeout_ns = limits.idle_timeout_ns,
         .request_timeout_ns = limits.request_timeout_ns,
+        .connection_context = limiterFactory(limits.auth_failures),
     }, listener, dispatch);
 }
 
 // PORT STATUS
 // source: lib/lns_rpc/server.ml (+ .mli)
-// status: Unix serving wrapper and validation ported; TCP/TLS, semaphore
-//         limiting, and per-connection auth limiter wiring await transport APIs.
+// status: Unix/TCP serving and per-connection authentication limiter ported;
+//         TLS and cross-listener semaphore limiting remain.

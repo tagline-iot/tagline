@@ -105,6 +105,17 @@ fn handle(pipe: *c.uv_pipe_t) *c.uv_handle_t {
     return @ptrCast(pipe);
 }
 
+const Stream = union(enum) { pipe: c.uv_pipe_t, tcp: c.uv_tcp_t };
+fn streamRef(socket: *Stream) *c.uv_stream_t {
+    return switch (socket.*) {
+        .pipe => |*v| @ptrCast(v),
+        .tcp => |*v| @ptrCast(v),
+    };
+}
+fn handleRef(socket: *Stream) *c.uv_handle_t {
+    return @ptrCast(streamRef(socket));
+}
+
 // ------------------------------------------------------------- dispatch
 
 /// One in-flight request (OCaml: the fiber running `dispatch name request`).
@@ -115,6 +126,8 @@ pub const Call = struct {
     arena: Allocator,
     name: []const u8,
     request: []const u8,
+    /// Optional per-connection context such as an authentication limiter.
+    connection_context: ?*anyopaque = null,
     /// Monotonic identity for this use of the connection's reusable Call
     /// storage. Async responders capture it so a completion retained past
     /// cancellation cannot answer a later request on the same connection.
@@ -177,8 +190,8 @@ pub const ListenError = error{
 /// A listening Unix socket (`listen_unix`). Serve it with `Server.start`.
 pub const Listener = struct {
     gpa: Allocator,
-    pipe: c.uv_pipe_t = undefined,
-    path: [:0]u8,
+    socket: Stream,
+    path: ?[:0]u8 = null,
     server: ?*Server = null,
     /// libuv announced a connection that is not accepted yet; libuv stops
     /// polling the socket until it is.
@@ -197,14 +210,14 @@ pub const Listener = struct {
     pub fn close(self: *Listener, on_closed: ?*const fn (*Listener) void) void {
         std.debug.assert(self.server == null);
         self.on_closed = on_closed;
-        _ = std.c.unlink(self.path.ptr);
-        c.uv_close(handle(&self.pipe), onClose);
+        if (self.path) |path| _ = std.c.unlink(path.ptr);
+        c.uv_close(handleRef(&self.socket), onClose);
     }
 
     fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
         const self: *Listener = @ptrCast(@alignCast(raw.*.data));
         if (self.on_closed) |cb| cb(self);
-        self.gpa.free(self.path);
+        if (self.path) |path| self.gpa.free(path);
         self.gpa.destroy(self);
     }
 };
@@ -226,7 +239,8 @@ fn lstatInfo(path: [*:0]const u8) ?Info {
 pub fn listenUnix(gpa: Allocator, loop: *c.uv_loop_t, path: []const u8, backlog: c_int) ListenError!*Listener {
     if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidPath;
     const path_z = try gpa.dupeSentinel(u8, path, 0);
-    errdefer gpa.free(path_z);
+    var path_owned = true;
+    errdefer if (path_owned) gpa.free(path_z);
     const dir = try gpa.dupeSentinel(u8, std.fs.path.dirname(path) orelse ".", 0);
     defer gpa.free(dir);
     if (std.c.mkdir(dir.ptr, 0o700) == 0) {
@@ -237,21 +251,50 @@ pub fn listenUnix(gpa: Allocator, loop: *c.uv_loop_t, path: []const u8, backlog:
         return error.UnsafeDirectory;
 
     const self = try gpa.create(Listener);
-    self.* = .{ .gpa = gpa, .path = path_z };
-    if (c.uv_pipe_init(loop, &self.pipe, 0) != 0) {
+    self.* = .{ .gpa = gpa, .path = path_z, .socket = .{ .pipe = undefined } };
+    path_owned = false;
+    if (c.uv_pipe_init(loop, &self.socket.pipe, 0) != 0) {
         gpa.destroy(self);
         return error.Uv;
     }
-    self.pipe.data = self;
+    self.socket.pipe.data = self;
     const failed: ListenError = blk: {
-        if (c.uv_pipe_bind(&self.pipe, path_z.ptr) != 0) break :blk error.Uv;
-        if (c.uv_listen(stream(&self.pipe), backlog, Listener.onConnection) != 0) break :blk error.Uv;
+        if (c.uv_pipe_bind(&self.socket.pipe, path_z.ptr) != 0) break :blk error.Uv;
+        if (c.uv_listen(streamRef(&self.socket), backlog, Listener.onConnection) != 0) break :blk error.Uv;
         if (std.c.chmod(path_z.ptr, 0o600) != 0) break :blk error.SystemError;
         return self;
     };
     // Closing frees `self` and its path.
     self.close(null);
     return failed;
+}
+
+/// Bind a TCP listener to an IPv4 or IPv6 literal address.
+pub fn listenTcp(gpa: Allocator, loop: *c.uv_loop_t, host: []const u8, port: u16, backlog: c_int) ListenError!*Listener {
+    if (std.mem.indexOfScalar(u8, host, 0) != null or host.len == 0) return error.InvalidPath;
+    const host_z = try gpa.dupeSentinel(u8, host, 0);
+    defer gpa.free(host_z);
+    const self = try gpa.create(Listener);
+    self.* = .{ .gpa = gpa, .socket = .{ .tcp = undefined } };
+    if (c.uv_tcp_init(loop, &self.socket.tcp) != 0) {
+        gpa.destroy(self);
+        return error.Uv;
+    }
+    self.socket.tcp.data = self;
+    const bound = blk: {
+        var addr4: c.struct_sockaddr_in = undefined;
+        if (c.uv_ip4_addr(host_z.ptr, port, &addr4) == 0) {
+            break :blk c.uv_tcp_bind(&self.socket.tcp, @ptrCast(&addr4), 0);
+        }
+        var addr6: c.struct_sockaddr_in6 = undefined;
+        if (c.uv_ip6_addr(host_z.ptr, port, &addr6) != 0) break :blk -1;
+        break :blk c.uv_tcp_bind(&self.socket.tcp, @ptrCast(&addr6), 0);
+    };
+    if (bound != 0 or c.uv_listen(streamRef(&self.socket), backlog, Listener.onConnection) != 0) {
+        self.close(null);
+        return error.Uv;
+    }
+    return self;
 }
 
 // ------------------------------------------------------------- server
@@ -262,6 +305,16 @@ pub const Options = struct {
     request_timeout_ns: u64 = 10 * std.time.ns_per_s,
     /// Bounds each wait for a request and each reply write.
     idle_timeout_ns: u64 = 60 * std.time.ns_per_s,
+    connection_context: ?ConnectionContextFactory = null,
+};
+
+/// Factory for one opaque value per accepted connection. Payload bytes are
+/// copied into the server options, so its creator need not outlive `start`.
+pub const ConnectionContextFactory = struct {
+    payload: [32]u8 = @splat(0),
+    payload_len: u8 = 0,
+    create: *const fn (Allocator, []const u8) anyerror!*anyopaque,
+    destroy: *const fn (Allocator, *anyopaque) void,
 };
 
 /// `serve`: at most `max_connections` open accepted connections, each
@@ -345,7 +398,7 @@ pub const Server = struct {
         if (self.state != .serving or !self.listener.pending or self.open >= self.options.max_connections) return;
         self.listener.pending = false;
         const conn = Connection.create(self) catch return;
-        if (c.uv_accept(stream(&self.listener.pipe), stream(&conn.pipe)) != 0) {
+        if (c.uv_accept(streamRef(&self.listener.socket), streamRef(&conn.socket)) != 0) {
             conn.close();
             return;
         }
@@ -384,7 +437,8 @@ pub const Server = struct {
 const Connection = struct {
     server: *Server,
     node: List.Node = .{},
-    pipe: c.uv_pipe_t = undefined,
+    socket: Stream,
+    connection_context: ?*anyopaque = null,
     inbox: Inbox = .{},
     read_buf: [read_chunk]u8 = undefined,
     reading: bool = false,
@@ -398,10 +452,27 @@ const Connection = struct {
     state: enum { reading, dispatching, writing, closing } = .reading,
 
     fn create(server: *Server) Allocator.Error!*Connection {
+        const context_factory = server.options.connection_context;
+        const connection_context = if (context_factory) |factory|
+            factory.create(server.gpa, factory.payload[0..factory.payload_len]) catch return error.OutOfMemory
+        else
+            null;
+        errdefer if (connection_context) |context| if (context_factory) |factory| factory.destroy(server.gpa, context);
         const self = try server.gpa.create(Connection);
-        self.* = .{ .server = server, .arena = .init(server.gpa) };
-        _ = c.uv_pipe_init(server.loop, &self.pipe, 0);
-        self.pipe.data = self;
+        self.* = .{ .server = server, .arena = .init(server.gpa), .socket = switch (server.listener.socket) {
+            .pipe => .{ .pipe = undefined },
+            .tcp => .{ .tcp = undefined },
+        }, .connection_context = connection_context };
+        switch (self.socket) {
+            .pipe => {
+                _ = c.uv_pipe_init(server.loop, &self.socket.pipe, 0);
+                self.socket.pipe.data = self;
+            },
+            .tcp => {
+                _ = c.uv_tcp_init(server.loop, &self.socket.tcp);
+                self.socket.tcp.data = self;
+            },
+        }
         server.connections.append(&self.node);
         server.open += 1;
         return self;
@@ -427,7 +498,7 @@ const Connection = struct {
         }
         self.arm(self.server.options.idle_timeout_ns);
         if (!self.reading) {
-            if (c.uv_read_start(stream(&self.pipe), onAlloc, onRead) != 0) return self.close();
+            if (c.uv_read_start(streamRef(&self.socket), onAlloc, onRead) != 0) return self.close();
             self.reading = true;
         }
     }
@@ -455,7 +526,7 @@ const Connection = struct {
 
     fn pauseReading(self: *Connection) void {
         if (!self.reading) return;
-        _ = c.uv_read_stop(stream(&self.pipe));
+        _ = c.uv_read_stop(streamRef(&self.socket));
         self.reading = false;
     }
 
@@ -472,7 +543,7 @@ const Connection = struct {
         self.state = .dispatching;
         self.call_generation +%= 1;
         if (self.call_generation == 0) self.call_generation = 1;
-        self.call = .{ .arena = a, .name = env.ok.header.name, .request = request, .generation = self.call_generation, .conn = self };
+        self.call = .{ .arena = a, .name = env.ok.header.name, .request = request, .connection_context = self.connection_context, .generation = self.call_generation, .conn = self };
         self.arm(self.server.options.request_timeout_ns);
         self.server.dispatch.start(self.server.dispatch.ctx, &self.call);
     }
@@ -507,7 +578,7 @@ const Connection = struct {
         self.arm(self.server.options.idle_timeout_ns);
         const buf = c.uv_buf_init(self.out.ptr, @intCast(self.out.len));
         self.write_req.data = self;
-        if (c.uv_write(&self.write_req, stream(&self.pipe), &buf, 1, onWrite) != 0) {
+        if (c.uv_write(&self.write_req, streamRef(&self.socket), &buf, 1, onWrite) != 0) {
             self.freeOut();
             self.close();
         }
@@ -553,7 +624,7 @@ const Connection = struct {
             self.call.done = true;
             self.call.cancel.cancel();
         }
-        c.uv_close(handle(&self.pipe), onClose);
+        c.uv_close(handleRef(&self.socket), onClose);
     }
 
     fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
@@ -561,6 +632,7 @@ const Connection = struct {
         const server = self.server;
         self.inbox.deinit(server.gpa);
         self.arena.deinit();
+        if (self.connection_context) |context| if (server.options.connection_context) |factory| factory.destroy(server.gpa, context);
         if (self.out.len != 0) self.freeOut();
         server.connections.remove(&self.node);
         server.gpa.destroy(self);

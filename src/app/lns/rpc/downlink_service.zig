@@ -241,7 +241,7 @@ fn CallState(comptime Call: type) type {
         }
         fn begin(self: *Self) void {
             const write = self.method == .enqueue or self.method == .cancel or self.method == .enqueue_typed;
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (write) .downlinks_write else .downlinks_read, null, null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (write) .downlinks_write else .downlinks_read, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
         }
         fn isActive(self: *Self) bool {
             const call = self.responder.call;

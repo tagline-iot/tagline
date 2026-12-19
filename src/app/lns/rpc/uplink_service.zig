@@ -184,7 +184,7 @@ fn CallState(comptime Call: type) type {
             self.request_context = copy;
         }
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, .uplinks_read, null, null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, .uplinks_read, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
         }
         fn isActive(self: *Self) bool { const call = self.responder.call; return call.generation == self.responder.generation and !call.cancel.canceled and !call.done; }
         fn authRetired(raw: *anyopaque) void { const self: *Self = @ptrCast(@alignCast(raw)); self.auth_pending = false; self.maybeDestroy(); }

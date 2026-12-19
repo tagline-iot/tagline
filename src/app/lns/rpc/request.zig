@@ -16,6 +16,12 @@ const Result = @import("../../../lib/result.zig").Result;
 const observability = @import("../../../lib/observability.zig");
 const RpcLog = @import("log.zig");
 
+/// Interpret the server's opaque per-connection context as an auth limiter.
+pub fn connectionLimiter(context: ?*anyopaque) ?*AuthLimit.Limiter {
+    const raw = context orelse return null;
+    return @ptrCast(@alignCast(raw));
+}
+
 pub const default_deadline_seconds = 10.0;
 const billion: f64 = 1_000_000_000.0;
 

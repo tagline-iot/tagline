@@ -259,7 +259,7 @@ fn CallState(comptime Call: type) type {
                     .list, .get => .keys_read,
                     .create, .revoke => .keys_write,
                 },
-                null,
+                Request.connectionLimiter(self.responder.call.connection_context),
                 null,
                 self.request_context,
                 .{ .context = self, .call = authRetired },

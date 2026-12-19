@@ -169,7 +169,7 @@ fn CallState(comptime Call: type) type {
                     .update => .tenants_write,
                     .delete, .bootstrap => .operator,
                 },
-                null,
+                Request.connectionLimiter(self.responder.call.connection_context),
                 null,
                 self.request_context,
                 .{ .context = self, .call = authRetired },
