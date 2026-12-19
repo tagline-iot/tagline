@@ -143,8 +143,19 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
                     return;
                 },
                 .ok => |request| {
-                    self.handler_context = request;
-                    self.request_id = request.request_id;
+                    // IdGenerator values are borrowed. Copy the generated
+                    // request ID into this call's arena so later requests
+                    // cannot overwrite a shared generator scratch buffer.
+                    const owned_id = self.arena.dupe(u8, request.request_id) catch {
+                        self.request_id = request.request_id;
+                        self.retireAuth();
+                        self.finishFailed(.raised);
+                        return;
+                    };
+                    var owned_request = request;
+                    owned_request.request_id = owned_id;
+                    self.handler_context = owned_request;
+                    self.request_id = owned_id;
                     self.trace_parent = request.trace;
                 },
             }
