@@ -5,6 +5,7 @@ const std = @import("std");
 test {
     std.testing.refAllDecls(@import("app/lns/admin_idl.zig"));
     std.testing.refAllDecls(@import("app/lns/domain.zig"));
+    std.testing.refAllDecls(@import("app/lns/runtime/data_frame.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/activation_id.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/attempt.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/class_b.zig"));
