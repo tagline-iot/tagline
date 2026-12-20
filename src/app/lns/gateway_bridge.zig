@@ -21,6 +21,7 @@ pub const Callbacks = struct {
     context: *anyopaque,
     tx_ack: ?*const fn (*anyopaque, Domain.TenantId, attempt_id: i64, Domain.Attempt.Outcome) void = null,
     transmit_ready: ?*const fn (*anyopaque, u64) void = null,
+    observe_uplink: ?*const fn (*anyopaque, GatewayCore.Uplink, received_mono_ns: i64) void = null,
 };
 
 pub const Error = error{ wrong_timing, late, no_listener, no_path, invalid, send_failed };
@@ -176,6 +177,7 @@ pub const Bridge = struct {
             .ok => |data| {
                 self.counters.rxpk_rejected += data.rejected;
                 for (data.uplinks) |uplink| {
+                    if (self.callbacks.observe_uplink) |observe| observe(self.callbacks.context, uplink, received_at);
                     switch (self.runtime.ingress.ingest(uplink, received_at, self.runtime.adapter.completion)) {
                         .started, .aggregated => self.counters.uplinks_submitted += 1,
                         else => {},

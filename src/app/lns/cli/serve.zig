@@ -8,6 +8,7 @@ const UvRuntime = @import("../../../lib/async/uv_runtime.zig");
 const core = @import("../../../lib/async/async_core.zig");
 const Actors = @import("../../../lib/loop_actor.zig");
 const time = @import("../../../lib/time.zig");
+const logger = @import("../../../lib/logger.zig");
 const observability = @import("../../../lib/observability.zig");
 const GwmpUdp = @import("../../../lib/lorawan/gwmp/udp_listener.zig");
 const Systemd = @import("../lorawan_cli/systemd.zig");
@@ -20,6 +21,7 @@ const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
+const Domain = @import("../domain.zig");
 
 const CachedReservation = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId, interval: TxSchedule.Interval };
 const GatewayTenant = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId };
@@ -61,6 +63,9 @@ const Serve = struct {
     rpc_servers_ready: bool = false,
     correlation_id: i64 = 0,
     class_c_pending: usize = 0,
+    gps_anchor: ?ClassB.Anchor = null,
+    gps_anchor_sampled_mono_ns: i64 = 0,
+    gps_anchor_skew_warned: bool = false,
     stopping: bool = false,
     released: bool = false,
     exit_code: u8 = 0,
@@ -107,6 +112,38 @@ const Serve = struct {
         self.poll_timer.data = self;
         if (c.uv_timer_start(&self.poll_timer, onPoll, 10, 10) != 0) return error.Uv;
         self.poll_started = true;
+    }
+
+    fn sampleGpsAnchor(self: *Serve, mono_ns: i64) ?ClassB.Anchor {
+        const wall_ms = time.milliTimestamp();
+        const offset_ms = std.math.mul(i64, self.config.utc_gps_offset_s, std.time.ms_per_s) catch return null;
+        const since_epoch_ms = std.math.sub(i64, wall_ms, 315_964_800_000) catch return null;
+        const gps_ms = std.math.add(i64, since_epoch_ms, offset_ms) catch return null;
+        const gps_us = std.math.mul(i64, gps_ms, std.time.us_per_ms) catch return null;
+        return .{ .gps_us = Domain.ClassB.GpsTime.ofUs(gps_us) orelse return null, .mono_ns = mono_ns };
+    }
+
+    fn currentGpsAnchor(self: *Serve, mono_ns: i64) ?ClassB.Anchor {
+        const refresh_ns = std.math.mul(i64, self.config.gps_anchor_refresh_s, std.time.ns_per_s) catch return self.gps_anchor;
+        const elapsed = mono_ns -% self.gps_anchor_sampled_mono_ns;
+        if (self.gps_anchor == null or elapsed < 0 or elapsed >= refresh_ns) {
+            self.gps_anchor = self.sampleGpsAnchor(mono_ns) orelse self.gps_anchor;
+            self.gps_anchor_sampled_mono_ns = mono_ns;
+        }
+        return self.gps_anchor;
+    }
+
+    fn observeUplink(context: *anyopaque, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        const gateway_gps_us = uplink.gps_time_us orelse return;
+        const anchor = self.currentGpsAnchor(received_mono_ns) orelse return;
+        const expected = anchor.gps_us.toUs() +% @divTrunc(received_mono_ns -% anchor.mono_ns, std.time.ns_per_us);
+        const skew = gateway_gps_us -% expected;
+        const maximum = std.math.mul(i64, self.config.gps_anchor_max_skew_ms, std.time.us_per_ms) catch std.math.maxInt(i64);
+        if (!self.gps_anchor_skew_warned and (skew > maximum or skew < -maximum)) {
+            self.gps_anchor_skew_warned = true;
+            logger.warn("lns.gps", "anchor_skew", "gateway GPS time differs from host GPS anchor", .{});
+        }
     }
 
     fn startServices(self: *Serve) anyerror!void {
@@ -240,7 +277,7 @@ const Serve = struct {
     fn attachUdp(self: *Serve) !void {
         const udp_config = self.config.udp orelse return;
         const listener_config = GwmpUdp.default_config;
-        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self };
+        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self, .observe_uplink = observeUplink };
         switch (udp_config) {
             .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
             .fd => |name| {
@@ -262,6 +299,10 @@ const Serve = struct {
     }
 
     fn poll(self: *Serve) void {
+        if (!self.stopping) {
+            _ = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now()));
+            return;
+        }
         if (!self.stopping or self.released) return;
         const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
@@ -353,7 +394,8 @@ const Serve = struct {
             const bridge = gateway_runtime.gateway orelse return;
             if (!self.tx_schedule_initialized) return;
             self.class_c_pending += 1;
-            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, discovered.accepted.gps_anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
+            const anchor = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now())) orelse discovered.accepted.gps_anchor;
+            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
             return;
         }
         const work = discovered.work orelse return;
