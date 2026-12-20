@@ -8,6 +8,7 @@ const ClassB = @import("class_b.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
+const StationService = @import("../station_server/service.zig");
 const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
 const core = @import("../../../lib/async/async_core.zig");
 
@@ -16,10 +17,15 @@ const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);
 const HandoffOp = Store.Service.Op(*Dispatch, void, Store.Error);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
+fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("../../../lib/result.zig").Result(@import("../../../lib/lorawan/basic_station.zig").Dnmsg, GatewayCore.Station.Error) {
+    return GatewayCore.Station.toDnmsg(arena, .{ .fsk_bitrate = 50_000, .data_rates = sender.dataRates(), .dev_eui = dev_eui.bits, .diid = diid, .priority = 0 }, downlink);
+}
+
 const Dispatch = struct {
     gpa: Allocator,
     service: *Store.Service.Service,
     bridge: *Bridge,
+    station: ?*StationService,
     schedule: *TxSchedule.Schedule,
     completion: Completion,
     counted: bool = false,
@@ -233,7 +239,7 @@ const Dispatch = struct {
 
     fn runSendFailure(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        return switch (Store.DownlinkTx.recordOutcome(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms), .timeout)) {
+        return switch (Store.DownlinkTx.recordOutcome(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms), .{ .rejected = .{ .unknown = "SEND_FAILED" } })) {
             .ok => .{ .ok = {} },
             .err => |err| .{ .err = err },
         };
@@ -256,18 +262,32 @@ const Dispatch = struct {
         if (self.handoff_done) return self.releaseAndDestroy();
         const downlink = self.downlink orelse return self.releaseAndDestroy();
         const slot = self.slot orelse return self.releaseAndDestroy();
-        _ = self.gateway orelse return self.releaseAndDestroy();
+        const gateway = self.gateway orelse return self.releaseAndDestroy();
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
+        if (self.station) |station| if (station.sender(gateway.bits)) |sender| {
+            const message = switch (stationMessage(self.arena.allocator(), sender, self.candidate.dev_eui, self.attempt_id.?, downlink) catch return self.enqueueSendFailure()) {
+                .ok => |value| value,
+                .err => return self.enqueueSendFailure(),
+            };
+            const guard_ms = @divTrunc(self.cfg.guard_us +% 999, 1_000);
+            sender.send(.{ .handoff_deadline_mono_ms = slot.handoff_ms, .expires_mono_ms = slot.handoff_ms +| 5_001 +| guard_ms }, .{ .downlink = .{ .diid = self.attempt_id.?, .message = message } }) catch return self.enqueueSendFailure();
+            self.keepReservation();
+            return self.destroy();
+        };
         if (self.bridge.sendData(now_ns, slot.handoff_ms, null, 16, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } })) |_| {
             self.keepReservation();
             return self.destroy();
         } else |_| {
-            self.handoff_done = true;
-            const failure = self.gpa.create(HandoffOp) catch return self.releaseAndDestroy();
-            self.handoff_op = failure;
-            failure.* = .{ .context = self, .operation = runSendFailure, .done = doneHandoff };
-            if (failure.write(self.service, .deadline) != null) self.releaseAndDestroy();
+            self.enqueueSendFailure();
         }
+    }
+
+    fn enqueueSendFailure(self: *Dispatch) void {
+        self.handoff_done = true;
+        const failure = self.gpa.create(HandoffOp) catch return self.releaseAndDestroy();
+        self.handoff_op = failure;
+        failure.* = .{ .context = self, .operation = runSendFailure, .done = doneHandoff };
+        if (failure.write(self.service, .deadline) != null) self.releaseAndDestroy();
     }
 
     fn keepReservation(self: *Dispatch) void {
@@ -294,14 +314,14 @@ const Dispatch = struct {
     }
 };
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, anchor: ClassB.Anchor, cfg: ClassB.Config, now_ms: i64) bool {
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, station: ?*StationService, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, anchor: ClassB.Anchor, cfg: ClassB.Config, now_ms: i64) bool {
     if (receptions.len == 0 or receptions.len > Domain.Dedup.max_observations) return false;
     const self = gpa.create(Dispatch) catch return false;
     const op = gpa.create(PrepareOp) catch { gpa.destroy(self); return false; };
     const arena = std.heap.ArenaAllocator.init(gpa);
     var saved: [Domain.Dedup.max_observations]Domain.Dedup.Reception = undefined;
     @memcpy(saved[0..receptions.len], receptions);
-    self.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .receptions = saved, .reception_len = receptions.len, .anchor = anchor, .cfg = cfg, .arena = arena, .prepare_op = op, .now_ms = now_ms };
+    self.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .schedule = schedule, .completion = completion, .candidate = candidate, .receptions = saved, .reception_len = receptions.len, .anchor = anchor, .cfg = cfg, .arena = arena, .prepare_op = op, .now_ms = now_ms };
     op.* = .{ .context = self, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
     if (op.read(service)) |_| { self.destroy(); return false; }
     self.counted = true;

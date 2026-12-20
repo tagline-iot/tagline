@@ -153,7 +153,7 @@ pub const Runtime = struct {
 
     fn onOutcome(context: *anyopaque, router: u64, diid: i64, outcome: Server.Outcome) void {
         const self = fromContext(context);
-        self.forwarded.on_outcome(self.forwarded.context, router, diid, outcome);
+        self.forwarded.on_outcome(self.forwarded.outcome_context orelse self.forwarded.context, router, diid, outcome);
     }
 
     fn onClose(context: *anyopaque, router: ?u64, reason: Server.Termination) void {

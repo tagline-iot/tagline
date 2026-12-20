@@ -31,6 +31,16 @@ const Rpc = @import("../rpc.zig");
 const RpcServer = @import("../rpc/server.zig");
 
 const Serve = struct {
+    const StationOutcomeRequest = struct {
+        serve: *Serve,
+        op: *StationOutcomeOp,
+        gateway: Domain.Eui64,
+        attempt_id: i64,
+        outcome: Domain.Attempt.Outcome,
+        arena: std.heap.ArenaAllocator,
+    };
+    const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, bool, Store.Error);
+
     gpa: Allocator,
     config: CliConfig.Config,
     loop: c.uv_loop_t = undefined,
@@ -172,7 +182,9 @@ const Serve = struct {
                 .completion = .{ .context = self, .call = ingressDone },
             },
         };
-        const station_callbacks = if (self.station_loaded) |*loaded| loaded.callbacks() else nullStationCallbacks(self);
+        var station_callbacks = if (self.station_loaded) |*loaded| loaded.callbacks() else nullStationCallbacks(self);
+        station_callbacks.outcome_context = self;
+        station_callbacks.on_outcome = onStationOutcome;
         self.lns = try LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks);
         if (self.config.udp != null) try self.setupTxSchedule();
         try self.attachUdp();
@@ -400,7 +412,7 @@ const Serve = struct {
             const guard_us = std.math.mul(i64, self.config.class_b_guard_ms, std.time.us_per_ms) catch return;
             const cfg = ClassB.config(min_lead_us, handoff_lead_us, guard_us, 2) catch return;
             self.class_c_pending += 1;
-            if (!ClassBDispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, anchor, cfg, time.milliTimestamp())) self.class_c_pending -= 1;
+            if (!ClassBDispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, anchor, cfg, time.milliTimestamp())) self.class_c_pending -= 1;
             return;
         }
         if (discovered.accepted.profile_class == .a) {
@@ -419,6 +431,45 @@ const Serve = struct {
         if (!self.tx_schedule_initialized) return;
         self.class_c_pending += 1;
         if (!ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending -= 1;
+    }
+
+    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(bool, Store.Error) {
+        return Store.DownlinkTx.recordOutcomeFromGateway(db, request.arena.allocator(), request.gateway, request.attempt_id, time.milliTimestamp(), @divTrunc(@as(i64, @intCast(request.serve.uv_runtime.clock().now())), std.time.ns_per_ms), request.outcome);
+    }
+
+    fn doneStationOutcome(request: *StationOutcomeRequest, outcome: StationOutcomeOp.Outcome) void {
+        _ = outcome catch {};
+        const serve = request.serve;
+        serve.gpa.destroy(request.op);
+        request.arena.deinit();
+        serve.gpa.destroy(request);
+    }
+
+    fn onStationOutcome(context: *anyopaque, router: u64, diid: i64, outcome: Station.Outcome) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        const runtime = self.lns orelse return;
+        const op = self.gpa.create(StationOutcomeOp) catch return;
+        const request = self.gpa.create(StationOutcomeRequest) catch {
+            self.gpa.destroy(op);
+            return;
+        };
+        request.* = .{
+            .serve = self,
+            .op = op,
+            .gateway = .{ .bits = router },
+            .attempt_id = diid,
+            .outcome = switch (outcome) {
+                .confirmed => .accepted,
+                .failed => .{ .rejected = .{ .unknown = "STATION_FAILED" } },
+            },
+            .arena = std.heap.ArenaAllocator.init(self.gpa),
+        };
+        op.* = .{ .context = request, .operation = runStationOutcome, .done = doneStationOutcome };
+        if (op.write(runtime.storeService(), .deadline) != null) {
+            request.arena.deinit();
+            self.gpa.destroy(request);
+            self.gpa.destroy(op);
+        }
     }
 
     fn classCComplete(context: *anyopaque) void {

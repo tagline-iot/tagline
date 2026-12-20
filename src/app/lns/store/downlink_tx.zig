@@ -851,6 +851,19 @@ pub fn recordOutcome(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i6
     return common.protectResult(bool, common.inTx(db, Result(bool, Error), recordOutcomeBody, .{ db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome }));
 }
 
+/// Apply a Basic Station confirmation, whose transport identifies attempts
+/// by `(gateway, diid)` rather than by tenant. The durable attempt ID is
+/// unique in the Store; the gateway check prevents a different router from
+/// completing it.
+pub fn recordOutcomeFromGateway(db: *Db, arena: Allocator, gateway: Eui64, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Result(bool, Error) {
+    var rows = db.query("SELECT tenant_id FROM downlink_attempts WHERE id = ? AND gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return .{ .err = .unavailable };
+    defer rows.deinit();
+    const found = rows.next() catch return .{ .err = .unavailable };
+    if (!found) return .{ .ok = false };
+    const tenant = TenantId.ofString(rows.columnText(0)) catch return .{ .err = .unavailable };
+    return recordOutcome(db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome);
+}
+
 fn missHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, kind: std.meta.Tag(AttemptTiming)) Fault!Result(bool, Error) {
     const pending = switch (try findAttempt(db, arena, tenant, attempt_id)) {
         .ok => |p| p,
