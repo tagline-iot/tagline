@@ -218,8 +218,9 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
     try check("ACK takes precedence over older high-priority traffic", ack.id != waiting);
     const ack_attempt = (try ok("ACK-only commit", r.commit(6, ack, 1))).attempt_id;
     try check("late handoff refused", isErr(DownlinkTx.recordHandoff(&db, arena, s.alpha, ack_attempt, now_ms, 100), .deadline_passed));
-    try check("planned attempt expired", try r.expire(now_ms, 100) == 1);
-    try expectStatus(arena, &db, "planned attempt expired", "downlink_queue", ack.id, "expired");
+    try check("planned attempt misses its handoff", try r.expire(now_ms, 100) == 1);
+    try expectStatus(arena, &db, "missed planned attempt fails its queue row", "downlink_queue", ack.id, "failed");
+    try expectStatus(arena, &db, "missed planned attempt is rejected", "downlink_attempts", ack_attempt, "rejected");
     const session = try s.load(arena, &db);
     try check("expired handoff leaves both counters consumed", session.a_fcnt_down == 3 and session.n_fcnt_down == 1);
     try check("expiration is idempotent", try r.expire(now_ms, 100) == 0);
