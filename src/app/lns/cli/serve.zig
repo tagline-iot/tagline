@@ -19,6 +19,7 @@ const LnsRuntime = @import("../runtime.zig");
 const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
+const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 const Domain = @import("../domain.zig");
@@ -389,6 +390,19 @@ const Serve = struct {
         if (self.stopping) return;
         if (outcome != .class_c_discovered) return;
         const discovered = outcome.class_c_discovered;
+        if (discovered.accepted.profile_class == .b) {
+            const gateway_runtime = self.lns orelse return;
+            const bridge = gateway_runtime.gateway orelse return;
+            if (!self.tx_schedule_initialized) return;
+            const anchor = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now())) orelse discovered.accepted.gps_anchor orelse return;
+            const min_lead_us = std.math.mul(i64, self.config.class_b_min_lead_ms, std.time.us_per_ms) catch return;
+            const handoff_lead_us = std.math.mul(i64, self.config.class_b_handoff_lead_ms, std.time.us_per_ms) catch return;
+            const guard_us = std.math.mul(i64, self.config.class_b_guard_ms, std.time.us_per_ms) catch return;
+            const cfg = ClassB.config(min_lead_us, handoff_lead_us, guard_us, 2) catch return;
+            self.class_c_pending += 1;
+            if (!ClassBDispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, anchor, cfg, time.milliTimestamp())) self.class_c_pending -= 1;
+            return;
+        }
         if (discovered.accepted.profile_class == .a) {
             const gateway_runtime = self.lns orelse return;
             const bridge = gateway_runtime.gateway orelse return;

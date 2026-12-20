@@ -217,7 +217,8 @@ pub const Bridge = struct {
     pub fn sendData(self: *Bridge, now_ns: i64, deadline_mono_ms: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
         switch (downlink.timing) {
             .concentrator => |counter| if (counter != .tmst) return error.wrong_timing,
-            .immediate, .gps => return error.wrong_timing,
+            .immediate => return error.wrong_timing,
+            .gps => {},
         }
         if (@divTrunc(now_ns, 1_000_000) >= deadline_mono_ms) return error.late;
         return self.send(now_ns, coding_rate, power_dbm, downlink, target);
