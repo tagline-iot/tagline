@@ -126,8 +126,8 @@ fn asyncOutcome(loop: *StationHarness.Loop, service: *StoreService.Service, sche
 
 const AttemptFixture = struct { queue_id: i64, attempt_id: i64 };
 
-fn createGpsAttempt(db: *Db, arena: Allocator) !AttemptFixture {
-    const correlation_id = Support.parse(Domain.CorrelationId.ofInt64(91));
+fn createGpsAttempt(db: *Db, arena: Allocator, correlation: i64, counter: i64) !AttemptFixture {
+    const correlation_id = Support.parse(Domain.CorrelationId.ofInt64(correlation));
     const queue_id = try Support.ok("enqueue integration GPS downlink", Store.DownlinkTx.enqueue(db, arena, Schema.alpha, 10, .{
         .correlation_id = correlation_id,
         .dev_eui = Schema.dev_eui,
@@ -137,7 +137,7 @@ fn createGpsAttempt(db: *Db, arena: Allocator) !AttemptFixture {
         .expires_at_ms = null,
     }));
     const session = try Schema.load(arena, db);
-    const committed = try Support.ok("commit integration GPS downlink", Store.DownlinkTx.commitGps(db, arena, Schema.alpha, queue_id, .{ .id = Schema.activation, .expected_version = session.version }, 1, "gps", Domain.ClassB.GpsTime.ofUs(128_001_500).?, .{
+    const committed = try Support.ok("commit integration GPS downlink", Store.DownlinkTx.commitGps(db, arena, Schema.alpha, queue_id, .{ .id = Schema.activation, .expected_version = session.version }, counter, "gps", Domain.ClassB.GpsTime.ofUs(128_001_500 + counter * 1_000_000).?, .{
         .gateway = Schema.gateway,
         .frequency_hz = 869_525_000,
         .data_rate = .{ .lora = .{ .spreading_factor = 9, .bandwidth_hz = 125_000 } },
@@ -215,7 +215,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
         try db.exec(Schema.fixture);
         try Schema.insertSessionKeys(&db);
         try db.exec("UPDATE gateways SET class_b_downlink = 1 WHERE tenant_id = 'alpha'");
-        failed = try createGpsAttempt(&db, arena);
+        failed = try createGpsAttempt(&db, arena, 91, 1);
     }
 
     const store_service = try StoreService.Service.start(async_gpa, .{ .handle = &loop.loop }, .{
@@ -254,7 +254,19 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     try testing.expect(result != null and result.?.tenant.eql(Schema.alpha) and result.?.downlink_id == failed.queue_id);
     try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 1_000_000, failed.queue_id + 100));
 
+    var confirmed: AttemptFixture = undefined;
+    {
+        var db = try Support.openDb(tmp.path);
+        defer db.close();
+        confirmed = try createGpsAttempt(&db, arena, 92, 2);
+    }
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 2_000_000, confirmed.queue_id));
+    const confirmed_result = try asyncOutcome(&loop, store_service, tx_schedule, gateway, confirmed.attempt_id, .accepted);
+    try testing.expect(confirmed_result != null and confirmed_result.?.tenant.eql(Schema.alpha) and confirmed_result.?.downlink_id == confirmed.queue_id);
+    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 2_000_000, confirmed.queue_id + 100));
+
     var verify = try Support.openDb(tmp.path);
     defer verify.close();
     try testing.expectEqualStrings("'rejected';", try Support.cells(arena, &verify, "SELECT status FROM downlink_attempts WHERE id = ?", &.{Db.int(failed.attempt_id)}));
+    try testing.expectEqualStrings("'accepted';", try Support.cells(arena, &verify, "SELECT status FROM downlink_attempts WHERE id = ?", &.{Db.int(confirmed.attempt_id)}));
 }
