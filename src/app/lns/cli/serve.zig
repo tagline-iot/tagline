@@ -39,7 +39,7 @@ const Serve = struct {
         outcome: Domain.Attempt.Outcome,
         arena: std.heap.ArenaAllocator,
     };
-    const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, bool, Store.Error);
+    const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, ?Store.DownlinkTx.GatewayAttempt, Store.Error);
 
     gpa: Allocator,
     config: CliConfig.Config,
@@ -433,13 +433,18 @@ const Serve = struct {
         if (!ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending -= 1;
     }
 
-    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(bool, Store.Error) {
+    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
         return Store.DownlinkTx.recordOutcomeFromGateway(db, request.arena.allocator(), request.gateway, request.attempt_id, time.milliTimestamp(), @divTrunc(@as(i64, @intCast(request.serve.uv_runtime.clock().now())), std.time.ns_per_ms), request.outcome);
     }
 
     fn doneStationOutcome(request: *StationOutcomeRequest, outcome: StationOutcomeOp.Outcome) void {
-        _ = outcome catch {};
         const serve = request.serve;
+        if (request.outcome == .rejected) if (outcome) |result| switch (result) {
+            .ok => |recorded| if (recorded) |attempt| if (serve.tx_schedule_initialized) {
+                serve.tx_schedule.release(request.gateway, .{ .tenant = attempt.tenant, .attempt = attempt.downlink_id });
+            },
+            .err => {},
+        } else |_| {};
         serve.gpa.destroy(request.op);
         request.arena.deinit();
         serve.gpa.destroy(request);
@@ -460,7 +465,7 @@ const Serve = struct {
             .attempt_id = diid,
             .outcome = switch (outcome) {
                 .confirmed => .accepted,
-                .failed => .{ .rejected = .{ .unknown = "STATION_FAILED" } },
+            .failed => .{ .rejected = .{ .unknown = "STATION_FAILED" } },
             },
             .arena = std.heap.ArenaAllocator.init(self.gpa),
         };

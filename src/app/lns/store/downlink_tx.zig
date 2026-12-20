@@ -855,13 +855,19 @@ pub fn recordOutcome(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i6
 /// by `(gateway, diid)` rather than by tenant. The durable attempt ID is
 /// unique in the Store; the gateway check prevents a different router from
 /// completing it.
-pub fn recordOutcomeFromGateway(db: *Db, arena: Allocator, gateway: Eui64, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Result(bool, Error) {
-    var rows = db.query("SELECT tenant_id FROM downlink_attempts WHERE id = ? AND gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return .{ .err = .unavailable };
+pub const GatewayAttempt = struct { tenant: TenantId, downlink_id: i64 };
+
+pub fn recordOutcomeFromGateway(db: *Db, arena: Allocator, gateway: Eui64, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Result(?GatewayAttempt, Error) {
+    var rows = db.query("SELECT tenant_id, downlink_id FROM downlink_attempts WHERE id = ? AND gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return .{ .err = .unavailable };
     defer rows.deinit();
     const found = rows.next() catch return .{ .err = .unavailable };
-    if (!found) return .{ .ok = false };
+    if (!found) return .{ .ok = null };
     const tenant = TenantId.ofString(rows.columnText(0)) catch return .{ .err = .unavailable };
-    return recordOutcome(db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome);
+    const downlink_id = rows.columnInt(1);
+    return switch (recordOutcome(db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome)) {
+        .ok => .{ .ok = .{ .tenant = tenant, .downlink_id = downlink_id } },
+        .err => |err| .{ .err = err },
+    };
 }
 
 fn missHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, kind: std.meta.Tag(AttemptTiming)) Fault!Result(bool, Error) {
