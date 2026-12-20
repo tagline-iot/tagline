@@ -440,15 +440,20 @@ const Serve = struct {
 
     fn doneStationOutcome(request: *StationOutcomeRequest, outcome: StationOutcomeOp.Outcome) void {
         const serve = request.serve;
-        if (StationTxOutcome.reservationDisposition(request.outcome) == .release) if (outcome) |result| switch (result) {
-            .ok => |recorded| if (recorded) |attempt| if (serve.tx_schedule_initialized) {
-                serve.tx_schedule.release(request.gateway, .{ .tenant = attempt.tenant, .attempt = attempt.downlink_id });
-            },
-            .err => {},
-        } else |_| {};
+        if (outcome) |result| {
+            switch (result) {
+                .ok => |recorded| StationTxOutcome.complete(request.outcome, recorded, request.gateway, .{ .context = serve, .call = releaseStationReservation }),
+                .err => {},
+            }
+        } else |_| {}
         serve.gpa.destroy(request.op);
         request.arena.deinit();
         serve.gpa.destroy(request);
+    }
+
+    fn releaseStationReservation(context: *anyopaque, gateway: Domain.Eui64, tenant: Domain.TenantId, downlink_id: i64) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        if (self.tx_schedule_initialized) self.tx_schedule.release(gateway, .{ .tenant = tenant, .attempt = downlink_id });
     }
 
     fn onStationOutcome(context: *anyopaque, router: u64, diid: i64, outcome: Station.Outcome) void {

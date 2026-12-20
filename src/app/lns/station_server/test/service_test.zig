@@ -11,9 +11,26 @@ const GatewayCore = @import("../../../../lib/lorawan/gateway_core.zig");
 const Server = @import("../../station_server.zig");
 const ClassBDispatch = @import("../../runtime/class_b_dispatch.zig");
 const StationTxOutcome = @import("../../runtime/station_tx_outcome.zig");
+const Domain = @import("../../domain.zig");
+const Store = @import("../../store.zig");
 const P = Server.Policy;
 const Service = Server.Service;
 const H = @import("station_tls_fixture.zig");
+
+const ReservationProbe = struct {
+    calls: usize = 0,
+    gateway: ?Domain.Eui64 = null,
+    tenant: ?Domain.TenantId = null,
+    downlink_id: ?i64 = null,
+
+    fn release(context: *anyopaque, gateway: Domain.Eui64, tenant: Domain.TenantId, downlink_id: i64) void {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        self.calls += 1;
+        self.gateway = gateway;
+        self.tenant = tenant;
+        self.downlink_id = downlink_id;
+    }
+};
 
 fn version(arena: std.mem.Allocator, protocol: i64) !Bs.Incoming {
     const text = try std.fmt.allocPrint(arena, "{{\"msgtype\":\"version\",\"station\":\"fixture\",\"firmware\":\"\",\"package\":\"\",\"model\":\"\",\"protocol\":{d},\"features\":\"\"}}", .{protocol});
@@ -651,7 +668,11 @@ test "service Class B beacon configuration and downlink" {
     try testing.expectEqual(H.router, confirmed.router);
     try testing.expectEqual(@as(i64, 73), confirmed.diid);
     try testing.expect(confirmed.outcome == .confirmed);
-    try testing.expectEqual(StationTxOutcome.ReservationDisposition.retain, StationTxOutcome.reservationDisposition(.accepted));
+    var reservation_probe: ReservationProbe = .{};
+    const tenant = try Domain.TenantId.ofString("alpha");
+    const confirmed_attempt: Store.DownlinkTx.GatewayAttempt = .{ .tenant = tenant, .downlink_id = 73 };
+    StationTxOutcome.complete(.accepted, confirmed_attempt, .{ .bits = H.router }, .{ .context = &reservation_probe, .call = ReservationProbe.release });
+    try testing.expectEqual(@as(usize, 0), reservation_probe.calls);
 
     const failed_message = switch (try ClassBDispatch.stationMessage(gpa, sender, .{ .bits = H.router }, 74, class_b_downlink)) {
         .ok => |m| m,
@@ -665,7 +686,12 @@ test "service Class B beacon configuration and downlink" {
     try testing.expectEqual(H.router, failed.router);
     try testing.expectEqual(@as(i64, 74), failed.diid);
     try testing.expect(failed.outcome == .failed);
-    try testing.expectEqual(StationTxOutcome.ReservationDisposition.release, StationTxOutcome.reservationDisposition(.{ .rejected = .{ .unknown = "STATION_FAILED" } }));
+    const failed_attempt: Store.DownlinkTx.GatewayAttempt = .{ .tenant = tenant, .downlink_id = 74 };
+    StationTxOutcome.complete(.{ .rejected = .{ .unknown = "STATION_FAILED" } }, failed_attempt, .{ .bits = H.router }, .{ .context = &reservation_probe, .call = ReservationProbe.release });
+    try testing.expectEqual(@as(usize, 1), reservation_probe.calls);
+    try testing.expect(reservation_probe.gateway.?.eql(.{ .bits = H.router }));
+    try testing.expect(reservation_probe.tenant.?.eql(tenant));
+    try testing.expectEqual(@as(i64, 74), reservation_probe.downlink_id.?);
 }
 
 test "service Class C immediate downlink and confirmation" {
