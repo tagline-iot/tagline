@@ -17,7 +17,7 @@ const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);
 const HandoffOp = Store.Service.Op(*Dispatch, void, Store.Error);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
-fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("../../../lib/result.zig").Result(@import("../../../lib/lorawan/basic_station.zig").Dnmsg, GatewayCore.Station.Error) {
+pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("../../../lib/result.zig").Result(@import("../../../lib/lorawan/basic_station.zig").Dnmsg, GatewayCore.Station.Error) {
     return GatewayCore.Station.toDnmsg(arena, .{ .fsk_bitrate = 50_000, .data_rates = sender.dataRates(), .dev_eui = dev_eui.bits, .diid = diid, .priority = 0 }, downlink);
 }
 

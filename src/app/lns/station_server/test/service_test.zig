@@ -7,7 +7,9 @@ const std = @import("std");
 const testing = std.testing;
 const gpa = testing.allocator;
 const Bs = @import("../../../../lib/lorawan/basic_station.zig");
+const GatewayCore = @import("../../../../lib/lorawan/gateway_core.zig");
 const Server = @import("../../station_server.zig");
+const ClassBDispatch = @import("../../runtime/class_b_dispatch.zig");
 const P = Server.Policy;
 const Service = Server.Service;
 const H = @import("station_tls_fixture.zig");
@@ -620,20 +622,27 @@ test "service Class B beacon configuration and downlink" {
     const client = try f.connect(H.data_path, "test-router");
     defer client.close();
     try H.enableConfig(client, enabled.config.json);
-    const message = switch (try Bs.dnmsg(gpa, H.router, 73, 0, .{ .class_b = .{
-        .window = .{ .dr = 3, .freq = 869_525_000 },
-        .gpstime = 1_384_035_213_125_000,
-        .rctx = null,
-    } }, "\x01\x02")) {
+    const sender = f.service.sender(H.router).?;
+    const class_b_downlink: GatewayCore.Downlink = .{
+        .gateway = H.router,
+        .phy_payload = "\x01\x02",
+        .frequency_hz = 869_525_000,
+        .data_rate = .{ .lora = .{ .spreading_factor = 9, .bandwidth_hz = 125_000 } },
+        .timing = .{ .gps = 1_384_035_213_125_000 },
+    };
+    const message = switch (try ClassBDispatch.stationMessage(gpa, sender, .{ .bits = H.router }, 73, class_b_downlink)) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };
     defer message.deinit(gpa);
-    try f.service.send(H.router, .{ .downlink = .{ .diid = 73, .message = message } });
+    try sender.send(.{}, .{ .downlink = .{ .diid = 73, .message = message } });
     const json = try std.json.parseFromSlice(std.json.Value, gpa, try client.recvText(), .{});
     defer json.deinit();
+    try testing.expectEqual(@as(i64, 73), json.value.object.get("diid").?.integer);
     try testing.expectEqual(@as(i64, 1), json.value.object.get("dC").?.integer);
     try testing.expectEqual(@as(i64, 1_384_035_213_125_000), json.value.object.get("gpstime").?.integer);
+    try testing.expectEqual(@as(i64, 3), json.value.object.get("DR").?.integer);
+    try testing.expectEqual(@as(i64, 869_525_000), json.value.object.get("Freq").?.integer);
     try client.closeNormally();
 }
 
