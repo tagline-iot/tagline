@@ -1076,8 +1076,33 @@ pub const v13 =
         \\
     );
 
+/// Index the queue and attempt deadline paths used by periodic runtime expiry.
+pub const v14 =
+    (
+        \\
+        \\CREATE INDEX downlinks_expiry_expires
+        \\  ON downlink_queue(expires_at_ms, tenant_id)
+        \\  WHERE status IN ('queued','claimed','scheduled') AND expires_at_ms IS NOT NULL;
+        \\CREATE INDEX downlinks_expiry_ack
+        \\  ON downlink_queue(ack_expires_at_ms, tenant_id)
+        \\  WHERE status IN ('queued','claimed','scheduled') AND ack_expires_at_ms IS NOT NULL;
+        \\CREATE INDEX downlinks_expiry_mac
+        \\  ON downlink_queue(mac_deadline_monotonic_ms, tenant_id)
+        \\  WHERE status IN ('queued','claimed','scheduled') AND mac_deadline_monotonic_ms IS NOT NULL;
+        \\CREATE INDEX downlinks_expiry_piggyback
+        \\  ON downlink_queue(tenant_id, activation_id)
+        \\  WHERE status = 'queued' AND fport IS NOT NULL AND ack_required = 1;
+        \\CREATE INDEX downlink_attempts_expiry_planned
+        \\  ON downlink_attempts(handoff_deadline_monotonic_ms, tenant_id, downlink_id)
+        \\  WHERE status = 'planned';
+        \\CREATE INDEX downlink_attempts_expiry_submitted
+        \\  ON downlink_attempts(deadline_monotonic_ms, tenant_id, downlink_id)
+        \\  WHERE status = 'submitted';
+        \\
+    );
+
 /// Every migration, in order.
-pub const migrations = v5_migrations ++ [_][]const u8{ v6, v7, v8, v9, v10, v11, v12, v13 };
+pub const migrations = v5_migrations ++ [_][]const u8{ v6, v7, v8, v9, v10, v11, v12, v13, v14 };
 
 /// Open the database with the complete LNS migration history. `gpa` owns
 /// the connection until `Db.close`.
