@@ -50,6 +50,7 @@ test {
     _ = @import("app/lns/store/test/schema_test.zig");
     _ = @import("app/lns/store/test/schema_downlink_test.zig");
     _ = @import("app/lns/runtime/station_tx_outcome.zig");
+    _ = @import("app/lns/runtime/station_outcome_schedule_test.zig");
     _ = @import("app/lns/store/test/schema_payload_test.zig");
     _ = @import("app/lns/store/test/schema_join_test.zig");
     _ = @import("app/lns/join.zig");
