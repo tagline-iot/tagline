@@ -11,6 +11,7 @@ const TxSchedule = @import("tx_schedule.zig");
 const StationTxOutcome = @import("station_tx_outcome.zig");
 const AttemptExpiry = @import("attempt_expiry.zig");
 const ClassB = @import("class_b.zig");
+const EventRetention = @import("../cli/event_retention.zig");
 const Store = @import("../store.zig");
 const StoreService = @import("../store/service.zig");
 const Support = @import("../store/test/support.zig");
@@ -261,6 +262,58 @@ test "runtime expiry sweep rejects a missed planned handoff and releases recover
     defer verify.close();
     try testing.expectEqualStrings("'rejected';", try Support.cells(arena, &verify, "SELECT status FROM downlink_attempts WHERE id = ?", &.{Db.int(planned.attempt_id)}));
     try testing.expectEqualStrings("'failed';", try Support.cells(arena, &verify, "SELECT status FROM downlink_queue WHERE id = ?", &.{Db.int(planned.queue_id)}));
+}
+
+test "runtime event retention prunes in batches and waits after a short batch" {
+    var station: StationHarness.Fixture = undefined;
+    try station.init(gpa, .{});
+    defer station.deinit();
+    const loop = &station.loop;
+    var tmp: Support.TempPath = .{};
+    try tmp.init("event-retention-runtime");
+    defer tmp.deinit();
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    {
+        var db = try Support.openDb(tmp.path);
+        defer db.close();
+        try db.exec(Schema.fixture);
+        try db.exec(
+            \\INSERT INTO application_event_sequences VALUES ('alpha', 3);
+            \\INSERT INTO application_events
+            \\  (tenant_id, sequence, application_id, correlation_id, event_type, payload_json, created_at)
+            \\VALUES ('alpha', 1, 'app', 1, 'application.join', '{}', '1970-01-01 00:00:01'),
+            \\       ('alpha', 2, 'app', 2, 'application.join', '{}', '1970-01-01 00:00:04'),
+            \\       ('alpha', 3, 'app', 3, 'application.join', '{}', '1970-01-01 00:00:06');
+        );
+    }
+    const service = try StoreService.Service.start(async_gpa, .{ .handle = &loop.loop }, .{ .path = tmp.path, .deadline_capacity = 8, .normal_capacity = 8, .read_capacity = 8, .reader_count = 1 });
+    defer service.destroy();
+    var worker: EventRetention.Worker = .{};
+    try worker.init(async_gpa, service, 5);
+    worker.poll(std.time.ns_per_s, 10);
+    try StationHarness.waitUntil(loop, &worker, struct {
+        fn finished(value: *EventRetention.Worker) bool {
+            return !value.pending;
+        }
+    }.finished);
+    var verify = try Support.openDb(tmp.path);
+    try testing.expectEqualStrings("3;", try Support.cells(arena, &verify, "SELECT sequence FROM application_events ORDER BY sequence", &.{}));
+    verify.close();
+
+    worker.poll(2 * std.time.ns_per_s, 100);
+    try testing.expect(!worker.pending);
+    worker.poll(6 * std.time.ns_per_s, 12);
+    try StationHarness.waitUntil(loop, &worker, struct {
+        fn finished(value: *EventRetention.Worker) bool {
+            return !value.pending;
+        }
+    }.finished);
+    var final_db = try Support.openDb(tmp.path);
+    defer final_db.close();
+    try testing.expectEqualStrings("", try Support.cells(arena, &final_db, "SELECT sequence FROM application_events ORDER BY sequence", &.{}));
+    try testing.expectEqualStrings("3;", try Support.cells(arena, &final_db, "SELECT last_sequence FROM application_event_sequences WHERE tenant_id='alpha'", &.{}));
 }
 
 const Shutdown = struct {

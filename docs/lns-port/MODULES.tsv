@@ -261,7 +261,7 @@ bin/lns/<lns_cli>	-	0	root	library:lns_cli	8	src/app/lns/cli.zig	n
 bin/lns/command.ml	y	653	module	library:lns_cli	8	src/app/lns/cli/command.zig	n
 bin/lns/config.ml	y	503	module	library:lns_cli	8	src/app/lns/cli/config.zig	n
 bin/lns/downlink_dispatch.ml	y	41	module	library:lns_cli	8	src/app/lns/cli/downlink_dispatch.zig	n
-bin/lns/event_retention.ml	y	24	module	library:lns_cli	8	src/app/lns/cli/event_retention.zig	n
+bin/lns/event_retention.ml	y	24	module	library:lns_cli	8	src/app/lns/cli/event_retention.zig	y
 bin/lns/gateway_bridge.ml	y	309	module	library:lns_cli	8	src/app/lns/cli/gateway_bridge.zig	n
 bin/lns/gateway_route.ml	y	225	module	library:lns_cli	8	src/app/lns/cli/gateway_route.zig	n
 bin/lns/gateway_senders.ml	y	115	module	library:lns_cli	8	src/app/lns/cli/gateway_senders.zig	n

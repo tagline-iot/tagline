@@ -24,6 +24,7 @@ const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 const AttemptExpiry = @import("../runtime/attempt_expiry.zig");
+const EventRetention = @import("event_retention.zig");
 const Domain = @import("../domain.zig");
 
 const CachedReservation = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId, interval: TxSchedule.Interval };
@@ -57,6 +58,7 @@ const Serve = struct {
     tx_schedule: TxSchedule.Schedule = undefined,
     tx_schedule_initialized: bool = false,
     attempt_expiry: AttemptExpiry.Sweep = .{},
+    event_retention: EventRetention.Worker = .{},
     reservation_snapshot: []CachedReservation = &.{},
     signals: [2]c.uv_signal_t = undefined,
     signals_initialized: usize = 0,
@@ -188,6 +190,7 @@ const Serve = struct {
         station_callbacks.outcome_context = self;
         station_callbacks.on_outcome = onStationOutcome;
         self.lns = try LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks);
+        try self.event_retention.init(self.gpa, self.lns.?.storeService(), self.config.event_retention);
         if (self.config.udp != null) try self.setupTxSchedule();
         try self.attachUdp();
 
@@ -319,12 +322,13 @@ const Serve = struct {
             const now_ns: i64 = @intCast(self.uv_runtime.clock().now());
             _ = self.currentGpsAnchor(now_ns);
             self.attempt_expiry.poll(now_ns, time.milliTimestamp());
+            self.event_retention.poll(now_ns, @as(f64, @floatFromInt(time.milliTimestamp())) / 1000.0);
             return;
         }
         if (!self.stopping or self.released) return;
         const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
-        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or self.attempt_expiry.pending) return;
+        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or self.attempt_expiry.pending or self.event_retention.pending) return;
         if (self.actor_system_initialized) {
             if (!self.actor_shutdown_started) {
                 self.actor_shutdown_started = true;
