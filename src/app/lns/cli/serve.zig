@@ -469,10 +469,7 @@ const Serve = struct {
             .op = op,
             .gateway = .{ .bits = router },
             .attempt_id = diid,
-            .outcome = switch (outcome) {
-                .confirmed => .accepted,
-            .failed => .{ .rejected = .{ .unknown = "STATION_FAILED" } },
-            },
+            .outcome = StationTxOutcome.fromStation(outcome),
             .arena = std.heap.ArenaAllocator.init(self.gpa),
         };
         op.* = .{ .context = request, .operation = runStationOutcome, .done = doneStationOutcome };

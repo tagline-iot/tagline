@@ -16,6 +16,8 @@ const Schema = @import("../store/test/schema_test.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const Uv = @import("../../../lib/uv.zig");
 const StationHarness = @import("../station_server/test/station_tls_fixture.zig");
+const StationServer = @import("../station_server.zig");
+const Bs = @import("../../../lib/lorawan/basic_station.zig");
 
 const gpa = testing.allocator;
 const async_gpa = std.heap.page_allocator;
@@ -32,6 +34,23 @@ fn rebuild(_: *anyopaque, _: Allocator, _: Domain.Eui64, _: Domain.TenantId) any
 fn nowUv(context: *anyopaque) i64 {
     const loop: *StationHarness.Loop = @ptrCast(@alignCast(context));
     return @intCast(loop.mock.now_ns / std.time.ns_per_us);
+}
+
+fn sendClassB(sender: StationServer.Service.Sender, diid: i64) !void {
+    const message = switch (try Bs.dnmsg(gpa, 1, diid, 0, .{ .class_b = .{
+        .window = .{ .dr = 3, .freq = 869_525_000 },
+        .gpstime = 1_384_035_213_125_000,
+        .rctx = null,
+    } }, "gps")) {
+        .ok => |value| value,
+        .err => return error.InvalidStationDownlink,
+    };
+    defer message.deinit(gpa);
+    try sender.send(.{}, .{ .downlink = .{ .diid = diid, .message = message } });
+}
+
+fn confirmation(buffer: []u8, diid: i64) []const u8 {
+    return std.fmt.bufPrint(buffer, "{{\"msgtype\":\"dntxed\",\"diid\":{d},\"DevEui\":\"00-00-00-00-00-00-00-01\",\"rctx\":0,\"xtime\":1,\"txtime\":1,\"gpstime\":0}}", .{diid}) catch unreachable;
 }
 
 const Reservation = struct {
@@ -198,9 +217,10 @@ test "Station outcomes release or retain real TxSchedule reservations" {
 }
 
 test "async Store Station outcome updates persistence and real TxSchedule actor" {
-    var loop: StationHarness.Loop = undefined;
-    try loop.init();
-    defer loop.deinit();
+    var station: StationHarness.Fixture = undefined;
+    try station.init(gpa, .{});
+    defer station.deinit();
+    const loop = &station.loop;
     var tmp: Support.TempPath = .{};
     try tmp.init("station-outcome-runtime");
     defer tmp.deinit();
@@ -208,14 +228,14 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var failed: AttemptFixture = undefined;
+    var confirmed: AttemptFixture = undefined;
     {
         var db = try Support.openDb(tmp.path);
         defer db.close();
         try db.exec(Schema.fixture);
         try Schema.insertSessionKeys(&db);
         try db.exec("UPDATE gateways SET class_b_downlink = 1 WHERE tenant_id = 'alpha'");
-        failed = try createGpsAttempt(&db, arena, 91, 1);
+        confirmed = try createGpsAttempt(&db, arena, 91, 1);
     }
 
     const store_service = try StoreService.Service.start(async_gpa, .{ .handle = &loop.loop }, .{
@@ -233,7 +253,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     defer {
         var shutdown: Shutdown = .{};
         shutdown.begin(system) catch @panic("actor system shutdown failed");
-        StationHarness.waitUntil(&loop, &shutdown, struct {
+        StationHarness.waitUntil(loop, &shutdown, struct {
             fn finished(value: *Shutdown) bool {
                 return value.report != null;
             }
@@ -245,28 +265,45 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
         }
     }
     schedule = try async_gpa.create(TxSchedule.Schedule);
-    schedule.?.* = try TxSchedule.Schedule.create(async_gpa, system, loop.mock.clock(), 4, .{ .context = &loop, .call = nowUv }, .{ .context = &loop, .call = rebuild });
+    schedule.?.* = try TxSchedule.Schedule.create(async_gpa, system, loop.mock.clock(), 4, .{ .context = loop, .call = nowUv }, .{ .context = loop, .call = rebuild });
     const tx_schedule = schedule.?;
     const gateway = Schema.gateway;
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 1_000_000, failed.queue_id));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 1_000_000, confirmed.queue_id));
 
-    const result = try asyncOutcome(&loop, store_service, tx_schedule, gateway, failed.attempt_id, .{ .rejected = .{ .unknown = "STATION_FAILED" } });
-    try testing.expect(result != null and result.?.tenant.eql(Schema.alpha) and result.?.downlink_id == failed.queue_id);
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 1_000_000, failed.queue_id + 100));
+    const client = try station.connect(StationHarness.data_path, "test-router");
+    defer client.close();
+    try StationHarness.enableConfig(client, station.router_config.json);
+    const sender = station.service.sender(1).?;
+    try sendClassB(sender, confirmed.attempt_id);
+    _ = try client.recvText();
+    var confirm_buffer: [256]u8 = undefined;
+    try client.sendText(confirmation(&confirm_buffer, confirmed.attempt_id));
+    const confirmed_event = try station.recorder.nextOutcome(loop);
+    try testing.expectEqual(@as(i64, confirmed.attempt_id), confirmed_event.diid);
+    try testing.expect(confirmed_event.outcome == .confirmed);
+    const confirmed_result = try asyncOutcome(loop, store_service, tx_schedule, gateway, confirmed.attempt_id, StationTxOutcome.fromStation(confirmed_event.outcome));
+    try testing.expect(confirmed_result != null and confirmed_result.?.tenant.eql(Schema.alpha) and confirmed_result.?.downlink_id == confirmed.queue_id);
+    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 1_000_000, confirmed.queue_id + 100));
 
-    var confirmed: AttemptFixture = undefined;
+    var failed: AttemptFixture = undefined;
     {
         var db = try Support.openDb(tmp.path);
         defer db.close();
-        confirmed = try createGpsAttempt(&db, arena, 92, 2);
+        failed = try createGpsAttempt(&db, arena, 92, 2);
     }
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 2_000_000, confirmed.queue_id));
-    const confirmed_result = try asyncOutcome(&loop, store_service, tx_schedule, gateway, confirmed.attempt_id, .accepted);
-    try testing.expect(confirmed_result != null and confirmed_result.?.tenant.eql(Schema.alpha) and confirmed_result.?.downlink_id == confirmed.queue_id);
-    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAsync(&loop, tx_schedule, gateway, Schema.alpha, 2_000_000, confirmed.queue_id + 100));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 2_000_000, failed.queue_id));
+    try sendClassB(sender, failed.attempt_id);
+    _ = try client.recvText();
+    try client.closeNormally();
+    const failed_event = try station.recorder.nextOutcome(loop);
+    try testing.expectEqual(@as(i64, failed.attempt_id), failed_event.diid);
+    try testing.expect(failed_event.outcome == .failed);
+    const failed_result = try asyncOutcome(loop, store_service, tx_schedule, gateway, failed.attempt_id, StationTxOutcome.fromStation(failed_event.outcome));
+    try testing.expect(failed_result != null and failed_result.?.tenant.eql(Schema.alpha) and failed_result.?.downlink_id == failed.queue_id);
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 2_000_000, failed.queue_id + 100));
 
     var verify = try Support.openDb(tmp.path);
     defer verify.close();
-    try testing.expectEqualStrings("'rejected';", try Support.cells(arena, &verify, "SELECT status FROM downlink_attempts WHERE id = ?", &.{Db.int(failed.attempt_id)}));
     try testing.expectEqualStrings("'accepted';", try Support.cells(arena, &verify, "SELECT status FROM downlink_attempts WHERE id = ?", &.{Db.int(confirmed.attempt_id)}));
+    try testing.expectEqualStrings("'rejected';", try Support.cells(arena, &verify, "SELECT status FROM downlink_attempts WHERE id = ?", &.{Db.int(failed.attempt_id)}));
 }

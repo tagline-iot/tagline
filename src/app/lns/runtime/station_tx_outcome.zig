@@ -2,6 +2,7 @@
 
 const Domain = @import("../domain.zig");
 const Store = @import("../store.zig");
+const Station = @import("../station_server.zig");
 
 pub const ReservationDisposition = enum { retain, release };
 
@@ -9,6 +10,13 @@ pub const Release = struct {
     context: *anyopaque,
     call: *const fn (*anyopaque, Domain.Eui64, Domain.TenantId, i64) void,
 };
+
+pub fn fromStation(outcome: Station.Outcome) Domain.Attempt.Outcome {
+    return switch (outcome) {
+        .confirmed => .accepted,
+        .failed => .{ .rejected = .{ .unknown = "STATION_FAILED" } },
+    };
+}
 
 pub fn reservationDisposition(outcome: Domain.Attempt.Outcome) ReservationDisposition {
     return switch (outcome) {
