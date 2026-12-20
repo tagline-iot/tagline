@@ -10,6 +10,7 @@ const Bs = @import("../../../../lib/lorawan/basic_station.zig");
 const GatewayCore = @import("../../../../lib/lorawan/gateway_core.zig");
 const Server = @import("../../station_server.zig");
 const ClassBDispatch = @import("../../runtime/class_b_dispatch.zig");
+const StationTxOutcome = @import("../../runtime/station_tx_outcome.zig");
 const P = Server.Policy;
 const Service = Server.Service;
 const H = @import("station_tls_fixture.zig");
@@ -643,7 +644,28 @@ test "service Class B beacon configuration and downlink" {
     try testing.expectEqual(@as(i64, 1_384_035_213_125_000), json.value.object.get("gpstime").?.integer);
     try testing.expectEqual(@as(i64, 3), json.value.object.get("DR").?.integer);
     try testing.expectEqual(@as(i64, 869_525_000), json.value.object.get("Freq").?.integer);
+
+    var confirm_buffer: [256]u8 = undefined;
+    try client.sendText(txConfirmation(&confirm_buffer, 73));
+    const confirmed = try f.recorder.nextOutcome(&f.loop);
+    try testing.expectEqual(H.router, confirmed.router);
+    try testing.expectEqual(@as(i64, 73), confirmed.diid);
+    try testing.expect(confirmed.outcome == .confirmed);
+    try testing.expectEqual(StationTxOutcome.ReservationDisposition.retain, StationTxOutcome.reservationDisposition(.accepted));
+
+    const failed_message = switch (try ClassBDispatch.stationMessage(gpa, sender, .{ .bits = H.router }, 74, class_b_downlink)) {
+        .ok => |m| m,
+        .err => return error.TestUnexpectedResult,
+    };
+    defer failed_message.deinit(gpa);
+    try sender.send(.{}, .{ .downlink = .{ .diid = 74, .message = failed_message } });
+    _ = try client.recvText();
     try client.closeNormally();
+    const failed = try f.recorder.nextOutcome(&f.loop);
+    try testing.expectEqual(H.router, failed.router);
+    try testing.expectEqual(@as(i64, 74), failed.diid);
+    try testing.expect(failed.outcome == .failed);
+    try testing.expectEqual(StationTxOutcome.ReservationDisposition.release, StationTxOutcome.reservationDisposition(.{ .rejected = .{ .unknown = "STATION_FAILED" } }));
 }
 
 test "service Class C immediate downlink and confirmation" {
