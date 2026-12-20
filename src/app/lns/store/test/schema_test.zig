@@ -64,7 +64,7 @@ pub fn openAt(path: []const u8, count: usize) !Db {
 }
 
 pub fn expectVersion(db: *Db) !void {
-    try check("schema version 14", try support.scalar(db, "PRAGMA user_version", &.{}) == 14);
+    try check("schema version 15", try support.scalar(db, "PRAGMA user_version", &.{}) == 15);
 }
 
 /// OCaml `one`: the single row of `table` for tenant alpha.
@@ -420,10 +420,14 @@ test "lns_store schema: tables, constraints, uplink, candidates and restart" {
             "AND name GLOB 'downlink*_expiry_*' ORDER BY name", &.{
             "downlink_attempts_expiry_planned",
             "downlink_attempts_expiry_submitted",
+            "downlink_attempts_tenant_expiry_planned",
             "downlinks_expiry_ack",
             "downlinks_expiry_expires",
             "downlinks_expiry_mac",
             "downlinks_expiry_piggyback",
+            "downlinks_tenant_expiry_ack",
+            "downlinks_tenant_expiry_expires",
+            "downlinks_tenant_expiry_mac",
         });
         try expectStrings(arena, &db, "unexpected LNS tables", "SELECT name FROM sqlite_schema WHERE type = 'table' AND name " ++
             "NOT GLOB 'sqlite_*' ORDER BY name", &.{

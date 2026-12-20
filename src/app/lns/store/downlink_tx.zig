@@ -928,14 +928,24 @@ fn expireDueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_m
             .err => return common.storageFail(db, "invalid persisted value"),
         }
     }
-    const expired = try common.collect(Expired, arena, db, "SELECT q.id, q.status, q.frame_counter FROM downlink_queue q " ++
-        "WHERE q.tenant_id = ? AND q.status IN " ++
-        "('queued','claimed','scheduled') AND (q.expires_at_ms <= ? OR " ++
-        "q.ack_expires_at_ms <= ? OR q.mac_deadline_monotonic_ms <= ? " ++
-        "OR EXISTS (SELECT 1 FROM downlink_attempts a WHERE " ++
-        "a.tenant_id = q.tenant_id AND a.downlink_id = q.id AND " ++
-        "a.status = 'planned' AND a.handoff_deadline_monotonic_ms <= " ++
-        "?))", &.{ tenant_data, Db.int(now_ms), Db.int(now_ms), Db.int(now_mono_ms), Db.int(now_mono_ms) }, expired_reader);
+    const expired = try common.collect(Expired, arena, db, "SELECT q.id, q.status, q.frame_counter FROM (" ++
+        "SELECT id FROM downlink_queue WHERE tenant_id = ? AND status IN " ++
+        "('queued','claimed','scheduled') AND expires_at_ms <= ? UNION " ++
+        "SELECT id FROM downlink_queue WHERE tenant_id = ? AND status IN " ++
+        "('queued','claimed','scheduled') AND ack_expires_at_ms <= ? UNION " ++
+        "SELECT id FROM downlink_queue WHERE tenant_id = ? AND status IN " ++
+        "('queued','claimed','scheduled') AND mac_deadline_monotonic_ms <= ? UNION " ++
+        "SELECT a.downlink_id FROM downlink_attempts a JOIN downlink_queue d " ++
+        "ON d.tenant_id = a.tenant_id AND d.id = a.downlink_id WHERE " ++
+        "a.tenant_id = ? AND a.status = 'planned' AND " ++
+        "a.handoff_deadline_monotonic_ms <= ? AND d.status = 'scheduled') due " ++
+        "JOIN downlink_queue q ON q.id = due.id WHERE q.tenant_id = ?", &.{
+        tenant_data, Db.int(now_ms),
+        tenant_data, Db.int(now_ms),
+        tenant_data, Db.int(now_mono_ms),
+        tenant_data, Db.int(now_mono_ms),
+        tenant_data,
+    }, expired_reader);
     for (expired) |e| {
         const queue = e.queue orelse return common.storageFail(db, "expected active downlink");
         const s = try scope(arena, tenant, e.id);

@@ -1101,8 +1101,27 @@ pub const v14 =
         \\
     );
 
+/// Tenant-leading deadline indexes for Store's per-tenant expiration sweep.
+pub const v15 =
+    (
+        \\
+        \\CREATE INDEX downlinks_tenant_expiry_expires
+        \\  ON downlink_queue(tenant_id, expires_at_ms, id)
+        \\  WHERE status IN ('queued','claimed','scheduled') AND expires_at_ms IS NOT NULL;
+        \\CREATE INDEX downlinks_tenant_expiry_ack
+        \\  ON downlink_queue(tenant_id, ack_expires_at_ms, id)
+        \\  WHERE status IN ('queued','claimed','scheduled') AND ack_expires_at_ms IS NOT NULL;
+        \\CREATE INDEX downlinks_tenant_expiry_mac
+        \\  ON downlink_queue(tenant_id, mac_deadline_monotonic_ms, id)
+        \\  WHERE status IN ('queued','claimed','scheduled') AND mac_deadline_monotonic_ms IS NOT NULL;
+        \\CREATE INDEX downlink_attempts_tenant_expiry_planned
+        \\  ON downlink_attempts(tenant_id, handoff_deadline_monotonic_ms, downlink_id)
+        \\  WHERE status = 'planned';
+        \\
+    );
+
 /// Every migration, in order.
-pub const migrations = v5_migrations ++ [_][]const u8{ v6, v7, v8, v9, v10, v11, v12, v13, v14 };
+pub const migrations = v5_migrations ++ [_][]const u8{ v6, v7, v8, v9, v10, v11, v12, v13, v14, v15 };
 
 /// Open the database with the complete LNS migration history. `gpa` owns
 /// the connection until `Db.close`.
