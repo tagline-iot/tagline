@@ -8,12 +8,24 @@ const Allocator = std.mem.Allocator;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const store = @import("../../store.zig");
 const domain = @import("../../domain.zig");
+const StationTxOutcome = @import("../../runtime/station_tx_outcome.zig");
 const support = @import("support.zig");
 const s = @import("schema_test.zig");
 const check = support.check;
 const ok = support.ok;
 const DownlinkTx = store.DownlinkTx;
 const UplinkTx = store.UplinkTx;
+
+const ReservationProbe = struct {
+    reservations: *domain.TxReservation,
+    calls: usize = 0,
+
+    fn release(context: *anyopaque, _: domain.Eui64, tenant: domain.TenantId, downlink_id: i64) void {
+        const self: *@This() = @ptrCast(@alignCast(context));
+        self.calls += 1;
+        self.reservations.release(.{ .tenant = tenant, .attempt = downlink_id });
+    }
+};
 
 const now_ms: i64 = 10;
 
@@ -292,10 +304,24 @@ test "lns_store: Basic Station outcomes correlate and retain reservation identit
         }, now_ms, 20));
         try ok("record Station handoff", DownlinkTx.recordHandoff(&db, arena, s.alpha, attempt.attempt_id, now_ms, 50));
 
+        var reservations = try domain.TxReservation.empty(testing.allocator, 1);
+        defer reservations.deinit(testing.allocator);
+        try check("reserve Class B interval", reservations.reserve(.{
+            .start = 1_000,
+            .stop = 2_000,
+            .tag = .{ .tenant = s.alpha, .attempt = queue_id },
+        }) == null);
+        var release_probe: ReservationProbe = .{ .reservations = &reservations };
+
         const wrong_gateway = DownlinkTx.recordOutcomeFromGateway(&db, arena, .{ .bits = s.gateway.bits ^ 1 }, attempt.attempt_id, now_ms, 60, item.outcome);
         try check("wrong Station router cannot correlate", wrong_gateway == .ok and wrong_gateway.ok == null);
+        StationTxOutcome.complete(item.outcome, null, s.gateway, .{ .context = &release_probe, .call = ReservationProbe.release });
+        try check("uncorrelated outcome preserves reservation", reservations.len == 1 and release_probe.calls == 0);
         const result = DownlinkTx.recordOutcomeFromGateway(&db, arena, s.gateway, attempt.attempt_id, now_ms, 60, item.outcome);
         try check("Station outcome returns reservation identity", result == .ok and result.ok != null and result.ok.?.tenant.eql(s.alpha) and result.ok.?.downlink_id == queue_id);
+        StationTxOutcome.complete(item.outcome, if (result == .ok) result.ok else null, s.gateway, .{ .context = &release_probe, .call = ReservationProbe.release });
+        try check("confirmed attempt keeps reservation; failed attempt releases it", reservations.len == @as(usize, if (item.outcome == .accepted) 1 else 0));
+        try check("only failed Station outcome releases", release_probe.calls == @as(usize, if (item.outcome == .accepted) 0 else 1));
         try expectStatus(arena, &db, "Station outcome status", "downlink_attempts", attempt.attempt_id, item.status);
     }
 }
