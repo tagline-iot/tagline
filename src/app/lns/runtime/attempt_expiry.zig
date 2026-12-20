@@ -58,7 +58,20 @@ pub const Sweep = struct {
     }
 
     fn run(request: *Request, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result([]const ExpiredSchedule, Store.Error) {
-        var tenants = db.query("SELECT tenant_id FROM tenants ORDER BY tenant_id", &.{}) catch return .{ .err = .unavailable };
+        var tenants = db.query(
+            "SELECT DISTINCT q.tenant_id FROM downlink_queue q WHERE " ++
+                "(q.status IN ('queued','claimed','scheduled') AND (q.expires_at_ms<=?1 OR " ++
+                "q.ack_expires_at_ms<=?1 OR q.mac_deadline_monotonic_ms<=?2 OR EXISTS " ++
+                "(SELECT 1 FROM downlink_attempts a WHERE a.tenant_id=q.tenant_id AND " ++
+                "a.downlink_id=q.id AND a.status='planned' AND a.handoff_deadline_monotonic_ms<=?2))) OR " ++
+                "EXISTS (SELECT 1 FROM downlink_attempts a WHERE a.tenant_id=q.tenant_id AND " ++
+                "a.downlink_id=q.id AND a.status='submitted' AND a.deadline_monotonic_ms<=?2) OR " ++
+                "(q.status='queued' AND q.fport IS NOT NULL AND q.ack_required=1 AND " ++
+                "(q.ack_expires_at_ms<=?1 OR NOT EXISTS (SELECT 1 FROM device_activations d " ++
+                "WHERE d.tenant_id=q.tenant_id AND d.activation_id=q.activation_id AND d.ended_at IS NULL))) " ++
+                "ORDER BY q.tenant_id",
+            &.{ .{ .int = request.now_ms }, .{ .int = request.now_mono_ms } },
+        ) catch return .{ .err = .unavailable };
         defer tenants.deinit();
         var expired: std.ArrayList(ExpiredSchedule) = .empty;
         while (tenants.next() catch return .{ .err = .unavailable }) {
