@@ -23,6 +23,7 @@ const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
 const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
+const AttemptExpiry = @import("../runtime/attempt_expiry.zig");
 const Domain = @import("../domain.zig");
 
 const CachedReservation = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId, interval: TxSchedule.Interval };
@@ -41,7 +42,6 @@ const Serve = struct {
         arena: std.heap.ArenaAllocator,
     };
     const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, ?Store.DownlinkTx.GatewayAttempt, Store.Error);
-
     gpa: Allocator,
     config: CliConfig.Config,
     loop: c.uv_loop_t = undefined,
@@ -56,6 +56,7 @@ const Serve = struct {
     actor_shutdown_waiter: core.Promise(Actors.ActorSystem.Report).Waiter = .{ .task = .{ .run = onActorShutdown } },
     tx_schedule: TxSchedule.Schedule = undefined,
     tx_schedule_initialized: bool = false,
+    attempt_expiry: AttemptExpiry.Sweep = .{},
     reservation_snapshot: []CachedReservation = &.{},
     signals: [2]c.uv_signal_t = undefined,
     signals_initialized: usize = 0,
@@ -233,6 +234,7 @@ const Serve = struct {
         self.actor_system_initialized = true;
         self.tx_schedule = try TxSchedule.Schedule.create(self.gpa, self.actor_system, clock, 256, .{ .context = self, .call = scheduleNow }, .{ .context = self, .call = rebuildReservations });
         self.tx_schedule_initialized = true;
+        self.attempt_expiry.init(self.gpa, self.lns.?.storeService(), &self.tx_schedule);
     }
 
     fn loadReservationSnapshot(self: *Serve) anyerror!void {
@@ -314,13 +316,15 @@ const Serve = struct {
 
     fn poll(self: *Serve) void {
         if (!self.stopping) {
-            _ = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now()));
+            const now_ns: i64 = @intCast(self.uv_runtime.clock().now());
+            _ = self.currentGpsAnchor(now_ns);
+            self.attempt_expiry.poll(now_ns, time.milliTimestamp());
             return;
         }
         if (!self.stopping or self.released) return;
         const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
-        if (!rpc_drained or !lns_drained or self.class_c_pending != 0) return;
+        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or self.attempt_expiry.pending) return;
         if (self.actor_system_initialized) {
             if (!self.actor_shutdown_started) {
                 self.actor_shutdown_started = true;
