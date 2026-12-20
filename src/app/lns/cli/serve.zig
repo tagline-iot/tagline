@@ -20,6 +20,7 @@ const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
 const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
+const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 const Domain = @import("../domain.zig");
@@ -439,7 +440,7 @@ const Serve = struct {
 
     fn doneStationOutcome(request: *StationOutcomeRequest, outcome: StationOutcomeOp.Outcome) void {
         const serve = request.serve;
-        if (request.outcome == .rejected) if (outcome) |result| switch (result) {
+        if (StationTxOutcome.reservationDisposition(request.outcome) == .release) if (outcome) |result| switch (result) {
             .ok => |recorded| if (recorded) |attempt| if (serve.tx_schedule_initialized) {
                 serve.tx_schedule.release(request.gateway, .{ .tenant = attempt.tenant, .attempt = attempt.downlink_id });
             },

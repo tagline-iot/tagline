@@ -262,6 +262,43 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
         "27,'failed',5,NULL;");
 }
 
+test "lns_store: Basic Station outcomes correlate and retain reservation identity" {
+    var f: Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    const arena = f.arena();
+    var db = try support.openDb(f.tmp.path);
+    defer db.close();
+    try db.exec(s.fixture);
+    try s.insertSessionKeys(&db);
+    try db.exec("UPDATE gateways SET class_b_downlink = 1 WHERE tenant_id = 'alpha'");
+
+    const gps = domain.ClassB.GpsTime.ofUs(128_001_500).?;
+    const cases = [_]struct { correlation: i64, version: i64, counter: i64, outcome: domain.Attempt.Outcome, status: []const u8 }{
+        .{ .correlation = 61, .version = 1, .counter = 1, .outcome = .accepted, .status = "accepted" },
+        .{ .correlation = 62, .version = 2, .counter = 2, .outcome = .{ .rejected = .{ .unknown = "STATION_FAILED" } }, .status = "rejected" },
+    };
+    for (cases) |item| {
+        const queue_id = try ok("enqueue Station outcome downlink", DownlinkTx.enqueue(&db, arena, s.alpha, now_ms, request(item.correlation, .high, null, "gps")));
+        const attempt = try ok("commit Station outcome downlink", DownlinkTx.commitGps(&db, arena, s.alpha, queue_id, .{ .id = s.activation, .expected_version = s.revision(item.version) }, item.counter, "gps", gps, .{
+            .gateway = s.gateway,
+            .frequency_hz = 869_525_000,
+            .data_rate = .{ .lora = .{ .spreading_factor = 9, .bandwidth_hz = 125_000 } },
+            .coding_rate = "4/5",
+            .power_dbm = 14,
+            .handoff_deadline_ms = 100,
+            .outcome_deadline_ms = 200,
+        }, now_ms, 20));
+        try ok("record Station handoff", DownlinkTx.recordHandoff(&db, arena, s.alpha, attempt.attempt_id, now_ms, 50));
+
+        const wrong_gateway = DownlinkTx.recordOutcomeFromGateway(&db, arena, .{ .bits = s.gateway.bits ^ 1 }, attempt.attempt_id, now_ms, 60, item.outcome);
+        try check("wrong Station router cannot correlate", wrong_gateway == .ok and wrong_gateway.ok == null);
+        const result = DownlinkTx.recordOutcomeFromGateway(&db, arena, s.gateway, attempt.attempt_id, now_ms, 60, item.outcome);
+        try check("Station outcome returns reservation identity", result == .ok and result.ok != null and result.ok.?.tenant.eql(s.alpha) and result.ok.?.downlink_id == queue_id);
+        try expectStatus(arena, &db, "Station outcome status", "downlink_attempts", attempt.attempt_id, item.status);
+    }
+}
+
 test "lns_store schema: immediate downlinks" {
     var f: Fixture = .{};
     try f.init();
