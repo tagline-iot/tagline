@@ -92,6 +92,7 @@ pub const Submission = struct {
 pub const Callbacks = struct {
     context: *anyopaque,
     outcome_context: ?*anyopaque = null,
+    message_context: ?*anyopaque = null,
     authentication: root.Authentication,
     authenticate: *const fn (*anyopaque, bearer: []const u8) ?u64,
     router_config: *const fn (*anyopaque, router: u64) ?RouterSetup,

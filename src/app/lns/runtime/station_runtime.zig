@@ -167,7 +167,7 @@ pub const Runtime = struct {
 
     fn onMessage(context: *anyopaque, router: u64, message: @import("../../../lib/lorawan/basic_station.zig").Incoming) void {
         const self = fromContext(context);
-        self.forwarded.on_message(self.forwarded.context, router, message);
+        self.forwarded.on_message(self.forwarded.message_context orelse self.forwarded.context, router, message);
     }
 
     fn onConfirmedAsync(context: *anyopaque, router: u64, diid: i64, outcome: Server.Outcome, complete: Server.Service.Confirm) void {

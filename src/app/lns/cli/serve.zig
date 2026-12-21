@@ -21,7 +21,7 @@ const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
 const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
-const JoinDispatch = @import("../runtime/station_join_dispatch.zig");
+const JoinDispatch = @import("../runtime/join_dispatch.zig");
 const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
@@ -299,6 +299,8 @@ const Serve = struct {
             },
         };
         var station_callbacks = if (self.station_loaded) |*loaded| loaded.callbacks() else nullStationCallbacks(self);
+        station_callbacks.message_context = self;
+        station_callbacks.on_message = onStationMessage;
         station_callbacks.outcome_context = self;
         station_callbacks.on_outcome = onStationOutcome;
         station_callbacks.on_confirmed_async = onStationConfirmed;
@@ -382,8 +384,11 @@ const Serve = struct {
                 .utc_gps_offset_s = self.config.utc_gps_offset_s,
             };
             self.lns.?.attachStation(loaded.config, options) catch return error.StationListenerStart;
-            self.station_joins = .{ .gpa = self.gpa, .store = self.lns.?.storeService(), .client = self.join_runtime.client, .station = self.lns.?.stationService().?, .clock = clock, .schedule = &self.tx_schedule, .guard_us = self.config.class_b_guard_ms * std.time.us_per_ms };
             self.announceFmt("station listening on {s}:{d}", .{ loaded.config.bind_address, loaded.config.bind_port });
+        }
+        if (self.config.udp != null or self.station_loaded != null) {
+            self.station_joins = .{ .gpa = self.gpa, .store = self.lns.?.storeService(), .client = self.join_runtime.client, .station = self.lns.?.stationService(), .gateway = self.lns.?.gateway, .clock = clock, .schedule = &self.tx_schedule, .guard_us = self.config.class_b_guard_ms * std.time.us_per_ms };
+            self.station_joins.?.recover();
         }
         self.notifier.notifyStatus(&.{SdDaemon.ready}, "active");
         self.ready_notified = true;
@@ -485,7 +490,7 @@ const Serve = struct {
     fn attachUdp(self: *Serve) !void {
         const udp_config = self.config.udp orelse return;
         const listener_config = GwmpUdp.default_config;
-        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self, .observe_uplink = observeUplink };
+        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self, .observe_uplink = observeUplink, .transmit_ready = onGatewayTransmitReady };
         switch (udp_config) {
             .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
             .fd => |name| {
@@ -632,7 +637,10 @@ const Serve = struct {
         const self: *Serve = @ptrCast(@alignCast(context));
         if (self.stopping) return;
         if (outcome == .join_requested) {
-            if (self.station_joins) |*joins| joins.start(outcome.join_requested.logical, outcome.join_requested.correlation_id);
+            if (self.station_joins) |*joins| {
+                joins.recoverGateway(outcome.join_requested.logical.best.uplink.gateway);
+                joins.start(outcome.join_requested.logical, outcome.join_requested.correlation_id);
+            }
             return;
         }
         if (outcome != .class_c_discovered) return;
@@ -761,7 +769,14 @@ const Serve = struct {
     fn noStationSubmit(_: *anyopaque, submission: *Station.Service.Submission) void {
         submission.done();
     }
-    fn onStationMessage(_: *anyopaque, _: u64, _: BasicStation.Incoming) void {}
+    fn onStationMessage(context: *anyopaque, router: u64, _: BasicStation.Incoming) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        if (self.station_joins) |*joins| joins.recoverGateway(router);
+    }
+    fn onGatewayTransmitReady(context: *anyopaque, gateway: u64) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        if (self.station_joins) |*joins| joins.recoverGateway(gateway);
+    }
     fn noStationOutcome(_: *anyopaque, _: u64, _: i64, _: Station.Outcome) void {}
     fn noStationClose(_: *anyopaque, _: ?u64, _: Station.Termination) void {}
 

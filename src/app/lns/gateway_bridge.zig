@@ -245,6 +245,13 @@ pub const Bridge = struct {
         return self.send(now_ns, coding_rate, power_dbm, downlink, .join);
     }
 
+    /// Whether a gateway has sent a recent PULL_DATA and can receive a
+    /// downlink. Restart recovery uses this to leave handoffs pending until
+    /// the forwarder reconnects.
+    pub fn hasGatewayPath(self: *Bridge, now_ns: i64, gateway: u64) bool {
+        return self.listener.session.gatewayAddress(now_ns, Route.gatewayEui(@bitCast(gateway))) != null;
+    }
+
     fn send(self: *Bridge, now_ns: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
