@@ -9,8 +9,17 @@ const Server = @import("server.zig");
 const Tcp = @import("../../../lib/tcp/stream_listener.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const uv_c = @import("uv_c");
+const storage_db = @import("../../../lib/db/lns_storage/db.zig");
 
 const max_pem_bytes = 1_048_576;
+
+fn readPrivateKey(io: std.Io, gpa: Allocator, path: []const u8) ![]u8 {
+    const z = try gpa.dupeSentinel(u8, path, 0);
+    defer gpa.free(z);
+    var st: storage_db.Info = undefined;
+    if (storage_db.statPath(z, false, &st) != null or !st.isReg() or st.uid != std.c.geteuid() or st.mode & 0o077 != 0) return error.PrivateKeyPermissions;
+    return std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_pem_bytes));
+}
 
 fn hostText(gpa: Allocator, endpoint: Cli.Endpoint) Allocator.Error![]u8 {
     return switch (endpoint.host) {
@@ -35,7 +44,7 @@ pub fn listen(gpa: Allocator, loop: *uv_c.uv_loop_t, config: Cli.Rpc, backlog: c
             defer io_backend.deinit();
             const cert = try std.Io.Dir.cwd().readFileAlloc(io_backend.io(), tls_config.cert, gpa, .limited(max_pem_bytes));
             defer gpa.free(cert);
-            const key = try std.Io.Dir.cwd().readFileAlloc(io_backend.io(), tls_config.key, gpa, .limited(max_pem_bytes));
+            const key = try readPrivateKey(io_backend.io(), gpa, tls_config.key);
             defer gpa.free(key);
             const tls = try Tcp.TlsServer.init(.{ .cert_pem = cert, .key_pem = key });
             defer tls.deinit();

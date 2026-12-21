@@ -18,6 +18,8 @@ pub const Error = Allocator.Error || error{
     FileUnavailable,
 };
 
+pub const Diagnostic = struct { option: []const u8, message: []const u8 };
+
 pub const Loaded = struct {
     gpa: Allocator,
     config: Server.Service.Config,
@@ -68,52 +70,85 @@ pub const Loaded = struct {
     fn noClose(_: *anyopaque, _: ?u64, _: Server.Termination) void {}
 };
 
-fn read(gpa: Allocator, path: []const u8, private_file: bool) Error![]u8 {
+fn read(gpa: Allocator, path: []const u8, private_file: bool, option: []const u8, diagnostic: *?Diagnostic) Error![]u8 {
     return switch (try Credentials.readFile(gpa, path, private_file, 1_048_576)) {
         .ok => |value| value,
-        .err => error.FileUnavailable,
+        .err => |message| {
+            diagnostic.* = .{ .option = option, .message = message };
+            return error.FileUnavailable;
+        },
     };
 }
 
-fn parseCertificateMap(gpa: Allocator, contents: []const u8) Error!Server.CertificateCredentials {
+fn mapError(diagnostic: *?Diagnostic, message: []const u8) Error {
+    diagnostic.* = .{ .option = "--station-client-map", .message = message };
+    return error.InvalidCertificateMap;
+}
+
+fn parseCertificateMap(gpa: Allocator, contents: []const u8, diagnostic: *?Diagnostic) Error!Server.CertificateCredentials {
     var rows: std.ArrayList(Server.CertificateCredentials.Row) = .empty;
+    defer rows.deinit(gpa);
     var lines = std.mem.splitScalar(u8, contents, '\n');
-    var line_no: usize = 1;
-    const line_count = std.mem.count(u8, contents, "\n") + 1;
-    while (lines.next()) |line| : (line_no += 1) {
-        if (line.len == 0 and line_no == line_count) continue;
-        if (line.len == 0 or rows.items.len >= 4096) return error.InvalidCertificateMap;
-        const split = std.mem.indexOfScalar(u8, line, ' ') orelse return error.InvalidCertificateMap;
-        if (split == 0 or split + 1 >= line.len or std.mem.indexOfScalar(u8, line[split + 1 ..], ' ') != null) return error.InvalidCertificateMap;
-        const gateway = @import("domain.zig").Eui64.ofString(line[split + 1 ..]) catch return error.InvalidCertificateMap;
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (rows.items.len >= 4096) return mapError(diagnostic, "too many credential entries");
+        const split = std.mem.indexOfScalar(u8, line, ' ') orelse return mapError(diagnostic, "expected fingerprint and gateway EUI");
+        if (split == 0 or split + 1 >= line.len or std.mem.indexOfScalar(u8, line[split + 1 ..], ' ') != null) return mapError(diagnostic, "expected fingerprint and gateway EUI");
+        const gateway = @import("domain.zig").Eui64.ofString(line[split + 1 ..]) catch return mapError(diagnostic, "invalid gateway EUI");
         try rows.append(gpa, .{ .fingerprint_sha256 = line[0..split], .gateway = gateway.bits });
     }
-    if (rows.items.len == 0) return error.InvalidCertificateMap;
+    if (rows.items.len == 0) return mapError(diagnostic, "file is empty");
     return Server.CertificateCredentials.create(gpa, rows.items) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        else => error.InvalidCertificateMap,
+        else => mapError(diagnostic, "duplicate or invalid credential"),
     };
 }
 
 /// Read files, validate the TLS identity/key pair and construct the
 /// Station listener config. Keep the returned owner alive through shutdown.
 pub fn load(gpa: Allocator, station: Config.StationConfig) Error!Loaded {
+    var diagnostic: ?Diagnostic = null;
+    return loadWithDiagnostic(gpa, station, &diagnostic);
+}
+
+pub fn loadWithDiagnostic(gpa: Allocator, station: Config.StationConfig, diagnostic: *?Diagnostic) Error!Loaded {
     if (!Server.WssBase.valid(station.public_wss_base)) return error.InvalidConfiguration;
     if ((station.client_ca == null) != (station.client_map == null) or
         (station.credentials != null and station.client_ca != null)) return error.InvalidConfiguration;
-    const cert = try read(gpa, station.tls_cert, false);
+    const cert = try read(gpa, station.tls_cert, false, "--station-tls-cert", diagnostic);
     defer gpa.free(cert);
-    const key = try read(gpa, station.tls_key, true);
+    const key = try read(gpa, station.tls_key, true, "--station-tls-key", diagnostic);
     defer gpa.free(key);
     var ca: ?[]u8 = null;
     defer if (ca) |bytes| gpa.free(bytes);
-    if (station.client_ca) |path| ca = try read(gpa, path, false);
+    if (station.client_ca) |path| {
+        ca = try read(gpa, path, false, "--station-client-ca", diagnostic);
+        const count = Net.TlsServer.certificateCount(ca.?) catch |err| {
+            diagnostic.* = .{ .option = "--station-client-ca", .message = "invalid PEM certificates" };
+            return switch (err) {
+                error.OutOfMemory => error.OutOfMemory,
+                error.Unsupported => error.TlsUnsupported,
+                else => error.InvalidTlsMaterial,
+            };
+        };
+        if (count == 0) {
+            diagnostic.* = .{ .option = "--station-client-ca", .message = "no PEM certificates found" };
+            return error.InvalidTlsMaterial;
+        }
+    }
     var tls = Net.TlsServer.init(.{ .cert_pem = cert, .key_pem = key, .client_ca_pem = ca }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Unsupported => error.TlsUnsupported,
         else => error.InvalidTlsMaterial,
     };
     errdefer tls.deinit();
+    const public_host = Server.WssBase.hostname(station.public_wss_base) orelse return error.InvalidConfiguration;
+    const public_host_z = try gpa.dupeSentinel(u8, public_host, 0);
+    defer gpa.free(public_host_z);
+    if (!tls.matchesHost(public_host_z)) {
+        diagnostic.* = .{ .option = "--station-tls-cert", .message = "certificate Subject Alternative Name does not match --station-public-uri host" };
+        return error.InvalidTlsMaterial;
+    }
 
     var credentials: ?Credentials.Credentials = null;
     errdefer if (credentials) |*value| value.deinit(gpa);
@@ -125,9 +160,9 @@ pub fn load(gpa: Allocator, station: Config.StationConfig) Error!Loaded {
     var certificate_credentials: ?Server.CertificateCredentials = null;
     errdefer if (certificate_credentials) |*value| value.deinit(gpa);
     if (station.client_map) |path| {
-        const contents = try read(gpa, path, true);
+        const contents = try read(gpa, path, true, "--station-client-map", diagnostic);
         defer gpa.free(contents);
-        certificate_credentials = try parseCertificateMap(gpa, contents);
+        certificate_credentials = try parseCertificateMap(gpa, contents, diagnostic);
     }
 
     const host = try std.fmt.allocPrint(gpa, "{f}", .{station.bind.host});
@@ -158,4 +193,4 @@ pub fn load(gpa: Allocator, station: Config.StationConfig) Error!Loaded {
 // PORT STATUS
 // source: bin/lns/station_listener.ml
 // status: TLS/key checks, client CA, bearer credentials, certificate map and
-//         Station listener limits are ported; public-URI SAN matching remains.
+//         Station listener limits and public-URI SAN matching are ported.

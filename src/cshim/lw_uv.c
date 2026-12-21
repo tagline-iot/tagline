@@ -10,6 +10,7 @@
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #endif
 
 struct lw_loop {};
@@ -635,6 +636,45 @@ fail:
     (void)cert_pem; (void)cert_len; (void)key_pem; (void)key_len;
     (void)client_ca_pem; (void)client_ca_len; (void)verify_time; (void)out_server;
     return UV_ENOTSUP;
+#endif
+}
+
+int lw_tls_pem_certificate_count(const char *pem, size_t len) {
+#if TAGLINE_HAS_OPENSSL
+    if (len > INT_MAX) return UV_EINVAL;
+    BIO *bio = BIO_new_mem_buf(pem, (int)len);
+    if (bio == NULL) return UV_ENOMEM;
+    int count = 0;
+    for (;;) {
+        X509 *cert = PEM_read_bio_X509(bio, NULL, NULL, NULL);
+        if (cert == NULL) break;
+        count++;
+        X509_free(cert);
+    }
+    unsigned long failure = ERR_peek_last_error();
+    if (failure != 0 && ERR_GET_REASON(failure) != PEM_R_NO_START_LINE) count = UV_EINVAL;
+    ERR_clear_error();
+    BIO_free(bio);
+    return count;
+#else
+    (void)pem; (void)len;
+    return UV_ENOTSUP;
+#endif
+}
+
+int lw_tls_server_matches_host(lw_tls_server *server, const char *host) {
+#if TAGLINE_HAS_OPENSSL
+    X509 *leaf = SSL_CTX_get0_certificate(server->ctx);
+    if (leaf == NULL) return 0;
+    struct sockaddr_storage address;
+    if (uv_ip4_addr(host, 0, (struct sockaddr_in *)&address) == 0 ||
+        uv_ip6_addr(host, 0, (struct sockaddr_in6 *)&address) == 0)
+        return X509_check_ip_asc(leaf, host, 0) == 1;
+    return X509_check_host(leaf, host, 0,
+        X509_CHECK_FLAG_NEVER_CHECK_SUBJECT | X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS, NULL) == 1;
+#else
+    (void)server; (void)host;
+    return 0;
 #endif
 }
 

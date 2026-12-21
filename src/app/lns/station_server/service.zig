@@ -99,6 +99,7 @@ pub const Callbacks = struct {
     submit_uplink: *const fn (*anyopaque, *Submission) void,
     on_message: *const fn (*anyopaque, router: u64, Bs.Incoming) void,
     on_outcome: *const fn (*anyopaque, router: u64, diid: i64, root.Outcome) void,
+    on_confirmed_async: ?*const fn (*anyopaque, router: u64, diid: i64, root.Outcome, Confirm) void = null,
     on_close: *const fn (*anyopaque, router: ?u64, Termination) void,
 };
 
@@ -165,6 +166,7 @@ closures: std.ArrayList(struct { termination: Termination, value: u62 }) = .empt
 confirmations: root.ConfirmationCounts = .{},
 unsupported_messages: u62 = 0,
 rejected_uplinks: u62 = 0,
+received_uplinks: u62 = 0,
 dropped_timesync: u62 = 0,
 active: Policy.Routes(*Connection) = .empty,
 next_serial: u64 = 1,
@@ -418,6 +420,10 @@ pub fn ingressCounts(self: *const Service) root.IngressCounts {
     };
 }
 
+pub fn successfulUplinks(self: *const Service) u62 {
+    return self.received_uplinks;
+}
+
 pub fn activeConnections(self: *const Service) usize {
     return self.active_connections;
 }
@@ -577,6 +583,7 @@ pub const Connection = struct {
     held: ?Bs.Incoming = null,
     processing: bool = false,
     admission_pending: bool = false,
+    confirmation_pending: bool = false,
     transport_closed: bool = false,
     accept_key: [24]u8 = undefined,
 
@@ -739,7 +746,7 @@ pub const Connection = struct {
         if (self.processing) return;
         self.processing = true;
         defer self.processing = false;
-        while (self.live() and self.submission == null) {
+        while (self.live() and self.submission == null and !self.confirmation_pending) {
             const progressed = switch (self.state) {
                 .http => self.processHttp(),
                 .admission => false,
@@ -1061,6 +1068,7 @@ pub const Connection = struct {
                         self.submission = submission;
                         self.held = message;
                         service.ingress_work += 1;
+                        service.received_uplinks = count(service.received_uplinks);
                         service.callbacks.submit_uplink(service.callbacks.context, submission);
                         if (self.submission != null and !submission.completed) {
                             self.transport.vtable.read_stop(self.transport.context);
@@ -1179,6 +1187,21 @@ pub const Connection = struct {
         service.queue.post(&self.writer_task);
     }
 
+    fn onConfirmationDone(context: *anyopaque) void {
+        const self: *Connection = @ptrCast(@alignCast(context));
+        std.debug.assert(self.confirmation_pending);
+        self.confirmation_pending = false;
+        self.service.ingress_work -= 1;
+        self.service.work_changed.broadcast();
+        if (!self.live()) {
+            if (self.transport_closed and !self.admission_pending) self.destroy();
+            return;
+        }
+        if (self.processing) return;
+        self.transport.vtable.read_start(self.transport.context, self);
+        self.process();
+    }
+
     fn confirm(self: *Connection, tx: Bs.Dntxed) void {
         const service = self.service;
         self.expire(service.monoMs());
@@ -1192,7 +1215,12 @@ pub const Connection = struct {
             service.confirmed = count(service.confirmed);
             const on_confirm = entry.on_confirm;
             self.unref(entry);
-            service.callbacks.on_outcome(service.callbacks.context, self.router, tx.diid, .{ .confirmed = tx });
+            if (service.callbacks.on_confirmed_async) |callback| {
+                self.confirmation_pending = true;
+                service.ingress_work += 1;
+                callback(service.callbacks.context, self.router, tx.diid, .{ .confirmed = tx }, .{ .context = self, .run = onConfirmationDone });
+                if (self.confirmation_pending and self.live()) self.transport.vtable.read_stop(self.transport.context);
+            } else service.callbacks.on_outcome(service.callbacks.context, self.router, tx.diid, .{ .confirmed = tx });
             if (on_confirm) |c| c.run(c.context);
             return;
         }
@@ -1379,7 +1407,7 @@ pub const Connection = struct {
 
     pub fn transportClosed(self: *Connection) void {
         self.transport_closed = true;
-        if (!self.admission_pending) self.destroy();
+        if (!self.admission_pending and !self.confirmation_pending) self.destroy();
     }
 };
 

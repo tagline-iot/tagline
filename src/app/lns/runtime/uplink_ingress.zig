@@ -24,10 +24,11 @@ pub const Completion = struct {
     call: *const fn (*anyopaque, Outcome) void,
 };
 
-/// `class_c_discovered.work` is valid only for the duration of the callback;
-/// consumers that retain it must copy the payload and gateway list.
+/// Borrowed join aggregates and Class C work remain valid for the duration
+/// of the callback. Consumers that retain them must copy the payload and receptions.
 pub const Outcome = union(enum) {
     processed: Pipeline.Outcome,
+    join_requested: struct { logical: Domain.Dedup.LogicalUplink, correlation_id: Domain.CorrelationId },
     class_c_discovered: struct { accepted: Pipeline.Accepted, work: ?ClassC.Work },
     class_c_discovery_failed: Store.Error,
     queue_rejected: enum { overloaded, unavailable },
@@ -73,7 +74,7 @@ const Submitted = struct {
         switch (result) {
             .ok => |processed| switch (processed) {
                 .accepted => |accepted| {
-                    self.discoverClassC(accepted);
+                    if (self.discoverClassC(accepted)) return;
                     self.destroy();
                     return;
                 },
@@ -126,15 +127,15 @@ const Submitted = struct {
         }
     };
 
-    fn discoverClassC(self: *Submitted, accepted: Pipeline.Accepted) void {
+    fn discoverClassC(self: *Submitted, accepted: Pipeline.Accepted) bool {
         const discovery = self.gpa.create(Discovery) catch {
             self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
-            return;
+            return false;
         };
         const operation = self.gpa.create(DiscoveryOp) catch {
             self.gpa.destroy(discovery);
             self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
-            return;
+            return false;
         };
         discovery.* = .{ .submitted = self, .accepted = accepted, .arena = std.heap.ArenaAllocator.init(self.gpa), .operation = operation };
         operation.* = .{ .context = discovery, .operation = Discovery.run, .done = Discovery.done };
@@ -146,8 +147,9 @@ const Submitted = struct {
                 .unavailable => error.StoreUnavailable,
                 .job_error => error.UnexpectedJobError,
             } });
-            return;
+            return false;
         }
+        return true;
     }
 
     fn destroy(self: *Submitted) void {
@@ -296,6 +298,11 @@ pub const Ingress = struct {
             completion.call(completion.context, .{ .worker_failed = err });
             return;
         };
+        const phy = @import("../../../lib/lorawan/codec/phy_payload.zig").decode(null, logical.phy_payload);
+        if (phy == .ok and phy.ok.payload == .join_request) {
+            completion.call(completion.context, .{ .join_requested = .{ .logical = logical, .correlation_id = metadata.correlation_id } });
+            return;
+        }
         const request: Pipeline.Request = .{
             .arena = allocator,
             .logical = logical,
@@ -316,6 +323,8 @@ pub const Ingress = struct {
             return;
         };
         submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .now_ms = metadata.now_ms, .store = self.store, .operation = operation, .owned_payload = owned_aggregate.phy_payload };
+        // The allocator context must point to the arena in the heap-owned job.
+        submitted.request.arena = submitted.arena.allocator();
         operation.* = .{ .context = submitted, .operation = Submitted.run, .done = Submitted.done };
         if (operation.write(self.store, .normal)) |rejected| switch (rejected) {
             .overloaded => completion.call(completion.context, .{ .queue_rejected = .overloaded }),

@@ -41,6 +41,16 @@ const env_names = [_][*:0]const u8{ "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"
 
 /// `take_listen_fd`.
 pub fn takeListenFd(name: []const u8) Taken {
+    return takeListenFdImpl(name, true);
+}
+
+/// Like `takeListenFd`, but leaves socket activation variables in the
+/// process environment for runtimes that scan it lazily from worker threads.
+pub fn takeListenFdPreservingEnvironment(name: []const u8) Taken {
+    return takeListenFdImpl(name, false);
+}
+
+fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
     // Copy the values before unsetting them: unsetenv may free them.
     var copies: [3][4096]u8 = undefined;
     var values: [3]?[]const u8 = undefined;
@@ -51,7 +61,7 @@ pub fn takeListenFd(name: []const u8) Taken {
             break :blk copies[i][0..len];
         } else null;
     }
-    for (env_names) |n| unix.unset(n);
+    if (clear_environment) for (env_names) |n| unix.unset(n);
     var msg: Message = .{};
     var out: [sd.max_listen_fds]sd.ListenFd = undefined;
     const fds = switch (sd.listenFds(.{ .pid = std.c.getpid(), .listen_pid = values[0], .listen_fds = values[1], .listen_fdnames = values[2] }, &out)) {
@@ -113,6 +123,16 @@ pub const Notifier = struct {
     socket: ?c_int = null,
 
     pub fn init() Notifier {
+        return initWithEnvironmentCleanup(true);
+    }
+
+    /// Read `NOTIFY_SOCKET` without mutating environ. Useful when a threaded
+    /// std.Io backend may initialize its environment view after this call.
+    pub fn initPreservingEnvironment() Notifier {
+        return initWithEnvironmentCleanup(false);
+    }
+
+    fn initWithEnvironmentCleanup(clear_environment: bool) Notifier {
         var self: Notifier = .{};
         var copy: [sd.max_notify_address_bytes + 2]u8 = undefined;
         const value: ?[]const u8 = if (unix.getenv("NOTIFY_SOCKET")) |v| blk: {
@@ -120,7 +140,7 @@ pub const Notifier = struct {
             @memcpy(copy[0..len], v[0..len]);
             break :blk copy[0..len];
         } else null;
-        unix.unset("NOTIFY_SOCKET");
+        if (clear_environment) unix.unset("NOTIFY_SOCKET");
         const v = value orelse return self;
         switch (sd.notifyAddress(v)) {
             .ok => |a| {

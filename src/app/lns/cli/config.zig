@@ -47,6 +47,10 @@ pub const Raw = struct {
     join_socket: ?[]const u8 = null,
     join_db: ?[]const u8 = null,
     join_timeout: f64 = 1,
+    stop_on_stdin_eof: bool = false,
+    drain_timeout: f64 = 2,
+    metrics_listen: ?Endpoint = null,
+    rpc_max_connections: i64 = 64,
     event_retention: f64 = default_event_retention,
     utc_gps_offset_s: i64 = 18,
     gps_anchor_refresh_s: i64 = 60,
@@ -64,6 +68,10 @@ pub const Config = struct {
     rpc: []const Rpc,
     join: Join,
     join_timeout: f64,
+    stop_on_stdin_eof: bool,
+    drain_timeout: f64,
+    metrics_listen: ?Endpoint,
+    rpc_max_connections: usize,
     event_retention: f64,
     utc_gps_offset_s: i64,
     gps_anchor_refresh_s: i64,
@@ -202,7 +210,7 @@ pub fn validate(arena: Allocator, raw: Raw) Allocator.Error!Result(Config, []con
         if (try checkPath(arena, "--rpc-tls-key", key)) |err| return .{ .err = err };
         try appendRpc(arena, &rpc, .{ .tls = .{ .endpoint = endpoint, .cert = cert, .key = key } });
     } else if (raw.rpc_tls_cert != null or raw.rpc_tls_key != null) return .{ .err = "options --rpc-tls-listen, --rpc-tls-cert and --rpc-tls-key must be supplied together" };
-    if (rpc.items.len == 0) return .{ .err = "required option --rpc-unix, --rpc-listen or --rpc-tls-listen is missing" };
+    if (rpc.items.len == 0) return .{ .err = "--rpc-unix, --rpc-listen or --rpc-tls-listen is missing" };
 
     const join: Join = switch (raw.join_mode) {
         .socket => blk: {
@@ -246,6 +254,9 @@ pub fn validate(arena: Allocator, raw: Raw) Allocator.Error!Result(Config, []con
     }
 
     if (!(std.math.isFinite(raw.join_timeout) and raw.join_timeout > 0 and raw.join_timeout < 5)) return .{ .err = "--join-timeout must be greater than 0 and less than 5 seconds" };
+    if (!(std.math.isFinite(raw.drain_timeout) and raw.drain_timeout > 0)) return .{ .err = "--drain-timeout must be a positive number of seconds" };
+    if (raw.rpc_max_connections <= 0) return .{ .err = "--rpc-max-connections must be a positive integer" };
+    if (raw.metrics_listen) |endpoint| if (!isLoopback(endpoint.host)) return .{ .err = "--metrics-listen must use a loopback address" };
     if (raw.utc_gps_offset_s < 0) return .{ .err = "--utc-gps-offset-s must be non-negative" };
     if (raw.gps_anchor_refresh_s <= 0 or raw.gps_anchor_refresh_s > 9_223_372_036) return .{ .err = "--gps-anchor-refresh-s must be positive and fit in monotonic nanoseconds" };
     if (raw.gps_anchor_max_skew_ms <= 0) return .{ .err = "--gps-anchor-max-skew-ms must be positive" };
@@ -261,6 +272,10 @@ pub fn validate(arena: Allocator, raw: Raw) Allocator.Error!Result(Config, []con
         .rpc = try rpc.toOwnedSlice(arena),
         .join = join,
         .join_timeout = raw.join_timeout,
+        .stop_on_stdin_eof = raw.stop_on_stdin_eof,
+        .drain_timeout = raw.drain_timeout,
+        .metrics_listen = raw.metrics_listen,
+        .rpc_max_connections = @intCast(raw.rpc_max_connections),
         .event_retention = raw.event_retention,
         .utc_gps_offset_s = raw.utc_gps_offset_s,
         .gps_anchor_refresh_s = raw.gps_anchor_refresh_s,

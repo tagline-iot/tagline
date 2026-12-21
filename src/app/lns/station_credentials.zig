@@ -96,7 +96,8 @@ pub fn readFile(gpa: Allocator, path: []const u8, private_file: bool, max_size: 
     if (private_file and (stat.uid != std.c.geteuid() or stat.mode & 0o077 != 0)) return .{ .err = "must be owned by the effective user and private (mode 0600 or stricter)" };
     if (stat.size > max_size) return .{ .err = "file is too large" };
     const bytes = try gpa.alloc(u8, max_size + 1);
-    errdefer gpa.free(bytes);
+    var transferred = false;
+    defer if (!transferred) gpa.free(bytes);
     var len: usize = 0;
     while (len <= max_size) {
         const n = std.c.read(fd, bytes[len..].ptr, max_size + 1 - len);
@@ -105,7 +106,9 @@ pub fn readFile(gpa: Allocator, path: []const u8, private_file: bool, max_size: 
         len += @intCast(n);
     }
     if (len > max_size) return .{ .err = "file is too large" };
-    return .{ .ok = try gpa.realloc(bytes, len) };
+    const contents = try gpa.realloc(bytes, len);
+    transferred = true;
+    return .{ .ok = contents };
 }
 
 pub fn load(gpa: Allocator, path: []const u8) (Allocator.Error || error{MalformedCredentials})!Credentials {

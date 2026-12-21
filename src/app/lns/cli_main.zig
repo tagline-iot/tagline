@@ -12,6 +12,7 @@ const argv = @import("cli_main/argv.zig");
 const lorawan = @import("lorawan_cli.zig").Command;
 const lns = @import("cli/command.zig");
 const lns_serve = @import("cli/serve.zig");
+const lns_init = @import("cli/init.zig");
 
 /// The `lns` application with its validated serve command.
 pub const lns_cmd: argv.Command = lns.cmd;
@@ -46,6 +47,7 @@ pub const Prepared = union(enum) {
     exit: u8,
     lorawan_serve: lorawan.ServeArgs,
     lns_serve: @import("cli/config.zig").Config,
+    lns_init: lns.InitArgs,
     lns,
 };
 
@@ -64,9 +66,19 @@ pub fn prepare(arena: Allocator, prog: []const u8, args: []const []const u8, out
             return .{ .exit = argv.exit_usage };
         },
         .run => |r| {
-            if (r.path.len >= 2 and r.path.items[1] == &lns.cmd) {
-                if (r.path.len < 3 or r.path.items[2] != &lns.serve_cmd) return .lns;
+            if (r.path.len >= 2 and std.mem.eql(u8, r.path.items[1].name, lns.cmd.name)) {
                 var matches = r.matches;
+                if (r.path.len >= 3 and std.mem.eql(u8, r.path.items[2].name, lns.init_cmd.name)) {
+                    const args_init = lns.initArgs(&matches) catch |e| switch (e) {
+                        error.Usage => {
+                            try argv.writeUsageError(err, prog, r.path, matches.message);
+                            return .{ .exit = argv.exit_usage };
+                        },
+                        error.OutOfMemory => return error.OutOfMemory,
+                    };
+                    return .{ .lns_init = args_init };
+                }
+                if (r.path.len < 3 or !std.mem.eql(u8, r.path.items[2].name, lns.serve_cmd.name)) return .lns;
                 const config = lns.serveArgs(&matches) catch |e| switch (e) {
                     error.Usage => {
                         try argv.writeUsageError(err, prog, r.path, matches.message);
@@ -104,6 +116,15 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
         .exit => |code| code,
         .lorawan_serve => |a| lorawan.runServe(gpa, a),
         .lns_serve => |config| lns_serve.run(gpa, config),
+        .lns_init => |a| blk: {
+            lns_init.run(gpa, a.db, a.key_file) catch |e| {
+                var message: [256]u8 = undefined;
+                const rendered = std.fmt.bufPrint(&message, "lns init: {s}\n", .{lns_init.message(e)}) catch "lns init failed\n";
+                writeAll(2, rendered);
+                break :blk 1;
+            };
+            break :blk 0;
+        },
         .lns => blk: {
             err.clearRetainingCapacity();
             err.writer.print("{s}: the lns application is not available in this build\n", .{prog}) catch {};
@@ -115,6 +136,6 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
 
 // PORT STATUS
 // source: bin/cli.ml
-// status: partial: `lorawan` only; `lns` is listed but its commands come
-//   with `lns_cli` (tier 8)
+// status: partial: `lorawan` and `lns init` are dispatched; `lns serve`
+//   lifecycle remains in progress
 // divergences: the program name is the executable's (`tagline`), not `cli`

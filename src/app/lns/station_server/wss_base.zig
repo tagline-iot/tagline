@@ -79,6 +79,12 @@ fn split(base: []const u8) ?Parts {
     return .{ .host = host, .port = port, .path = rest[authority_end..] };
 }
 
+/// The host used for TLS certificate identity validation, without IPv6 brackets.
+pub fn hostname(base: []const u8) ?[]const u8 {
+    const host = (split(base) orelse return null).host;
+    return if (host[0] == '[') host[1 .. host.len - 1] else host;
+}
+
 /// Checks the public discovery endpoint without opening a socket.
 pub fn valid(base: []const u8) bool {
     return split(base) != null;

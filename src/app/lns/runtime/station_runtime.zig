@@ -8,6 +8,7 @@ const Server = @import("../station_server.zig");
 const IngressMod = @import("uplink_ingress.zig");
 const StationIngress = @import("station_ingress.zig");
 const Admission = @import("station_admission.zig");
+const StoreAdmission = @import("../station_admission.zig");
 
 pub const Config = struct {
     max_pending_uplinks: usize,
@@ -30,6 +31,7 @@ pub const Runtime = struct {
     adapter: StationIngress.Adapter,
     forwarded: Server.Service.Callbacks,
     admission: Admission.Adapter,
+    store_path: []u8,
     timer: core.Clock.Timer = .{ .task = .{ .run = onTimer } },
     stopped: bool = false,
 
@@ -43,8 +45,12 @@ pub const Runtime = struct {
         store: *Store.Service.Service,
         upstream: Server.Service.Callbacks,
         config: Config,
+        store_path: []const u8,
     ) Error!void {
-        const ingress = try IngressMod.Ingress.create(gpa, store, config.max_pending_uplinks, config.dedup_window_ns, config.metadata);
+        var ingress = try IngressMod.Ingress.create(gpa, store, config.max_pending_uplinks, config.dedup_window_ns, config.metadata);
+        errdefer ingress.deinit();
+        const path = try gpa.dupe(u8, store_path);
+        errdefer gpa.free(path);
         self.* = .{
             .gpa = gpa,
             .clock = clock,
@@ -52,7 +58,8 @@ pub const Runtime = struct {
             .ingress = ingress,
             .adapter = undefined,
             .forwarded = upstream,
-            .admission = .{ .gpa = gpa, .store = store },
+            .admission = .{ .gpa = gpa, .store_path = path },
+            .store_path = path,
         };
         self.adapter = .{
             .gpa = gpa,
@@ -79,6 +86,7 @@ pub const Runtime = struct {
     pub fn deinit(self: *Runtime) void {
         self.clock.cancel(&self.timer);
         self.ingress.deinit();
+        self.gpa.free(self.store_path);
         self.* = undefined;
     }
 
@@ -93,7 +101,16 @@ pub const Runtime = struct {
         result.router_config_async = self.admission.callbacks();
         result.on_message = onMessage;
         result.on_outcome = onOutcome;
+        if (result.on_confirmed_async != null) result.on_confirmed_async = onConfirmedAsync;
         result.on_close = onClose;
+        return result;
+    }
+
+    /// UDP and Station share the deduplication timer. Every observation must
+    /// keep the timer armed even when no further packets arrive.
+    pub fn ingest(self: *Runtime, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64) IngressMod.Ingested {
+        const result = self.ingress.ingest(uplink, received_mono_ns, self.adapter.completion);
+        self.armTimer();
         return result;
     }
 
@@ -109,9 +126,10 @@ pub const Runtime = struct {
 
     fn armTimer(self: *Runtime) void {
         if (self.stopped) return;
+        self.clock.cancel(&self.timer);
         if (self.ingress.nextDeadlineNs()) |deadline| {
             self.clock.sleepUntil(&self.timer, @intCast(@max(deadline, 0)));
-        } else self.clock.cancel(&self.timer);
+        }
     }
 
     fn onTimer(task: *core.Task) void {
@@ -133,7 +151,8 @@ pub const Runtime = struct {
 
     fn routerConfig(context: *anyopaque, router: u64) ?Server.Service.RouterSetup {
         const self = fromContext(context);
-        return self.forwarded.router_config(self.forwarded.context, router);
+        if (!StoreAdmission.knownRouter(self.gpa, self.store_path, router)) return null;
+        return .{ .config = .{ .json = "" }, .data_rates = &.{} };
     }
 
     fn submitUplink(context: *anyopaque, submission: *Server.Service.Submission) void {
@@ -149,6 +168,11 @@ pub const Runtime = struct {
     fn onMessage(context: *anyopaque, router: u64, message: @import("../../../lib/lorawan/basic_station.zig").Incoming) void {
         const self = fromContext(context);
         self.forwarded.on_message(self.forwarded.context, router, message);
+    }
+
+    fn onConfirmedAsync(context: *anyopaque, router: u64, diid: i64, outcome: Server.Outcome, complete: Server.Service.Confirm) void {
+        const self = fromContext(context);
+        self.forwarded.on_confirmed_async.?(self.forwarded.outcome_context orelse self.forwarded.context, router, diid, outcome, complete);
     }
 
     fn onOutcome(context: *anyopaque, router: u64, diid: i64, outcome: Server.Outcome) void {

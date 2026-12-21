@@ -9,6 +9,8 @@ const ipaddr = @import("../../../lib/compat/ipaddr.zig");
 const ocaml = @import("../../../lib/compat/ocaml_parse.zig");
 
 const options = struct {
+    const init_db = 0;
+    const init_key_file = 1;
     const db = 0;
     const udp = 1;
     const udp_fd = 2;
@@ -37,6 +39,11 @@ const options = struct {
     const join_db = 25;
     const join_timeout = 26;
     const dev = 27;
+    const stop_on_stdin_eof = 28;
+    const drain_timeout = 29;
+    const verbosity = 30;
+    const metrics = 31;
+    const rpc_max_connections = 32;
 };
 
 const exits = argv.withDefaults(&.{.{ .code = 1, .doc = "on startup or runtime failure." }});
@@ -74,13 +81,39 @@ pub const serve_cmd: argv.Command = .{
         .{ .long = "join-db", .kind = .opt, .docv = "PATH", .doc = "In-process join database." },
         .{ .long = "join-timeout", .kind = .opt, .docv = "SECONDS", .absent = "1", .doc = "Join service call timeout." },
         .{ .long = "dev", .kind = .flag_all, .doc = "Allow development-only runtime modes." },
+        .{ .long = "stop-on-stdin-eof", .kind = .flag_all, .doc = "Drain and stop when standard input reaches EOF." },
+        .{ .long = "drain-timeout", .kind = .opt, .docv = "SECONDS", .absent = "2", .doc = "Shutdown budget for open LNS and RPC connections." },
+        .{ .long = "verbose", .short = 'v', .kind = .flag_all, .doc = "Log more: once for info, twice for debug." },
+        .{ .long = "metrics-listen", .kind = .opt, .docv = "ADDR:PORT", .doc = "Loopback Prometheus metrics listener." },
+        .{ .long = "rpc-max-connections", .kind = .opt, .docv = "N", .absent = "64", .doc = "Maximum simultaneous RPC connections." },
     },
 };
+
+pub const init_cmd: argv.Command = .{
+    .name = "init",
+    .doc = "Initialize the database and its local operator key.",
+    .exits = &exits,
+    .options = &.{
+        .{ .long = "db", .kind = .opt, .docv = "PATH", .doc = "LNS SQLite database." },
+        .{ .long = "operator-key-file", .kind = .opt, .docv = "PATH", .doc = "Private local operator key file." },
+    },
+};
+
+pub const InitArgs = struct { db: []const u8, key_file: []const u8 };
+pub fn initArgs(m: *argv.Matches) argv.Matches.Error!InitArgs {
+    return .{ .db = (try m.single(options.init_db, {}, stringConv)) orelse {
+        m.message = "required option --db is missing";
+        return error.Usage;
+    }, .key_file = (try m.single(options.init_key_file, {}, stringConv)) orelse {
+        m.message = "required option --operator-key-file is missing";
+        return error.Usage;
+    } };
+}
 
 pub const cmd: argv.Command = .{
     .name = "lns",
     .doc = "LoRaWAN network server with storage, join service and RPC",
-    .children = &.{&serve_cmd},
+    .children = &.{ &init_cmd, &serve_cmd },
 };
 
 const Conv = argv.Matches.Converted;
@@ -111,6 +144,12 @@ fn intConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(i64) {
     return .{ .ok = ocaml.intOfString(value) orelse return .{ .err = "expected an integer" } };
 }
 
+fn positiveIntConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(i64) {
+    const number = ocaml.intOfString(value) orelse return .{ .err = "must be a positive integer" };
+    if (number <= 0 or number > 1_000_000) return .{ .err = "must be a positive integer" };
+    return .{ .ok = number };
+}
+
 fn secondsConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(f64) {
     const number = ocaml.floatOfString(value) orelse return .{ .err = "must be a positive number of seconds" };
     if (!std.math.isFinite(number) or number <= 0) return .{ .err = "must be a positive number of seconds" };
@@ -120,7 +159,7 @@ fn secondsConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(f6
 fn modeConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(Config.JoinMode) {
     if (std.mem.eql(u8, value, "socket")) return .{ .ok = .socket };
     if (std.mem.eql(u8, value, "in-process")) return .{ .ok = .in_process };
-    return .{ .err = "must be one of socket or in-process" };
+    return .{ .err = "invalid value (must be one of socket or in-process)" };
 }
 
 pub fn serveArgs(m: *argv.Matches) argv.Matches.Error!Config.Config {
@@ -153,6 +192,11 @@ pub fn serveArgs(m: *argv.Matches) argv.Matches.Error!Config.Config {
     raw.join_db = try m.single(options.join_db, {}, stringConv);
     raw.join_timeout = (try m.single(options.join_timeout, {}, secondsConv)) orelse 1;
     raw.dev = (try m.flagCount(options.dev)) != 0;
+    raw.stop_on_stdin_eof = (try m.flagCount(options.stop_on_stdin_eof)) != 0;
+    raw.drain_timeout = (try m.single(options.drain_timeout, {}, secondsConv)) orelse 2;
+    _ = try m.flagCount(options.verbosity);
+    raw.metrics_listen = try m.single(options.metrics, {}, endpointConv);
+    raw.rpc_max_connections = (try m.single(options.rpc_max_connections, {}, positiveIntConv)) orelse 64;
     return switch (try Config.validate(m.arena, raw)) {
         .ok => |config| config,
         .err => |message| {

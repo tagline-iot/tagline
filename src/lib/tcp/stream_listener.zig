@@ -55,6 +55,19 @@ pub const TlsServer = struct {
         };
     }
 
+    pub fn certificateCount(pem: []const u8) Error!usize {
+        const count = lw.lw_tls_pem_certificate_count(pem.ptr, pem.len);
+        return switch (count) {
+            uv.UV_ENOTSUP => error.Unsupported,
+            uv.UV_ENOMEM => error.OutOfMemory,
+            else => if (count < 0) error.InvalidTlsMaterial else @intCast(count),
+        };
+    }
+
+    pub fn matchesHost(self: TlsServer, host: [:0]const u8) bool {
+        return lw.lw_tls_server_matches_host(self.handle, host.ptr) == 1;
+    }
+
     /// Listeners keep their own reference.
     pub fn deinit(self: TlsServer) void {
         lw.lw_tls_server_free(self.handle);

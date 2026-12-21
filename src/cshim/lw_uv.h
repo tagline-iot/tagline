@@ -101,6 +101,10 @@ int lw_tls_server_new(
     int64_t verify_time,
     lw_tls_server **out_server);
 void lw_tls_server_free(lw_tls_server *server);
+/* Count PEM certificates, or return a negative libuv error. */
+int lw_tls_pem_certificate_count(const char *pem, size_t len);
+/* Match the leaf certificate's DNS or IP subject alternative name. */
+int lw_tls_server_matches_host(lw_tls_server *server, const char *host);
 
 /*
  * Listens on an IPv4 or IPv6 literal. Accepted connections report failures

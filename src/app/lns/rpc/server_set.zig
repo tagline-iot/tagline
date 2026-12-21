@@ -103,6 +103,13 @@ pub const ServerSet = struct {
         }
     }
 
+    /// Cancel active RPC connections after the configured drain budget.
+    /// Already stopped listeners are left alone.
+    pub fn cancel(self: *ServerSet) void {
+        self.stopping = true;
+        for (self.slots) |*slot| if (slot.server) |server| server.cancel(Binding.onStopped);
+    }
+
     pub fn drained(self: *const ServerSet) bool {
         return self.stopping and self.active_servers == 0;
     }

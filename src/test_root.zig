@@ -36,6 +36,7 @@ test {
     _ = @import("lib/compat/test/golden_test.zig");
     _ = @import("lib/compat/ocaml_parse.zig");
     _ = @import("app/lns/cli_main/test/argv_test.zig");
+    _ = @import("app/lns/cli/init_test.zig");
     _ = @import("app/lns/lorawan_cli.zig");
     _ = @import("app/lns/lorawan_cli/test/listen_test.zig");
     _ = @import("app/lns/lorawan_cli/test/systemd_test.zig");

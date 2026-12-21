@@ -178,7 +178,7 @@ pub const Bridge = struct {
                 self.counters.rxpk_rejected += data.rejected;
                 for (data.uplinks) |uplink| {
                     if (self.callbacks.observe_uplink) |observe| observe(self.callbacks.context, uplink, received_at);
-                    switch (self.runtime.ingress.ingest(uplink, received_at, self.runtime.adapter.completion)) {
+                    switch (self.runtime.ingest(uplink, received_at)) {
                         .started, .aggregated => self.counters.uplinks_submitted += 1,
                         else => {},
                     }

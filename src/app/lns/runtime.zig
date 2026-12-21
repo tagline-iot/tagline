@@ -13,6 +13,7 @@ const UdpSession = @import("../../lib/lorawan/gwmp/udp_session.zig");
 const CliConfig = @import("cli/config.zig");
 
 pub const JoinClientRuntime = @import("runtime/join_client_runtime.zig").Runtime;
+pub const StationJoinHandoff = @import("runtime/station_join_handoff.zig");
 
 pub const Config = struct {
     store: Store.Service.Config,
@@ -29,7 +30,7 @@ pub const Runtime = struct {
     loop: uv.Loop,
     queue: *@import("../../lib/async/async_core.zig").RunQueue,
     store: *Store.Service.Service,
-    station: ?Station.Service = null,
+    station: ?*Station.Service = null,
     uplink: StationRuntime.Runtime,
     gateway: ?*GatewayBridge.Bridge = null,
     stopped: bool = false,
@@ -65,10 +66,11 @@ pub const Runtime = struct {
             .store = store_service,
             .uplink = undefined,
         };
-        try self.uplink.init(gpa, config.station_options.clock, config.station_options.wall_now, store_service, upstream, config.ingress);
+        try self.uplink.init(gpa, config.station_options.clock, config.station_options.wall_now, store_service, upstream, config.ingress, config.store.path);
         errdefer self.uplink.deinit();
         if (config.station) |station_config| {
-            var station: Station.Service = undefined;
+            const station = try gpa.create(Station.Service);
+            errdefer gpa.destroy(station);
             station.init(gpa, @ptrCast(loop.handle), station_config, self.uplink.callbacks(), config.station_options) catch |err| return switch (err) {
                 error.InvalidArgument => error.InvalidArgument,
                 error.OutOfMemory => error.OutOfMemory,
@@ -114,6 +116,25 @@ pub const Runtime = struct {
         );
     }
 
+    /// Attach Station after the other configured listeners have opened, so a
+    /// Station bind failure can unwind RPC, metrics and UDP startup together.
+    pub fn attachStation(self: *Runtime, config: Station.Service.Config, options: Station.Service.Options) anyerror!void {
+        if (self.station != null) return error.AlreadyAttached;
+        const station = try self.gpa.create(Station.Service);
+        errdefer self.gpa.destroy(station);
+        try station.init(self.gpa, @ptrCast(self.loop.handle), config, self.uplink.callbacks(), options);
+        self.station = station;
+    }
+
+    pub fn renderMetrics(self: *const Runtime, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        const connections: usize = if (self.station) |station| station.activeConnections() else 0;
+        try writer.print("lorawan_gateway_connections{{transport=\"basic_station\"}} {d}\n", .{connections});
+        if (self.station) |station| {
+            try writer.print("lorawan_gateway_receptions_total{{transport=\"basic_station\",result=\"success\"}} {d}\n", .{station.successfulUplinks()});
+            try station.renderMetrics(writer);
+        }
+    }
+
     /// Attach the UDP bind endpoint from validated `lns serve` configuration.
     /// The CLI's IP representation stores IPv6 as host-order groups; convert
     /// it to the network-order octets expected by the GWMP listener here.
@@ -153,7 +174,7 @@ pub const Runtime = struct {
     }
 
     pub fn stationService(self: *Runtime) ?*Station.Service {
-        if (self.station) |*station| return station;
+        if (self.station) |station| return station;
         return null;
     }
 
@@ -168,7 +189,7 @@ pub const Runtime = struct {
         if (self.stopped) return;
         self.stopped = true;
         if (self.gateway) |gateway| gateway.stop();
-        if (self.station) |*station| station.cancel();
+        if (self.station) |station| station.cancel();
         self.uplink.flushAll();
     }
 
@@ -185,7 +206,10 @@ pub const Runtime = struct {
         std.debug.assert(self.drained());
         const gpa = self.gpa;
         if (self.gateway) |gateway| gateway.destroy();
-        if (self.station) |*station| station.deinit();
+        if (self.station) |station| {
+            station.deinit();
+            gpa.destroy(station);
+        }
         self.store.destroy();
         self.uplink.deinit();
         gpa.destroy(self);

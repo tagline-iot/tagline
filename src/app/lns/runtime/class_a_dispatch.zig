@@ -6,6 +6,8 @@ const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
+const Station = @import("../station_server.zig").Service;
+const Clock = @import("../../../lib/async/async_core.zig").Clock;
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const Route = @import("../gateway_route.zig");
 const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
@@ -19,7 +21,11 @@ pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque
 const Dispatch = struct {
     gpa: Allocator,
     service: *Store.Service.Service,
-    bridge: *Bridge,
+    bridge: ?*Bridge,
+    station: ?*Station,
+    clock: Clock,
+    wall_now: *const fn () f64,
+    station_sender: ?Station.Sender = null,
     schedule: *TxSchedule.Schedule,
     completion: Completion,
     counted: bool = false,
@@ -72,9 +78,9 @@ const Dispatch = struct {
     }
 
     fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(bool, Store.Error) {
-        const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
+        const now_ns: i64 = @intCast(self.clock.now());
         self.now_ns = now_ns;
-        self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
+        self.now_ms = @intFromFloat(self.wall_now() * 1000.0);
         if (self.radio.feasible(Domain.Rx1Plan.default_guard_ns, now_ns, self.reception.received_mono_ns) == .missed_window) return .{ .ok = false };
         const session = switch (Store.loadSession(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id)) {
             .ok => |value| value,
@@ -170,8 +176,8 @@ const Dispatch = struct {
             .handoff_deadline_ms = self.handoff_deadline_ms,
             .outcome_deadline_ms = self.outcome_deadline_ms,
         };
-        self.now_ns = @intCast(self.bridge.listener.clock.now());
-        self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
+        self.now_ns = @intCast(self.clock.now());
+        self.now_ms = @intFromFloat(self.wall_now() * 1000.0);
         const committed = Store.DownlinkTx.commitAttempt(db, self.arena.allocator(), self.candidate.tenant_id, claim.id, .{ .id = self.candidate.activation_id, .expected_version = self.activation_version orelse return .{ .err = .stale_activation } }, self.counter, phy, tx_plan, self.now_ms, @divTrunc(self.now_ns, std.time.ns_per_ms));
         return switch (committed) {
             .ok => |value| blk: {
@@ -197,12 +203,23 @@ const Dispatch = struct {
                 const claim = self.claim orelse return self.destroy();
                 const timing: GatewayCore.Timing = switch (self.radio.timing) {
                     .tmst => |counter| .{ .concentrator = .{ .tmst = .{ .counter_us = counter, .rx_rf_chain = null } } },
-                    .xtime => return self.destroy(),
+                    .xtime => |x| .{ .concentrator = .{ .xtime = .{ .xtime = x.xtime, .rctx = x.rctx } } },
                 };
                 const downlink: GatewayCore.Downlink = .{ .gateway = self.gateway.bits, .phy_payload = phy, .frequency_hz = self.radio.frequency_hz, .data_rate = self.radio.data_rate, .timing = timing };
-                self.now_ns = @intCast(self.bridge.listener.clock.now());
-                self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-                self.bridge.sendData(self.now_ns, self.handoff_deadline_ms, null, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } }) catch return self.enqueueMiss();
+                self.now_ns = @intCast(self.clock.now());
+                self.now_ms = @intFromFloat(self.wall_now() * 1000.0);
+                switch (self.radio.timing) {
+                    .tmst => {
+                        const bridge = self.bridge orelse return self.enqueueMiss();
+                        bridge.sendData(self.now_ns, self.handoff_deadline_ms, null, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } }) catch return self.enqueueMiss();
+                    },
+                    .xtime => |x| {
+                        const sender = self.station_sender orelse return self.enqueueMiss();
+                        const encoded = GatewayCore.Station.toDnmsg(self.arena.allocator(), .{ .data_rates = sender.dataRates(), .dev_eui = self.candidate.dev_eui.bits, .diid = self.attempt_id.?, .priority = 0, .fsk_bitrate = 50_000, .class_a = .{ .window = .rx1, .rx_delay = x.rx_delay_s } }, downlink) catch return self.enqueueMiss();
+                        if (encoded != .ok) return self.enqueueMiss();
+                        sender.send(.{ .handoff_deadline_mono_ms = self.handoff_deadline_ms, .expires_mono_ms = self.outcome_deadline_ms }, .{ .downlink = .{ .diid = self.attempt_id.?, .message = encoded.ok } }) catch return self.enqueueMiss();
+                    },
+                }
                 _ = claim;
                 self.keep_reservation = true;
                 const handoff = self.gpa.create(FinishOp) catch return self.destroy();
@@ -279,8 +296,13 @@ const Dispatch = struct {
         self.keep_reservation = false;
         while (self.plan_index < self.plan_len) : (self.plan_index += 1) {
             const candidate_plan = self.plans[self.plan_index];
-            const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
+            const now_ns: i64 = @intCast(self.clock.now());
             if (candidate_plan.radio.feasible(Domain.Rx1Plan.default_guard_ns, now_ns, candidate_plan.reception.received_mono_ns) == .missed_window) continue;
+            self.station_sender = null;
+            if (candidate_plan.radio.timing == .xtime) {
+                const station = self.station orelse continue;
+                self.station_sender = station.sender(candidate_plan.reception.uplink.gateway) orelse continue;
+            } else if (self.bridge == null) continue;
             self.reception = candidate_plan.reception;
             self.radio = candidate_plan.radio;
             self.gateway = .{ .bits = candidate_plan.reception.uplink.gateway };
@@ -337,15 +359,16 @@ fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decr
     return answers.toOwnedSlice(arena);
 }
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
     if (receptions.len == 0) return false;
     const dispatch = gpa.create(Dispatch) catch return false;
-    const now_ns: i64 = @intCast(bridge.listener.clock.now());
+    const now_ns: i64 = @intCast(clock.now());
     var plans: [Domain.Dedup.max_observations]Dispatch.Plan = undefined;
     var plan_len: usize = 0;
     for (receptions) |reception| {
         const radio = Domain.Rx1Plan.plan(.data, reception.uplink) catch continue;
-        if (reception.uplink.counter.? != .tmst) continue;
+        if (radio.timing == .xtime and station == null) continue;
+        if (radio.timing == .tmst and bridge == null) continue;
         plans[plan_len] = .{ .reception = reception, .radio = radio };
         plan_len += 1;
     }
@@ -362,7 +385,7 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
         gpa.destroy(dispatch);
         return false;
     };
-    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .prepare_op = null, .answers = answers, .uplink_id = uplink_id };
+    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .clock = clock, .wall_now = wall_now, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .prepare_op = null, .answers = answers, .uplink_id = uplink_id };
     if (!dispatch.beginNext()) return false;
     dispatch.counted = true;
     return true;

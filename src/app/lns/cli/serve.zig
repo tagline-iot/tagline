@@ -12,6 +12,7 @@ const logger = @import("../../../lib/logger.zig");
 const observability = @import("../../../lib/observability.zig");
 const GwmpUdp = @import("../../../lib/lorawan/gwmp/udp_listener.zig");
 const Systemd = @import("../lorawan_cli/systemd.zig");
+const SdDaemon = @import("../../../lib/lorawan/gwmp/sd_daemon.zig");
 const CliConfig = @import("config.zig");
 const Station = @import("../station_server.zig");
 const StationListener = @import("../station_listener.zig");
@@ -20,11 +21,46 @@ const StationRuntime = @import("../runtime/station_runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
 const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
+const JoinDispatch = @import("../runtime/station_join_dispatch.zig");
 const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 const AttemptExpiry = @import("../runtime/attempt_expiry.zig");
 const EventRetention = @import("event_retention.zig");
+const MetricsListener = @import("metrics_listener.zig").Listener;
+const StationCredentials = @import("../station_credentials.zig");
+const BasicStation = @import("../../../lib/lorawan/basic_station.zig");
+
+fn validateStationCredentials(gpa: Allocator, path: []const u8) anyerror!void {
+    const contents = switch (try StationCredentials.readFile(gpa, path, true, StationCredentials.max_bytes)) {
+        .ok => |bytes| bytes,
+        .err => |message| {
+            if (std.mem.indexOf(u8, message, "mode 0600") != null) return error.StationCredentialsPermissions;
+            return error.StationCredentialsRead;
+        },
+    };
+    defer gpa.free(contents);
+    var gateways: std.ArrayList([]const u8) = .empty;
+    defer gateways.deinit(gpa);
+    var verifiers: std.ArrayList([]const u8) = .empty;
+    defer verifiers.deinit(gpa);
+    var lines = std.mem.splitScalar(u8, contents, '\n');
+    while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        const split = std.mem.indexOfScalar(u8, line, ' ') orelse return error.StationCredentialsMalformed;
+        if (Domain.Eui64.ofString(line[0..split])) |_| {} else |_| return error.StationCredentialsGateway;
+        const verifier = line[split + 1 ..];
+        if (verifier.len != 64) return error.StationCredentialsVerifier;
+        for (verifier) |ch| if (!std.ascii.isHex(ch)) return error.StationCredentialsVerifier;
+        for (gateways.items) |prior| if (std.mem.eql(u8, prior, line[0..split])) return error.StationCredentialsDuplicateGateway;
+        for (verifiers.items) |prior| if (std.ascii.eqlIgnoreCase(prior, verifier)) return error.StationCredentialsDuplicateVerifier;
+        try gateways.append(gpa, line[0..split]);
+        try verifiers.append(gpa, verifier);
+    }
+    if (gateways.items.len == 0) return error.StationCredentialsMalformed;
+    var parsed = try StationCredentials.parse(gpa, contents);
+    parsed.deinit(gpa);
+}
 const Domain = @import("../domain.zig");
 
 const CachedReservation = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId, interval: TxSchedule.Interval };
@@ -40,11 +76,14 @@ const Serve = struct {
         gateway: Domain.Eui64,
         attempt_id: i64,
         outcome: Domain.Attempt.Outcome,
+        complete: ?Station.Service.Confirm,
         arena: std.heap.ArenaAllocator,
     };
     const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, ?Store.DownlinkTx.GatewayAttempt, Store.Error);
     gpa: Allocator,
     config: CliConfig.Config,
+    notifier: Systemd.Notifier = .{},
+    ready_notified: bool = false,
     loop: c.uv_loop_t = undefined,
     loop_initialized: bool = false,
     uv_runtime: UvRuntime.Runtime = undefined,
@@ -62,6 +101,11 @@ const Serve = struct {
     reservation_snapshot: []CachedReservation = &.{},
     signals: [2]c.uv_signal_t = undefined,
     signals_initialized: usize = 0,
+    stdin_pipe: c.uv_pipe_t = undefined,
+    stdin_tty: c.uv_tty_t = undefined,
+    stdin_stream: ?*c.uv_stream_t = null,
+    drain_deadline_ns: ?i64 = null,
+    drain_cancelled: bool = false,
     poll_timer: c.uv_timer_t = undefined,
     poll_initialized: bool = false,
     poll_started: bool = false,
@@ -69,6 +113,7 @@ const Serve = struct {
     lns: ?*LnsRuntime.Runtime = null,
     join_runtime: LnsRuntime.JoinClientRuntime = undefined,
     join_ready: bool = false,
+    station_joins: ?JoinDispatch.Coordinator = null,
     dependencies: Rpc.RuntimeDependencies.Runtime = undefined,
     dependencies_ready: bool = false,
     system_config: ?Rpc.SystemService.Config = null,
@@ -76,7 +121,8 @@ const Serve = struct {
     owner_ready: bool = false,
     rpc_servers: Rpc.ServerSet = undefined,
     rpc_servers_ready: bool = false,
-    correlation_id: i64 = 0,
+    metrics_listener: MetricsListener = undefined,
+    metrics_listener_ready: bool = false,
     class_c_pending: usize = 0,
     gps_anchor: ?ClassB.Anchor = null,
     gps_anchor_sampled_mono_ns: i64 = 0,
@@ -87,6 +133,8 @@ const Serve = struct {
 
     fn run(gpa: Allocator, config: CliConfig.Config) u8 {
         var self: Serve = .{ .gpa = gpa, .config = config };
+        self.notifier = Systemd.Notifier.initPreservingEnvironment();
+        defer self.notifier.deinit();
         if (c.uv_loop_init(&self.loop) != 0) return 1;
         self.loop_initialized = true;
         self.uv_runtime.init(&self.loop) catch {
@@ -101,10 +149,23 @@ const Serve = struct {
             return 1;
         };
         if (!self.stopping) self.startServices() catch |err| {
-            self.report("startup failed: {s}", .{@errorName(err)});
+            switch (err) {
+                error.StationConfigurationReported => {},
+                error.DatabaseOpen => self.report("cannot open the LNS database", .{}),
+                error.JoinUnavailable => self.report("join service (unix {s}) is unavailable", .{self.config.join.socket}),
+                error.RpcUnsafeDirectory => self.report("RPC socket directory must be owned by the current user with mode 0700", .{}),
+                error.RpcPrivateKey => self.report("RPC TLS private key must be private (mode 0600 or stricter)", .{}),
+                error.StationCredentialsPermissions => self.report("station credentials must be owned by the effective user and private (mode 0600 or stricter)", .{}),
+                error.StationCredentialsGateway => self.report("invalid gateway EUI in station credentials", .{}),
+                error.StationCredentialsVerifier => self.report("invalid SHA-256 verifier in station credentials", .{}),
+                error.StationCredentialsDuplicateGateway => self.report("duplicate gateway EUI in station credentials", .{}),
+                error.StationCredentialsDuplicateVerifier => self.report("duplicate verifier in station credentials", .{}),
+                else => self.report("startup failed: {s}", .{@errorName(err)}),
+            }
             self.exit_code = 1;
             self.requestStop();
         };
+        if (!self.stopping and self.config.stop_on_stdin_eof) self.watchStdin();
         _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
         if (!self.released) {
             // A loop exit with live owners is a lifecycle bug; clean up only
@@ -127,6 +188,42 @@ const Serve = struct {
         self.poll_timer.data = self;
         if (c.uv_timer_start(&self.poll_timer, onPoll, 10, 10) != 0) return error.Uv;
         self.poll_started = true;
+    }
+
+    fn stdinAlloc(_: [*c]c.uv_handle_t, _: usize, buf: [*c]c.uv_buf_t) callconv(.c) void {
+        const Scratch = struct {
+            var bytes: [4096]u8 = undefined;
+        };
+        buf.*.base = &Scratch.bytes;
+        buf.*.len = Scratch.bytes.len;
+    }
+
+    fn onStdin(stream: [*c]c.uv_stream_t, nread: isize, _: [*c]const c.uv_buf_t) callconv(.c) void {
+        if (nread < 0) {
+            const self: *Serve = @ptrCast(@alignCast(stream.*.data));
+            self.requestStop();
+        }
+    }
+
+    fn watchStdin(self: *Serve) void {
+        const stream: *c.uv_stream_t = switch (c.uv_guess_handle(0)) {
+            c.UV_TTY => blk: {
+                if (c.uv_tty_init(&self.loop, &self.stdin_tty, 0, 1) != 0) return self.requestStop();
+                break :blk @ptrCast(&self.stdin_tty);
+            },
+            c.UV_NAMED_PIPE => blk: {
+                if (c.uv_pipe_init(&self.loop, &self.stdin_pipe, 0) != 0) return self.requestStop();
+                if (c.uv_pipe_open(&self.stdin_pipe, 0) != 0) {
+                    c.uv_close(@ptrCast(&self.stdin_pipe), null);
+                    return self.requestStop();
+                }
+                break :blk @ptrCast(&self.stdin_pipe);
+            },
+            else => return self.requestStop(),
+        };
+        stream.data = self;
+        self.stdin_stream = stream;
+        if (c.uv_read_start(stream, stdinAlloc, onStdin) != 0) self.requestStop();
     }
 
     fn sampleGpsAnchor(self: *Serve, mono_ns: i64) ?ClassB.Anchor {
@@ -164,7 +261,22 @@ const Serve = struct {
     fn startServices(self: *Serve) anyerror!void {
         const clock = self.uv_runtime.clock();
         const uv_loop: uv.Loop = .{ .handle = &self.loop };
-        if (self.config.station) |station_config| self.station_loaded = try StationListener.load(self.gpa, station_config);
+        var db = switch (Store.openDb(self.gpa, self.config.db)) {
+            .ok => |opened| opened,
+            .err => return error.DatabaseOpen,
+        };
+        db.close();
+        if (self.config.station) |station_config| {
+            if (station_config.credentials) |path| try validateStationCredentials(self.gpa, path);
+            var diagnostic: ?StationListener.Diagnostic = null;
+            self.station_loaded = StationListener.loadWithDiagnostic(self.gpa, station_config, &diagnostic) catch |err| {
+                if (diagnostic) |detail| {
+                    self.report("{s}: {s}", .{ detail.option, detail.message });
+                    return error.StationConfigurationReported;
+                }
+                return err;
+            };
+        }
         const lns_config: LnsRuntime.Config = .{
             .store = .{
                 .path = self.config.db,
@@ -173,7 +285,7 @@ const Serve = struct {
                 .read_capacity = 1024,
                 .reader_count = 2,
             },
-            .station = if (self.station_loaded) |loaded| loaded.config else null,
+            .station = null,
             .station_options = .{
                 .queue = &self.uv_runtime.queue,
                 .clock = clock,
@@ -189,29 +301,38 @@ const Serve = struct {
         var station_callbacks = if (self.station_loaded) |*loaded| loaded.callbacks() else nullStationCallbacks(self);
         station_callbacks.outcome_context = self;
         station_callbacks.on_outcome = onStationOutcome;
-        self.lns = try LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks);
-        try self.event_retention.init(self.gpa, self.lns.?.storeService(), self.config.event_retention);
-        if (self.config.udp != null) try self.setupTxSchedule();
-        try self.attachUdp();
+        station_callbacks.on_confirmed_async = onStationConfirmed;
+        self.lns = LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks) catch return error.LnsRuntimeCreate;
+        self.announce("storage service started");
+        self.event_retention.init(self.gpa, self.lns.?.storeService(), self.config.event_retention) catch return error.EventRetentionInit;
 
-        try self.join_runtime.init(
+        self.join_runtime.init(
             self.gpa,
             &self.loop,
             clock,
             self.config.join,
             self.config.join_timeout,
             observability.noop,
-        );
+        ) catch return error.JoinClientInit;
         self.join_ready = true;
-        try self.dependencies.init(self.gpa, &self.loop, clock, self.lns.?.storeService(), observability.noop, .{});
+        if (self.config.join == .socket and !joinSocketReady(self.config.join.socket)) return error.JoinUnavailable;
+        switch (self.config.join) {
+            .socket => |path| self.announceFmt("join service healthy (unix {s})", .{path}),
+            .in_process => {
+                self.announce("join service healthy (in-process)");
+                self.announce("AppKeys are handled inside the LNS process");
+            },
+        }
+        self.dependencies.init(self.gpa, &self.loop, clock, self.lns.?.storeService(), observability.noop, .{}) catch return error.DependenciesInit;
         self.dependencies_ready = true;
+        self.dependencies.bindJoinRuntime(&self.join_runtime);
 
-        self.system_config = try self.dependencies.systemConfig(
+        self.system_config = self.dependencies.systemConfig(
             &.{},
             null,
             clock.now(),
             .{ .context = self, .snapshot = listenerSnapshot },
-        );
+        ) catch return error.SystemConfig;
         const owner_dependencies = self.dependencies.serviceDependenciesWithJoin(
             &self.system_config.?,
             &self.join_runtime,
@@ -219,14 +340,82 @@ const Serve = struct {
         );
         self.owner.init(owner_dependencies, @import("../../../lib/thrift/wire.zig").default_limits);
         self.owner_ready = true;
-        try self.rpc_servers.init(self.gpa, &self.loop, self.config.rpc, &self.owner, 64);
+        if (self.config.udp != null or self.config.station != null) {
+            self.setupTxSchedule() catch return error.TxScheduleSetup;
+            self.announce("actor runtime started");
+        }
+        self.rpc_servers.init(self.gpa, &self.loop, self.config.rpc, &self.owner, 64) catch |err| switch (err) {
+            error.UnsafeDirectory => return error.RpcUnsafeDirectory,
+            error.PrivateKeyPermissions => return error.RpcPrivateKey,
+            else => return error.RpcServerInit,
+        };
         self.rpc_servers_ready = true;
-        try self.rpc_servers.start(&self.loop, clock, .{
-            .max_connections = 64,
+        self.rpc_servers.start(&self.loop, clock, .{
+            .max_connections = self.config.rpc_max_connections,
             .idle_timeout_ns = 60 * std.time.ns_per_s,
             .request_timeout_ns = 10 * std.time.ns_per_s,
             .auth_failures = .{ .max_failures = 10, .window = 60 },
-        }, null);
+        }, null) catch return error.RpcServerStart;
+        for (self.config.rpc) |listener| switch (listener) {
+            .unix => |path| self.announceFmt("rpc listening on unix {s}", .{path}),
+            .tcp => |endpoint| self.announceEndpoint("rpc listening on tcp ", endpoint),
+            .tls => |value| self.announceEndpoint("rpc listening on tls ", value.endpoint),
+        };
+        if (self.config.metrics_listen) |endpoint| {
+            self.metrics_listener.start(self.gpa, &self.loop, endpoint, .{
+                .context = self.lns.?,
+                .write = renderRuntimeMetrics,
+            }) catch return error.MetricsListenerStart;
+            self.metrics_listener_ready = true;
+            self.announceEndpoint("metrics listening on ", endpoint);
+        }
+        self.attachUdp() catch return error.UdpAttach;
+        if (self.config.udp) |udp| switch (udp) {
+            .bind => |endpoint| self.announceEndpoint("udp listening on ", endpoint),
+            .fd => |name| self.announceFmt("udp listening on fd {s}", .{name}),
+        };
+        if (self.station_loaded) |loaded| {
+            const options: Station.Service.Options = .{
+                .queue = &self.uv_runtime.queue,
+                .clock = clock,
+                .wall_now = stationWallNow,
+                .utc_gps_offset_s = self.config.utc_gps_offset_s,
+            };
+            self.lns.?.attachStation(loaded.config, options) catch return error.StationListenerStart;
+            self.station_joins = .{ .gpa = self.gpa, .store = self.lns.?.storeService(), .client = self.join_runtime.client, .station = self.lns.?.stationService().?, .clock = clock, .schedule = &self.tx_schedule, .guard_us = self.config.class_b_guard_ms * std.time.us_per_ms };
+            self.announceFmt("station listening on {s}:{d}", .{ loaded.config.bind_address, loaded.config.bind_port });
+        }
+        self.notifier.notifyStatus(&.{SdDaemon.ready}, "active");
+        self.ready_notified = true;
+    }
+
+    fn joinSocketReady(path: []const u8) bool {
+        if (path.len == 0 or path.len >= 108) return false;
+        const fd = std.c.socket(std.c.AF.UNIX, std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC, 0);
+        if (fd < 0) return false;
+        defer _ = std.c.close(fd);
+        var address: std.c.sockaddr.un = .{ .family = std.c.AF.UNIX, .path = @splat(0) };
+        @memcpy(address.path[0..path.len], path);
+        const length: std.c.socklen_t = @intCast(@offsetOf(std.c.sockaddr.un, "path") + path.len + 1);
+        return std.c.connect(fd, @ptrCast(&address), length) == 0;
+    }
+
+    fn announce(self: *Serve, text: []const u8) void {
+        _ = self;
+        _ = std.c.write(std.posix.STDOUT_FILENO, text.ptr, text.len);
+        _ = std.c.write(std.posix.STDOUT_FILENO, "\n", 1);
+    }
+
+    fn announceFmt(self: *Serve, comptime format: []const u8, args: anytype) void {
+        var buf: [512]u8 = undefined;
+        const text = std.fmt.bufPrint(&buf, format ++ "\n", args) catch return;
+        self.announce(text[0 .. text.len - 1]);
+    }
+
+    fn announceEndpoint(self: *Serve, prefix: []const u8, endpoint: CliConfig.Endpoint) void {
+        const text = CliConfig.endpointToString(std.heap.page_allocator, endpoint) catch return;
+        defer std.heap.page_allocator.free(text);
+        self.announceFmt("{s}{s}", .{ prefix, text });
     }
 
     fn setupTxSchedule(self: *Serve) anyerror!void {
@@ -300,7 +489,7 @@ const Serve = struct {
         switch (udp_config) {
             .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
             .fd => |name| {
-                const inherited = switch (Systemd.takeListenFd(name)) {
+                const inherited = switch (Systemd.takeListenFdPreservingEnvironment(name)) {
                     .ok => |value| value,
                     .err => return error.InheritedSocketUnavailable,
                 };
@@ -313,7 +502,19 @@ const Serve = struct {
     fn requestStop(self: *Serve) void {
         if (self.stopping) return;
         self.stopping = true;
+        if (self.ready_notified) self.notifier.notifyStatus(&.{SdDaemon.stopping}, "draining");
+        self.announce("stopping on signal: UDP receiving stopped");
+        const now: i64 = @intCast(self.uv_runtime.clock().now());
+        const budget_f = self.config.drain_timeout * @as(f64, @floatFromInt(std.time.ns_per_s));
+        const budget: i64 = if (budget_f >= @as(f64, @floatFromInt(std.math.maxInt(i64)))) std.math.maxInt(i64) else @intFromFloat(budget_f);
+        self.drain_deadline_ns = std.math.add(i64, now, budget) catch std.math.maxInt(i64);
+        if (self.stdin_stream) |stream| _ = c.uv_read_stop(stream);
         if (self.rpc_servers_ready) self.rpc_servers.stop();
+        self.announce("RPC listeners stopped");
+        if (self.actor_system_initialized) self.announce("draining the actor runtime");
+        if (self.join_ready) self.announce("closing the join service link");
+        self.announce("draining the storage service");
+        if (self.station_joins) |*joins| joins.stopping = true;
         if (self.lns) |lns| lns.stop();
     }
 
@@ -321,14 +522,26 @@ const Serve = struct {
         if (!self.stopping) {
             const now_ns: i64 = @intCast(self.uv_runtime.clock().now());
             _ = self.currentGpsAnchor(now_ns);
-            self.attempt_expiry.poll(now_ns, time.milliTimestamp());
+            if (self.tx_schedule_initialized) self.attempt_expiry.poll(now_ns, time.milliTimestamp());
             self.event_retention.poll(now_ns, @as(f64, @floatFromInt(time.milliTimestamp())) / 1000.0);
             return;
         }
         if (!self.stopping or self.released) return;
+        if (!self.drain_cancelled) if (self.drain_deadline_ns) |deadline| {
+            if (@as(i64, @intCast(self.uv_runtime.clock().now())) >= deadline) {
+                self.drain_cancelled = true;
+                if (self.rpc_servers_ready) self.rpc_servers.cancel();
+            }
+        };
         const rpc_drained = !self.rpc_servers_ready or self.rpc_servers.drained();
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
-        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or self.attempt_expiry.pending or self.event_retention.pending) return;
+        const attempts_pending = self.tx_schedule_initialized and self.attempt_expiry.pending;
+        if (self.station_joins) |*joins| if (joins.pending != 0) return;
+        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or attempts_pending or self.event_retention.pending) return;
+        if (self.join_ready) {
+            self.join_runtime.deinit();
+            self.join_ready = false;
+        }
         if (self.actor_system_initialized) {
             if (!self.actor_shutdown_started) {
                 self.actor_shutdown_started = true;
@@ -360,6 +573,7 @@ const Serve = struct {
         if (self.released) return;
         self.released = true;
         if (self.rpc_servers_ready) self.rpc_servers.deinit();
+        if (self.metrics_listener_ready) self.metrics_listener.close();
         if (self.system_config) |*system_config| system_config.deinit();
         if (self.dependencies_ready) self.dependencies.deinit();
         if (self.join_ready) self.join_runtime.deinit();
@@ -374,6 +588,10 @@ const Serve = struct {
     }
 
     fn closeLoopHandles(self: *Serve) void {
+        if (self.stdin_stream) |stream| {
+            c.uv_close(@ptrCast(stream), null);
+            self.stdin_stream = null;
+        }
         if (self.poll_initialized) {
             if (self.poll_started) _ = c.uv_timer_stop(&self.poll_timer);
             c.uv_close(@ptrCast(&self.poll_timer), null);
@@ -392,9 +610,13 @@ const Serve = struct {
 
     fn metadata(context: *anyopaque, arena: Allocator, _: @import("../domain.zig").Dedup.LogicalUplink) anyerror!@import("../runtime/uplink_ingress.zig").Metadata {
         const self: *Serve = @ptrCast(@alignCast(context));
-        self.correlation_id +%= 1;
-        if (self.correlation_id <= 0) self.correlation_id = 1;
-        const correlation = try @import("../domain.zig").CorrelationId.ofInt64(self.correlation_id);
+        _ = self;
+        var random: u64 = 0;
+        while (random == 0) {
+            std.c.arc4random_buf(@ptrCast(&random), @sizeOf(u64));
+            random &= std.math.maxInt(i64);
+        }
+        const correlation = try Domain.CorrelationId.ofInt64(@intCast(random));
         const now_ms = time.milliTimestamp();
         var stamp: [23]u8 = undefined;
         const received_at = try arena.dupe(u8, try @import("../rpc/timestamp.zig").toSql(now_ms, &stamp));
@@ -409,6 +631,10 @@ const Serve = struct {
     fn ingressDone(context: *anyopaque, outcome: @import("../runtime/uplink_ingress.zig").Outcome) void {
         const self: *Serve = @ptrCast(@alignCast(context));
         if (self.stopping) return;
+        if (outcome == .join_requested) {
+            if (self.station_joins) |*joins| joins.start(outcome.join_requested.logical, outcome.join_requested.correlation_id);
+            return;
+        }
         if (outcome != .class_c_discovered) return;
         const discovered = outcome.class_c_discovered;
         if (discovered.accepted.profile_class == .b) {
@@ -426,11 +652,11 @@ const Serve = struct {
         }
         if (discovered.accepted.profile_class == .a) {
             const gateway_runtime = self.lns orelse return;
-            const bridge = gateway_runtime.gateway orelse return;
+            const bridge = gateway_runtime.gateway;
             if (!self.tx_schedule_initialized) return;
             self.class_c_pending += 1;
             const anchor = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now())) orelse discovered.accepted.gps_anchor;
-            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
+            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
             return;
         }
         const work = discovered.work orelse return;
@@ -454,9 +680,11 @@ const Serve = struct {
                 .err => {},
             }
         } else |_| {}
+        const complete = request.complete;
         serve.gpa.destroy(request.op);
         request.arena.deinit();
         serve.gpa.destroy(request);
+        if (complete) |callback| callback.run(callback.context);
     }
 
     fn releaseStationReservation(context: *anyopaque, gateway: Domain.Eui64, tenant: Domain.TenantId, downlink_id: i64) void {
@@ -466,11 +694,21 @@ const Serve = struct {
 
     fn onStationOutcome(context: *anyopaque, router: u64, diid: i64, outcome: Station.Outcome) void {
         const self: *Serve = @ptrCast(@alignCast(context));
-        const runtime = self.lns orelse return;
-        const op = self.gpa.create(StationOutcomeOp) catch return;
+        _ = self.queueStationOutcome(router, diid, outcome, null);
+    }
+
+    fn onStationConfirmed(context: *anyopaque, router: u64, diid: i64, outcome: Station.Outcome, complete: Station.Service.Confirm) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        if (!self.queueStationOutcome(router, diid, outcome, complete)) complete.run(complete.context);
+    }
+
+    fn queueStationOutcome(self: *Serve, router: u64, diid: i64, outcome: Station.Outcome, complete: ?Station.Service.Confirm) bool {
+        if (diid < 0) return false;
+        const runtime = self.lns orelse return false;
+        const op = self.gpa.create(StationOutcomeOp) catch return false;
         const request = self.gpa.create(StationOutcomeRequest) catch {
             self.gpa.destroy(op);
-            return;
+            return false;
         };
         request.* = .{
             .serve = self,
@@ -478,6 +716,7 @@ const Serve = struct {
             .gateway = .{ .bits = router },
             .attempt_id = diid,
             .outcome = StationTxOutcome.fromStation(outcome),
+            .complete = complete,
             .arena = std.heap.ArenaAllocator.init(self.gpa),
         };
         op.* = .{ .context = request, .operation = runStationOutcome, .done = doneStationOutcome };
@@ -485,7 +724,9 @@ const Serve = struct {
             request.arena.deinit();
             self.gpa.destroy(request);
             self.gpa.destroy(op);
+            return false;
         }
+        return true;
     }
 
     fn classCComplete(context: *anyopaque) void {
@@ -505,7 +746,7 @@ const Serve = struct {
             .authenticate = noStationAuthentication,
             .router_config = noRouterConfig,
             .submit_uplink = noStationSubmit,
-            .on_message = noStationMessage,
+            .on_message = onStationMessage,
             .on_outcome = noStationOutcome,
             .on_close = noStationClose,
         };
@@ -520,7 +761,7 @@ const Serve = struct {
     fn noStationSubmit(_: *anyopaque, submission: *Station.Service.Submission) void {
         submission.done();
     }
-    fn noStationMessage(_: *anyopaque, _: u64, _: @import("../../../lib/lorawan/basic_station.zig").Incoming) void {}
+    fn onStationMessage(_: *anyopaque, _: u64, _: BasicStation.Incoming) void {}
     fn noStationOutcome(_: *anyopaque, _: u64, _: i64, _: Station.Outcome) void {}
     fn noStationClose(_: *anyopaque, _: ?u64, _: Station.Termination) void {}
 
@@ -571,6 +812,11 @@ const Serve = struct {
         self.poll();
     }
 };
+
+fn renderRuntimeMetrics(context: *anyopaque, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+    const runtime: *LnsRuntime.Runtime = @ptrCast(@alignCast(context));
+    try runtime.renderMetrics(writer);
+}
 
 pub fn run(gpa: Allocator, config: CliConfig.Config) u8 {
     return Serve.run(gpa, config);

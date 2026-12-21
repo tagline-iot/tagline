@@ -147,6 +147,12 @@ pub const Runtime = struct {
         return self.serviceDependencies(system_config, join_runtime.client, notifier);
     }
 
+    /// Attach the Join runtime before constructing SystemService health
+    /// providers. The providers are passed back into `serviceDependencies`.
+    pub fn bindJoinRuntime(self: *Runtime, join_runtime: *JoinRuntime) void {
+        self.join_runtime = join_runtime;
+    }
+
     /// Build SystemService's synchronous health providers over the live Store
     /// and Join runtime. A socket JoinClient has no health RPC, so its status
     /// remains UNKNOWN rather than claiming the remote process is reachable.
