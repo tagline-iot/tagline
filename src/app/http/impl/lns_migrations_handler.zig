@@ -4,8 +4,12 @@ const std = @import("std");
 const context_mod = @import("../../../lib/http/context.zig");
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
+const station_listener_mod = @import("../../lns/station_listener.zig");
 
-const max_part_bytes = 20 * 1024 * 1024;
+// The HTTP transport caps the whole request at 64 MiB. Keep an individual
+// database below that so multipart headers and the matching Join/AppKey files
+// fit in one request; real OCaml LNS backups can exceed 20 MiB.
+const max_part_bytes = 56 * 1024 * 1024;
 const Part = struct { name: []const u8, bytes: []const u8 };
 
 pub fn upload(ctx: *context_mod.Context) !void {
@@ -23,8 +27,9 @@ pub fn upload(ctx: *context_mod.Context) !void {
     var join: ?[]const u8 = null;
     var keys: ?[]const u8 = null;
     var station_credentials: ?[]const u8 = null;
+    var station_client_map: ?[]const u8 = null;
     for (parts) |part| {
-        const target: *?[]const u8 = if (std.mem.eql(u8, part.name, "lns_db")) &lns else if (std.mem.eql(u8, part.name, "join_db")) &join else if (std.mem.eql(u8, part.name, "app_keys")) &keys else if (std.mem.eql(u8, part.name, "station_credentials")) &station_credentials else return badRequest(ctx);
+        const target: *?[]const u8 = if (std.mem.eql(u8, part.name, "lns_db")) &lns else if (std.mem.eql(u8, part.name, "join_db")) &join else if (std.mem.eql(u8, part.name, "app_keys")) &keys else if (std.mem.eql(u8, part.name, "station_credentials")) &station_credentials else if (std.mem.eql(u8, part.name, "station_client_map")) &station_client_map else return badRequest(ctx);
         if (target.* != null or part.bytes.len == 0 or part.bytes.len > max_part_bytes) return badRequest(ctx);
         target.* = part.bytes;
     }
@@ -35,6 +40,12 @@ pub fn upload(ctx: *context_mod.Context) !void {
     if (station_credentials) |contents| {
         var parsed_credentials = station_credentials_mod.parse(ctx.allocator, contents) catch return badRequest(ctx);
         defer parsed_credentials.deinit(ctx.allocator);
+    }
+    if (station_client_map) |contents| {
+        if (station_credentials != null) return badRequest(ctx);
+        var diagnostic: ?station_listener_mod.Diagnostic = null;
+        var parsed_map = station_listener_mod.parseCertificateMap(ctx.allocator, contents, &diagnostic) catch return badRequest(ctx);
+        defer parsed_map.deinit(ctx.allocator);
     }
 
     const id = randomId();
@@ -50,6 +61,7 @@ pub fn upload(ctx: *context_mod.Context) !void {
     try writePrivate(job_dir, "join.sqlite3", join_bytes);
     try writePrivate(job_dir, "app-keys.export", key_bytes);
     try writePrivate(job_dir, "station-credentials", station_credentials orelse "");
+    try writePrivate(job_dir, "station-client-map", station_client_map orelse "");
     const lns_path = try std.fs.path.join(ctx.allocator, &.{ job_dir, "lns.sqlite3" });
     defer ctx.allocator.free(lns_path);
     const join_path = try std.fs.path.join(ctx.allocator, &.{ job_dir, "join.sqlite3" });
@@ -65,7 +77,9 @@ pub fn upload(ctx: *context_mod.Context) !void {
     try writePrivate(job_dir, "job.json", manifest);
     const station_credentials_path = if (station_credentials != null) try std.fs.path.join(ctx.allocator, &.{ job_dir, "station-credentials" }) else null;
     defer if (station_credentials_path) |path| ctx.allocator.free(path);
-    try ctx.res.setJsonStatus(.accepted, .{ .id = &id, .status = "pending", .station_credentials_path = station_credentials_path });
+    const station_client_map_path = if (station_client_map != null) try std.fs.path.join(ctx.allocator, &.{ job_dir, "station-client-map" }) else null;
+    defer if (station_client_map_path) |path| ctx.allocator.free(path);
+    try ctx.res.setJsonStatus(.accepted, .{ .id = &id, .status = "pending", .station_credentials_path = station_credentials_path, .station_client_map_path = station_client_map_path });
 }
 
 pub fn status(ctx: *context_mod.Context) !void {
@@ -76,7 +90,7 @@ pub fn status(ctx: *context_mod.Context) !void {
     const parent = std.fs.path.dirname(ctx.services.control_db_path) orelse ".";
     const job_dir = try std.fs.path.join(ctx.allocator, &.{ parent, "lns-migrations", raw_id });
     defer ctx.allocator.free(job_dir);
-    for ([_][]const u8{ "lns.sqlite3", "join.sqlite3", "app-keys.export", "station-credentials", "job.json" }) |name| {
+    for ([_][]const u8{ "lns.sqlite3", "join.sqlite3", "app-keys.export", "station-credentials", "station-client-map", "job.json" }) |name| {
         const path = try std.fs.path.join(ctx.allocator, &.{ job_dir, name });
         defer ctx.allocator.free(path);
         const z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{path}, 0);
@@ -204,7 +218,7 @@ fn writePrivate(directory: []const u8, name: []const u8, bytes: []const u8) !voi
 }
 
 fn removeJob(directory: []const u8) void {
-    for ([_][]const u8{ "job.json", "station-credentials", "app-keys.export", "join.sqlite3", "lns.sqlite3" }) |name| {
+    for ([_][]const u8{ "job.json", "station-credentials", "station-client-map", "app-keys.export", "join.sqlite3", "lns.sqlite3" }) |name| {
         const path = std.fs.path.join(std.heap.page_allocator, &.{ directory, name }) catch continue;
         defer std.heap.page_allocator.free(path);
         const z = std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0) catch continue;

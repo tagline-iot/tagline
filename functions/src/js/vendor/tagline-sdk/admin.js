@@ -1,3 +1,6 @@
+import { randomBytes } from 'tagline:crypto';
+import { rpc as hostRpc } from 'tagline:lns/admin-rpc';
+
 const SERVICE = 'OrchestratorService';
 const WAIT_READY_CAP_MS = 60_000;
 const STATION_API = [1, 1];
@@ -75,10 +78,7 @@ function mapAdminError(error, requestId) {
 }
 
 function makeRequestId() {
-  if (!globalThis.crypto?.getRandomValues) throw new Error('secure random source unavailable; provide globalThis.crypto.getRandomValues');
-  const bytes = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
+  return Array.from(randomBytes(16), (n) => n.toString(16).padStart(2, '0')).join('');
 }
 
 function requestContext(apiKey) { return { api_key: apiKey }; }
@@ -92,7 +92,7 @@ export class AdminClient {
   #apiKey;
   #timeoutMs;
 
-  constructor({ rpc, apiKey, timeoutMs = 10_000 }) {
+  constructor({ rpc = hostRpc, apiKey = 'host-managed', timeoutMs = 10_000 } = {}) {
     if (!rpc || typeof rpc.call !== 'function') throw new TypeError('rpc.call(service, method, args) is required');
     if (typeof apiKey !== 'string' || apiKey.length === 0) throw new TypeError('apiKey must be a non-empty string');
     if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) throw new TypeError('timeoutMs must be a positive integer');

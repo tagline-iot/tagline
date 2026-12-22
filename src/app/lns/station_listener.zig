@@ -85,7 +85,7 @@ fn mapError(diagnostic: *?Diagnostic, message: []const u8) Error {
     return error.InvalidCertificateMap;
 }
 
-fn parseCertificateMap(gpa: Allocator, contents: []const u8, diagnostic: *?Diagnostic) Error!Server.CertificateCredentials {
+pub fn parseCertificateMap(gpa: Allocator, contents: []const u8, diagnostic: *?Diagnostic) Error!Server.CertificateCredentials {
     var rows: std.ArrayList(Server.CertificateCredentials.Row) = .empty;
     defer rows.deinit(gpa);
     var lines = std.mem.splitScalar(u8, contents, '\n');

@@ -336,7 +336,6 @@ fn CallState(comptime Call: type) type {
             raw.store_pending = false;
             const outer = result catch {
                 raw.finishApi(.{ .unavailable = .storage_unavailable });
-                raw.maybeDestroy();
                 return;
             };
             switch (outer) {
@@ -346,7 +345,6 @@ fn CallState(comptime Call: type) type {
                     .ok => |response| raw.afterStorage(response),
                 },
             }
-            raw.maybeDestroy();
         }
         fn afterStorage(self: *Self, response: Response) void {
             switch (response) {

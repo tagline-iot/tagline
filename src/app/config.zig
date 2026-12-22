@@ -18,6 +18,10 @@ pub const env_lns_rpc_unix = "TAGLINE_LNS_RPC_UNIX";
 pub const env_lns_rpc_timeout_ms = "TAGLINE_LNS_RPC_TIMEOUT_MS";
 /// Operator API key for the platform's privileged LNS client. Never logged.
 pub const env_lns_rpc_api_key = "TAGLINE_LNS_RPC_API_KEY";
+/// Private reconciler OrchestratorService socket and admin key for _default Lambdas.
+pub const env_orchestrator_rpc_unix = "TAGLINE_ORCHESTRATOR_RPC_UNIX";
+pub const env_orchestrator_rpc_api_key = "TAGLINE_ORCHESTRATOR_RPC_API_KEY";
+pub const env_orchestrator_rpc_timeout_ms = "TAGLINE_ORCHESTRATOR_RPC_TIMEOUT_MS";
 pub const env_http_port = "TAGLINE_HTTP_PORT";
 /// Worker threads that run function invocations (ADR-0006).
 pub const env_function_workers = "TAGLINE_FUNCTION_WORKERS";
@@ -93,8 +97,11 @@ pub const Config = struct {
     mqtt_broker_port: u16 = default_mqtt_broker_port,
     relay_tenant_id: []const u8 = "",
     lns_rpc_unix: ?[]const u8 = null,
-    lns_rpc_timeout_ms: i64 = 10_000,
+    lns_rpc_timeout_ms: i64 = 35_000,
     lns_rpc_api_key: ?[]const u8 = null,
+    orchestrator_rpc_unix: ?[]const u8 = null,
+    orchestrator_rpc_api_key: ?[]const u8 = null,
+    orchestrator_rpc_timeout_ms: i64 = 65_000,
     function_workers: u16 = default_function_workers,
     function_isolation: FunctionIsolation = .thread,
     function_namespaces: FunctionNamespaces = .optional,
@@ -116,6 +123,8 @@ pub const Config = struct {
     relay_tenant_id_owned: bool = false,
     lns_rpc_unix_owned: bool = false,
     lns_rpc_api_key_owned: bool = false,
+    orchestrator_rpc_unix_owned: bool = false,
+    orchestrator_rpc_api_key_owned: bool = false,
     stream_secret: ?[]const u8 = null,
     tls_cert_path: ?[:0]u8 = null,
     tls_key_path: ?[:0]u8 = null,
@@ -237,10 +246,17 @@ pub const Config = struct {
         cfg.lns_rpc_unix = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_rpc_unix);
         errdefer if (cfg.lns_rpc_unix) |value| allocator.free(value);
         cfg.lns_rpc_unix_owned = cfg.lns_rpc_unix != null;
-        cfg.lns_rpc_timeout_ms = try loadDurationMsFromEnvMap(env_map, env_lns_rpc_timeout_ms, 10_000);
+        cfg.lns_rpc_timeout_ms = try loadDurationMsFromEnvMap(env_map, env_lns_rpc_timeout_ms, 35_000);
         cfg.lns_rpc_api_key = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_rpc_api_key);
         errdefer if (cfg.lns_rpc_api_key) |value| allocator.free(value);
         cfg.lns_rpc_api_key_owned = cfg.lns_rpc_api_key != null;
+        cfg.orchestrator_rpc_unix = try loadOptionalStringFromEnvMap(allocator, env_map, env_orchestrator_rpc_unix);
+        errdefer if (cfg.orchestrator_rpc_unix) |value| allocator.free(value);
+        cfg.orchestrator_rpc_unix_owned = cfg.orchestrator_rpc_unix != null;
+        cfg.orchestrator_rpc_api_key = try loadOptionalStringFromEnvMap(allocator, env_map, env_orchestrator_rpc_api_key);
+        errdefer if (cfg.orchestrator_rpc_api_key) |value| allocator.free(value);
+        cfg.orchestrator_rpc_api_key_owned = cfg.orchestrator_rpc_api_key != null;
+        cfg.orchestrator_rpc_timeout_ms = try loadDurationMsFromEnvMap(env_map, env_orchestrator_rpc_timeout_ms, 65_000);
         cfg.stream_secret = try loadOptionalStringFromEnvMap(allocator, env_map, env_stream_secret);
         errdefer if (cfg.stream_secret) |value| allocator.free(value);
         cfg.admin_credentials_owned = true;
@@ -275,6 +291,8 @@ pub const Config = struct {
         if (self.relay_tenant_id_owned) self.allocator.free(self.relay_tenant_id);
         if (self.lns_rpc_unix_owned) if (self.lns_rpc_unix) |value| self.allocator.free(value);
         if (self.lns_rpc_api_key_owned) if (self.lns_rpc_api_key) |value| self.allocator.free(value);
+        if (self.orchestrator_rpc_unix_owned) if (self.orchestrator_rpc_unix) |value| self.allocator.free(value);
+        if (self.orchestrator_rpc_api_key_owned) if (self.orchestrator_rpc_api_key) |value| self.allocator.free(value);
         if (self.stream_secret) |value| self.allocator.free(value);
     }
 
@@ -295,6 +313,12 @@ pub const Config = struct {
         if ((self.lns_rpc_unix == null) != (self.lns_rpc_api_key == null)) return error.LnsRpcSocketAndApiKeyRequiredTogether;
         if (self.lns_rpc_api_key) |key| if (key.len == 0) return error.InvalidLnsRpcApiKey;
         if (self.lns_rpc_timeout_ms < 100 or self.lns_rpc_timeout_ms > 60_000) return error.InvalidLnsRpcTimeout;
+        if (self.orchestrator_rpc_unix) |path| {
+            if (path.len == 0 or path.len >= 108 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidOrchestratorRpcSocket;
+        }
+        if ((self.orchestrator_rpc_unix == null) != (self.orchestrator_rpc_api_key == null)) return error.OrchestratorRpcSocketAndApiKeyRequiredTogether;
+        if (self.orchestrator_rpc_api_key) |key| if (key.len == 0) return error.InvalidOrchestratorRpcApiKey;
+        if (self.orchestrator_rpc_timeout_ms < 100 or self.orchestrator_rpc_timeout_ms > 70_000) return error.InvalidOrchestratorRpcTimeout;
     }
 
     pub fn logSummary(self: Config) void {
@@ -678,6 +702,33 @@ test "relay tenant is explicit and optional" {
     defer configured.deinit();
     try std.testing.expectEqualStrings("tenant-a", configured.relay_tenant_id);
     try std.testing.expect(configured.relay_tenant_id_owned);
+}
+
+test "private OrchestratorService RPC requires and retains its socket and key" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_orchestrator_rpc_unix, "/run/tagline-reconciler/admin.sock");
+    try env_map.put(env_orchestrator_rpc_api_key, "tgl_admin-test_secret");
+    try env_map.put(env_orchestrator_rpc_timeout_ms, "65s");
+
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqualStrings("/run/tagline-reconciler/admin.sock", cfg.orchestrator_rpc_unix.?);
+    try std.testing.expectEqualStrings("tgl_admin-test_secret", cfg.orchestrator_rpc_api_key.?);
+    try std.testing.expect(cfg.orchestrator_rpc_unix_owned);
+    try std.testing.expect(cfg.orchestrator_rpc_api_key_owned);
+    try std.testing.expectEqual(@as(i64, 65_000), cfg.orchestrator_rpc_timeout_ms);
+}
+
+test "private OrchestratorService RPC rejects an unpaired socket or key" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+    try env_map.put(env_orchestrator_rpc_unix, "/run/tagline-reconciler/admin.sock");
+    try std.testing.expectError(error.OrchestratorRpcSocketAndApiKeyRequiredTogether, Config.loadFromEnvMap(std.testing.allocator, &env_map));
 }
 
 test "TLS requires certificate and key together" {

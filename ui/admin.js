@@ -32,7 +32,9 @@ function identity(item) {
 
 async function loadTenants() {
   try {
-    const data = await api('/api/lns/tenants');
+    let data;
+    try { data = await api('/fn/_default/lns-admin-api/tenants'); }
+    catch { data = await api('/api/lns/tenants'); }
     const tenants = rows(data);
     $('#tenant-count').textContent = String(tenants.length);
     tenantList.replaceChildren();
@@ -111,12 +113,17 @@ $('#migration-form').addEventListener('submit', async (event) => {
   try {
     const formData = new FormData(event.currentTarget);
     formData.delete('station_credentials');
+    formData.delete('station_client_map');
+    const stationClientMap = $('#station-client-map').files[0];
+    if (stationClientMap?.size) formData.append('station_client_map', stationClientMap);
     const verifiers = await stationCredentialVerifiers();
     if (verifiers) formData.append('station_credentials', new Blob([verifiers], { type: 'text/plain' }), 'station-credentials.txt');
     const data = await api('/api/lns/migrations', { method: 'POST', body: formData });
     $('#station-bearers').value = '';
     job.hidden = false;
-    const stationNote = data.station_credentials_path
+    const stationNote = data.station_client_map_path
+      ? `<br><strong>Basic Station mTLS:</strong> the uploaded certificate map will mark matching gateways as Basic Station. Configure the running LNS with this map and its issuing CA: <code>${escapeHtml(data.station_client_map_path)}</code>.`
+      : data.station_credentials_path
       ? `<br><strong>Basic Station setup:</strong> restart <code>lns serve</code> with <code>--station-credentials ${escapeHtml(data.station_credentials_path)}</code> and the required WSS/TLS options before starting this import.`
       : '<br>All imported gateways will use Semtech UDP.';
     job.innerHTML = `<strong>Migration staged · ${escapeHtml(data.id)}</strong><br>Validation passed. Review the import and start it when ready.${stationNote}<br><button class="run-button" type="button">Start migration</button>`;

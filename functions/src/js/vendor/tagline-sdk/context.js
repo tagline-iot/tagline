@@ -1,3 +1,5 @@
+import { randomBytes } from "tagline:crypto";
+
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const TOKEN = /^[\x21-\x7e]{1,128}$/;
 const TRACEPARENT = /^(?!ff)[0-9a-f]{2}-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}(?:-[\x21-\x7e]*)?$/;
@@ -26,8 +28,5 @@ export function createRequestContext(apiKey, options = {}) {
 
 export function newIdempotencyKey() { return randomHex(); }
 function randomHex() {
-  const bytes = new Uint8Array(16);
-  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-  else throw new Error('secure random source unavailable; provide globalThis.crypto.getRandomValues');
-  return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
+  return Array.from(randomBytes(16), (n) => n.toString(16).padStart(2, '0')).join('');
 }

@@ -2,19 +2,35 @@
 import { Router } from "tagline:http";
 import { html, page, raw } from "tagline:html";
 import { streamToken } from "tagline:events";
+import { Client } from "tagline:lns";
 
 const app = new Router();
 const metrics = ["temperature", "humidity", "weight"];
 
-app.get("/", (req) => {
+app.get("/", async (req) => {
+    const lns = new Client();
+    // The host currently uses one multiplexed RPC connection; issue calls in
+    // order so two first-page reads cannot race on the same connection.
+    let gatewayResult, deviceResult;
+    try { gatewayResult = { status: "fulfilled", value: await lns.gateways.fetchPage("listGateways", { pageSize: 100 }) }; }
+    catch (reason) { gatewayResult = { status: "rejected", reason }; }
+    try { deviceResult = { status: "fulfilled", value: await lns.devices.fetchPage("listDevices", { pageSize: 100 }) }; }
+    catch (reason) { deviceResult = { status: "rejected", reason }; }
+    const gatewayPage = gatewayResult.status === "fulfilled" ? gatewayResult.value : null;
+    const devicePage = deviceResult.status === "fulfilled" ? deviceResult.value : null;
+    const gateways = gatewayPage?.gateways ?? [];
+    const devices = devicePage?.devices ?? [];
     const token = streamToken("lns-payload", { ttlSeconds: 3600 });
     const streamUrl = `/stream/${encodeURIComponent(req.context.tenant)}/lns-payload?token=${encodeURIComponent(token)}`;
     const script = `
       const source = new EventSource(${JSON.stringify(streamUrl)});
+      const seen = new Set();
       const series = Object.fromEntries(${JSON.stringify(metrics)}.map((name) => [name, []]));
       const colors = { temperature: "#e76f51", humidity: "#277da1", weight: "#6a994e" };
       source.addEventListener("point", (message) => {
         const point = JSON.parse(message.data);
+        if (point.eventId && seen.has(point.eventId)) return;
+        if (point.eventId) { seen.add(point.eventId); if (seen.size > 512) seen.delete(seen.values().next().value); }
         for (const [name, item] of Object.entries(point.metrics ?? {})) {
           if (!series[name] || typeof item.value !== "number") continue;
           series[name].push({ value: item.value, at: point.receivedAtMs });
@@ -54,9 +70,16 @@ app.get("/", (req) => {
             .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem }
             article { background:white; border:1px solid #dfe5ee; border-radius:12px; padding:1rem }
             canvas { width:100%; height:180px } small { color:#64748b }
+            .inventory { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin:1rem 0 }
+            .inventory article { min-width:0 } .inventory ul { margin:.5rem 0 0; padding-left:1.2rem; color:#334155; font-size:.9rem }
+            .inventory li { margin:.3rem 0; overflow-wrap:anywhere }
         </style>`,
     }, html`
         <header><h1>LNS payloads</h1><p><span id="connection">connecting…</span> · device <span id="device">—</span> · <span id="updated">—</span></p></header>
+        <section class="inventory">
+            <article><h2>Gateways · ${gatewayResult.status === "fulfilled" ? gateways.length : "unavailable"}</h2><ul>${gateways.map((gateway) => html`<li>${gateway.gateway_eui}</li>`)}</ul></article>
+            <article><h2>Devices · ${deviceResult.status === "fulfilled" ? devices.length : "unavailable"}</h2><ul>${devices.map((device) => html`<li>${device.dev_eui}</li>`)}</ul></article>
+        </section>
         <section class="grid">
             ${metrics.map((metric) => html`<article><h2>${metric}</h2><canvas width="360" height="180" data-metric="${metric}" aria-label="${metric} chart"></canvas></article>`)}
         </section>

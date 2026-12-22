@@ -72,6 +72,7 @@ const source_mod = @import("../workers/source.zig");
 const hub_mod = @import("../streams/hub.zig");
 const token_mod = @import("../streams/token.zig");
 const debug_sessions_mod = @import("../debug/sessions.zig");
+const rpc_bridge_mod = @import("rpc_bridge.zig");
 
 const Db = db_mod.Db;
 const Manifest = functions.Manifest;
@@ -104,6 +105,10 @@ pub const Config = struct {
     change_batch: usize = 100,
     change_pages_per_pass: usize = 10,
     change_retention: documents.Retention = .{},
+    /// Optional worker-to-loop bridge for tenant-scoped LNS SDK calls.
+    lns_rpc_bridge: ?*rpc_bridge_mod.Bridge = null,
+    /// Optional `_default`-only bridge to the reconciler's OrchestratorService.
+    admin_rpc_bridge: ?*rpc_bridge_mod.Bridge = null,
     /// Writes per batch of `onDelete: nullify | cascade` work (ADR-0015).
     link_batch: usize = 100,
     prune_interval_ms: i64 = 60_000,
@@ -501,11 +506,18 @@ pub const Service = struct {
                 .key_sets = self.key_sets.source(),
                 .stream_tokens = .{ .context = self, .issue = issueStreamToken },
                 .workflows = .{ .context = self, .exists = workflowExists },
+                .lns_rpc = if (self.config.lns_rpc_bridge) |bridge| .{ .context = bridge, .call = callLnsRpc } else null,
+                .admin_rpc = if (self.config.admin_rpc_bridge) |bridge| .{ .context = bridge, .call = callLnsRpc } else null,
             },
             .database_path = tenant.database_path,
             .concurrency_limit = manifest.limits.concurrency,
             .on_complete = undefined,
         };
+    }
+
+    fn callLnsRpc(context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror![]u8 {
+        const bridge: *rpc_bridge_mod.Bridge = @ptrCast(@alignCast(context.?));
+        return bridge.call(allocator, tenant_id, service, method, args_json);
     }
 
     fn drainFinished(self: *Service) void {

@@ -14,24 +14,33 @@ export function isUplinkEvent(event) {
 
 /**
  * Project schema-decoded uplink leaves into chart metrics.
- * `mapping` maps public metric names to canonical schema paths, for example
- * `{ temperature: 'temp', humidity: 'humidity', weight: 'weight' }`.
+ * `mapping` maps public metric names to canonical schema paths. A path array
+ * provides ordered aliases, for example `{ temperature: ['temp', 'temperature'] }`.
  */
 export function metricPoint(event, mapping = {}) {
   if (!isUplinkEvent(event)) throw new TypeError('event must be an application uplink');
   const uplink = event.uplink;
   const decoded = uplink?.payload_decode ?? uplink?.payloadDecode;
-  if (!decoded || !['DECODED', 1].includes(decoded.status)) return null;
-  const values = decoded.values ?? [];
+  const values = decoded && ['DECODED', 1].includes(decoded.status) ? decoded.values ?? [] : [];
   const byPath = new Map(values.map((value) => [value.path, value]));
+  const payload = Array.isArray(uplink?.payload) ? uplink.payload : null;
   const metrics = {};
-  for (const [name, path] of Object.entries(mapping)) {
-    const leaf = byPath.get(path);
-    if (!leaf) continue;
-    const value = leaf.normalized_value ?? leaf.integer_value ?? leaf.boolean_value;
+  for (const [name, configured] of Object.entries(mapping)) {
+    const config = typeof configured === 'string' || Array.isArray(configured) ? { paths: Array.isArray(configured) ? configured : [configured] } : configured;
+    const paths = config.paths ?? (config.path ? [config.path] : []);
+    const leaf = paths.map((path) => byPath.get(path)).find(Boolean);
+    let value = leaf?.normalized_value ?? leaf?.integer_value ?? leaf?.boolean_value;
+    let unit = leaf?.unit ?? config.unit;
+    if (value === undefined && payload && Number.isInteger(config.offset) && Number.isInteger(config.width) && config.offset >= 0 && config.width > 0 && config.width <= 6 && config.offset + config.width <= payload.length) {
+      value = 0;
+      for (let index = 0; index < config.width; index++) value = value * 256 + payload[config.offset + index];
+      if (config.signed && value >= 2 ** (config.width * 8 - 1)) value -= 2 ** (config.width * 8);
+      value *= config.scale ?? 1;
+    }
     if (typeof value !== 'number' && typeof value !== 'boolean') continue;
-    metrics[name] = { value, ...(leaf.unit ? { unit: leaf.unit } : {}), path };
+    metrics[name] = { value, ...(unit ? { unit } : {}), ...(paths[0] ? { path: paths[0] } : {}) };
   }
+  if (Object.keys(metrics).length === 0) return null;
   return {
     eventId: event.event_id ?? event.eventId,
     deviceEui: event.dev_eui ?? event.devEui,

@@ -14,6 +14,10 @@ const routes_mod = @import("http/routes.zig");
 const uv_mod = @import("../lib/uv.zig");
 const UvRuntime = @import("../lib/async/uv_runtime.zig").Runtime;
 const LnsRpcClient = @import("lns_rpc_client.zig");
+const LnsEventRelay = @import("lns/event_relay.zig").Relay;
+const LnsRpcDispatcher = @import("functions/lns_rpc_dispatcher.zig").Dispatcher;
+const LnsRpcBridge = @import("functions/rpc_bridge.zig").Bridge;
+const OrchestratorRpcDispatcher = @import("functions/orchestrator_rpc_dispatcher.zig").Dispatcher;
 
 fn handleMqttData(connection: *tcp_mod.Connection, status: i64, data: []const u8) void {
     mqtt_mod.handle(connection, status, data);
@@ -49,25 +53,66 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         app.lns_rpc = null;
         connection.destroy();
     };
-    if (runtime_config.lns_rpc_unix) |socket_path| {
+    var lns_event_relay: ?*LnsEventRelay = null;
+    defer if (lns_event_relay) |relay| relay.deinit();
+    var orchestrator_rpc_connection: ?*@import("lns_rpc_client.zig").Connection = null;
+    defer if (orchestrator_rpc_connection) |connection| connection.destroy();
+    var lns_rpc_dispatcher: LnsRpcDispatcher = undefined;
+    var lns_rpc_bridge: ?*LnsRpcBridge = null;
+    defer if (lns_rpc_bridge) |bridge| bridge.deinit();
+    var orchestrator_rpc_dispatcher: OrchestratorRpcDispatcher = undefined;
+    var orchestrator_rpc_bridge: ?*LnsRpcBridge = null;
+    defer if (orchestrator_rpc_bridge) |bridge| bridge.deinit();
+    if (runtime_config.lns_rpc_unix != null or runtime_config.orchestrator_rpc_unix != null) {
         lns_uv_runtime.init(loop.handle) catch return error.ServerStartupFailed;
         lns_uv_runtime_initialized = true;
+    }
+    if (runtime_config.lns_rpc_unix) |socket_path| {
         lns_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
             app.allocator,
             loop.handle,
             lns_uv_runtime.clock(),
             socket_path,
             @as(u64, @intCast(runtime_config.lns_rpc_timeout_ms)) * std.time.ns_per_ms,
+            true,
         ) catch |err| {
             logger_mod.err("lns_rpc", "client_start_failed", "could not initialize the LNS RPC client", .{ .error_name = @errorName(err) });
             return error.ServerStartupFailed;
         };
         app.lns_rpc = lns_rpc_connection;
+        if (runtime_config.function_isolation == .thread) {
+            lns_rpc_dispatcher = .{ .allocator = app.allocator, .connection = lns_rpc_connection.?, .api_key = runtime_config.lns_rpc_api_key.? };
+            lns_rpc_bridge = LnsRpcBridge.init(app.allocator, loop, .{ .context = &lns_rpc_dispatcher, .dispatch = LnsRpcDispatcher.dispatch }) catch |err| {
+                logger_mod.err("lns_rpc", "lambda_bridge_start_failed", "could not initialize the Lambda LNS RPC bridge", .{ .error_name = @errorName(err) });
+                return error.ServerStartupFailed;
+            };
+        }
         logger_mod.info("lns_rpc", "client_configured", "platform LNS RPC client configured", .{});
         lns_rpc_connection.?.getServerInfo(app.allocator, runtime_config.lns_rpc_api_key.?, "platform-server-startup", null, onLnsServerInfo) catch |err| {
             logger_mod.err("lns_rpc", "health_request_failed", "could not queue the LNS RPC startup check", .{ .error_name = @errorName(err) });
             return error.ServerStartupFailed;
         };
+    }
+    if (runtime_config.orchestrator_rpc_unix) |socket_path| {
+        orchestrator_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
+            app.allocator,
+            loop.handle,
+            lns_uv_runtime.clock(),
+            socket_path,
+            @as(u64, @intCast(runtime_config.orchestrator_rpc_timeout_ms)) * std.time.ns_per_ms,
+            false,
+        ) catch |err| {
+            logger_mod.err("orchestrator_rpc", "client_start_failed", "could not initialize the private OrchestratorService client", .{ .error_name = @errorName(err) });
+            return error.ServerStartupFailed;
+        };
+        if (runtime_config.function_isolation == .thread) {
+            orchestrator_rpc_dispatcher = .{ .connection = orchestrator_rpc_connection.?, .api_key = runtime_config.orchestrator_rpc_api_key.? };
+            orchestrator_rpc_bridge = LnsRpcBridge.init(app.allocator, loop, .{ .context = &orchestrator_rpc_dispatcher, .dispatch = OrchestratorRpcDispatcher.dispatch }) catch |err| {
+                logger_mod.err("orchestrator_rpc", "lambda_bridge_start_failed", "could not initialize the Lambda OrchestratorService bridge", .{ .error_name = @errorName(err) });
+                return error.ServerStartupFailed;
+            };
+        }
+        logger_mod.info("orchestrator_rpc", "client_configured", "private OrchestratorService client configured", .{});
     }
 
     var broker = mqtt_outbox_mod.Broker{
@@ -155,6 +200,8 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
             .process => .process,
         },
         .sandbox = sandbox_config,
+        .lns_rpc_bridge = lns_rpc_bridge,
+        .admin_rpc_bridge = orchestrator_rpc_bridge,
         .stream_secret = runtime_config.stream_secret,
         .debug_sessions = .{
             .max_sessions = runtime_config.debug_max_sessions,
@@ -179,6 +226,12 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         .isolation = @tagName(runtime_config.function_isolation),
         .tenant_directory = tenant_directory,
     });
+    if (lns_rpc_connection) |connection| if (runtime_config.lns_rpc_api_key) |api_key| {
+        lns_event_relay = LnsEventRelay.init(app.allocator, loop, connection, functions_service, api_key) catch |err| {
+            logger_mod.err("lns_rpc", "event_relay_start_failed", "could not start the LNS to Lambda event relay", .{ .error_name = @errorName(err) });
+            return error.ServerStartupFailed;
+        };
+    };
 
     var http_listener = http_mod.Listener.init(app, loop, runtime_config, &routes_mod.dispatcher);
     defer http_listener.deinit();

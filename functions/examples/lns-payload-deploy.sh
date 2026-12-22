@@ -10,5 +10,6 @@ fn=${TAGLINE_FN:-$here/../zig-out/bin/tagline-fn}
 "$fn" deploy "$tenant" lns-payload-stream "$here/lns-payload-stream.js" \
     --http --publish stream:lns-payload
 "$fn" deploy "$tenant" lns-payload-dashboard "$here/lns-payload-dashboard.js" \
-    --http --publish stream:lns-payload
+    --request --publish stream:lns-payload
+"$fn" deploy _default lns-admin-api "$here/lns-admin-api.js" --request
 printf 'Open /fn/%s/lns-payload-dashboard/ after an LNS event relay is configured.\n' "$tenant"

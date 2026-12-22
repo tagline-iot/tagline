@@ -19,6 +19,17 @@ provided stream publisher, and `payloadCodec` wraps schema-directed decode and
 encode calls. See `functions/examples/lns-payload-stream.js` and
 `functions/examples/lns-payload-dashboard.js`.
 
-The SDK expects an `rpc.call(service, method, args)` adapter and
-`globalThis.crypto.getRandomValues`; networking and Thrift transport remain
-provided by the Lambda host.
+The Lambda host supplies `rpc.call(service, method, args)` through
+`tagline:lns/rpc`; `new Client()` uses it by default. The native adapter binds
+each call to the invoking Lambda tenant and keeps the operator API key outside
+JavaScript. The direct SDK constructor still accepts an explicit adapter and
+API key for non-Lambda runtimes. The current native dispatcher supports
+gateway list/read, device list, and event polling. Secure request and
+idempotency IDs use the platform's `tagline:crypto` module.
+
+The private `tagline:lns-admin` client also uses a host adapter by default.
+It is restricted to the `_default` tenant and connects to the configured
+reconciler `OrchestratorService` socket; the admin API key stays in server
+configuration. Set `TAGLINE_ORCHESTRATOR_RPC_UNIX` and
+`TAGLINE_ORCHESTRATOR_RPC_API_KEY` together. The adapter implements all
+methods in the vendored `OrchestratorService` contract.

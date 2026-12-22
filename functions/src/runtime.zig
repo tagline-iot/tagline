@@ -58,6 +58,13 @@ pub const StreamTokenSource = host_mod.StreamTokenSource;
 pub const WorkflowSource = host_mod.WorkflowSource;
 pub const Host = host_mod.Host;
 
+/// Host supplied LNS RPC transport. The runtime binds tenant_id to the
+/// invocation context; scripts only select a service, method, and JSON args.
+pub const RpcSource = struct {
+    context: ?*anyopaque = null,
+    call: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror![]u8,
+};
+
 /// The key prefix of the function KV namespace in a tenant store.
 pub const kv_prefix = host_mod.kv_prefix;
 
@@ -119,6 +126,11 @@ pub const Request = struct {
     stream_tokens: ?StreamTokenSource = null,
     /// Where `tagline:workflow` checks that a workflow exists; null throws.
     workflows: ?WorkflowSource = null,
+    /// Optional host-mediated LNS RPC. The tenant comes from `context`, never
+    /// from JavaScript arguments.
+    lns_rpc: ?RpcSource = null,
+    /// Private OrchestratorService transport, exposed only to `_default`.
+    admin_rpc: ?RpcSource = null,
     /// A debugger client for this run (ADR-0013). The run waits before its
     /// first statement until the client starts it; its time limits stop
     /// while it is paused. Borrowed for the invocation.
@@ -678,6 +690,8 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
         .{ .name = "tagline:workflow", .init = &initWorkflowModule, .exports = &.{"start"} },
         .{ .name = "tagline:crypto/core", .init = &initCryptoCoreModule, .exports = &.{"core"} },
+        .{ .name = "tagline:lns/rpc", .init = &initLnsRpcModule, .exports = &.{"rpc"} },
+        .{ .name = "tagline:lns/admin-rpc", .init = &initAdminRpcModule, .exports = &.{"rpc"} },
     };
     comptime for (modules, native_module_names) |module, known| std.debug.assert(std.mem.eql(u8, module.name, known));
     // Modules written in JavaScript, precompiled to bytecode by the build
@@ -694,6 +708,10 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     }
     for (modules) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
+        if (isAdminOnlyModule(module.name) and !std.mem.eql(u8, invocationOf(context).request.context.tenant, "_default")) {
+            _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': this module is available only to the _default admin tenant", name_ptr);
+            return null;
+        }
         const definition = qjs.JS_NewCModule(context, name_ptr, module.init) orelse return null;
         for (module.exports) |export_name| {
             if (qjs.JS_AddModuleExport(context, definition, export_name) < 0) return null;
@@ -730,7 +748,7 @@ fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const 
 }
 
 /// The modules written in Zig; `loadModule` defines them.
-const native_module_names = [_][]const u8{ "tagline:data", "tagline:events", "tagline:log", "tagline:secrets", "tagline:workflow", "tagline:crypto/core" };
+const native_module_names = [_][]const u8{ "tagline:data", "tagline:events", "tagline:log", "tagline:secrets", "tagline:workflow", "tagline:crypto/core", "tagline:lns/rpc", "tagline:lns/admin-rpc" };
 
 /// Whether a function can import `name`: a module the runtime provides.
 pub fn isHostModule(name: []const u8) bool {
@@ -740,7 +758,7 @@ pub fn isHostModule(name: []const u8) bool {
 }
 
 fn isAdminOnlyModule(name: []const u8) bool {
-    return std.mem.eql(u8, name, "tagline:sdk-admin") or std.mem.eql(u8, name, "tagline:lns-admin");
+    return std.mem.eql(u8, name, "tagline:sdk-admin") or std.mem.eql(u8, name, "tagline:lns-admin") or std.mem.eql(u8, name, "tagline:lns/admin-rpc");
 }
 
 test "the runtime's own modules are known by name" {
@@ -821,6 +839,8 @@ const Op = enum(c_int) {
     crypto_verify_password,
     crypto_verify,
     crypto_sign,
+    lns_rpc_call,
+    admin_rpc_call,
 };
 
 fn nativeFunction(context: *qjs.JSContext, op: Op, name: [*:0]const u8, length: c_int, data: ?qjs.JSValue) qjs.JSValue {
@@ -906,6 +926,34 @@ fn initWorkflowModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef)
     if (qjs.JS_IsException(native_start)) return -1;
     const start = callWrapper(context, workflow_start_wrapper_source, native_start) orelse return -1;
     return qjs.JS_SetModuleExport(context, module, "start", start);
+}
+
+const lns_rpc_wrapper_source =
+    \\(nativeCall) => Object.freeze({ rpc: Object.freeze({
+    \\  call: (service, method, args = {}) => nativeCall(service, method, JSON.stringify(args)),
+    \\}) })
+;
+
+fn initLnsRpcModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
+    const context = maybe_context.?;
+    const native_call = nativeFunction(context, .lns_rpc_call, "call", 3, null);
+    if (qjs.JS_IsException(native_call)) return -1;
+    const value = callWrapper(context, lns_rpc_wrapper_source, native_call) orelse return -1;
+    const rpc = qjs.JS_GetPropertyStr(context, value, "rpc");
+    qjs.JS_FreeValue(context, value);
+    if (qjs.JS_IsException(rpc)) return -1;
+    return qjs.JS_SetModuleExport(context, module, "rpc", rpc);
+}
+
+fn initAdminRpcModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
+    const context = maybe_context.?;
+    const native_call = nativeFunction(context, .admin_rpc_call, "call", 3, null);
+    if (qjs.JS_IsException(native_call)) return -1;
+    const value = callWrapper(context, lns_rpc_wrapper_source, native_call) orelse return -1;
+    const rpc = qjs.JS_GetPropertyStr(context, value, "rpc");
+    qjs.JS_FreeValue(context, value);
+    if (qjs.JS_IsException(rpc)) return -1;
+    return qjs.JS_SetModuleExport(context, module, "rpc", rpc);
 }
 
 fn initCryptoCoreModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) callconv(.c) c_int {
@@ -1066,6 +1114,8 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .crypto_verify_password => cryptoPassword(self, args, true),
         .crypto_verify => cryptoVerify(self, args),
         .crypto_sign => cryptoSign(self, args),
+        .lns_rpc_call => rpcCall(self, args, self.request.lns_rpc, false),
+        .admin_rpc_call => rpcCall(self, args, self.request.admin_rpc, true),
         .transaction => transaction(self, args),
         .tx_get,
         .tx_put,
@@ -1081,6 +1131,35 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .tx_db_get_many,
         => txCall(self, op, args, data[0]),
     };
+}
+
+fn rpcCall(self: *Invocation, args: []const qjs.JSValue, optional_source: ?RpcSource, admin_only: bool) qjs.JSValue {
+    const context = self.ctx();
+    if (admin_only and !std.mem.eql(u8, self.request.context.tenant, "_default")) return qjs.JS_ThrowReferenceError(context, "OrchestratorService is available only to the _default admin tenant");
+    if (args.len != 3 or !qjs.JS_IsString(args[0]) or !qjs.JS_IsString(args[1]) or !qjs.JS_IsString(args[2])) return throwType(context, "rpc.call expects service, method, and JSON arguments");
+    const source = optional_source orelse return throwType(context, "RPC service is unavailable in this Lambda runtime");
+    const allocator = self.allocator;
+    const get = struct {
+        fn string(a: std.mem.Allocator, ctx: *qjs.JSContext, value: qjs.JSValue) ![]u8 {
+            var len: usize = 0;
+            const text = qjs.JS_ToCStringLen2(ctx, &len, value, false) orelse return error.InvalidString;
+            defer qjs.JS_FreeCString(ctx, text);
+            return try a.dupe(u8, text[0..len]);
+        }
+    }.string;
+    const service = get(allocator, context, args[0]) catch return throwType(context, "invalid RPC service");
+    defer allocator.free(service);
+    const method = get(allocator, context, args[1]) catch return throwType(context, "invalid RPC method");
+    defer allocator.free(method);
+    const json_args = get(allocator, context, args[2]) catch return throwType(context, "invalid RPC arguments");
+    defer allocator.free(json_args);
+    const result = source.call(source.context, allocator, self.request.context.tenant, service, method, json_args) catch |err| {
+        return throwType(context, @errorName(err));
+    };
+    defer allocator.free(result);
+    const parsed = qjs.JS_ParseJSON(context, result.ptr, result.len, "lns-rpc-result");
+    if (qjs.JS_IsException(parsed)) return parsed;
+    return parsed;
 }
 
 fn throwType(context: *qjs.JSContext, message: [*:0]const u8) qjs.JSValue {
@@ -1992,6 +2071,50 @@ test "calls an async handler with the event and context and returns JSON" {
         \\}
     ));
     try expectSuccess(&outcome, "{\"message\":\"Hello World\",\"id\":\"inv-1\",\"tenant\":\"acme\",\"attempt\":1}");
+}
+
+const RpcCapture = struct {
+    expected_tenant: []const u8,
+    expected_service: []const u8,
+    expected_method: []const u8,
+    called: bool = false,
+
+    fn call(raw: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, service: []const u8, method: []const u8, _: []const u8) anyerror![]u8 {
+        const self: *RpcCapture = @ptrCast(@alignCast(raw.?));
+        self.called = std.mem.eql(u8, tenant, self.expected_tenant) and std.mem.eql(u8, service, self.expected_service) and std.mem.eql(u8, method, self.expected_method);
+        return allocator.dupe(u8, "{\"ok\":true}");
+    }
+};
+
+test "the native LNS RPC adapter binds the invoking tenant" {
+    var capture = RpcCapture{ .expected_tenant = "acme", .expected_service = "GatewayService", .expected_method = "listGateways" };
+    var request = testRequest(
+        \\import { rpc } from 'tagline:lns/rpc';
+        \\export async function handler() { return await rpc.call('GatewayService', 'listGateways', { page: {} }); }
+    );
+    request.lns_rpc = .{ .context = &capture, .call = RpcCapture.call };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "{\"ok\":true}");
+    try testing.expect(capture.called);
+}
+
+test "the native OrchestratorService adapter is restricted to _default" {
+    var denied = invoke(testing.allocator, testRequest(
+        \\import { rpc } from 'tagline:lns/admin-rpc';
+        \\export function handler() { return rpc; }
+    ));
+    try expectFailure(&denied, .load_failed, "available only to the _default admin tenant");
+
+    var capture = RpcCapture{ .expected_tenant = "_default", .expected_service = "OrchestratorService", .expected_method = "getStatus" };
+    var request = testRequest(
+        \\import { rpc } from 'tagline:lns/admin-rpc';
+        \\export async function handler() { return await rpc.call('OrchestratorService', 'getStatus', { tenant_id: 'acme' }); }
+    );
+    request.context.tenant = "_default";
+    request.admin_rpc = .{ .context = &capture, .call = RpcCapture.call };
+    var allowed = invoke(testing.allocator, request);
+    try expectSuccess(&allowed, "{\"ok\":true}");
+    try testing.expect(capture.called);
 }
 
 test "context.workflow for a workflow task; e.code kept from a thrown error" {

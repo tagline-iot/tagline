@@ -1,6 +1,7 @@
 import { createRequestContext, newIdempotencyKey } from 'tagline:lns/context';
 import { mapRpcError, OverloadedError, TransportError } from 'tagline:lns/errors';
 import { paginate } from 'tagline:lns/pagination';
+import { rpc as hostRpc } from 'tagline:lns/rpc';
 
 const NAMESPACES = Object.freeze({ tenants: 'TenantService', users: 'UserService', apiKeys: 'ApiKeyService', networkPolicies: 'NetworkPolicyService', areas: 'AreaService', gateways: 'GatewayService', deviceGroups: 'DeviceGroupService', deviceProfiles: 'DeviceProfileService', devices: 'DeviceService', applications: 'ApplicationService', uplinks: 'UplinkService', downlinks: 'DownlinkService', events: 'EventService', schemas: 'PayloadSchemaService' });
 
@@ -8,7 +9,7 @@ const NAMESPACES = Object.freeze({ tenants: 'TenantService', users: 'UserService
 export class Client {
   #rpc;
   #apiKey;
-  constructor({ rpc, apiKey, actingTenantId = null, retry = {} }) {
+  constructor({ rpc = hostRpc, apiKey = 'host-managed', actingTenantId = null, retry = {} } = {}) {
     if (!rpc || typeof rpc.call !== 'function') throw new TypeError('rpc.call(service, method, args) is required');
     if (typeof apiKey !== 'string' || !apiKey) throw new TypeError('apiKey must be a non-empty string');
     this.#rpc = rpc; this.#apiKey = apiKey; this.actingTenantId = actingTenantId;

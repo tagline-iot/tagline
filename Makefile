@@ -101,6 +101,7 @@ tagline-host-run: tagline-host-check-deps tagline-ui-build
 
 tagline-lns-init: tagline-host-check-deps
 	@mkdir -p "$(TAGLINE_LNS_DIR)"
+	@chmod 0700 "$(TAGLINE_LNS_DIR)"
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		$(ZIG_BUILD) run -Doptimize=Debug -- lns init \

@@ -34,6 +34,7 @@ pub const AreaPageResult = wire.Result(rpc_modules.Network.AreaPage, wire.Rpc.Cl
 pub const AreaCreateResult = wire.Result(rpc_modules.Network.Area, wire.Rpc.ClientError(rpc_modules.Network.AreaService.createArea_exception, GeneratedTransport));
 pub const DeviceGroupPageResult = wire.Result(rpc_modules.Devices.DeviceGroupPage, wire.Rpc.ClientError(rpc_modules.Devices.DeviceGroupService.listDeviceGroups_exception, GeneratedTransport));
 pub const DeviceGroupCreateResult = wire.Result(rpc_modules.Devices.DeviceGroup, wire.Rpc.ClientError(rpc_modules.Devices.DeviceGroupService.createDeviceGroup_exception, GeneratedTransport));
+pub const EventBatchResult = wire.Result(rpc_modules.Traffic.EventBatch, wire.Rpc.ClientError(rpc_modules.Traffic.EventService.poll_exception, GeneratedTransport));
 
 pub const ServerInfoCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!ServerInfoResult) void;
 pub const TenantPageCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!TenantPageResult) void;
@@ -54,6 +55,7 @@ pub const AreaPageCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!A
 pub const AreaCreateCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!AreaCreateResult) void;
 pub const DeviceGroupPageCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!DeviceGroupPageResult) void;
 pub const DeviceGroupCreateCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!DeviceGroupCreateResult) void;
+pub const EventBatchCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!EventBatchResult) void;
 
 pub const Error = transport.Error;
 pub const Completion = *const fn (context: ?*anyopaque, result: Result([]const u8, Error)) void;
@@ -64,6 +66,7 @@ pub const Connection = struct {
     clock: core.Clock,
     socket_path: []u8,
     timeout_ns: u64,
+    multiplexed: bool = true,
     pending: std.DoublyLinkedList = .{},
 
     /// Generated LNS clients use this bridge to encode one typed call, send
@@ -73,7 +76,7 @@ pub const Connection = struct {
         var call_arena = std.heap.ArenaAllocator.init(self.gpa);
         defer call_arena.deinit();
         var request: []const u8 = "";
-        _ = try method(GeneratedTransport, call_arena.allocator(), wire.default_limits, Capture{ .out = &request, .arena = call_arena.allocator() }, true, 1, args);
+        _ = try method(GeneratedTransport, call_arena.allocator(), wire.default_limits, Capture{ .out = &request, .arena = call_arena.allocator() }, self.multiplexed, 1, args);
         defer std.crypto.secureZero(u8, @constCast(request));
 
         const State = Invocation(method, Args, Output, @TypeOf(completion));
@@ -107,6 +110,18 @@ pub const Connection = struct {
         const request_context: rpc_modules.Common.RequestContext = .{ .api_key = api_key, .request_id = request_id, .acting_tenant_id = tenant_id };
         const args: rpc_modules.Devices.DeviceService.listDevices_args = .{ .ctx = &request_context, .page = &page };
         return self.invoke(allocator, rpc_modules.Devices.DeviceService.Client.listDevices, args, DevicePageResult, context, completion);
+    }
+
+    /// Long-poll one tenant's application event stream. Callers advance the
+    /// opaque cursor only after dispatching the returned events.
+    pub fn pollEvents(self: *Connection, allocator: std.mem.Allocator, api_key: []const u8, tenant_id: []const u8, after_cursor: []const u8, request_id: ?[]const u8, wait_ms: i32, context: ?*anyopaque, completion: EventBatchCompletion) error{ OutOfMemory, Uv }!void {
+        return self.pollEventsLimit(allocator, api_key, tenant_id, after_cursor, request_id, 1, wait_ms, context, completion);
+    }
+
+    pub fn pollEventsLimit(self: *Connection, allocator: std.mem.Allocator, api_key: []const u8, tenant_id: []const u8, after_cursor: []const u8, request_id: ?[]const u8, max_events: i32, wait_ms: i32, context: ?*anyopaque, completion: EventBatchCompletion) error{ OutOfMemory, Uv }!void {
+        const request_context: rpc_modules.Common.RequestContext = .{ .api_key = api_key, .request_id = request_id, .acting_tenant_id = tenant_id };
+        const args: rpc_modules.Traffic.EventService.poll_args = .{ .ctx = &request_context, .after_cursor = after_cursor, .max_events = max_events, .wait_ms = wait_ms };
+        return self.invoke(allocator, rpc_modules.Traffic.EventService.Client.poll, args, EventBatchResult, context, completion);
     }
 
     pub fn bootstrapTenant(self: *Connection, allocator: std.mem.Allocator, api_key: []const u8, request_id: ?[]const u8, idempotency_key: []const u8, request: rpc_modules.Tenancy.TenantBootstrap, context: ?*anyopaque, completion: TenantBootstrapCompletion) error{ OutOfMemory, Uv }!void {
@@ -207,12 +222,13 @@ pub const Connection = struct {
         clock: core.Clock,
         socket_path: []const u8,
         timeout_ns: u64,
+        multiplexed: bool,
     ) error{ OutOfMemory, Uv, InvalidArgument }!*Connection {
         if (socket_path.len == 0 or socket_path.len >= 108 or std.mem.indexOfScalar(u8, socket_path, 0) != null) return error.InvalidArgument;
         const path = try gpa.dupe(u8, socket_path);
         errdefer gpa.free(path);
         const self = try gpa.create(Connection);
-        self.* = .{ .gpa = gpa, .loop = loop, .clock = clock, .socket_path = path, .timeout_ns = timeout_ns };
+        self.* = .{ .gpa = gpa, .loop = loop, .clock = clock, .socket_path = path, .timeout_ns = timeout_ns, .multiplexed = multiplexed };
         return self;
     }
 
