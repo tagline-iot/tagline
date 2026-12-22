@@ -82,6 +82,25 @@ function renderBox(title, items) {
 
 function escapeHtml(text) { return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 
+async function stationCredentialVerifiers() {
+  const rows = $('#station-bearers').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!rows.length) return null;
+  if (!globalThis.crypto?.subtle) throw new Error('Secure browser crypto is required to prepare Basic Station credentials. Open this console over HTTPS or localhost.');
+  const seenEuis = new Set();
+  const output = [];
+  for (const row of rows) {
+    const match = row.match(/^([0-9a-fA-F]{16})\s+([0-9a-fA-F]{64})$/);
+    if (!match || /^0+$/.test(match[1])) throw new Error('Each Basic Station line must contain a nonzero 16-digit gateway EUI and a 64-digit hex bearer token.');
+    const eui = match[1].toLowerCase();
+    if (seenEuis.has(eui)) throw new Error(`Duplicate Basic Station gateway EUI: ${eui}`);
+    seenEuis.add(eui);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(match[2]));
+    const verifier = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    output.push(`${eui} ${verifier}`);
+  }
+  return output.join('\n') + '\n';
+}
+
 $('#refresh').addEventListener('click', () => { $('#notice').hidden = true; loadTenants(); });
 
 $('#migration-form').addEventListener('submit', async (event) => {
@@ -90,9 +109,17 @@ $('#migration-form').addEventListener('submit', async (event) => {
   button.disabled = true; button.textContent = 'Validating…'; $('#notice').hidden = true;
   const job = $('#job'); job.hidden = true;
   try {
-    const data = await api('/api/lns/migrations', { method: 'POST', body: new FormData(event.currentTarget) });
+    const formData = new FormData(event.currentTarget);
+    formData.delete('station_credentials');
+    const verifiers = await stationCredentialVerifiers();
+    if (verifiers) formData.append('station_credentials', new Blob([verifiers], { type: 'text/plain' }), 'station-credentials.txt');
+    const data = await api('/api/lns/migrations', { method: 'POST', body: formData });
+    $('#station-bearers').value = '';
     job.hidden = false;
-    job.innerHTML = `<strong>Migration staged · ${escapeHtml(data.id)}</strong><br>Validation passed. Review the import and start it when ready.<br><button class="run-button" type="button">Start migration</button>`;
+    const stationNote = data.station_credentials_path
+      ? `<br><strong>Basic Station setup:</strong> restart <code>lns serve</code> with <code>--station-credentials ${escapeHtml(data.station_credentials_path)}</code> and the required WSS/TLS options before starting this import.`
+      : '<br>All imported gateways will use Semtech UDP.';
+    job.innerHTML = `<strong>Migration staged · ${escapeHtml(data.id)}</strong><br>Validation passed. Review the import and start it when ready.${stationNote}<br><button class="run-button" type="button">Start migration</button>`;
     job.querySelector('.run-button').addEventListener('click', () => runMigration(data.id));
   } catch (error) { showError(error); }
   finally { button.disabled = false; button.textContent = 'Validate and stage'; }

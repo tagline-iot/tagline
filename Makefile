@@ -12,6 +12,23 @@ TAGLINE_TEST_FILTER ?=
 TAGLINE_ADMIN_USER ?= admin
 TAGLINE_ADMIN_PASS ?= admin
 
+TAGLINE_LNS_DIR ?= $(OUTPUT_BASE)/tagline-lns
+TAGLINE_LNS_DB ?= $(TAGLINE_LNS_DIR)/lns.sqlite3
+TAGLINE_LNS_JOIN_DB ?= $(TAGLINE_LNS_DIR)/join.sqlite3
+TAGLINE_LNS_RPC_UNIX ?= $(TAGLINE_LNS_DIR)/lns-rpc.sock
+TAGLINE_LNS_OPERATOR_KEY_FILE ?= $(TAGLINE_LNS_DIR)/operator.key
+TAGLINE_LNS_UDP_LISTEN ?= 0.0.0.0:1700
+TAGLINE_LNS_STATION_LISTEN ?= 0.0.0.0:8443
+TAGLINE_LNS_STATION_PUBLIC_URI ?= wss://localhost:8443
+TAGLINE_LNS_STATION_TLS_CERT ?= $(TAGLINE_LNS_DIR)/station-cert.pem
+TAGLINE_LNS_STATION_TLS_KEY ?= $(TAGLINE_LNS_DIR)/station-key.pem
+TAGLINE_LNS_STATION_MUX ?= 0000000000000001
+TAGLINE_LNS_STATION_GATEWAY_EUI ?= a84041ffff24a4b8
+TAGLINE_LNS_STATION_CLIENT_CA ?= $(TAGLINE_LNS_DIR)/station-dev-ca.pem
+TAGLINE_LNS_STATION_CLIENT_MAP ?= $(TAGLINE_LNS_DIR)/station-client-map
+TAGLINE_LNS_STATION_REGENERATE_MTLS ?= 0
+TAGLINE_LNS_STATION_USE_DEV_MTLS ?= 1
+
 TAGLINE_UI_DIR := $(CURDIR)/ui
 TAGLINE_UI_DIST_DIR := $(TAGLINE_UI_DIR)
 
@@ -22,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-ui-build tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch
+.PHONY: clean cleanup ci tagline-ui-build tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run
 
 cleanup:
 	@rm -rf \
@@ -62,6 +79,10 @@ tagline-host-run: tagline-host-check-deps tagline-ui-build
 	@mkdir -p "$(OUTPUT_BASE)/tagline-host"
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
+		if [ -S "$(TAGLINE_LNS_RPC_UNIX)" ] && [ -f "$(TAGLINE_LNS_OPERATOR_KEY_FILE)" ]; then \
+			export TAGLINE_LNS_RPC_UNIX="$(TAGLINE_LNS_RPC_UNIX)"; \
+			export TAGLINE_LNS_RPC_API_KEY="$$(cat "$(TAGLINE_LNS_OPERATOR_KEY_FILE)")"; \
+		fi; \
 		printf '==> DB: %s\n==> Frontend: %s\n' \
 			"$(OUTPUT_BASE)/tagline-host/tagline.db" \
 			"$(TAGLINE_UI_DIST_DIR)" && \
@@ -72,9 +93,66 @@ tagline-host-run: tagline-host-check-deps tagline-ui-build
 			TAGLINE_DB_PATH="$(OUTPUT_BASE)/tagline-host/tagline.db" \
 			TAGLINE_FRONTEND_PATH="$(TAGLINE_UI_DIST_DIR)" \
 			TAGLINE_LOG_DIR="$(OUTPUT_BASE)/tagline-host/logs" \
+			TAGLINE_LNS_RPC_UNIX="$${TAGLINE_LNS_RPC_UNIX:-}" \
+			TAGLINE_LNS_RPC_API_KEY="$${TAGLINE_LNS_RPC_API_KEY:-}" \
 			ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \
 			ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" \
 			zig build run -Doptimize=Debug -Dsrc-dir=$(TAGLINE_SRC_DIR)/
+
+tagline-lns-init: tagline-host-check-deps
+	@mkdir -p "$(TAGLINE_LNS_DIR)"
+	@cd "$(TAGLINE_DIR)" && \
+		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
+		$(ZIG_BUILD) run -Doptimize=Debug -- lns init \
+			--db "$(TAGLINE_LNS_DB)" \
+			--operator-key-file "$(TAGLINE_LNS_OPERATOR_KEY_FILE)"
+
+tagline-lns-udp-run: tagline-lns-init
+	@cd "$(TAGLINE_DIR)" && \
+		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
+		$(ZIG_BUILD) run -Doptimize=Debug -- lns serve \
+			--dev \
+			--db "$(TAGLINE_LNS_DB)" \
+			--join=in-process --join-db "$(TAGLINE_LNS_JOIN_DB)" \
+			--rpc-unix "$(TAGLINE_LNS_RPC_UNIX)" \
+			--udp-listen "$(TAGLINE_LNS_UDP_LISTEN)"
+
+tagline-lns-station-dev-certs:
+	@command -v openssl >/dev/null 2>&1 || { echo "openssl is required to create local Station mTLS certificates."; exit 1; }
+	@TAGLINE_LNS_DIR="$(TAGLINE_LNS_DIR)" \
+		TAGLINE_LNS_STATION_PUBLIC_URI="$(TAGLINE_LNS_STATION_PUBLIC_URI)" \
+		TAGLINE_LNS_STATION_GATEWAY_EUI="$(TAGLINE_LNS_STATION_GATEWAY_EUI)" \
+		TAGLINE_LNS_STATION_TLS_CERT="$(TAGLINE_LNS_STATION_TLS_CERT)" \
+		TAGLINE_LNS_STATION_TLS_KEY="$(TAGLINE_LNS_STATION_TLS_KEY)" \
+		TAGLINE_LNS_STATION_REGENERATE_MTLS="$(TAGLINE_LNS_STATION_REGENERATE_MTLS)" \
+		./scripts/tagline-lns-station-dev-certs.sh
+
+ifeq ($(TAGLINE_LNS_STATION_USE_DEV_MTLS),1)
+tagline-lns-basic-station-run: tagline-lns-init tagline-lns-station-dev-certs
+else
+tagline-lns-basic-station-run: tagline-lns-init
+endif
+	@test -n "$(TAGLINE_LNS_STATION_PUBLIC_URI)" || { echo "Set TAGLINE_LNS_STATION_PUBLIC_URI (for example wss://tagline.test:8443)."; exit 1; }
+	@test -f "$(TAGLINE_LNS_STATION_TLS_CERT)" || { echo "Station TLS certificate is missing: $(TAGLINE_LNS_STATION_TLS_CERT)"; exit 1; }
+	@test -f "$(TAGLINE_LNS_STATION_TLS_KEY)" || { echo "Station TLS key is missing: $(TAGLINE_LNS_STATION_TLS_KEY)"; exit 1; }
+	@test -n "$(TAGLINE_LNS_STATION_MUX)" || { echo "Set TAGLINE_LNS_STATION_MUX to the Station mux EUI."; exit 1; }
+	@test -f "$(TAGLINE_LNS_STATION_CLIENT_CA)" || { echo "Station client CA is missing: $(TAGLINE_LNS_STATION_CLIENT_CA)"; exit 1; }
+	@test -f "$(TAGLINE_LNS_STATION_CLIENT_MAP)" || { echo "Station client certificate map is missing: $(TAGLINE_LNS_STATION_CLIENT_MAP)"; exit 1; }
+	@cd "$(TAGLINE_DIR)" && \
+		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
+		$(ZIG_BUILD) run -Doptimize=Debug -- lns serve \
+			--dev \
+			--db "$(TAGLINE_LNS_DB)" \
+			--join=in-process --join-db "$(TAGLINE_LNS_JOIN_DB)" \
+			--rpc-unix "$(TAGLINE_LNS_RPC_UNIX)" \
+			--udp-listen "$(TAGLINE_LNS_UDP_LISTEN)" \
+			--station-listen "$(TAGLINE_LNS_STATION_LISTEN)" \
+			--station-public-uri "$(TAGLINE_LNS_STATION_PUBLIC_URI)" \
+			--station-tls-cert "$(TAGLINE_LNS_STATION_TLS_CERT)" \
+			--station-tls-key "$(TAGLINE_LNS_STATION_TLS_KEY)" \
+			--station-mux "$(TAGLINE_LNS_STATION_MUX)" \
+			--station-client-ca "$(TAGLINE_LNS_STATION_CLIENT_CA)" \
+			--station-client-map "$(TAGLINE_LNS_STATION_CLIENT_MAP)"
 
 tagline-host-test: tagline-host-check-deps
 	@cd "$(TAGLINE_DIR)" && \

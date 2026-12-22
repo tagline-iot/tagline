@@ -21,6 +21,8 @@ pub const GatewayPageResult = wire.Result(rpc_modules.Network.GatewayPage, wire.
 pub const DevicePageResult = wire.Result(rpc_modules.Devices.DevicePage, wire.Rpc.ClientError(rpc_modules.Devices.DeviceService.listDevices_exception, GeneratedTransport));
 pub const TenantBootstrapResult = wire.Result(rpc_modules.Tenancy.TenantBootstrapResult, wire.Rpc.ClientError(rpc_modules.Tenancy.TenantService.bootstrap_exception, GeneratedTransport));
 pub const GatewayCreateResult = wire.Result(rpc_modules.Network.Gateway, wire.Rpc.ClientError(rpc_modules.Network.GatewayService.createGateway_exception, GeneratedTransport));
+pub const GatewayGetResult = wire.Result(rpc_modules.Network.Gateway, wire.Rpc.ClientError(rpc_modules.Network.GatewayService.getGateway_exception, GeneratedTransport));
+pub const GatewayUpdateResult = wire.Result(rpc_modules.Network.Gateway, wire.Rpc.ClientError(rpc_modules.Network.GatewayService.updateGateway_exception, GeneratedTransport));
 pub const DeviceCreateResult = wire.Result(rpc_modules.Devices.Device, wire.Rpc.ClientError(rpc_modules.Devices.DeviceService.createDevice_exception, GeneratedTransport));
 pub const ApplicationPageResult = wire.Result(rpc_modules.Applications.ApplicationPage, wire.Rpc.ClientError(rpc_modules.Applications.ApplicationService.listApplications_exception, GeneratedTransport));
 pub const ApplicationCreateResult = wire.Result(rpc_modules.Applications.Application, wire.Rpc.ClientError(rpc_modules.Applications.ApplicationService.createApplication_exception, GeneratedTransport));
@@ -39,6 +41,8 @@ pub const GatewayPageCompletion = *const fn (?*anyopaque, std.mem.Allocator.Erro
 pub const DevicePageCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!DevicePageResult) void;
 pub const TenantBootstrapCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!TenantBootstrapResult) void;
 pub const GatewayCreateCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!GatewayCreateResult) void;
+pub const GatewayGetCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!GatewayGetResult) void;
+pub const GatewayUpdateCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!GatewayUpdateResult) void;
 pub const DeviceCreateCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!DeviceCreateResult) void;
 pub const ApplicationPageCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!ApplicationPageResult) void;
 pub const ApplicationCreateCompletion = *const fn (?*anyopaque, std.mem.Allocator.Error!ApplicationCreateResult) void;
@@ -115,6 +119,18 @@ pub const Connection = struct {
         const request_context: rpc_modules.Common.RequestContext = .{ .api_key = api_key, .request_id = request_id, .idempotency_key = idempotency_key, .acting_tenant_id = tenant_id };
         const args: rpc_modules.Network.GatewayService.createGateway_args = .{ .ctx = &request_context, .gateway = &gateway };
         return self.invoke(allocator, rpc_modules.Network.GatewayService.Client.createGateway, args, GatewayCreateResult, context, completion);
+    }
+
+    pub fn getGateway(self: *Connection, allocator: std.mem.Allocator, api_key: []const u8, tenant_id: []const u8, gateway_eui: []const u8, request_id: ?[]const u8, context: ?*anyopaque, completion: GatewayGetCompletion) error{ OutOfMemory, Uv }!void {
+        const request_context: rpc_modules.Common.RequestContext = .{ .api_key = api_key, .request_id = request_id, .acting_tenant_id = tenant_id };
+        const args: rpc_modules.Network.GatewayService.getGateway_args = .{ .ctx = &request_context, .gateway_eui = gateway_eui };
+        return self.invoke(allocator, rpc_modules.Network.GatewayService.Client.getGateway, args, GatewayGetResult, context, completion);
+    }
+
+    pub fn updateGateway(self: *Connection, allocator: std.mem.Allocator, api_key: []const u8, tenant_id: []const u8, gateway_eui: []const u8, expected_revision: i64, request_id: ?[]const u8, gateway: rpc_modules.Network.GatewayUpdate, context: ?*anyopaque, completion: GatewayUpdateCompletion) error{ OutOfMemory, Uv }!void {
+        const request_context: rpc_modules.Common.RequestContext = .{ .api_key = api_key, .request_id = request_id, .acting_tenant_id = tenant_id };
+        const args: rpc_modules.Network.GatewayService.updateGateway_args = .{ .ctx = &request_context, .gateway_eui = gateway_eui, .expected_revision = expected_revision, .gateway = &gateway };
+        return self.invoke(allocator, rpc_modules.Network.GatewayService.Client.updateGateway, args, GatewayUpdateResult, context, completion);
     }
 
     pub fn createDevice(self: *Connection, allocator: std.mem.Allocator, api_key: []const u8, tenant_id: []const u8, request_id: ?[]const u8, idempotency_key: []const u8, device: rpc_modules.Devices.DeviceCreate, context: ?*anyopaque, completion: DeviceCreateCompletion) error{ OutOfMemory, Uv }!void {

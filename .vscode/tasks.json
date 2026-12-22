@@ -19,6 +19,7 @@
     },
     {
       "label": "Tagline: run",
+      "detail": "Starts the platform UI; automatically connects to the local LNS RPC socket when the LNS server is already running",
       "type": "shell",
       "command": "make",
       "args": [
@@ -43,6 +44,68 @@
           "endsPattern": "http listener started"
         }
       }
+    },
+    {
+      "label": "Tagline LNS: UDP gateway server",
+      "detail": "Initialize the local LNS database and run Semtech UDP on 0.0.0.0:1700 with local RPC enabled",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-lns-udp-run"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline LNS: UDP + Basic Station",
+      "detail": "Run UDP and Basic Station WSS with mutual TLS; provide server certificate, public URI, mux EUI, client CA and certificate map",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-lns-basic-station-run",
+        "TAGLINE_LNS_STATION_PUBLIC_URI=${input:taglineStationPublicUri}",
+        "TAGLINE_LNS_STATION_TLS_CERT=${input:taglineStationTlsCert}",
+        "TAGLINE_LNS_STATION_TLS_KEY=${input:taglineStationTlsKey}",
+        "TAGLINE_LNS_STATION_MUX=${input:taglineStationMux}",
+        "TAGLINE_LNS_STATION_CLIENT_CA=${input:taglineStationClientCa}",
+        "TAGLINE_LNS_STATION_CLIENT_MAP=${input:taglineStationClientMap}",
+        "TAGLINE_LNS_STATION_USE_DEV_MTLS=0"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tagline LNS: UDP + Basic Station (local mTLS)",
+      "detail": "Start the OCaml-style local mTLS setup; generates a development CA, server certificate and gateway certificate/key",
+      "type": "shell",
+      "command": "make",
+      "args": [
+        "tagline-lns-basic-station-run",
+        "TAGLINE_LNS_STATION_PUBLIC_URI=${input:taglineStationPublicUri}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
     },
     {
       "label": "Tagline: deploy todos",
@@ -245,6 +308,39 @@
         "clear": true
       },
       "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "taglineStationPublicUri",
+      "type": "promptString",
+      "description": "Public Basic Station WSS URI",
+      "default": "wss://tagline.test:8443"
+    },
+    {
+      "id": "taglineStationTlsCert",
+      "type": "promptString",
+      "description": "Path to the Station TLS certificate chain"
+    },
+    {
+      "id": "taglineStationTlsKey",
+      "type": "promptString",
+      "description": "Path to the private Station TLS key"
+    },
+    {
+      "id": "taglineStationMux",
+      "type": "promptString",
+      "description": "Station mux EUI"
+    },
+    {
+      "id": "taglineStationClientCa",
+      "type": "promptString",
+      "description": "Station client CA certificate path"
+    },
+    {
+      "id": "taglineStationClientMap",
+      "type": "promptString",
+      "description": "Station certificate fingerprint map path"
     }
   ]
 }
