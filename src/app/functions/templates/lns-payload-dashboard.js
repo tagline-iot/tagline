@@ -190,13 +190,34 @@ app.get("/", dashboardAuth, async (req) => {
       source.onerror = () => { document.querySelector("#connection").textContent = "reconnecting…"; };
       source.onopen = () => { document.querySelector("#connection").textContent = "live"; };
       const editor = document.querySelector("#mapping-editor");
+      const highlight = document.querySelector("#mapping-highlight");
       const preview = document.querySelector("#mapping-preview");
       const status = document.querySelector("#mapping-status");
+      function escapeHtml(value) {
+        return value.replace(/[&<>]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[character]);
+      }
+      function highlightJson(source) {
+        const tokens = /"(?:\\\\.|[^"\\\\])*"(?=\\s*:)|"(?:\\\\.|[^"\\\\])*"|-?\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b|\\b(?:true|false|null)\\b|[{}\\[\\],:]/g;
+        let output = "", cursor = 0, match;
+        while ((match = tokens.exec(source))) {
+          output += escapeHtml(source.slice(cursor, match.index));
+          const token = match[0];
+          let kind = "json-punctuation";
+          if (token.startsWith('"')) kind = source.slice(match.index + token.length).trimStart().startsWith(":") ? "json-key" : "json-string";
+          else if (/^-?\\d/.test(token)) kind = "json-number";
+          else if (/^(true|false|null)$/.test(token)) kind = "json-literal";
+          output += '<span class="' + kind + '">' + escapeHtml(token) + "</span>";
+          cursor = match.index + token.length;
+        }
+        return output + escapeHtml(source.slice(cursor)) + "\\n";
+      }
       function updatePreview() {
-        try { preview.textContent = JSON.stringify(JSON.parse(editor.value), null, 2); status.textContent = "Valid JSON"; }
-        catch { preview.textContent = "Fix JSON syntax to see a preview."; status.textContent = "Invalid JSON"; }
+        highlight.innerHTML = highlightJson(editor.value);
+        try { preview.textContent = JSON.stringify(JSON.parse(editor.value), null, 2); status.textContent = "Valid JSON"; status.dataset.state = "valid"; }
+        catch { preview.textContent = "Fix JSON syntax to see a formatted preview."; status.textContent = "Invalid JSON"; status.dataset.state = "invalid"; }
       }
       editor.addEventListener("input", updatePreview);
+      editor.addEventListener("scroll", () => { highlight.scrollTop = editor.scrollTop; highlight.scrollLeft = editor.scrollLeft; });
       document.querySelector("#mapping-save").addEventListener("click", async () => {
         let mapping;
         try { mapping = JSON.parse(editor.value); } catch { status.textContent = "Invalid JSON"; return; }
@@ -273,7 +294,6 @@ app.get("/", dashboardAuth, async (req) => {
                     width: 100%;
                     min-height: 260px;
                     padding: 0.8rem;
-                    border: 1px solid #cbd5e1;
                     border-radius: 8px;
                     font:
                         13px ui-monospace,
@@ -287,6 +307,102 @@ app.get("/", dashboardAuth, async (req) => {
                 pre {
                     overflow: auto;
                     background: #f8fafc;
+                    border: 1px solid #d5deeb;
+                    color: #334155;
+                    line-height: 1.55;
+                    tab-size: 2;
+                    white-space: pre;
+                }
+                .editor-shell {
+                    position: relative;
+                    min-height: 260px;
+                }
+                .editor-shell pre,
+                .editor-shell textarea {
+                    position: absolute;
+                    inset: 0;
+                    margin: 0;
+                    padding: 0.8rem;
+                    overflow: auto;
+                    white-space: pre;
+                    line-height: 1.55;
+                    tab-size: 2;
+                }
+                .editor-shell pre {
+                    pointer-events: none;
+                    background: white;
+                }
+                .editor-shell textarea {
+                    resize: vertical;
+                    background: transparent;
+                    color: transparent;
+                    -webkit-text-fill-color: transparent;
+                    caret-color: #172033;
+                    border: 1px solid transparent;
+                }
+                .editor-shell:focus-within pre {
+                    border-color: #2563eb;
+                    box-shadow: 0 0 0 3px #bfdbfe;
+                }
+                .json-key {
+                    color: #7c3aed;
+                    font-weight: 650;
+                }
+                .json-string {
+                    color: #15803d;
+                }
+                .json-number {
+                    color: #c2410c;
+                }
+                .json-literal {
+                    color: #0369a1;
+                    font-weight: 600;
+                }
+                .json-punctuation {
+                    color: #64748b;
+                }
+                button {
+                    border: 0;
+                    border-radius: 8px;
+                    padding: 0.65rem 1rem;
+                    background: #1d4ed8;
+                    color: white;
+                    font: 600 0.95rem system-ui;
+                    cursor: pointer;
+                    transition:
+                        background 120ms ease,
+                        transform 120ms ease,
+                        box-shadow 120ms ease;
+                }
+                button:hover {
+                    background: #1e40af;
+                }
+                button:active {
+                    transform: translateY(1px);
+                }
+                button:focus-visible {
+                    outline: 3px solid #93c5fd;
+                    outline-offset: 2px;
+                }
+                #mapping-status {
+                    color: #475569;
+                    font-size: 0.9rem;
+                }
+                #mapping-status[data-state="valid"] {
+                    color: #15803d;
+                }
+                #mapping-status[data-state="invalid"] {
+                    color: #b91c1c;
+                }
+                label {
+                    display: block;
+                    color: #334155;
+                    font-weight: 600;
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    button {
+                        transition: none;
+                    }
                 }
             </style>`,
         },
@@ -318,6 +434,7 @@ app.get("/", dashboardAuth, async (req) => {
                     ${deviceResult.status === "rejected" ? html`<small>Showing devices as they appear in the live event stream.</small>` : ""}
                 </article>
             </section>
+            <section id="charts" class="grid" aria-label="Payload metric charts"></section>
             <section>
                 <h2>Payload schema mapping</h2>
                 <p>
@@ -327,18 +444,26 @@ app.get("/", dashboardAuth, async (req) => {
                     >
                 </p>
                 <div class="mapping">
-                    <label
-                        >Mapping JSON<textarea id="mapping-editor" spellcheck="false">
+                    <label for="mapping-editor"
+                        >Mapping JSON
+                        <div class="editor-shell">
+                            <pre id="mapping-highlight" aria-hidden="true"></pre>
+                            <textarea
+                                id="mapping-editor"
+                                spellcheck="false"
+                                autocapitalize="off"
+                                autocomplete="off"
+                            >
 ${JSON.stringify(mapping, null, 2)}</textarea>
+                        </div>
                     </label>
                     <div>
                         <p id="mapping-status" aria-live="polite"></p>
-                        <pre id="mapping-preview"></pre>
+                        <pre id="mapping-preview" aria-label="Formatted JSON preview"></pre>
                     </div>
                 </div>
                 <button id="mapping-save" type="button">Save mapping</button>
             </section>
-            <section id="charts" class="grid" aria-label="Payload metric charts"></section>
             ${raw(`<script>${script}</script>`)}
         `,
     );
