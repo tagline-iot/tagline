@@ -33,3 +33,9 @@ reconciler `OrchestratorService` socket; the admin API key stays in server
 configuration. Set `TAGLINE_ORCHESTRATOR_RPC_UNIX` and
 `TAGLINE_ORCHESTRATOR_RPC_API_KEY` together. The adapter implements all
 methods in the vendored `OrchestratorService` contract.
+
+Tenant HTTP functions can opt out of platform Basic Auth with `--public` and
+authenticate inside the handler with `basicAuth`, `jwtAuth`, or `apiKey` from
+`tagline:http`. The payload dashboard uses `basicAuth` with tenant `acme` as
+the username and the tenant secret `dashboard-password` as its password. Set
+that secret before deploying the example dashboard.

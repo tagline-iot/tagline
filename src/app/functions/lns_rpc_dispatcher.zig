@@ -5,6 +5,7 @@ const std = @import("std");
 const rpc = @import("../lns/rpc.zig");
 const client = @import("../lns_rpc_client.zig");
 const bridge = @import("rpc_bridge.zig");
+const logger = @import("../../lib/logger.zig");
 
 pub const Dispatcher = struct {
     allocator: std.mem.Allocator,
@@ -17,6 +18,7 @@ pub const Dispatcher = struct {
         if (std.mem.eql(u8, request.service, "GatewayService") and std.mem.eql(u8, request.method, "getGateway")) return self.getGateway(request);
         if (std.mem.eql(u8, request.service, "DeviceService") and std.mem.eql(u8, request.method, "listDevices")) return self.listDevices(request);
         if (std.mem.eql(u8, request.service, "EventService") and std.mem.eql(u8, request.method, "poll")) return self.pollEvents(request);
+        logger.err("lns_rpc", "lambda_method_unsupported", "Lambda requested an unsupported LNS RPC method", .{ .service = request.service, .method = request.method });
         bridge.Bridge.complete(request, error.UnsupportedLnsRpcMethod);
     }
 
@@ -40,9 +42,15 @@ pub const Dispatcher = struct {
 
     fn listDevices(self: *Dispatcher, request: *bridge.Request) void {
         const Input = struct { page: rpc.Common.PageRequest = .{} };
-        const input = parse(Input, request.allocator, request.args_json) catch return bridge.Bridge.complete(request, error.InvalidLnsRpcArguments);
+        const input = parse(Input, request.allocator, request.args_json) catch |err| {
+            logger.err("lns_rpc", "lambda_device_list_arguments_failed", "could not parse Lambda DeviceService.listDevices arguments", .{ .error_name = @errorName(err), .arguments = request.args_json });
+            return bridge.Bridge.complete(request, error.InvalidLnsRpcArguments);
+        };
         defer input.deinit();
-        self.connection.listDevices(request.allocator, self.api_key, request.tenant_id, "lambda-sdk", input.value.page, request, onDevicePage) catch bridge.Bridge.complete(request, error.LnsRpcUnavailable);
+        self.connection.listDevices(request.allocator, self.api_key, request.tenant_id, "lambda-sdk", input.value.page, request, onDevicePage) catch |err| {
+            logger.err("lns_rpc", "lambda_device_list_start_failed", "could not start Lambda DeviceService.listDevices", .{ .error_name = @errorName(err) });
+            return bridge.Bridge.complete(request, error.LnsRpcUnavailable);
+        };
     }
 
     fn pollEvents(self: *Dispatcher, request: *bridge.Request) void {
@@ -56,8 +64,15 @@ pub const Dispatcher = struct {
 
 fn completeOk(comptime T: type, raw: ?*anyopaque, result: anyerror!T) void {
     const request: *bridge.Request = @ptrCast(@alignCast(raw.?));
-    const value = result catch return bridge.Bridge.complete(request, error.LnsRpcFailed);
-    bridge.Bridge.complete(request, std.json.Stringify.valueAlloc(request.allocator, value, .{}));
+    const value = result catch |err| {
+        logger.err("lns_rpc", "lambda_response_failed", "could not decode the LNS RPC response for a Lambda", .{ .service = request.service, .method = request.method, .error_name = @errorName(err) });
+        return bridge.Bridge.complete(request, error.LnsRpcFailed);
+    };
+    const json = std.json.Stringify.valueAlloc(request.allocator, value, .{}) catch |err| {
+        logger.err("lns_rpc", "lambda_response_json_failed", "could not encode an LNS RPC response for a Lambda", .{ .service = request.service, .method = request.method, .error_name = @errorName(err) });
+        return bridge.Bridge.complete(request, error.LnsRpcFailed);
+    };
+    bridge.Bridge.complete(request, json);
 }
 
 fn onGatewayPage(raw: ?*anyopaque, result: std.mem.Allocator.Error!client.GatewayPageResult) void {
@@ -77,10 +92,19 @@ fn onGateway(raw: ?*anyopaque, result: std.mem.Allocator.Error!client.GatewayGet
 }
 
 fn onDevicePage(raw: ?*anyopaque, result: std.mem.Allocator.Error!client.DevicePageResult) void {
-    const response = result catch return bridge.Bridge.complete(@ptrCast(@alignCast(raw.?)), error.LnsRpcFailed);
+    const request: *bridge.Request = @ptrCast(@alignCast(raw.?));
+    const response = result catch |err| {
+        logger.err("lns_rpc", "lambda_device_list_transport_failed", "Lambda DeviceService.listDevices transport failed", .{ .error_name = @errorName(err) });
+        return bridge.Bridge.complete(request, error.LnsRpcFailed);
+    };
     switch (response) {
         .ok => |value| completeOk(rpc.Devices.DevicePage, raw, value),
-        .err => bridge.Bridge.complete(@ptrCast(@alignCast(raw.?)), error.LnsRpcFailed),
+        .err => |failure| {
+            const detail = std.json.Stringify.valueAlloc(request.allocator, failure, .{}) catch null;
+            defer if (detail) |json| request.allocator.free(json);
+            logger.err("lns_rpc", "lambda_device_list_failed", "Lambda DeviceService.listDevices returned an LNS error", .{ .tenant_id = request.tenant_id, .error_detail = detail orelse "unavailable" });
+            bridge.Bridge.complete(request, error.LnsRpcFailed);
+        },
     }
 }
 
