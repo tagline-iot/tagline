@@ -416,6 +416,10 @@ pub const Transaction = struct {
 
     pub fn commit(self: *Transaction) !void {
         if (!self.active) return error.TransactionNotActive;
+        // SQLite can reject COMMIT (for example, a deferred constraint). In
+        // that case the transaction remains open; close it here so callers
+        // cannot accidentally retain the parent's non-reentrant DB lock.
+        errdefer self.rollback();
         try executeStatement(&self.interface, "COMMIT;");
         self.active = false;
         self.parent.unlock();
@@ -430,6 +434,7 @@ pub const Transaction = struct {
         context: ?*anyopaque,
     ) !void {
         if (!self.active) return error.TransactionNotActive;
+        errdefer self.rollback();
         if (hook) |fault| {
             fault(context, .commit) catch |err| {
                 self.rollback();
@@ -729,4 +734,27 @@ test "Db transactions commit, roll back, and report exec failures" {
 
     try std.testing.expectError(error.SqliteExecFailed, db.exec("INSERT INTO t VALUES (NULL);"));
     try std.testing.expect(std.mem.find(u8, last_exec_error[0..last_exec_error_len], "NOT NULL") != null);
+}
+
+test "failed SQLite commit rolls back and releases the Db lock" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.joinZ(std.testing.allocator, &.{ directory, "commit-failure.db" });
+    defer std.testing.allocator.free(path);
+
+    const db = try create(std.testing.allocator, path);
+    defer db.destroy();
+    try db.exec("PRAGMA foreign_keys = ON; CREATE TABLE parent(id INTEGER PRIMARY KEY); CREATE TABLE child(parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);");
+
+    var transaction = try db.beginTransaction();
+    try transaction.db().exec("INSERT INTO child(parent_id) VALUES (42);");
+    try std.testing.expectError(error.SqliteStepFailed, transaction.commit());
+    try std.testing.expectError(error.TransactionNotActive, transaction.commit());
+
+    // Beginning another transaction would block forever if the failed COMMIT
+    // left the parent's non-reentrant mutex locked.
+    var next = try db.beginTransaction();
+    next.rollback();
 }

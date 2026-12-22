@@ -51,6 +51,7 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.scope_list, users_mod.listScopes, &authenticated),
     api_mod.route(api_mod.lns_tenant_list, lns_admin_mod.tenants, &default_tenant_admin),
     api_mod.route(api_mod.lns_gateway_list, lns_admin_mod.gateways, &default_tenant_admin),
+    api_mod.route(api_mod.lns_gateway_transport, lns_admin_mod.setGatewayTransport, &default_tenant_admin),
     api_mod.route(api_mod.lns_device_list, lns_admin_mod.devices, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_upload, lns_migrations_mod.upload, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_status, lns_migrations_mod.status, &default_tenant_admin),

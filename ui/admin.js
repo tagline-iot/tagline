@@ -66,8 +66,53 @@ async function selectTenant(name) {
       api(`/api/lns/tenants/${safeTenant}/gateways`),
       api(`/api/lns/tenants/${safeTenant}/devices`),
     ]);
-    inventory.replaceChildren(renderBox('Gateways', rows(gateways)), renderBox('Devices', rows(devices)));
+    const gatewayRows = rows(gateways);
+    inventory.replaceChildren(renderBox('Gateways', gatewayRows), renderBox('Devices', rows(devices)), renderTransportControl(name, gatewayRows));
   } catch (error) { inventory.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`; }
+}
+
+function renderTransportControl(tenant, gateways) {
+  const box = document.createElement('section');
+  box.className = 'inventory-box transport-control';
+  const values = gateways.map((gateway) => String(gateway.transport ?? '').toUpperCase());
+  const station = (value) => value === 'BASIC_STATION' || value === '2';
+  const udp = (value) => value === 'SEMTECH_UDP' || value === '1';
+  const allStation = values.length > 0 && values.every(station);
+  const allUdp = values.length > 0 && values.every(udp);
+  const heading = document.createElement('h3');
+  heading.textContent = 'Gateway transport';
+  const content = document.createElement('div');
+  content.className = 'transport-content';
+  const state = document.createElement('span');
+  state.className = 'transport-state';
+  state.textContent = allStation ? 'Basic Station' : allUdp ? 'Semtech UDP' : values.length ? 'Mixed transports' : 'No gateways';
+  const button = document.createElement('button');
+  button.className = 'transport-toggle';
+  const target = allStation ? 'SEMTECH_UDP' : 'BASIC_STATION';
+  button.textContent = target === 'BASIC_STATION' ? 'Switch all to Basic Station' : 'Switch all to UDP';
+  button.disabled = !values.length;
+  const note = document.createElement('small');
+  note.textContent = 'Applies to every gateway in this tenant. Basic Station also requires the LNS Station listener, TLS and gateway credentials.';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = 'Updating gateways…';
+    $('#notice').hidden = true;
+    try {
+      await api(`/api/lns/tenants/${encodeURIComponent(tenant)}/transport`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ transport: target }),
+      });
+      await selectTenant(tenant);
+    } catch (error) {
+      showError(error);
+      button.disabled = false;
+      button.textContent = 'Retry: ' + (target === 'BASIC_STATION' ? 'Basic Station' : 'UDP');
+    }
+  });
+  content.append(state, button, note);
+  box.append(heading, content);
+  return box;
 }
 
 function renderBox(title, items) {

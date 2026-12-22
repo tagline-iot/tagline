@@ -294,7 +294,8 @@ pub fn begin(db: *Db) Fail!void {
 /// `tx`, part 2: commit on success.
 pub fn commit(db: *Db) Fail!void {
     if (db.tx == null) return db.failStorage("{s}", .{"no open transaction"});
-    // On failure the transaction stays open for the caller's `rollback`.
+    // On failure the SQLite transaction rolls back and releases its lock;
+    // the caller's `rollback` clears this adapter's transaction pointer.
     try db.check(db.tx.?.commit());
     db.tx = null;
 }
