@@ -7,8 +7,6 @@ const server_mod = @import("app/server.zig");
 const cli_main = @import("app/lns/cli_main.zig");
 
 var gpa = std.heap.DebugAllocator(.{}){};
-const udp_health_port: u16 = 1700;
-
 pub fn main(init: std.process.Init.Minimal) !u8 {
     // A function sandbox process (ADR-0007) is this binary re-executed:
     // it must not load configuration, open databases, or start threads.
@@ -45,7 +43,7 @@ fn serve() !u8 {
 
     var app = try app_mod.App.init(allocator, runtime_config.db_path);
     defer app.deinit();
-    server_mod.run(&app, &runtime_config, udp_health_port) catch |err| switch (err) {
+    server_mod.run(&app, &runtime_config, runtime_config.udp_port) catch |err| switch (err) {
         error.ServerStartupFailed => return 1,
         error.TlsUnavailable => {
             logger_mod.err("server", "tls_unavailable", "TLS was requested but OpenSSL is unavailable in this build", .{});
