@@ -6,9 +6,64 @@ import { Client } from "tagline:lns";
 import { timingSafeEqual, utf8Encode } from "tagline:crypto";
 import { secrets } from "tagline:secrets";
 import { log } from "tagline:log";
+import { kv } from "tagline:data";
 
 const app = new Router();
-const metrics = ["temperature", "humidity", "weight"];
+const defaultMetricPaths = {
+    temperature: {
+        path: "temperature_c",
+        offset: 3,
+        width: 2,
+        signed: true,
+        scale: 0.01,
+        unit: "Cel",
+    },
+    humidity: { path: "humidity_percent", offset: 20, width: 2, scale: 0.01, unit: "%" },
+    weight: { path: "weight_g", offset: 16, width: 4, unit: "g" },
+};
+
+function validMapping(mapping) {
+    if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) return false;
+    const entries = Object.entries(mapping);
+    if (entries.length === 0 || entries.length > 32) return false;
+    return entries.every(([name, config]) => {
+        if (
+            !/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(name) ||
+            !config ||
+            typeof config !== "object" ||
+            Array.isArray(config)
+        )
+            return false;
+        const paths = config.paths ?? (config.path ? [config.path] : []);
+        if (
+            !Array.isArray(paths) ||
+            paths.length === 0 ||
+            paths.length > 16 ||
+            paths.some((path) => typeof path !== "string" || path.length > 256)
+        )
+            return false;
+        if (
+            config.offset !== undefined &&
+            (!Number.isInteger(config.offset) || config.offset < 0 || config.offset > 255)
+        )
+            return false;
+        if (
+            config.width !== undefined &&
+            (!Number.isInteger(config.width) || config.width < 1 || config.width > 6)
+        )
+            return false;
+        if ((config.offset === undefined) !== (config.width === undefined)) return false;
+        if (
+            config.scale !== undefined &&
+            (typeof config.scale !== "number" || !Number.isFinite(config.scale))
+        )
+            return false;
+        return (
+            config.unit === undefined ||
+            (typeof config.unit === "string" && config.unit.length <= 32)
+        );
+    });
+}
 const dashboardAuth = basicAuth({
     realm: "acme LNS dashboard",
     verify: async (username, password) => {
@@ -20,7 +75,17 @@ const dashboardAuth = basicAuth({
     },
 });
 
+app.post("/mapping", dashboardAuth, async (req) => {
+    const mapping = req.body?.mapping;
+    if (!validMapping(mapping))
+        return { statusCode: 400, body: { error: "invalid metric mapping" } };
+    await kv.put("lns-payload-mapping", mapping);
+    return { statusCode: 200, body: { saved: true } };
+});
+
 app.get("/", dashboardAuth, async (req) => {
+    const savedMapping = await kv.get("lns-payload-mapping");
+    const mapping = validMapping(savedMapping) ? savedMapping : defaultMetricPaths;
     const lns = new Client();
     // The host currently uses one multiplexed RPC connection; issue calls in
     // order so two first-page reads cannot race on the same connection.
@@ -42,9 +107,7 @@ app.get("/", dashboardAuth, async (req) => {
         deviceResult = { status: "rejected", reason };
     }
     if (deviceResult.status === "rejected")
-        log.warn("LNS device inventory request failed", {
-            message: String(deviceResult.reason),
-        });
+        log.warn("LNS device inventory request failed", { message: String(deviceResult.reason) });
     const gatewayPage = gatewayResult.status === "fulfilled" ? gatewayResult.value : null;
     const devicePage = deviceResult.status === "fulfilled" ? deviceResult.value : null;
     const gateways = gatewayPage?.gateways ?? [];
@@ -63,15 +126,40 @@ app.get("/", dashboardAuth, async (req) => {
         document.querySelector("#devices-list").append(item);
         document.querySelector("#devices-count").textContent = ${JSON.stringify(deviceResult.status === "fulfilled" ? "Devices" : "Active devices")} + " · " + deviceIds.size;
       }
-      const series = Object.fromEntries(${JSON.stringify(metrics)}.map((name) => [name, []]));
-      const colors = { temperature: "#e76f51", humidity: "#277da1", weight: "#6a994e" };
+      const series = Object.create(null);
+      const initialMapping = ${JSON.stringify(mapping).replace(/</g, "\\u003c")};
+      function ensureWidget(name, config = {}) {
+        if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/.test(name)) return;
+        if (series[name]) {
+          const schema = document.querySelector('[data-schema-for="' + name + '"]');
+          if (schema) schema.textContent = "Schema path: " + ((config.paths ?? (config.path ? [config.path] : [])).join(", ") || "discovered from payload");
+          return;
+        }
+        series[name] = [];
+        const card = document.createElement("article");
+        const title = document.createElement("h2"); title.textContent = name;
+        const schema = document.createElement("small");
+        schema.dataset.schemaFor = name;
+        schema.textContent = "Schema path: " + ((config.paths ?? (config.path ? [config.path] : [])).join(", ") || "discovered from payload");
+        const canvas = document.createElement("canvas"); canvas.width = 360; canvas.height = 180; canvas.dataset.metric = name; canvas.id = "chart-" + name; canvas.setAttribute("aria-label", name + " chart");
+        card.append(title, schema, canvas);
+        document.querySelector("#charts").append(card);
+      }
+      for (const [name, config] of Object.entries(initialMapping)) ensureWidget(name, config);
+      function applyMapping(mapping) {
+        document.querySelector("#charts").replaceChildren();
+        for (const name of Object.keys(series)) delete series[name];
+        for (const [name, config] of Object.entries(mapping)) ensureWidget(name, config);
+      }
       source.addEventListener("point", (message) => {
         const point = JSON.parse(message.data);
         noteDevice(point.deviceEui);
         if (point.eventId && seen.has(point.eventId)) return;
         if (point.eventId) { seen.add(point.eventId); if (seen.size > 512) seen.delete(seen.values().next().value); }
         for (const [name, item] of Object.entries(point.metrics ?? {})) {
-          if (!series[name] || typeof item.value !== "number") continue;
+          if (typeof item.value !== "number") continue;
+          ensureWidget(name, { path: item.path });
+          if (!series[name]) continue;
           series[name].push({ value: item.value, at: point.receivedAtMs });
           if (series[name].length > 60) series[name].shift();
           draw(name);
@@ -80,7 +168,8 @@ app.get("/", dashboardAuth, async (req) => {
         document.querySelector("#updated").textContent = new Date(point.receivedAtMs ?? Date.now()).toLocaleTimeString();
       });
       function draw(name) {
-        const canvas = document.querySelector('[data-metric="' + name + '"]');
+        const canvas = document.getElementById("chart-" + name);
+        if (!canvas) return;
         const ctx = canvas.getContext("2d");
         const values = series[name];
         const width = canvas.width, height = canvas.height, pad = 22;
@@ -89,7 +178,8 @@ app.get("/", dashboardAuth, async (req) => {
         if (!values.length) return;
         let min = Math.min(...values.map((p) => p.value)), max = Math.max(...values.map((p) => p.value));
         if (min === max) { min -= 1; max += 1; }
-        ctx.strokeStyle = colors[name]; ctx.lineWidth = 2; ctx.beginPath();
+        let hash = 0; for (const character of name) hash = (hash * 31 + character.charCodeAt(0)) | 0;
+        ctx.strokeStyle = "hsl(" + (Math.abs(hash) % 360) + " 58% 42%)"; ctx.lineWidth = 2; ctx.beginPath();
         values.forEach((point, index) => {
           const x = pad + index * (width - 2*pad) / Math.max(1, values.length - 1);
           const y = height - pad - (point.value-min) * (height-2*pad) / (max-min);
@@ -99,6 +189,26 @@ app.get("/", dashboardAuth, async (req) => {
       }
       source.onerror = () => { document.querySelector("#connection").textContent = "reconnecting…"; };
       source.onopen = () => { document.querySelector("#connection").textContent = "live"; };
+      const editor = document.querySelector("#mapping-editor");
+      const preview = document.querySelector("#mapping-preview");
+      const status = document.querySelector("#mapping-status");
+      function updatePreview() {
+        try { preview.textContent = JSON.stringify(JSON.parse(editor.value), null, 2); status.textContent = "Valid JSON"; }
+        catch { preview.textContent = "Fix JSON syntax to see a preview."; status.textContent = "Invalid JSON"; }
+      }
+      editor.addEventListener("input", updatePreview);
+      document.querySelector("#mapping-save").addEventListener("click", async () => {
+        let mapping;
+        try { mapping = JSON.parse(editor.value); } catch { status.textContent = "Invalid JSON"; return; }
+        status.textContent = "Saving…";
+        try {
+          const response = await fetch("/mapping", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mapping }) });
+          const result = await response.json();
+          status.textContent = response.ok ? "Saved to tenant database" : (result.error ?? "Save failed");
+          if (response.ok) applyMapping(mapping);
+        } catch { status.textContent = "Save failed"; }
+      });
+      updatePreview();
     `;
     return page(
         {
@@ -157,6 +267,27 @@ app.get("/", dashboardAuth, async (req) => {
                     margin: 0.3rem 0;
                     overflow-wrap: anywhere;
                 }
+                textarea,
+                pre {
+                    box-sizing: border-box;
+                    width: 100%;
+                    min-height: 260px;
+                    padding: 0.8rem;
+                    border: 1px solid #cbd5e1;
+                    border-radius: 8px;
+                    font:
+                        13px ui-monospace,
+                        monospace;
+                }
+                .mapping {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+                    gap: 1rem;
+                }
+                pre {
+                    overflow: auto;
+                    background: #f8fafc;
+                }
             </style>`,
         },
         html`
@@ -187,20 +318,27 @@ app.get("/", dashboardAuth, async (req) => {
                     ${deviceResult.status === "rejected" ? html`<small>Showing devices as they appear in the live event stream.</small>` : ""}
                 </article>
             </section>
-            <section class="grid">
-                ${metrics.map(
-                    (metric) =>
-                        html`<article>
-                            <h2>${metric}</h2>
-                            <canvas
-                                width="360"
-                                height="180"
-                                data-metric="${metric}"
-                                aria-label="${metric} chart"
-                            ></canvas>
-                        </article>`,
-                )}
+            <section>
+                <h2>Payload schema mapping</h2>
+                <p>
+                    <small
+                        >Maps decoded schema paths (with optional raw byte offsets) to chart
+                        metrics. Stored in this tenant’s function database.</small
+                    >
+                </p>
+                <div class="mapping">
+                    <label
+                        >Mapping JSON<textarea id="mapping-editor" spellcheck="false">
+${JSON.stringify(mapping, null, 2)}</textarea>
+                    </label>
+                    <div>
+                        <p id="mapping-status" aria-live="polite"></p>
+                        <pre id="mapping-preview"></pre>
+                    </div>
+                </div>
+                <button id="mapping-save" type="button">Save mapping</button>
             </section>
+            <section id="charts" class="grid" aria-label="Payload metric charts"></section>
             ${raw(`<script>${script}</script>`)}
         `,
     );

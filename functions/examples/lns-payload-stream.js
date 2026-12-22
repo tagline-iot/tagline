@@ -3,8 +3,9 @@
 // schema paths to metric names and publishes one point to the tenant stream.
 import { isUplinkEvent, metricPoint } from "tagline:lns";
 import { publish } from "tagline:events";
+import { kv } from "tagline:data";
 
-const metricPaths = Object.freeze({
+const defaultMetricPaths = Object.freeze({
     // Schema path plus byte layout from acme.pigeon-sensor v1. The SDK uses
     // decoded leaves when supplied, and this layout for raw RPC uplinks.
     temperature: {
@@ -21,6 +22,7 @@ const metricPaths = Object.freeze({
 
 export async function handler(event) {
     if (!isUplinkEvent(event)) return { published: false, reason: "not_an_uplink" };
+    const metricPaths = (await kv.get("lns-payload-mapping")) ?? defaultMetricPaths;
     const point = metricPoint(event, metricPaths);
     if (!point) return { published: false, reason: "no_decoded_payload" };
     await publish("stream:lns-payload", "point", point);

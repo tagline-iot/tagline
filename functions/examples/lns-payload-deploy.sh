@@ -9,8 +9,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 fn=${TAGLINE_FN:-$here/../zig-out/bin/tagline-fn}
 
 "$fn" deploy "$tenant" lns-payload-stream "$here/lns-payload-stream.js" \
-    --http --publish stream:lns-payload
+    --http --kv r --publish stream:lns-payload
 "$fn" deploy "$tenant" lns-payload-dashboard "$here/lns-payload-dashboard.js" \
-    --request --public --secret dashboard-password --publish stream:lns-payload
+    --request --public --kv rw --secret dashboard-password --publish stream:lns-payload
 "$fn" deploy _default lns-admin-api "$here/lns-admin-api.js" --request
 printf 'Open /fn/%s/lns-payload-dashboard/ after an LNS event relay is configured.\n' "$tenant"
