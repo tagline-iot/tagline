@@ -35,7 +35,10 @@ async function signIn(context) {
         body,
     });
     const session = cookiesOf(signed).todo_session;
-    if (!session) context.fail(`alice could not sign in (${signed.status}): deploy with TODO_ALICE_PASSWORD=${password}`);
+    if (!session)
+        context.fail(
+            `alice could not sign in (${signed.status}): deploy with TODO_ALICE_PASSWORD=${password}`,
+        );
     return { cookies, token, session, loginBody: body };
 }
 
@@ -44,7 +47,10 @@ const html = { accept: "text/html" };
 export const events = {
     async page(context) {
         const alice = await signIn(context);
-        return requestEvent(context, "GET", "/", { cookies: { ...alice.cookies, todo_session: alice.session }, headers: html });
+        return requestEvent(context, "GET", "/", {
+            cookies: { ...alice.cookies, todo_session: alice.session },
+            headers: html,
+        });
     },
     async add(context) {
         const alice = await signIn(context);
@@ -56,7 +62,11 @@ export const events = {
     },
     async login(context) {
         const alice = await signIn(context);
-        return requestEvent(context, "POST", "/login", { cookies: alice.cookies, headers: { ...html, ...form }, body: alice.loginBody });
+        return requestEvent(context, "POST", "/login", {
+            cookies: alice.cookies,
+            headers: { ...html, ...form },
+            body: alice.loginBody,
+        });
     },
     async "signed-out"(context) {
         return requestEvent(context, "GET", "/", { headers: html });

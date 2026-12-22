@@ -13,10 +13,13 @@
 import { transaction } from "tagline:data";
 
 function invalid(event) {
-    if (typeof event?.orderId !== "string" || event.orderId === "") return "orderId must be a non-empty string";
-    if (!Array.isArray(event.items) || event.items.length === 0) return "items must be a non-empty array";
+    if (typeof event?.orderId !== "string" || event.orderId === "")
+        return "orderId must be a non-empty string";
+    if (!Array.isArray(event.items) || event.items.length === 0)
+        return "items must be a non-empty array";
     for (const item of event.items) {
-        if (typeof item?.sku !== "string" || !(item.qty > 0) || !(item.price >= 0)) return "each item needs sku, qty > 0 and price >= 0";
+        if (typeof item?.sku !== "string" || !(item.qty > 0) || !(item.price >= 0))
+            return "each item needs sku, qty > 0 and price >= 0";
     }
     return null;
 }

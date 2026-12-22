@@ -14,6 +14,10 @@ export async function handler(event, context) {
         status: event.data?.status ?? null,
         at: event.committedAtMs,
     });
-    await publish("stream:orders", "order", { id: event.id, op: event.op, qty: event.data?.qty ?? 0 });
+    await publish("stream:orders", "order", {
+        id: event.id,
+        op: event.op,
+        qty: event.data?.qty ?? 0,
+    });
     return { audited: event.seq, trigger: context.trigger };
 }

@@ -17,13 +17,18 @@ export async function handler(event) {
     let updated = 0;
     let cursor = null;
     do {
-        const page = await db.query("posts", { where: [["authorId", "==", event.id]], limit: batch, cursor });
+        const page = await db.query("posts", {
+            where: [["authorId", "==", event.id]],
+            limit: batch,
+            cursor,
+        });
         const stale = page.docs.filter((post) => post.data.authorName !== name);
         if (stale.length) {
             // The read version: a post changed since the read is not
             // overwritten; the transaction fails and the trigger is retried.
             transaction((tx) => {
-                for (const post of stale) tx.db.update("posts", post.id, { authorName: name }, post.version);
+                for (const post of stale)
+                    tx.db.update("posts", post.id, { authorName: name }, post.version);
             });
             updated += stale.length;
         }

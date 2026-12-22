@@ -42,30 +42,57 @@ const ops = {
     async seed() {
         const users = { u1: "Ann", u2: "Ben" };
         for (const [id, name] of Object.entries(users)) await db.set("users", id, { name });
-        for (const [id, label] of Object.entries({ t1: "zig", t2: "sqlite", t3: "js" })) await db.set("tags", id, { label });
+        for (const [id, label] of Object.entries({ t1: "zig", t2: "sqlite", t3: "js" }))
+            await db.set("tags", id, { label });
         const posts = [
             ["p1", "Hello", "u1", ["t1", "t2"], 1],
             ["p2", "Links", "u1", ["t2"], 2],
             ["p3", "Batches", "u2", ["t1", "t3"], 3],
         ];
         for (const [id, title, authorId, tagIds, publishedAt] of posts) {
-            await db.set("posts", id, { title, authorId, authorName: users[authorId], tagIds, publishedAt });
+            await db.set("posts", id, {
+                title,
+                authorId,
+                authorName: users[authorId],
+                tagIds,
+                publishedAt,
+            });
         }
-        const comments = [["c1", "p1", "First!"], ["c2", "p3", "Nice"], ["c3", "p3", "Agreed"]];
+        const comments = [
+            ["c1", "p1", "First!"],
+            ["c2", "p3", "Nice"],
+            ["c3", "p3", "Agreed"],
+        ];
         for (const [id, postId, text] of comments) await db.set("comments", id, { postId, text });
-        return { statusCode: 201, body: { users: 2, tags: 3, posts: posts.length, comments: comments.length } };
+        return {
+            statusCode: 201,
+            body: { users: 2, tags: 3, posts: posts.length, comments: comments.length },
+        };
     },
 
     async feed({ cursor }) {
-        const page = await db.query("posts", { orderBy: ["publishedAt", "desc"], limit: 20, cursor, include: references });
+        const page = await db.query("posts", {
+            orderBy: ["publishedAt", "desc"],
+            limit: 20,
+            cursor,
+            include: references,
+        });
         return { posts: page.docs.map((post) => view(post, page.included)), cursor: page.cursor };
     },
 
     // The reverse direction is a query on the referring field, which the
     // link indexed. The copied name is enough for a list.
     async byAuthor({ authorId }) {
-        const page = await db.query("posts", { where: [["authorId", "==", authorId]], orderBy: ["publishedAt", "desc"], limit: 20 });
-        return page.docs.map((post) => ({ id: post.id, title: post.data.title, authorName: post.data.authorName }));
+        const page = await db.query("posts", {
+            where: [["authorId", "==", authorId]],
+            orderBy: ["publishedAt", "desc"],
+            limit: 20,
+        });
+        return page.docs.map((post) => ({
+            id: post.id,
+            title: post.data.title,
+            authorName: post.data.authorName,
+        }));
     },
 
     async post({ id }) {
@@ -106,6 +133,10 @@ const ops = {
 
 export async function handler(event) {
     const op = ops[event?.op];
-    if (!op) return { statusCode: 400, body: { error: `expected {op: ${Object.keys(ops).join(" | ")}}` } };
+    if (!op)
+        return {
+            statusCode: 400,
+            body: { error: `expected {op: ${Object.keys(ops).join(" | ")}}` },
+        };
     return op(event);
 }

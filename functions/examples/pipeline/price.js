@@ -15,7 +15,11 @@ export async function handler(event) {
         // The version read above: a concurrent change fails the transaction,
         // and the step is retried.
         tx.db.update("pipeline_runs", event.runId, { status: "priced", pricing }, run.version);
-        tx.publish("function:pipeline-finish", "pipeline.priced", { runId: event.runId, order: event.order, pricing });
+        tx.publish("function:pipeline-finish", "pipeline.priced", {
+            runId: event.runId,
+            order: event.order,
+            pricing,
+        });
     });
     return pricing;
 }

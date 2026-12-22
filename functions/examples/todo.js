@@ -34,8 +34,27 @@ import { htmx, render, csrf } from "tagline:htmx";
 import { jwt, verifyPassword } from "tagline:crypto";
 import { secrets } from "tagline:secrets";
 import _ from "tagline:underscore";
-import { added, toggled, removed, doneCleared, lists, LIST, MAX_TODOS, filterOf, view } from "./todo/state.js";
-import { COOKIE, SESSION_SECONDS, DUMMY_HASH, users, sessionKey, cookieOptions, session, signedIn } from "./todo/auth.js";
+import {
+    added,
+    toggled,
+    removed,
+    doneCleared,
+    lists,
+    LIST,
+    MAX_TODOS,
+    filterOf,
+    view,
+} from "./todo/state.js";
+import {
+    COOKIE,
+    SESSION_SECONDS,
+    DUMMY_HASH,
+    users,
+    sessionKey,
+    cookieOptions,
+    session,
+    signedIn,
+} from "./todo/auth.js";
 import { Layout, Login, Todos, Home } from "./todo/views.js";
 
 // --- Routes --------------------------------------------------------------------
@@ -54,7 +73,10 @@ app.post("/login", async (req, res) => {
     if (!account || !valid) {
         return res.status(422).send(Login(req, { name, error: "Wrong name or password." }));
     }
-    const token = await jwt.sign({ sub: name }, await sessionKey(), { audience: "todo", expiresIn: SESSION_SECONDS });
+    const token = await jwt.sign({ sub: name }, await sessionKey(), {
+        audience: "todo",
+        expiresIn: SESSION_SECONDS,
+    });
     res.cookie(COOKIE, token, { ...cookieOptions(req), maxAge: SESSION_SECONDS });
     return res.redirect(303, req.url("/"));
 });
@@ -85,10 +107,13 @@ app.post("/todos", write, async (req, res) => {
     const filter = filterOf(req);
     let error = null;
     if (!text || text.length > 200) error = "A todo needs 1-200 characters.";
-    else if ((await lists.get(LIST)).items.length >= MAX_TODOS) error = `The list holds at most ${MAX_TODOS} todos.`;
+    else if ((await lists.get(LIST)).items.length >= MAX_TODOS)
+        error = `The list holds at most ${MAX_TODOS} todos.`;
     if (error) {
         // 422 keeps htmx's target: the list re-renders with the message.
-        return res.status(422).send(Todos(req, view(await lists.get(LIST), filter), { text, error }));
+        return res
+            .status(422)
+            .send(Todos(req, view(await lists.get(LIST), filter), { text, error }));
     }
     return change(req, added(text, req.user.name));
 });
@@ -100,8 +125,16 @@ app.delete("/todos/:id", write, (req) => change(req, removed(req.params.id)));
 // Errors in plain (non-htmx) requests: 403 as a page rather than JSON.
 app.use((err, req, res, next) => {
     if (err instanceof HttpError && err.status === 403 && !req.htmx?.request && req.user) {
-        return res.status(403).send(Layout(req, "Not allowed", html`<main><p class="error">${err.message}</p>
-            <p><a href="${req.url("/")}">Back to the list</a></p></main>`));
+        return res.status(403).send(
+            Layout(
+                req,
+                "Not allowed",
+                html`<main>
+                    <p class="error">${err.message}</p>
+                    <p><a href="${req.url("/")}">Back to the list</a></p>
+                </main>`,
+            ),
+        );
     }
     return next(err);
 });

@@ -7,8 +7,21 @@ import { publish } from "tagline:events";
 const metricPaths = Object.freeze({
     // Schema path plus byte layout from acme.pigeon-sensor v1. The SDK uses
     // decoded leaves when supplied, and this layout for raw RPC uplinks.
-    temperature: { path: "temperature_c", offset: 3, width: 2, signed: true, scale: 0.01, unit: "Cel" },
-    humidity: { path: "humidity_percent", offset: 20, width: 2, scale: 0.01, unit: "%" },
+    temperature: {
+        path: "temperature_c",
+        offset: 3,
+        width: 2,
+        signed: true,
+        scale: 0.01,
+        unit: "Cel",
+    },
+    humidity: {
+        path: "humidity_percent",
+        offset: 20,
+        width: 2,
+        scale: 0.01,
+        unit: "%",
+    },
     weight: { path: "weight_g", offset: 16, width: 4, unit: "g" },
 });
 
@@ -17,5 +30,9 @@ export async function handler(event) {
     const point = metricPoint(event, metricPaths);
     if (!point) return { published: false, reason: "no_decoded_payload" };
     await publish("stream:lns-payload", "point", point);
-    return { published: true, deviceEui: point.deviceEui, eventId: point.eventId };
+    return {
+        published: true,
+        deviceEui: point.deviceEui,
+        eventId: point.eventId,
+    };
 }

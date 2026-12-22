@@ -15,7 +15,10 @@ export async function handler(event) {
             break;
         case "message":
             await publish(me, "ack", { received: event.message });
-            await publish("stream:chat", "said", { who: event.connectionId, message: event.message });
+            await publish("stream:chat", "said", {
+                who: event.connectionId,
+                message: event.message,
+            });
             break;
     }
 }

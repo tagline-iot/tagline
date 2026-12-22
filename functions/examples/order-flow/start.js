@@ -14,10 +14,17 @@ import { start } from "tagline:workflow";
 
 export function handler(event) {
     if (typeof event?.orderId !== "string" || !/^[A-Za-z0-9_.-]{1,58}$/.test(event.orderId)) {
-        return { statusCode: 400, body: { error: "orderId must be 1-58 letters, digits, '-', '_' or '.'" } };
+        return {
+            statusCode: 400,
+            body: { error: "orderId must be 1-58 letters, digits, '-', '_' or '.'" },
+        };
     }
     // Validation is the workflow's first state, so a refused order is a run
     // that failed, with the reason in its history.
-    const runId = start("order-flow", { orderId: event.orderId, items: event.items }, { runId: `order-${event.orderId}` });
+    const runId = start(
+        "order-flow",
+        { orderId: event.orderId, items: event.items },
+        { runId: `order-${event.orderId}` },
+    );
     return { statusCode: 202, body: { runId } };
 }

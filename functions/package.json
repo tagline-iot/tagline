@@ -1,0 +1,16 @@
+{
+  "name": "@tagline/functions",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "cd .. && ./functions/node_modules/.bin/eslint --config functions/eslint.config.js --ext .js,.mjs src/app/functions/templates functions/examples",
+    "format": "cd .. && ./functions/node_modules/.bin/prettier --config functions/.prettierrc.json --write src/app/functions/templates 'functions/examples/**/*.{js,mjs}'",
+    "format:check": "cd .. && ./functions/node_modules/.bin/prettier --config functions/.prettierrc.json --check src/app/functions/templates 'functions/examples/**/*.{js,mjs}'"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "globals": "^16.5.0",
+    "prettier": "^3.7.4"
+  }
+}

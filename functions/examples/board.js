@@ -20,21 +20,35 @@ import { randomUUID } from "tagline:crypto";
 const app = new Router();
 app.use(htmx(), csrf({ secret: () => secrets.require("board-csrf") }));
 
-const Card = (req, card) => html`<li id="card-${card.id}">${card.text}
-    <button ${hx({ delete: req.url(`/cards/${card.id}`), target: "closest li", swap: "outerHTML", confirm: "Remove this card?" })}>×</button></li>`;
+const Card = (req, card) =>
+    html`<li id="card-${card.id}">
+        ${card.text}
+        <button
+            ${hx({ delete: req.url(`/cards/${card.id}`), target: "closest li", swap: "outerHTML", confirm: "Remove this card?" })}
+        >
+            ×
+        </button>
+    </li>`;
 
-const Cards = (req, cards) => html`<ul id="cards" ${hx({
-    ext: "sse",
-    sseConnect: `/stream/${req.context.tenant}/board?token=${streamToken("board", { ttlSeconds: 4 * 3600 })}`,
-    sseSwap: "card",
-    swap: "beforeend",
-})}>${cards.map((card) => Card(req, card))}</ul>`;
+const Cards = (req, cards) =>
+    html`<ul
+        id="cards"
+        ${hx({
+            ext: "sse",
+            sseConnect: `/stream/${req.context.tenant}/board?token=${streamToken("board", { ttlSeconds: 4 * 3600 })}`,
+            sseSwap: "card",
+            swap: "beforeend",
+        })}
+    >
+        ${cards.map((card) => Card(req, card))}
+    </ul>`;
 
-const Form = (req, { text = "", error } = {}) => html`<form ${hx({ post: req.url("/cards"), target: "this", swap: "outerHTML" })}>
-    <input name="text" value="${text}" placeholder="A new card" autofocus>
-    <button>Add</button>
-    ${error && html`<p class="error">${error}</p>`}
-</form>`;
+const Form = (req, { text = "", error } = {}) =>
+    html`<form ${hx({ post: req.url("/cards"), target: "this", swap: "outerHTML" })}>
+        <input name="text" value="${text}" placeholder="A new card" autofocus />
+        <button>Add</button>
+        ${error && html`<p class="error">${error}</p>`}
+    </form>`;
 
 const Count = (n) => html`${n} card${n === 1 ? "" : "s"}`;
 
@@ -47,18 +61,38 @@ app.get("/", async (req, res) => {
     const cards = await allCards();
     return render(req, res, {
         fragment: () => Cards(req, cards),
-        page: () => page({
-            title: "Board",
-            htmx: { extensions: ["sse"] },
-            csrf: req.csrfToken,
-            // Tokens die with a restart unless TAGLINE_STREAM_SECRET is set: reload then.
-            bodyAttributes: { "hx-on:htmx:sse-error": raw("setTimeout(() => location.reload(), 5000)") },
-            head: html`<style>body { font: 16px system-ui; max-width: 40em; margin: 2em auto } .error { color: #b00 }</style>`,
-        }, html`
-            <h1>Board <small ${hx({ get: req.url("/count"), trigger: "load, cards-changed from:body" })}></small></h1>
-            ${Form(req)}
-            ${Cards(req, cards)}
-            <button ${hx({ post: req.url("/clear"), confirm: "Remove every card?" })}>Clear</button>`),
+        page: () =>
+            page(
+                {
+                    title: "Board",
+                    htmx: { extensions: ["sse"] },
+                    csrf: req.csrfToken,
+                    // Tokens die with a restart unless TAGLINE_STREAM_SECRET is set: reload then.
+                    bodyAttributes: {
+                        "hx-on:htmx:sse-error": raw("setTimeout(() => location.reload(), 5000)"),
+                    },
+                    head: html`<style>
+                        body {
+                            font: 16px system-ui;
+                            max-width: 40em;
+                            margin: 2em auto;
+                        }
+                        .error {
+                            color: #b00;
+                        }
+                    </style>`,
+                },
+                html` <h1>
+                        Board
+                        <small
+                            ${hx({ get: req.url("/count"), trigger: "load, cards-changed from:body" })}
+                        ></small>
+                    </h1>
+                    ${Form(req)} ${Cards(req, cards)}
+                    <button ${hx({ post: req.url("/clear"), confirm: "Remove every card?" })}>
+                        Clear
+                    </button>`,
+            ),
     });
 });
 

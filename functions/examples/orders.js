@@ -8,7 +8,11 @@ export async function handler(event, context) {
         return { statusCode: 400, body: { error: "expected {item: string, qty: number}" } };
     }
     const id = event.id ?? `o-${Date.now()}`;
-    const created = await db.create("orders", id, { item: event.item, qty: event.qty, status: "new" });
+    const created = await db.create("orders", id, {
+        item: event.item,
+        qty: event.qty,
+        status: "new",
+    });
     log.info(`order ${id} created by ${context.invocationId}`);
     return { statusCode: 201, body: { id, version: created.version } };
 }

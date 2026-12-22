@@ -14,7 +14,9 @@ const dashboardAuth = basicAuth({
     verify: async (username, password) => {
         if (username !== "acme") return false;
         const expected = await secrets.require("dashboard-password");
-        return timingSafeEqual(utf8Encode(password), utf8Encode(expected)) ? { tenant: "acme" } : false;
+        return timingSafeEqual(utf8Encode(password), utf8Encode(expected))
+            ? { tenant: "acme" }
+            : false;
     },
 });
 
@@ -23,11 +25,24 @@ app.get("/", dashboardAuth, async (req) => {
     // The host currently uses one multiplexed RPC connection; issue calls in
     // order so two first-page reads cannot race on the same connection.
     let gatewayResult, deviceResult;
-    try { gatewayResult = { status: "fulfilled", value: await lns.gateways.fetchPage("listGateways", { pageSize: 100 }) }; }
-    catch (reason) { gatewayResult = { status: "rejected", reason }; }
-    try { deviceResult = { status: "fulfilled", value: await lns.devices.fetchPage("listDevices", { pageSize: 100 }) }; }
-    catch (reason) { deviceResult = { status: "rejected", reason }; }
-    if (deviceResult.status === "rejected") log.warn("LNS device inventory request failed", { message: String(deviceResult.reason) });
+    try {
+        gatewayResult = {
+            status: "fulfilled",
+            value: await lns.gateways.fetchPage("listGateways", { pageSize: 100 }),
+        };
+    } catch (reason) {
+        gatewayResult = { status: "rejected", reason };
+    }
+    try {
+        deviceResult = {
+            status: "fulfilled",
+            value: await lns.devices.fetchPage("listDevices", { pageSize: 100 }),
+        };
+    } catch (reason) {
+        deviceResult = { status: "rejected", reason };
+    }
+    if (deviceResult.status === "rejected")
+        log.warn("LNS device inventory request failed", { message: String(deviceResult.reason) });
     const gatewayPage = gatewayResult.status === "fulfilled" ? gatewayResult.value : null;
     const devicePage = deviceResult.status === "fulfilled" ? deviceResult.value : null;
     const gateways = gatewayPage?.gateways ?? [];
@@ -83,30 +98,110 @@ app.get("/", dashboardAuth, async (req) => {
       source.onerror = () => { document.querySelector("#connection").textContent = "reconnecting…"; };
       source.onopen = () => { document.querySelector("#connection").textContent = "live"; };
     `;
-    return page({
-        title: "LNS payload dashboard",
-        head: html`<style>
-            :root { color-scheme: light; font: 16px system-ui; color: #172033; background: #f5f7fb }
-            body { max-width: 960px; margin: 2rem auto; padding: 0 1rem }
-            header { display:flex; justify-content:space-between; align-items:baseline }
-            .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:1rem }
-            article { background:white; border:1px solid #dfe5ee; border-radius:12px; padding:1rem }
-            canvas { width:100%; height:180px } small { color:#64748b }
-            .inventory { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:1rem; margin:1rem 0 }
-            .inventory article { min-width:0 } .inventory ul { margin:.5rem 0 0; padding-left:1.2rem; color:#334155; font-size:.9rem }
-            .inventory li { margin:.3rem 0; overflow-wrap:anywhere }
-        </style>`,
-    }, html`
-        <header><h1>LNS payloads</h1><p><span id="connection">connecting…</span> · device <span id="device">—</span> · <span id="updated">—</span></p></header>
-        <section class="inventory">
-            <article><h2>Gateways · ${gatewayResult.status === "fulfilled" ? gateways.length : "unavailable"}</h2><ul>${gateways.map((gateway) => html`<li>${gateway.gateway_eui}</li>`)}</ul></article>
-            <article><h2 id="devices-count">${deviceResult.status === "fulfilled" ? `Devices · ${devices.length}` : "Active devices · 0"}</h2><ul id="devices-list">${devices.map((device) => html`<li>${device.dev_eui}</li>`)}</ul>${deviceResult.status === "rejected" ? html`<small>Showing devices as they appear in the live event stream.</small>` : ""}</article>
-        </section>
-        <section class="grid">
-            ${metrics.map((metric) => html`<article><h2>${metric}</h2><canvas width="360" height="180" data-metric="${metric}" aria-label="${metric} chart"></canvas></article>`)}
-        </section>
-        ${raw(`<script>${script}</script>`)}
-    `);
+    return page(
+        {
+            title: "LNS payload dashboard",
+            head: html`<style>
+                :root {
+                    color-scheme: light;
+                    font: 16px system-ui;
+                    color: #172033;
+                    background: #f5f7fb;
+                }
+                body {
+                    max-width: 960px;
+                    margin: 2rem auto;
+                    padding: 0 1rem;
+                }
+                header {
+                    display: flex;
+                    justify-content: space-between;
+                    align-items: baseline;
+                }
+                .grid {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+                    gap: 1rem;
+                }
+                article {
+                    background: white;
+                    border: 1px solid #dfe5ee;
+                    border-radius: 12px;
+                    padding: 1rem;
+                }
+                canvas {
+                    width: 100%;
+                    height: 180px;
+                }
+                small {
+                    color: #64748b;
+                }
+                .inventory {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+                    gap: 1rem;
+                    margin: 1rem 0;
+                }
+                .inventory article {
+                    min-width: 0;
+                }
+                .inventory ul {
+                    margin: 0.5rem 0 0;
+                    padding-left: 1.2rem;
+                    color: #334155;
+                    font-size: 0.9rem;
+                }
+                .inventory li {
+                    margin: 0.3rem 0;
+                    overflow-wrap: anywhere;
+                }
+            </style>`,
+        },
+        html`
+            <header>
+                <h1>LNS payloads</h1>
+                <p>
+                    <span id="connection">connecting…</span> · device <span id="device">—</span> ·
+                    <span id="updated">—</span>
+                </p>
+            </header>
+            <section class="inventory">
+                <article>
+                    <h2>
+                        Gateways ·
+                        ${gatewayResult.status === "fulfilled" ? gateways.length : "unavailable"}
+                    </h2>
+                    <ul>
+                        ${gateways.map((gateway) => html`<li>${gateway.gateway_eui}</li>`)}
+                    </ul>
+                </article>
+                <article>
+                    <h2 id="devices-count">
+                        ${deviceResult.status === "fulfilled" ? `Devices · ${devices.length}` : "Active devices · 0"}
+                    </h2>
+                    <ul id="devices-list">
+                        ${devices.map((device) => html`<li>${device.dev_eui}</li>`)}
+                    </ul>
+                    ${deviceResult.status === "rejected" ? html`<small>Showing devices as they appear in the live event stream.</small>` : ""}
+                </article>
+            </section>
+            <section class="grid">
+                ${metrics.map(
+                    (metric) =>
+                        html`<article>
+                            <h2>${metric}</h2>
+                            <canvas
+                                width="360"
+                                height="180"
+                                data-metric="${metric}"
+                                aria-label="${metric} chart"
+                            ></canvas>
+                        </article>`,
+                )}
+            </section>
+            ${raw(`<script>${script}</script>`)}
+        `,
+    );
 });
 
 export const handler = app.handler();

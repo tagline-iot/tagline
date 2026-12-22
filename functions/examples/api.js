@@ -72,7 +72,9 @@ app.use("/notes", notes);
 
 // Binary responses: send bytes.
 const pixel = base64Decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
-app.get("/pixel.gif", (req, res) => res.type("image/gif").set("cache-control", "max-age=60").send(pixel));
+app.get("/pixel.gif", (req, res) =>
+    res.type("image/gif").set("cache-control", "max-age=60").send(pixel),
+);
 
 // Error handlers take four arguments. Without one, HttpError becomes
 // {"error": message} with its status, and anything else a 500.

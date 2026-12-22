@@ -12,7 +12,9 @@ const todos = createSlice({
             reducer(state, { payload }) {
                 state.items.push(payload);
             },
-            prepare: (text, by) => ({ payload: { id: randomUUID(), text, done: false, by, createdAt: Date.now() } }),
+            prepare: (text, by) => ({
+                payload: { id: randomUUID(), text, done: false, by, createdAt: Date.now() },
+            }),
         },
         toggled(state, { payload: id }) {
             const item = state.items.find((todo) => todo.id === id);
@@ -45,6 +47,9 @@ export function view(state, filter) {
     return {
         filter,
         todos: _.chain(state.items).filter(FILTERS[filter]).sortBy("createdAt").value(),
-        counts: _.defaults(_.countBy(state.items, (todo) => (todo.done ? "done" : "active")), { active: 0, done: 0 }),
+        counts: _.defaults(
+            _.countBy(state.items, (todo) => (todo.done ? "done" : "active")),
+            { active: 0, done: 0 },
+        ),
     };
 }

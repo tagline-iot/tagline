@@ -12,7 +12,9 @@ import { db } from "tagline:data";
 export async function handler(order, context) {
     const { runId, attempt } = context.workflow;
     if (order.items.some((item) => item.sku === "none")) {
-        throw Object.assign(new Error(`no stock for order ${order.orderId}`), { code: "out-of-stock" });
+        throw Object.assign(new Error(`no stock for order ${order.orderId}`), {
+            code: "out-of-stock",
+        });
     }
     if (attempt === 1 && order.items.some((item) => item.sku === "flaky")) {
         throw Object.assign(new Error("the warehouse is busy"), { code: "busy" });

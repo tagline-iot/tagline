@@ -7,7 +7,14 @@ import { publish } from "tagline:events";
 const metricPaths = Object.freeze({
     // Schema path plus byte layout from acme.pigeon-sensor v1. The SDK uses
     // decoded leaves when supplied, and this layout for raw RPC uplinks.
-    temperature: { path: "temperature_c", offset: 3, width: 2, signed: true, scale: 0.01, unit: "Cel" },
+    temperature: {
+        path: "temperature_c",
+        offset: 3,
+        width: 2,
+        signed: true,
+        scale: 0.01,
+        unit: "Cel",
+    },
     humidity: { path: "humidity_percent", offset: 20, width: 2, scale: 0.01, unit: "%" },
     weight: { path: "weight_g", offset: 16, width: 4, unit: "g" },
 });

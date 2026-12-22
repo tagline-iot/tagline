@@ -9,17 +9,24 @@ export const COOKIE = "todo_session";
 export const SESSION_SECONDS = 8 * 3600;
 // Verified against when the user does not exist, so a wrong name takes as
 // long as a wrong password.
-export const DUMMY_HASH = "$argon2id$v=19$m=19456,t=2,p=1$8PiSdh59unjePgM3ECQRaA+oHCxv1n1kHVusoIr6Ah4$lqxSNZxINnHfognuiMVljYt7b51TxkY8Q1uIYTq58Gc";
+export const DUMMY_HASH =
+    "$argon2id$v=19$m=19456,t=2,p=1$8PiSdh59unjePgM3ECQRaA+oHCxv1n1kHVusoIr6Ah4$lqxSNZxINnHfognuiMVljYt7b51TxkY8Q1uIYTq58Gc";
 
 export async function users() {
     const parsed = JSON.parse(await secrets.require("todo-users"));
-    if (!_.isObject(parsed) || _.isArray(parsed)) throw new Error("todo-users must be a JSON object");
+    if (!_.isObject(parsed) || _.isArray(parsed))
+        throw new Error("todo-users must be a JSON object");
     return parsed;
 }
 
 export const sessionKey = () => secrets.require("todo-session-key");
 const secure = (req) => req.get("x-forwarded-proto") === "https";
-export const cookieOptions = (req) => ({ path: req.prefix || "/", httpOnly: true, sameSite: "lax", secure: secure(req) });
+export const cookieOptions = (req) => ({
+    path: req.prefix || "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: secure(req),
+});
 
 /** Sets req.user = {name, roles} from a valid session cookie; otherwise leaves it unset. */
 export async function session(req, res, next) {

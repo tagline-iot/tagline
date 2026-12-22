@@ -19,7 +19,17 @@
 //
 //   TOKEN=$(functions/examples/fake-idp.py token --scope "read:notes write:notes")
 //   curl -H "authorization: Bearer $TOKEN" http://127.0.0.1:9080/fn/acme/notes/me
-import { Router, HttpError, jwtAuth, apiKey, requireScope, requireRole, authorize, scopesOf, rolesOf } from "tagline:http";
+import {
+    Router,
+    HttpError,
+    jwtAuth,
+    apiKey,
+    requireScope,
+    requireRole,
+    authorize,
+    scopesOf,
+    rolesOf,
+} from "tagline:http";
 import { jwt, timingSafeEqual, randomUUID } from "tagline:crypto";
 import { secrets } from "tagline:secrets";
 import { db } from "tagline:data";
@@ -41,7 +51,11 @@ const user = jwtAuth({
 app.get("/", () => ({ service: "notes", docs: "GET /me, GET|POST /notes, GET|DELETE /notes/:id" }));
 
 // Who the token says you are, and what it lets you do.
-app.get("/me", user, (req) => ({ sub: req.auth.sub, scopes: [...scopesOf(req)], roles: [...rolesOf(req)] }));
+app.get("/me", user, (req) => ({
+    sub: req.auth.sub,
+    scopes: [...scopesOf(req)],
+    roles: [...rolesOf(req)],
+}));
 
 app.get("/notes", user, requireScope("read:notes"), async (req) => {
     const page = await db.query("notes", { where: [["owner", "==", req.auth.sub]], limit: 50 });
@@ -64,7 +78,10 @@ const ownerOrAdmin = authorize(async (req) => {
     return note.data.owner === req.auth.sub || rolesOf(req).has("admin");
 }, "not your note");
 
-app.get("/notes/:id", user, requireScope("read:notes"), ownerOrAdmin, (req) => ({ id: req.note.id, ...req.note.data }));
+app.get("/notes/:id", user, requireScope("read:notes"), ownerOrAdmin, (req) => ({
+    id: req.note.id,
+    ...req.note.data,
+}));
 
 app.delete("/notes/:id", user, requireScope("write:notes"), ownerOrAdmin, async (req, res) => {
     await db.delete("notes", req.params.id);
@@ -72,21 +89,38 @@ app.delete("/notes/:id", user, requireScope("write:notes"), ownerOrAdmin, async 
 });
 
 // Everyone's notes: admins only.
-app.get("/admin/notes", user, requireRole("admin"), async () => (await db.query("notes", { limit: 100 })).docs.length);
+app.get(
+    "/admin/notes",
+    user,
+    requireRole("admin"),
+    async () => (await db.query("notes", { limit: 100 })).docs.length,
+);
 
 // Service-to-service: short-lived HS256 tokens signed with a shared secret.
 // POST /service/token with the API key issues one; /service/* accepts it.
 const operator = apiKey({
-    verify: async (key) => timingSafeEqual(key, await secrets.require("ops-api-key")) && { operator: true },
+    verify: async (key) =>
+        timingSafeEqual(key, await secrets.require("ops-api-key")) && { operator: true },
 });
 
 app.post("/service/token", operator, async (req) => {
-    const token = await jwt.sign({ svc: req.body?.service ?? "batch" }, await secrets.require("service-key"), { expiresIn: 300, audience: "notes-internal" });
+    const token = await jwt.sign(
+        { svc: req.body?.service ?? "batch" },
+        await secrets.require("service-key"),
+        { expiresIn: 300, audience: "notes-internal" },
+    );
     return { token, expiresIn: 300 };
 });
 
-const service = jwtAuth({ secret: () => secrets.require("service-key"), algorithms: ["HS256"], audience: "notes-internal" });
+const service = jwtAuth({
+    secret: () => secrets.require("service-key"),
+    algorithms: ["HS256"],
+    audience: "notes-internal",
+});
 
-app.get("/service/count", service, async (req) => ({ caller: req.auth.svc, notes: (await db.query("notes", { limit: 1000 })).docs.length }));
+app.get("/service/count", service, async (req) => ({
+    caller: req.auth.svc,
+    notes: (await db.query("notes", { limit: 1000 })).docs.length,
+}));
 
 export const handler = app.handler();

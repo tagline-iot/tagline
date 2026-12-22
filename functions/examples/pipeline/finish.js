@@ -6,8 +6,17 @@ export async function handler(event) {
     const run = await db.get("pipeline_runs", event.runId);
     if (!run || run.data.status !== "priced") return { skipped: event.runId };
     transaction((tx) => {
-        tx.db.set("orders", event.order.orderId, { items: event.order.items, ...event.pricing, runId: event.runId });
-        tx.db.update("pipeline_runs", event.runId, { status: "done", finishedAtMs: Date.now() }, run.version);
+        tx.db.set("orders", event.order.orderId, {
+            items: event.order.items,
+            ...event.pricing,
+            runId: event.runId,
+        });
+        tx.db.update(
+            "pipeline_runs",
+            event.runId,
+            { status: "done", finishedAtMs: Date.now() },
+            run.version,
+        );
     });
     return { done: event.runId };
 }
