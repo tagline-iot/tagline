@@ -41,7 +41,7 @@ pub fn subscribe(ctx: *Context) !void {
     const service = ctx.services.functions orelse return unavailable(ctx);
     const tenant = ctx.param("tenant") orelse return error.BadRequest;
     const channel = ctx.param("channel") orelse return error.BadRequest;
-    if (!functions.manifest.validName(tenant)) return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");
+    if (!functions.manifest.validTenantName(tenant)) return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");
     if (!token_mod.validChannel(channel)) return fail(ctx, .bad_request, "invalid_channel", "channel names are 1-64 of a-z 0-9 - _ . starting with a letter or digit");
     const access = try authorized(ctx, service, tenant, channel) orelse {
         try ctx.res.setHeader("WWW-Authenticate", "Basic realm=\"tagline\"");
@@ -116,7 +116,7 @@ const TokenRequest = struct {
 pub fn issueToken(ctx: *Context) !void {
     const service = ctx.services.functions orelse return unavailable(ctx);
     const tenant = ctx.param("tenant") orelse return error.BadRequest;
-    if (!functions.manifest.validName(tenant)) return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");
+    if (!functions.manifest.validTenantName(tenant)) return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");
     const parsed = std.json.parseFromSlice(TokenRequest, ctx.allocator, ctx.req.body, .{}) catch
         return fail(ctx, .bad_request, "invalid_request", "expected {\"channels\": [\"name\" or \"*\", ...], \"ttlSeconds\"?: 1-86400, \"send\"?: bool}");
     defer parsed.deinit();

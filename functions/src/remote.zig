@@ -851,7 +851,7 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
 fn deploy(init: std.process.Init, options: *Options) !u8 {
     const tenant = options.positional.items[0];
     const name = options.positional.items[1];
-    if (!functions.manifest.validName(tenant) or !functions.manifest.validName(name))
+    if (!functions.manifest.validTenantName(tenant) or !functions.manifest.validName(name))
         return fail("tenant and function names use lowercase letters, digits, '-' and '_' (at most 64)", .{});
     return deployFunction(init, options, tenant, name, options.positional.items[2]);
 }
@@ -938,7 +938,7 @@ pub fn printReport(report: *const functions.bundle.Report) u8 {
 
 fn list(init: std.process.Init, options: *Options) !u8 {
     const tenant = options.positional.items[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     const target = try std.fmt.allocPrint(init.gpa, "/api/functions/{s}", .{tenant});
     defer init.gpa.free(target);
     return send(init, options.server, .GET, target, null);
@@ -947,7 +947,7 @@ fn list(init: std.process.Init, options: *Options) !u8 {
 fn invoke(init: std.process.Init, options: *Options) !u8 {
     const tenant = options.positional.items[0];
     const name = options.positional.items[1];
-    if (!functions.manifest.validName(tenant) or !functions.manifest.validName(name)) return fail("invalid tenant or function name", .{});
+    if (!functions.manifest.validTenantName(tenant) or !functions.manifest.validName(name)) return fail("invalid tenant or function name", .{});
     const event = if (options.positional.items.len == 3) options.positional.items[2] else "{}";
     const target = try std.fmt.allocPrint(init.gpa, "/fn/{s}/{s}{s}", .{ tenant, name, if (options.async_invoke) "/async" else "" });
     defer init.gpa.free(target);
@@ -957,7 +957,7 @@ fn invoke(init: std.process.Init, options: *Options) !u8 {
 fn worker(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const tenant = options.positional.items[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     const action = options.worker_action.?;
     if (action == .list) {
         const target = try std.fmt.allocPrint(allocator, "/api/workers/{s}", .{tenant});
@@ -1107,7 +1107,7 @@ fn workflow(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const positional = options.positional.items;
     const tenant = positional[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     const action = options.workflow_action.?;
     if (action == .list) {
         const target = try std.fmt.allocPrint(allocator, "/api/workflows/{s}", .{tenant});
@@ -1174,7 +1174,7 @@ fn secret(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const positional = options.positional.items;
     const tenant = positional[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     if (options.secret_action.? == .list) {
         const target = try std.fmt.allocPrint(allocator, "/api/secrets/{s}", .{tenant});
         defer allocator.free(target);
@@ -1222,7 +1222,7 @@ fn asset(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const positional = options.positional.items;
     const tenant = positional[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     switch (options.asset_action.?) {
         .list => {
             const target = try std.fmt.allocPrint(allocator, "/api/assets/{s}", .{tenant});
@@ -1341,7 +1341,7 @@ fn trimNewline(bytes: []const u8) []const u8 {
 fn stream(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const tenant = options.positional.items[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     switch (options.stream_action.?) {
         .list => {
             const target = try std.fmt.allocPrint(allocator, "/api/streams/{s}", .{tenant});
@@ -1377,7 +1377,7 @@ fn logs(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const flags = options.logs;
     const tenant = options.positional.items[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     const function: ?[]const u8 = if (options.positional.items.len > 1) options.positional.items[1] else null;
     if (function) |name| if (!functions.manifest.validName(name)) return fail("invalid function name", .{});
 
@@ -1523,7 +1523,7 @@ fn replay(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const tenant = options.positional.items[0];
     const id = options.positional.items[1];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
 
     const record_target = try std.fmt.allocPrint(allocator, "/api/invocations/{s}/{f}", .{ tenant, std.fmt.alt(std.Uri.Component{ .raw = id }, .formatEscaped) });
     defer allocator.free(record_target);
@@ -1672,7 +1672,7 @@ fn debug(init: std.process.Init, options: *Options) !u8 {
     const allocator = init.gpa;
     const positional = options.positional.items;
     const tenant = positional[0];
-    if (!functions.manifest.validName(tenant)) return fail("invalid tenant name", .{});
+    if (!functions.manifest.validTenantName(tenant)) return fail("invalid tenant name", .{});
     const function: ?[]const u8 = if (positional.len >= 2) positional[1] else null;
     const event: ?[]const u8 = if (positional.len == 3) positional[2] else null;
     var source_url: ?[]u8 = null;

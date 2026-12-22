@@ -12,6 +12,12 @@ pub const env_mqtt_broker_port = "TAGLINE_MQTT_BROKER_PORT";
 /// empty value leaves relay startup deferred until a tenant-specific relay is
 /// composed.
 pub const env_relay_tenant_id = "TAGLINE_RELAY_TENANT_ID";
+/// Local Unix socket for the platform server's LNS RPC client. When unset,
+/// the LNS integration remains disabled.
+pub const env_lns_rpc_unix = "TAGLINE_LNS_RPC_UNIX";
+pub const env_lns_rpc_timeout_ms = "TAGLINE_LNS_RPC_TIMEOUT_MS";
+/// Operator API key for the platform's privileged LNS client. Never logged.
+pub const env_lns_rpc_api_key = "TAGLINE_LNS_RPC_API_KEY";
 pub const env_http_port = "TAGLINE_HTTP_PORT";
 /// Worker threads that run function invocations (ADR-0006).
 pub const env_function_workers = "TAGLINE_FUNCTION_WORKERS";
@@ -86,6 +92,9 @@ pub const Config = struct {
     mqtt_broker_host: []const u8 = default_mqtt_broker_host,
     mqtt_broker_port: u16 = default_mqtt_broker_port,
     relay_tenant_id: []const u8 = "",
+    lns_rpc_unix: ?[]const u8 = null,
+    lns_rpc_timeout_ms: i64 = 10_000,
+    lns_rpc_api_key: ?[]const u8 = null,
     function_workers: u16 = default_function_workers,
     function_isolation: FunctionIsolation = .thread,
     function_namespaces: FunctionNamespaces = .optional,
@@ -105,6 +114,8 @@ pub const Config = struct {
     tls_paths_owned: bool = false,
     mqtt_broker_host_owned: bool = false,
     relay_tenant_id_owned: bool = false,
+    lns_rpc_unix_owned: bool = false,
+    lns_rpc_api_key_owned: bool = false,
     stream_secret: ?[]const u8 = null,
     tls_cert_path: ?[:0]u8 = null,
     tls_key_path: ?[:0]u8 = null,
@@ -223,6 +234,13 @@ pub const Config = struct {
             cfg.relay_tenant_id = value;
             cfg.relay_tenant_id_owned = true;
         }
+        cfg.lns_rpc_unix = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_rpc_unix);
+        errdefer if (cfg.lns_rpc_unix) |value| allocator.free(value);
+        cfg.lns_rpc_unix_owned = cfg.lns_rpc_unix != null;
+        cfg.lns_rpc_timeout_ms = try loadDurationMsFromEnvMap(env_map, env_lns_rpc_timeout_ms, 10_000);
+        cfg.lns_rpc_api_key = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_rpc_api_key);
+        errdefer if (cfg.lns_rpc_api_key) |value| allocator.free(value);
+        cfg.lns_rpc_api_key_owned = cfg.lns_rpc_api_key != null;
         cfg.stream_secret = try loadOptionalStringFromEnvMap(allocator, env_map, env_stream_secret);
         errdefer if (cfg.stream_secret) |value| allocator.free(value);
         cfg.admin_credentials_owned = true;
@@ -255,6 +273,8 @@ pub const Config = struct {
         }
         if (self.mqtt_broker_host_owned) self.allocator.free(self.mqtt_broker_host);
         if (self.relay_tenant_id_owned) self.allocator.free(self.relay_tenant_id);
+        if (self.lns_rpc_unix_owned) if (self.lns_rpc_unix) |value| self.allocator.free(value);
+        if (self.lns_rpc_api_key_owned) if (self.lns_rpc_api_key) |value| self.allocator.free(value);
         if (self.stream_secret) |value| self.allocator.free(value);
     }
 
@@ -269,6 +289,12 @@ pub const Config = struct {
         if ((self.tls_cert_path == null) != (self.tls_key_path == null)) {
             return error.TlsCertificateAndKeyRequiredTogether;
         }
+        if (self.lns_rpc_unix) |path| {
+            if (path.len == 0 or path.len >= 108 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLnsRpcSocket;
+        }
+        if ((self.lns_rpc_unix == null) != (self.lns_rpc_api_key == null)) return error.LnsRpcSocketAndApiKeyRequiredTogether;
+        if (self.lns_rpc_api_key) |key| if (key.len == 0) return error.InvalidLnsRpcApiKey;
+        if (self.lns_rpc_timeout_ms < 100 or self.lns_rpc_timeout_ms > 60_000) return error.InvalidLnsRpcTimeout;
     }
 
     pub fn logSummary(self: Config) void {
@@ -288,6 +314,8 @@ pub const Config = struct {
             .function_workers = self.function_workers,
             .function_isolation = @tagName(self.function_isolation),
             .function_namespaces = @tagName(self.function_namespaces),
+            .lns_rpc = if (self.lns_rpc_unix != null) "configured" else "disabled",
+            .lns_rpc_timeout_ms = self.lns_rpc_timeout_ms,
             .debug_max_sessions = self.debug_max_sessions,
             .debug_idle_timeout_ms = self.debug_idle_timeout_ms,
             .debug_session_timeout_ms = self.debug_session_timeout_ms,

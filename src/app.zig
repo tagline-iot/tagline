@@ -8,6 +8,7 @@ const actor_mod = @import("lib/actor/actor.zig");
 const db_mod = @import("lib/db.zig");
 const app_transaction = @import("app/repository/transaction.zig");
 const functions_service_mod = @import("app/functions/service.zig");
+const lns_rpc_client_mod = @import("app/lns_rpc_client.zig");
 
 pub const Db = @import("lib/db.zig").Db;
 pub const Config = config_mod.Config;
@@ -21,6 +22,9 @@ pub const App = struct {
     actor_system: actor_mod.System,
     /// The functions runtime, owned by the server composition while it runs.
     functions: ?*functions_service_mod.Service = null,
+    /// Optional platform-side connection to the independent LNS RPC server.
+    /// Owned by the server loop for the duration of `server.run`.
+    lns_rpc: ?*lns_rpc_client_mod.Connection = null,
 
     pub fn init(allocator: std.mem.Allocator, path: []const u8) !App {
         var actor_system = try actor_mod.System.init(allocator);

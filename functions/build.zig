@@ -13,6 +13,16 @@ pub const builtin_modules = [_]struct { []const u8, []const u8 }{
     // mustache.js and marked, vendored unchanged; see their README.md files.
     .{ "tagline:mustache", "src/js/vendor/mustache/mustache.mjs" },
     .{ "tagline:marked", "src/js/vendor/marked/marked.esm.js" },
+    // Runtime-neutral Tagline LNS SDK, vendored from tagline-js-sdk.
+    .{ "tagline:lns", "src/js/vendor/tagline-sdk/index.js" },
+    .{ "tagline:lns/client", "src/js/vendor/tagline-sdk/client.js" },
+    .{ "tagline:lns/context", "src/js/vendor/tagline-sdk/context.js" },
+    .{ "tagline:lns/errors", "src/js/vendor/tagline-sdk/errors.js" },
+    .{ "tagline:lns/pagination", "src/js/vendor/tagline-sdk/pagination.js" },
+    .{ "tagline:lns/streaming", "src/js/vendor/tagline-sdk/streaming.js" },
+    .{ "tagline:sdk-admin", "src/js/vendor/tagline-sdk/admin.js" },
+    // Compatibility alias; access is restricted to the same platform tenant.
+    .{ "tagline:lns-admin", "src/js/vendor/tagline-sdk/admin.js" },
 };
 
 /// Compile the built-in modules to QuickJS bytecode with a tool built for

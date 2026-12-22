@@ -279,6 +279,9 @@ pub const Service = struct {
     /// functions. Call on the event-loop thread.
     pub fn start(self: *Service, loop: uv_mod.Loop) !void {
         self.loop = loop;
+        // Platform administration functions have their own isolated state
+        // namespace. This reserved functions tenant is not an LNS TenantId.
+        try self.ensureTenant("_default");
         const async_memory = try self.allocator.create(uv_mod.c.uv_async_t);
         self.async_handle = uv_mod.Async.init(async_memory, loop, onAsync) catch |err| {
             self.allocator.destroy(async_memory);
@@ -358,7 +361,7 @@ pub const Service = struct {
     /// Validate and store a new version and make it active. Creates the
     /// tenant (and its database) when it does not exist yet.
     pub fn deploy(self: *Service, tenant_id: []const u8, name: []const u8, manifest_json: []const u8, source: []const u8) !Deployment {
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
         var manifest = try functions.manifest.parse(self.allocator, manifest_json);
         defer manifest.deinit();
         const canonical = try manifest.canonicalJson(self.allocator);
@@ -421,7 +424,7 @@ pub const Service = struct {
     /// then calls `submitHttp`, or `cancelHttp` to give up.
     pub fn prepareHttp(self: *Service, tenant_id: []const u8, name: []const u8) !*HttpInvocation {
         if (self.loop == null) return error.NotStarted;
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
         var version = (try functions_repo.Repository.init(self.control).loadActive(self.allocator, tenant_id, name)) orelse return error.FunctionNotFound;
         var manifest = functions.manifest.parse(self.allocator, version.manifest) catch |err| {
             version.deinit(self.allocator);
@@ -547,7 +550,7 @@ pub const Service = struct {
     /// Returns the invocation ID (32 hex characters).
     /// The HTTP trigger of a function's active version, or null if it has none.
     pub fn httpTriggerOf(self: *Service, tenant_id: []const u8, name: []const u8) !?functions.manifest.HttpTrigger {
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
         var version = (try functions_repo.Repository.init(self.control).loadActive(self.allocator, tenant_id, name)) orelse return error.FunctionNotFound;
         defer version.deinit(self.allocator);
         var manifest = try functions.manifest.parse(self.allocator, version.manifest);
@@ -557,7 +560,7 @@ pub const Service = struct {
 
     /// `traceparent`, when valid, puts the invocation in the caller's trace.
     pub fn enqueue(self: *Service, tenant_id: []const u8, name: []const u8, trigger: []const u8, event_json: []const u8, traceparent: ?[]const u8) ![32]u8 {
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.FunctionNotFound;
         const version = (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, name)) orelse return error.FunctionNotFound;
         const tenant = try self.tenantRuntime(tenant_id);
         var id: [32]u8 = undefined;
@@ -657,7 +660,7 @@ pub const Service = struct {
     /// missing tenant is provisioned. Call on the event-loop thread; the
     /// store is valid until the service is deinitialized.
     pub fn documentStore(self: *Service, tenant_id: []const u8, create: bool) !*kv.Store {
-        if (!functions.manifest.validName(tenant_id)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.InvalidName;
         if (create) try self.ensureTenant(tenant_id);
         return &(try self.tenantRuntime(tenant_id)).store;
     }
@@ -704,7 +707,7 @@ pub const Service = struct {
     /// Store a tenant secret, creating the tenant when it does not exist
     /// yet. Returns true when the secret is new.
     pub fn putSecret(self: *Service, tenant_id: []const u8, name: []const u8, value: []const u8) !bool {
-        if (!functions.manifest.validName(tenant_id)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.InvalidName;
         if (!functions.runtime.validSecretName(name)) return error.InvalidSecretName;
         if (value.len == 0 or value.len > functions.runtime.max_secret_value_bytes or !std.unicode.utf8ValidateSlice(value)) return error.InvalidSecretValue;
         try self.ensureTenant(tenant_id);
@@ -726,7 +729,7 @@ pub const Service = struct {
 
     /// Store a tenant asset (ADR-0011), creating the tenant if needed.
     pub fn putAsset(self: *Service, tenant_id: []const u8, path: []const u8, body: []const u8) !AssetSaved {
-        if (!functions.manifest.validName(tenant_id)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.InvalidName;
         if (!static_assets.validPath(path)) return error.InvalidAssetPath;
         if (body.len > static_assets.max_asset_bytes) return error.AssetTooLarge;
         const content_type = static_assets.contentType(path).?;
@@ -742,7 +745,7 @@ pub const Service = struct {
 
     /// The asset, owned by the caller, with its bytes only when `with_body`.
     pub fn getAsset(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, path: []const u8, with_body: bool) !?assets_repo.Asset {
-        if (!functions.manifest.validName(tenant_id) or !static_assets.validPath(path)) return null;
+        if (!functions.manifest.validTenantName(tenant_id) or !static_assets.validPath(path)) return null;
         return assets_repo.Repository.init(self.control).get(allocator, tenant_id, path, with_body);
     }
 
@@ -777,7 +780,7 @@ pub const Service = struct {
     }
 
     pub fn putWorker(self: *Service, tenant_id: []const u8, name: []const u8, spec_json: []const u8) !i64 {
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
         var spec = try functions.worker.parse(self.allocator, spec_json);
         defer spec.deinit();
         if (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, spec.function) == null) return error.FunctionNotFound;
@@ -828,7 +831,7 @@ pub const Service = struct {
     /// A refusal is explained in `diagnostic`: `InvalidDefinition`, or
     /// `FunctionNotFound` for a task whose function is not deployed.
     pub fn putWorkflow(self: *Service, tenant_id: []const u8, name: []const u8, definition_json: []const u8, diagnostic: *workflow_definition.Diagnostic) !workflows_repo.Saved {
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
         var tenant = (try tenants_repo.Repository.init(self.control).get(self.allocator, tenant_id)) orelse return error.TenantNotFound;
         tenant.deinit(self.allocator);
         var definition = try workflow_definition.parse(self.allocator, definition_json, .{}, diagnostic);
@@ -878,7 +881,7 @@ pub const Service = struct {
     /// task's function must be deployed (`FunctionNotFound`, explained in
     /// `diagnostic`). The returned ID is owned by `allocator`.
     pub fn startWorkflowRun(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8, input_json: []const u8, run_id: ?[]const u8, diagnostic: *workflow_definition.Diagnostic) !StartedRun {
-        if (!functions.manifest.validName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
+        if (!functions.manifest.validTenantName(tenant_id) or !functions.manifest.validName(name)) return error.InvalidName;
         if (run_id) |id| if (!workflow_runs.validRunId(id)) return error.InvalidRunId;
         const limits: workflow_engine.Limits = .{};
         if (input_json.len > limits.max_data_bytes) return error.InvalidInput;
@@ -893,7 +896,7 @@ pub const Service = struct {
 
     /// Cancel a running run and its branch runs (ADR-0016 Runs).
     pub fn cancelWorkflowRun(self: *Service, tenant_id: []const u8, name: []const u8, run_id: []const u8, by: []const u8) !void {
-        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.TenantNotFound;
         const runtime = try self.tenantRuntime(tenant_id);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
@@ -911,7 +914,7 @@ pub const Service = struct {
     /// A run of the workflow with its kept history. Strings are allocated
     /// in `arena`.
     pub fn getWorkflowRun(self: *Service, arena: std.mem.Allocator, tenant_id: []const u8, name: []const u8, run_id: []const u8) !RunView {
-        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.TenantNotFound;
         const runtime = try self.tenantRuntime(tenant_id);
         const run = (try workflow_runs.get(runtime.db, arena, run_id)) orelse return error.RunNotFound;
         if (!std.mem.eql(u8, run.workflow, name)) return error.RunNotFound;
@@ -924,7 +927,7 @@ pub const Service = struct {
 
     /// A workflow's runs, newest first. Strings are allocated in `arena`.
     pub fn listWorkflowRuns(self: *Service, arena: std.mem.Allocator, tenant_id: []const u8, name: []const u8, status: ?workflow_runs.Status, before: ?i64, limit: usize) ![]workflow_runs.Run {
-        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.TenantNotFound;
         const runtime = try self.tenantRuntime(tenant_id);
         return workflow_runs.list(runtime.db, arena, name, status, before, limit);
     }
@@ -1049,7 +1052,7 @@ pub const Service = struct {
     /// and with which event. Fails as `startDebug` would. Call on the
     /// event-loop thread; then `DebugRun.start` or `DebugRun.discard`.
     pub fn prepareDebug(self: *Service, tenant_id: []const u8, target: DebugTarget) !*DebugRun {
-        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.TenantNotFound;
         const tenant = try self.tenantRuntime(tenant_id);
         const run = try self.allocator.create(DebugRun);
         errdefer self.allocator.destroy(run);
@@ -1076,7 +1079,7 @@ pub const Service = struct {
     /// The tenant runtime, with records still queued written first so a
     /// reader sees every finished invocation.
     fn recordsOf(self: *Service, tenant_id: []const u8) !*TenantRuntime {
-        if (!functions.manifest.validName(tenant_id)) return error.TenantNotFound;
+        if (!functions.manifest.validTenantName(tenant_id)) return error.TenantNotFound;
         const tenant = try self.tenantRuntime(tenant_id);
         tenant.flushRecords(time_mod.milliTimestamp());
         return tenant;

@@ -684,6 +684,10 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     // (functions/build.zig); the source is the fallback.
     for (builtin_modules.modules) |module| {
         if (!std.mem.eql(u8, name, module.name)) continue;
+        if (isAdminOnlyModule(module.name) and !std.mem.eql(u8, invocationOf(context).request.context.tenant, "_default")) {
+            _ = qjs.JS_ThrowReferenceError(context, "cannot import '%s': this module is available only to the _default admin tenant", name_ptr);
+            return null;
+        }
         // Shown in a debugger's stacks; never stepped into.
         if (invocationOf(context).request.debug) |session| _ = session.addScript(module.name, module.source, true) catch {};
         return builtinModule(context, module, name_ptr);
@@ -735,8 +739,12 @@ pub fn isHostModule(name: []const u8) bool {
     return false;
 }
 
+fn isAdminOnlyModule(name: []const u8) bool {
+    return std.mem.eql(u8, name, "tagline:sdk-admin") or std.mem.eql(u8, name, "tagline:lns-admin");
+}
+
 test "the runtime's own modules are known by name" {
-    for ([_][]const u8{ "tagline:data", "tagline:log", "tagline:http", "tagline:crypto", "tagline:underscore" }) |name| try testing.expect(isHostModule(name));
+    for ([_][]const u8{ "tagline:data", "tagline:log", "tagline:http", "tagline:crypto", "tagline:underscore", "tagline:lns", "tagline:lns-admin" }) |name| try testing.expect(isHostModule(name));
     try testing.expect(!isHostModule("tagline:dta"));
     try testing.expect(!isHostModule("./x.js"));
 }

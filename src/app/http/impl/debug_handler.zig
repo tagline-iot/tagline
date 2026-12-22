@@ -45,7 +45,7 @@ const usage = "expected {\"function\" or \"worker\": name, \"version\"?: n, \"ev
 pub fn create(ctx: *Context) !void {
     const service = ctx.services.functions orelse return unavailable(ctx);
     const tenant = ctx.param("tenant") orelse return error.BadRequest;
-    if (!functions.manifest.validName(tenant)) return invalidTenant(ctx);
+    if (!functions.manifest.validTenantName(tenant)) return invalidTenant(ctx);
     var arena: std.heap.ArenaAllocator = .init(ctx.allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -104,7 +104,7 @@ pub fn connect(ctx: *Context) !void {
     const service = ctx.services.functions orelse return unavailable(ctx);
     const tenant = ctx.param("tenant") orelse return error.BadRequest;
     const id = ctx.param("session") orelse return error.BadRequest;
-    if (!functions.manifest.validName(tenant)) return invalidTenant(ctx);
+    if (!functions.manifest.validTenantName(tenant)) return invalidTenant(ctx);
     if (!stream_mod.headerHasToken(ctx.req.header("Upgrade"), "websocket")) return fail(ctx, .bad_request, "invalid_upgrade", "a debug session is a WebSocket");
     const key = ctx.req.header("Sec-WebSocket-Key") orelse return fail(ctx, .bad_request, "invalid_upgrade", "Sec-WebSocket-Key is missing");
     if (!stream_mod.headerHasToken(ctx.req.header("Connection"), "upgrade") or !std.mem.eql(u8, std.mem.trim(u8, ctx.req.header("Sec-WebSocket-Version") orelse "", " "), "13")) {

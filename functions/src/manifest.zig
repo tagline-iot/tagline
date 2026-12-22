@@ -565,6 +565,13 @@ pub fn validName(name: []const u8) bool {
     return true;
 }
 
+/// Function tenant names also include the platform's reserved control tenant.
+/// `_default` is not a valid LNS TenantId; it names only the isolated
+/// functions namespace used by platform administration functions.
+pub fn validTenantName(name: []const u8) bool {
+    return std.mem.eql(u8, name, "_default") or validName(name);
+}
+
 /// An outbox destination a function may publish to. `function:<name>`
 /// destinations invoke another function of the same tenant.
 pub fn validDestination(destination: []const u8) bool {

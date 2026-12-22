@@ -6,6 +6,9 @@ const api_mod = @import("api_metadata.zig");
 const health_mod = @import("impl/health_handler.zig");
 const openapi_mod = @import("impl/openapi_handler.zig");
 const users_mod = @import("impl/users_handler.zig");
+const lns_admin_mod = @import("impl/lns_admin_handler.zig");
+const lns_migrations_mod = @import("impl/lns_migrations_handler.zig");
+const lns_migration_worker_mod = @import("../lns/migration_worker.zig");
 const frontend_mod = @import("impl/frontend_handler.zig");
 const htmx_assets_mod = @import("impl/htmx_assets_handler.zig");
 const assets_mod = @import("impl/assets_handler.zig");
@@ -22,6 +25,7 @@ const logger_mod = @import("../../lib/http/middleware/logger.zig");
 const request_id_mod = @import("../../lib/http/middleware/request_id.zig");
 const cors_mod = @import("../../lib/http/middleware/cors.zig");
 const auth_mod = @import("../../lib/http/middleware/auth.zig");
+const default_tenant_admin_mod = @import("../../lib/http/middleware/default_tenant_admin.zig");
 
 const global_middlewares = [_]runtime_mod.Middleware{
     .{ .name = "recover", .func = recover_mod.middleware },
@@ -30,6 +34,10 @@ const global_middlewares = [_]runtime_mod.Middleware{
     .{ .name = "cors", .func = cors_mod.middleware },
 };
 const authenticated = [_]runtime_mod.Middleware{.{ .name = "auth", .func = auth_mod.middleware }};
+const default_tenant_admin = [_]runtime_mod.Middleware{
+    .{ .name = "auth", .func = auth_mod.middleware },
+    .{ .name = "default_tenant_admin", .func = default_tenant_admin_mod.middleware },
+};
 
 const routes = [_]router_mod.Route{
     api_mod.route(api_mod.health, health_mod.handle, &.{}),
@@ -41,6 +49,12 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.user_update, users_mod.update, &authenticated),
     api_mod.route(api_mod.user_delete, users_mod.delete, &authenticated),
     api_mod.route(api_mod.scope_list, users_mod.listScopes, &authenticated),
+    api_mod.route(api_mod.lns_tenant_list, lns_admin_mod.tenants, &default_tenant_admin),
+    api_mod.route(api_mod.lns_gateway_list, lns_admin_mod.gateways, &default_tenant_admin),
+    api_mod.route(api_mod.lns_device_list, lns_admin_mod.devices, &default_tenant_admin),
+    api_mod.route(api_mod.lns_migration_upload, lns_migrations_mod.upload, &default_tenant_admin),
+    api_mod.route(api_mod.lns_migration_status, lns_migrations_mod.status, &default_tenant_admin),
+    api_mod.route(api_mod.lns_migration_run, lns_migration_worker_mod.start, &default_tenant_admin),
     api_mod.route(api_mod.function_list, functions_mod.list, &authenticated),
     api_mod.route(api_mod.function_deploy, functions_mod.deploy, &authenticated),
     // Before the invoke routes, whose sub-path would also match "async".

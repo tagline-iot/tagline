@@ -12,6 +12,8 @@ const udp_mod = @import("../lib/udp.zig");
 const lorawan_mod = @import("lorawan/handler.zig");
 const routes_mod = @import("http/routes.zig");
 const uv_mod = @import("../lib/uv.zig");
+const UvRuntime = @import("../lib/async/uv_runtime.zig").Runtime;
+const LnsRpcClient = @import("lns_rpc_client.zig");
 
 fn handleMqttData(connection: *tcp_mod.Connection, status: i64, data: []const u8) void {
     mqtt_mod.handle(connection, status, data);
@@ -23,10 +25,50 @@ fn relayTenantId(configured_tenant_id: []const u8) ?[]const u8 {
     return if (configured_tenant_id.len == 0) null else configured_tenant_id;
 }
 
+fn onLnsServerInfo(_: ?*anyopaque, result: std.mem.Allocator.Error!LnsRpcClient.ServerInfoResult) void {
+    const response = result catch |err| {
+        logger_mod.err("lns_rpc", "server_info_failed", "could not decode the LNS server info response", .{ .error_name = @errorName(err) });
+        return;
+    };
+    switch (response) {
+        .ok => |info| logger_mod.info("lns_rpc", "server_info_received", "connected to the LNS RPC service", .{ .api_version = info.api_version }),
+        .err => |err| logger_mod.err("lns_rpc", "server_info_failed", "the LNS RPC service rejected the platform connection", .{ .error_name = @tagName(err) }),
+    }
+}
+
 /// Runs the user-management HTTP API.
 pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u16) !void {
     const loop = uv_mod.Loop.default() catch return error.ServerStartupFailed;
     defer drainClosedHandles(loop);
+
+    var lns_uv_runtime: UvRuntime = undefined;
+    var lns_uv_runtime_initialized = false;
+    defer if (lns_uv_runtime_initialized) lns_uv_runtime.close(null);
+    var lns_rpc_connection: ?*@import("lns_rpc_client.zig").Connection = null;
+    defer if (lns_rpc_connection) |connection| {
+        app.lns_rpc = null;
+        connection.destroy();
+    };
+    if (runtime_config.lns_rpc_unix) |socket_path| {
+        lns_uv_runtime.init(loop.handle) catch return error.ServerStartupFailed;
+        lns_uv_runtime_initialized = true;
+        lns_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
+            app.allocator,
+            loop.handle,
+            lns_uv_runtime.clock(),
+            socket_path,
+            @as(u64, @intCast(runtime_config.lns_rpc_timeout_ms)) * std.time.ns_per_ms,
+        ) catch |err| {
+            logger_mod.err("lns_rpc", "client_start_failed", "could not initialize the LNS RPC client", .{ .error_name = @errorName(err) });
+            return error.ServerStartupFailed;
+        };
+        app.lns_rpc = lns_rpc_connection;
+        logger_mod.info("lns_rpc", "client_configured", "platform LNS RPC client configured", .{});
+        lns_rpc_connection.?.getServerInfo(app.allocator, runtime_config.lns_rpc_api_key.?, "platform-server-startup", null, onLnsServerInfo) catch |err| {
+            logger_mod.err("lns_rpc", "health_request_failed", "could not queue the LNS RPC startup check", .{ .error_name = @errorName(err) });
+            return error.ServerStartupFailed;
+        };
+    }
 
     var broker = mqtt_outbox_mod.Broker{
         .allocator = app.allocator,

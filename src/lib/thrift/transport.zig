@@ -910,6 +910,9 @@ pub const Client = struct {
     }
 
     fn freeOut(self: *Client) void {
+        // Thrift requests can carry bearer credentials and device AppKeys.
+        // Clear the framed copy before returning its allocation.
+        std.crypto.secureZero(u8, self.out);
         self.gpa.free(self.out);
         self.out = &.{};
     }
