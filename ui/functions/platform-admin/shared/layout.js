@@ -133,10 +133,19 @@ export function renderPage(req, res, { title, activeId, content }) {
                                     ${title}
                                 </h1>
                             </div>
-                            <span
-                                class="admin-pill rounded-full bg-brand-50 px-3 py-2 text-xs font-semibold text-brand-700"
-                                >_default · platform admin</span
-                            >
+                            <div class="flex items-center gap-3">
+                                <span
+                                    class="admin-pill rounded-full bg-brand-50 px-3 py-2 text-xs font-semibold text-brand-700"
+                                    >_default · platform admin</span
+                                >
+                                <button
+                                    id="logout"
+                                    type="button"
+                                    class="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                                >
+                                    Sign out
+                                </button>
+                            </div>
                         </header>
                         <main
                             id="main-content"

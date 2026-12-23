@@ -187,7 +187,12 @@ pub fn invoke(ctx: *Context) !void {
     const trigger = invocation.trigger;
 
     const identity: ?[]const u8 = switch (trigger.auth) {
-        .admin => try ctx.services.authenticator.authenticateBasic(ctx.allocator, ctx.req.header("Authorization")),
+        .admin => try ctx.services.authenticator.authenticateRequest(
+            ctx.allocator,
+            ctx.req.header("Authorization"),
+            ctx.req.header("Cookie"),
+            time_mod.milliTimestamp(),
+        ),
         .none => null,
     };
     var owned_event: ?[]u8 = null;

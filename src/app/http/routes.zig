@@ -14,6 +14,7 @@ const htmx_assets_mod = @import("impl/htmx_assets_handler.zig");
 const assets_mod = @import("impl/assets_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
 const platform_admin_mod = @import("impl/platform_admin_handler.zig");
+const auth_handler_mod = @import("impl/auth_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
 const workflows_mod = @import("impl/workflows_handler.zig");
@@ -44,6 +45,9 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.health, health_mod.handle, &.{}),
     api_mod.route(api_mod.openapi_spec, openapi_mod.spec, &.{}),
     api_mod.route(api_mod.docs, openapi_mod.docs, &.{}),
+    api_mod.route(api_mod.auth_login, auth_handler_mod.login, &.{}),
+    api_mod.route(api_mod.auth_session, auth_handler_mod.session, &.{}),
+    api_mod.route(api_mod.auth_logout, auth_handler_mod.logout, &.{}),
     api_mod.route(api_mod.user_list, users_mod.list, &authenticated),
     api_mod.route(api_mod.user_create, users_mod.create, &authenticated),
     api_mod.route(api_mod.user_get, users_mod.get, &authenticated),

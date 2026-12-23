@@ -6,6 +6,17 @@ let selectedTenant = null;
 const shell = $(".admin-shell");
 const sidebarToggle = $("#sidebar-toggle");
 const sidebarBackdrop = $("#sidebar-backdrop");
+const logoutButton = $("#logout");
+
+logoutButton?.addEventListener("click", async () => {
+    logoutButton.disabled = true;
+    logoutButton.textContent = "Signing out…";
+    try {
+        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    } finally {
+        window.location.replace("/login");
+    }
+});
 
 function syncSidebarState() {
     if (!shell || !sidebarToggle) return;

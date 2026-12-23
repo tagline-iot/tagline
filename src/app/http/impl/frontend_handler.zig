@@ -16,7 +16,8 @@ const FrontendHandler = handler_mod.requestInterface(struct {
             return;
         }
 
-        var result = frontend_assets_mod.lookup(ctx.allocator, ctx.services.frontend_path, ctx.req.path) catch |err| switch (err) {
+        const asset_path = if (std.mem.eql(u8, ctx.req.path, "/login")) "/login.html" else ctx.req.path;
+        var result = frontend_assets_mod.lookup(ctx.allocator, ctx.services.frontend_path, asset_path) catch |err| switch (err) {
             error.FileNotFound, error.NotDir, error.AccessDenied => {
                 try setFrontendUnavailable(ctx, err);
                 return;
