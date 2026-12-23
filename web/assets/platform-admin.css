@@ -132,12 +132,14 @@
 .inventory {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    align-items: start;
+    gap: 20px;
 }
 .inventory-box {
     overflow: hidden;
     border: 1px solid #e2e8f0;
     border-radius: 8px;
+    padding-bottom: 4px;
 }
 .inventory-box h3 {
     margin: 0;
@@ -159,8 +161,18 @@
 .inventory-item:last-child {
     border-bottom: 0;
 }
+.inventory-box > h4 {
+    margin: 16px 16px 10px;
+}
+.inventory-box > .resource-form {
+    margin: 0 16px 16px;
+}
 .transport-control {
     grid-column: 1 / -1;
+    margin: 0 16px 16px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px;
 }
 .transport-content {
     display: grid;
