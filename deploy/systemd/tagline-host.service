@@ -1,0 +1,26 @@
+[Unit]
+Description=Tagline platform host
+Wants=tagline-lns.service
+After=network-online.target tagline-lns.service
+RequiresMountsFor=/var/lib/tagline
+
+[Service]
+Type=simple
+User=tagline
+Group=tagline
+RuntimeDirectory=tagline
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0700
+WorkingDirectory=/var/lib/tagline/host
+EnvironmentFile=/etc/tagline/host.env
+ExecStart=/opt/tagline/current/deploy/bin/tagline-host-launcher
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/tagline /var/log/tagline /run/tagline
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Public HTTP port for the Tagline platform host
+
+[Socket]
+ListenStream=0.0.0.0:8080
+Service=tagline-web-proxy.service
+
+[Install]
+WantedBy=sockets.target

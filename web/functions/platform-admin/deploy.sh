@@ -17,6 +17,7 @@ Platform admin pages deployed:
   /fn/_default/platform-migrations/
   /fn/_default/platform-station-certificates/
 
-These pages use the platform's authenticated HTTP trigger. Tenant inventory,
-migration, and certificate actions call protected native API routes.
+These pages use the platform's authenticated HTTP trigger. Tenant management
+uses the _default-only tagline:lns-admin Lambda adapter. Migration and
+certificate actions use their protected native API routes.
 MSG

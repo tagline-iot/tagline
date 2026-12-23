@@ -39,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run
+.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
 
 cleanup:
 	@rm -rf \
@@ -208,3 +208,23 @@ tagline-host-watch:
 			TAGLINE_FRONTEND_PATH="$(TAGLINE_WEB_DIST_DIR)" \
 			TAGLINE_LOG_DIR="$(OUTPUT_BASE)/tagline-host/logs" \
 			./scripts/watcher.sh
+
+# --- Google Cloud deployment (see docs/guides/deploy-on-google-cloud.md) ---
+TAGLINE_GCP_TF_DIR := $(CURDIR)/deploy/gcp/terraform
+TAGLINE_GCP_TF = env GOOGLE_OAUTH_ACCESS_TOKEN="$$(gcloud auth print-access-token)" \
+	terraform -chdir="$(TAGLINE_GCP_TF_DIR)"
+
+tagline-release-build:
+	@./scripts/build-release-linux.sh
+
+tagline-gcp-plan:
+	@$(TAGLINE_GCP_TF) init -input=false >/dev/null && $(TAGLINE_GCP_TF) plan -input=false
+
+tagline-gcp-apply:
+	@$(TAGLINE_GCP_TF) init -input=false >/dev/null && $(TAGLINE_GCP_TF) apply -input=false
+
+tagline-gcp-deploy:
+	@./scripts/deploy-gcp.sh $(TAGLINE_RELEASE)
+
+tagline-gcp-functions-deploy:
+	@./scripts/deploy-gcp-functions.sh

@@ -105,14 +105,22 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
             logger_mod.err("orchestrator_rpc", "client_start_failed", "could not initialize the private OrchestratorService client", .{ .error_name = @errorName(err) });
             return error.ServerStartupFailed;
         };
-        if (runtime_config.function_isolation == .thread) {
-            orchestrator_rpc_dispatcher = .{ .connection = orchestrator_rpc_connection.?, .api_key = runtime_config.orchestrator_rpc_api_key.? };
-            orchestrator_rpc_bridge = LnsRpcBridge.init(app.allocator, loop, .{ .context = &orchestrator_rpc_dispatcher, .dispatch = OrchestratorRpcDispatcher.dispatch }) catch |err| {
-                logger_mod.err("orchestrator_rpc", "lambda_bridge_start_failed", "could not initialize the Lambda OrchestratorService bridge", .{ .error_name = @errorName(err) });
-                return error.ServerStartupFailed;
-            };
-        }
         logger_mod.info("orchestrator_rpc", "client_configured", "private OrchestratorService client configured", .{});
+    }
+    // The Lambda admin bridge also carries cross-tenant LNS operations. Keep
+    // it available when LNS RPC is configured even if the optional
+    // OrchestratorService socket is absent.
+    if (runtime_config.function_isolation == .thread and (lns_rpc_connection != null or orchestrator_rpc_connection != null)) {
+        orchestrator_rpc_dispatcher = .{
+            .connection = orchestrator_rpc_connection,
+            .api_key = runtime_config.orchestrator_rpc_api_key,
+            .lns_connection = lns_rpc_connection,
+            .lns_api_key = runtime_config.lns_rpc_api_key,
+        };
+        orchestrator_rpc_bridge = LnsRpcBridge.init(app.allocator, loop, .{ .context = &orchestrator_rpc_dispatcher, .dispatch = OrchestratorRpcDispatcher.dispatch }) catch |err| {
+            logger_mod.err("orchestrator_rpc", "lambda_bridge_start_failed", "could not initialize the Lambda admin RPC bridge", .{ .error_name = @errorName(err) });
+            return error.ServerStartupFailed;
+        };
     }
 
     var broker = mqtt_outbox_mod.Broker{

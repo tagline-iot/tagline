@@ -112,6 +112,45 @@ export class AdminClient {
     }
   }
 
+  async #invokeLns(tenantId, service, method, args = {}, idempotencyKey = null) {
+    const requestId = makeRequestId();
+    try {
+      return await this.#rpc.call('LnsAdminService', `${service}.${method}`, { ctx: requestContext(this.#apiKey), tenant_id: tenantId, idempotency_key: idempotencyKey, args }, { timeoutMs: this.#timeoutMs });
+    } catch (error) {
+      throw mapAdminError(error, requestId);
+    }
+  }
+
+  listLnsTenants({ cursor = '', limit = 100 } = {}) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError('limit must be an integer in 1..100');
+    return this.#invokeLns(null, 'TenantService', 'listTenants', { page: { cursor, limit } });
+  }
+  deleteLnsTenant(tenantId) { return this.#invokeLns(null, 'TenantService', 'deleteTenant', { tenant_id: tenantId }); }
+  listGateways(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'GatewayService', 'listGateways', { page: { cursor, limit } }); }
+  getGateway(tenantId, gatewayEui) { return this.#invokeLns(tenantId, 'GatewayService', 'getGateway', { gateway_eui: gatewayEui }); }
+  createGateway(tenantId, gateway, operationId) { return this.#invokeLns(tenantId, 'GatewayService', 'createGateway', { gateway }, operationId); }
+  updateGateway(tenantId, gatewayEui, expectedRevision, gateway) { return this.#invokeLns(tenantId, 'GatewayService', 'updateGateway', { gateway_eui: gatewayEui, expected_revision: expectedRevision, gateway }); }
+  deleteGateway(tenantId, gatewayEui) { return this.#invokeLns(tenantId, 'GatewayService', 'deleteGateway', { gateway_eui: gatewayEui }); }
+  listAreas(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'AreaService', 'listAreas', { page: { cursor, limit } }); }
+  deleteArea(tenantId, areaId) { return this.#invokeLns(tenantId, 'AreaService', 'deleteArea', { area_id: areaId }); }
+  listNetworkPolicies(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'NetworkPolicyService', 'listNetworkPolicies', { page: { cursor, limit } }); }
+  deleteNetworkPolicy(tenantId, policyId) { return this.#invokeLns(tenantId, 'NetworkPolicyService', 'deleteNetworkPolicy', { network_policy_id: policyId }); }
+  listDevices(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'DeviceService', 'listDevices', { page: { cursor, limit } }); }
+  listDeviceProfiles(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'DeviceProfileService', 'listDeviceProfiles', { page: { cursor, limit } }); }
+  deleteDeviceProfile(tenantId, profileId) { return this.#invokeLns(tenantId, 'DeviceProfileService', 'deleteDeviceProfile', { device_profile_id: profileId }); }
+  listDeviceGroups(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'DeviceGroupService', 'listDeviceGroups', { page: { cursor, limit } }); }
+  deleteDeviceGroup(tenantId, groupId) { return this.#invokeLns(tenantId, 'DeviceGroupService', 'deleteDeviceGroup', { device_group_id: groupId }); }
+  listApplications(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'ApplicationService', 'listApplications', { page: { cursor, limit } }); }
+  deleteApplication(tenantId, applicationId) { return this.#invokeLns(tenantId, 'ApplicationService', 'deleteApplication', { application_id: applicationId }); }
+  deleteDevice(tenantId, devEui) { return this.#invokeLns(tenantId, 'DeviceService', 'deleteDevice', { dev_eui: devEui }); }
+  createDevice(tenantId, device, operationId) {
+    const appKeyHex = String(device.app_key_hex ?? device.app_key ?? '').toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(appKeyHex)) throw new TypeError('device AppKey must contain 32 hexadecimal characters');
+    const safeDevice = { ...device, app_key_hex: appKeyHex };
+    delete safeDevice.app_key;
+    return this.#invokeLns(tenantId, 'DeviceService', 'createDevice', { device: safeDevice }, operationId);
+  }
+
   async submitIntent(intent, { retries = 0 } = {}) {
     if (!Number.isInteger(retries) || retries < 0) throw new TypeError('retries must be a non-negative integer');
     const request = {

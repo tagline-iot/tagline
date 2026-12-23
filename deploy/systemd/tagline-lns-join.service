@@ -1,0 +1,25 @@
+[Unit]
+Description=Tagline LNS Join server
+After=local-fs.target
+RequiresMountsFor=/var/lib/tagline
+
+[Service]
+Type=simple
+User=tagline
+Group=tagline
+RuntimeDirectory=tagline
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0700
+ExecStart=/opt/tagline/current/bin/tagline-lns-join \
+  --socket /run/tagline/join.sock \
+  --db /var/lib/tagline/lns/join.sqlite3
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/tagline/lns /run/tagline
+
+[Install]
+WantedBy=multi-user.target

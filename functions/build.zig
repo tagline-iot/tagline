@@ -21,7 +21,7 @@ pub const builtin_modules = [_]struct { []const u8, []const u8 }{
     .{ "tagline:lns/pagination", "src/js/vendor/tagline-sdk/pagination.js" },
     .{ "tagline:lns/streaming", "src/js/vendor/tagline-sdk/streaming.js" },
     .{ "tagline:sdk-admin", "src/js/vendor/tagline-sdk/admin.js" },
-    // Compatibility alias; access is restricted to the same platform tenant.
+    // Platform admin SDK; the runtime restricts it to the reserved _default tenant.
     .{ "tagline:lns-admin", "src/js/vendor/tagline-sdk/admin.js" },
 };
 

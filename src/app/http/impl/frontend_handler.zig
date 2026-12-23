@@ -11,6 +11,11 @@ const FrontendHandler = handler_mod.requestInterface(struct {
             return;
         }
 
+        // Frontend asset paths are stable across deployments. Revalidate each
+        // request so a just-deployed admin shell or stylesheet is not hidden
+        // behind a browser cache entry.
+        try ctx.res.setHeader("Cache-Control", "no-store");
+
         if (std.mem.eql(u8, ctx.req.path, "/")) {
             try ctx.res.redirect(.found, "/fn/_default");
             return;

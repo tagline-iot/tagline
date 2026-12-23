@@ -1,0 +1,10 @@
+[Unit]
+Description=Tagline LNS Semtech UDP socket
+
+[Socket]
+ListenDatagram=0.0.0.0:1700
+FileDescriptorName=gwmp
+Service=tagline-lns.service
+
+[Install]
+WantedBy=sockets.target

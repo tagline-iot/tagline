@@ -15,6 +15,13 @@ const rpc_modules = @import("lns/rpc.zig");
 const GeneratedTransport = union(enum) { captured, exchange: transport.Error };
 const GeneratedOutput = Result([]const u8, GeneratedTransport);
 
+/// Build the concrete result type used by the generated generic Thrift
+/// clients. Their reflected function return type is unavailable until the
+/// transport type is known, so dispatcher adapters should name it explicitly.
+pub fn RpcResult(comptime Response: type, comptime Exception: type) type {
+    return wire.Result(Response, wire.Rpc.ClientError(Exception, GeneratedTransport));
+}
+
 pub const ServerInfoResult = wire.Result(rpc_modules.System.ServerInfo, wire.Rpc.ClientError(rpc_modules.System.SystemService.getServerInfo_exception, GeneratedTransport));
 pub const TenantPageResult = wire.Result(rpc_modules.Tenancy.TenantPage, wire.Rpc.ClientError(rpc_modules.Tenancy.TenantService.listTenants_exception, GeneratedTransport));
 pub const GatewayPageResult = wire.Result(rpc_modules.Network.GatewayPage, wire.Rpc.ClientError(rpc_modules.Network.GatewayService.listGateways_exception, GeneratedTransport));

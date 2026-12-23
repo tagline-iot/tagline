@@ -2,8 +2,11 @@
 
 The pages are separate QuickJS HTTP functions in the reserved `_default` tenant:
 
-- `platform-tenants` lists LNS tenants and loads each tenant's gateways, devices,
-  and transport from the platform's authenticated LNS APIs.
+- `platform-tenants` renders tenant, gateway, and device management in the
+  Lambda and uses HTMX forms for mutations. Its server handlers call the
+  `_default`-only `tagline:lns-admin` SDK; the browser asset does not call LNS
+  management APIs. New tenants get the default EU868 Class A OTAA profile,
+  and gateway forms accept latitude, longitude, and altitude.
 - `platform-migrations` presents the LNS / Join / AppKey upload flow. Upload and
   migration actions still go to the native `/api/lns/migrations` routes, where
   platform authentication and secure staging are enforced.
@@ -19,5 +22,6 @@ make tagline-platform-admin-deploy
 Open `/fn/_default/platform-tenants/` or
 `/fn/_default/platform-station-certificates/`. Page navigation uses HTMX fragments with
 out-of-band updates for the browser title, page heading, and active sidebar.
-The pages use the normal authenticated HTTP trigger. Their native LNS API calls
-remain protected by the platform admin middleware.
+The pages use the normal authenticated HTTP trigger. Cross-tenant LNS calls
+from `tagline:lns-admin` are backed by the host's configured operator API key
+and are only available to functions running in `_default`.

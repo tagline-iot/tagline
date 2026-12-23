@@ -93,21 +93,42 @@
     overflow: hidden;
     border-top: 1px solid #e2e8f0;
 }
+.tenant-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-bottom: 1px solid #e2e8f0;
+    border-left: 3px solid transparent;
+    padding-right: 8px;
+}
+.tenant-row.active {
+    border-left-color: #465fff;
+    background: #eff6ff;
+}
 .tenant {
     display: flex;
+    flex: 1;
     width: 100%;
+    min-width: 0;
     align-items: center;
     gap: 11px;
     border: 0;
-    border-bottom: 1px solid #e2e8f0;
+    border-bottom: 0;
     padding: 13px 5px;
-    background: white;
+    background: transparent;
     color: #26382f;
     text-align: left;
     cursor: pointer;
 }
-.tenant.active {
+.tenant-row.active .tenant {
     color: #465fff;
+    font-weight: 600;
+}
+.tenant-row.active .tenant small {
+    color: #465fff;
+}
+.tenant-row form {
+    flex-shrink: 0;
 }
 .tenant-name {
     flex: 1;
@@ -152,6 +173,11 @@
     text-transform: uppercase;
 }
 .inventory-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     overflow-wrap: anywhere;
     border-bottom: 1px solid #f1f5f9;
     padding: 10px 13px;
@@ -173,6 +199,83 @@
     border: 1px solid #e2e8f0;
     border-radius: 8px;
     padding: 12px;
+}
+.tenant-create-panel {
+    margin-bottom: 16px;
+}
+.tenant-create-panel h3,
+.resource-form h4 {
+    margin: 0 0 12px;
+    color: #1e293b;
+}
+.admin-form {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    align-items: end;
+    gap: 10px;
+}
+.admin-form label {
+    display: grid;
+    gap: 5px;
+    color: #475569;
+    font-size: 11px;
+    font-weight: 600;
+}
+.admin-form input {
+    width: 100%;
+    min-width: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 8px 9px;
+    color: #1e293b;
+    font: inherit;
+    font-weight: 400;
+}
+.tenant-create-panel > .admin-form button,
+.resource-form > button,
+.button-secondary,
+.button-danger {
+    border: 0;
+    border-radius: 6px;
+    padding: 9px 12px;
+    background: #465fff;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.button-danger {
+    background: #c2413b;
+}
+.button-small {
+    padding: 5px 8px;
+    font-size: 10px;
+}
+.resource-form {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px;
+}
+.resource-form h4 {
+    grid-column: 1 / -1;
+}
+.gateway-location-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.gateway-location-form input {
+    width: 78px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    padding: 5px;
+    font-size: 10px;
+}
+.tenant-danger-zone {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 6px;
 }
 .transport-content {
     display: grid;

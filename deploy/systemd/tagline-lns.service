@@ -1,0 +1,33 @@
+[Unit]
+Description=Tagline LoRaWAN network server
+Requires=tagline-lns.socket
+Wants=tagline-lns-join.service
+After=network-online.target tagline-lns.socket tagline-lns-join.service
+RequiresMountsFor=/var/lib/tagline
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=tagline
+Group=tagline
+RuntimeDirectory=tagline
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0700
+EnvironmentFile=-/etc/tagline/lns.env
+ExecStart=/opt/tagline/current/bin/tagline lns serve \
+  --db /var/lib/tagline/lns/lns.sqlite3 \
+  --join-socket /run/tagline/join.sock \
+  --rpc-unix /run/tagline/lns-rpc.sock \
+  --udp-listen-fd gwmp \
+  $TAGLINE_LNS_EXTRA_ARGS
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/tagline /run/tagline
+
+[Install]
+WantedBy=multi-user.target

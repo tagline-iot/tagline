@@ -1,7 +1,6 @@
 "use strict";
 
 const $ = (selector) => document.querySelector(selector);
-let selectedTenant = null;
 
 async function api(url, options = {}) {
     const response = await fetch(url, { credentials: "same-origin", ...options });
@@ -21,170 +20,16 @@ function showError(error) {
     const notice = $("#notice");
     if (!notice) return;
     notice.textContent = error.message.includes("401")
-        ? "Sign in with platform administrator credentials to use tenant management."
+        ? "Sign in with platform administrator credentials to continue."
         : error.message;
     notice.hidden = false;
-}
-
-function rows(data) {
-    if (Array.isArray(data)) return data;
-    for (const value of Object.values(data || {})) if (Array.isArray(value)) return value;
-    return [];
-}
-
-function identity(item) {
-    return (
-        item.tenant_id ||
-        item.tenantId ||
-        item.id ||
-        item.name ||
-        item.dev_eui ||
-        item.devEui ||
-        item.gateway_id ||
-        item.gatewayId ||
-        "Unnamed"
-    );
-}
-
-async function loadTenants() {
-    const tenantList = $("#tenants");
-    if (!tenantList) return;
-    try {
-        const data = await api("/api/lns/tenants");
-        const tenants = rows(data);
-        const count = $("#tenant-count");
-        if (count) count.textContent = String(tenants.length);
-        tenantList.replaceChildren();
-        if (!tenants.length) {
-            tenantList.innerHTML = '<div class="empty">No tenants found.</div>';
-            return;
-        }
-        for (const tenant of tenants) {
-            const name = identity(tenant);
-            const button = document.createElement("button");
-            button.className = `tenant${name === selectedTenant ? " active" : ""}`;
-            button.innerHTML =
-                '<span class="tenant-mark"></span><span class="tenant-name"></span><span class="chev">›</span>';
-            button.querySelector(".tenant-name").textContent = name;
-            button.addEventListener("click", () => selectTenant(name));
-            tenantList.append(button);
-        }
-        const requestedTenant = $("#platform-console")?.dataset.selectedTenant;
-        if (requestedTenant) selectedTenant = requestedTenant;
-        const selected = tenants.find((tenant) => identity(tenant) === selectedTenant);
-        selectTenant(identity(selected ?? tenants[0]));
-    } catch (error) {
-        showError(error);
-        tenantList.innerHTML = '<div class="empty">Tenant list is unavailable.</div>';
-    }
-}
-
-async function selectTenant(name) {
-    const tenantList = $("#tenants");
-    const inventory = $("#inventory");
-    if (!tenantList || !inventory) return;
-    selectedTenant = name;
-    $("#selected-title").textContent = name;
-    for (const button of tenantList.querySelectorAll(".tenant"))
-        button.classList.toggle(
-            "active",
-            button.querySelector(".tenant-name").textContent === name,
-        );
-    inventory.innerHTML = '<div class="empty">Loading inventory…</div>';
-    try {
-        const safeTenant = encodeURIComponent(name);
-        const [gateways, devices] = await Promise.all([
-            api(`/api/lns/tenants/${safeTenant}/gateways`),
-            api(`/api/lns/tenants/${safeTenant}/devices`),
-        ]);
-        const gatewayRows = rows(gateways);
-        inventory.replaceChildren(
-            renderBox("Gateways", gatewayRows),
-            renderBox("Devices", rows(devices)),
-            renderTransportControl(name, gatewayRows),
-        );
-    } catch (error) {
-        inventory.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
-    }
-}
-
-function renderTransportControl(tenant, gateways) {
-    const box = document.createElement("section");
-    box.className = "inventory-box transport-control";
-    const values = gateways.map((gateway) => String(gateway.transport ?? "").toUpperCase());
-    const station = (value) => value === "BASIC_STATION" || value === "2";
-    const udp = (value) => value === "SEMTECH_UDP" || value === "1";
-    const allStation = values.length > 0 && values.every(station);
-    const allUdp = values.length > 0 && values.every(udp);
-    const heading = document.createElement("h3");
-    heading.textContent = "Gateway transport";
-    const content = document.createElement("div");
-    content.className = "transport-content";
-    const state = document.createElement("span");
-    state.className = "transport-state";
-    state.textContent = allStation
-        ? "Basic Station"
-        : allUdp
-          ? "Semtech UDP"
-          : values.length
-            ? "Mixed transports"
-            : "No gateways";
-    const button = document.createElement("button");
-    button.className = "transport-toggle";
-    const target = allStation ? "SEMTECH_UDP" : "BASIC_STATION";
-    button.textContent =
-        target === "BASIC_STATION" ? "Switch all to Basic Station" : "Switch all to UDP";
-    button.disabled = !values.length;
-    const note = document.createElement("small");
-    note.textContent =
-        "Applies to every gateway in this tenant. Basic Station also requires the LNS Station listener, TLS and gateway credentials.";
-    button.addEventListener("click", async () => {
-        button.disabled = true;
-        button.textContent = "Updating gateways…";
-        $("#notice").hidden = true;
-        try {
-            await api(`/api/lns/tenants/${encodeURIComponent(tenant)}/transport`, {
-                method: "PUT",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({ transport: target }),
-            });
-            await selectTenant(tenant);
-        } catch (error) {
-            showError(error);
-            button.disabled = false;
-            button.textContent = "Retry: " + (target === "BASIC_STATION" ? "Basic Station" : "UDP");
-        }
-    });
-    content.append(state, button, note);
-    box.append(heading, content);
-    return box;
-}
-
-function renderBox(title, items) {
-    const box = document.createElement("section");
-    box.className = "inventory-box";
-    const heading = document.createElement("h3");
-    heading.textContent = `${title} · ${items.length}`;
-    box.append(heading);
-    if (!items.length) {
-        const empty = document.createElement("div");
-        empty.className = "inventory-item";
-        empty.textContent = `No ${title.toLowerCase()} registered`;
-        box.append(empty);
-    }
-    for (const item of items) {
-        const row = document.createElement("div");
-        row.className = "inventory-item";
-        row.textContent = typeof item === "string" ? item : identity(item);
-        box.append(row);
-    }
-    return box;
 }
 
 function escapeHtml(text) {
     return String(text).replace(
         /[&<>"']/g,
-        (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+        (character) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character],
     );
 }
 
@@ -249,7 +94,7 @@ document.addEventListener("submit", async (event) => {
             : data.station_credentials_path
               ? `<br><strong>Basic Station setup:</strong> restart <code>lns serve</code> with <code>--station-credentials ${escapeHtml(data.station_credentials_path)}</code> and the required WSS/TLS options before starting this import.`
               : "<br>All imported gateways will use Semtech UDP.";
-        job.innerHTML = `<strong>Migration staged · ${escapeHtml(data.id)}</strong><br>Validation passed. Review the import and start it when ready.${stationNote}<br><button class="run-button" type="button">Start migration</button>`;
+        job.innerHTML = `<strong>Import staged · ${escapeHtml(data.id)}</strong><br>Validation passed. Review the supported inventory and start the import when ready.${stationNote}<br><button class="run-button" type="button">Start import</button>`;
         job.querySelector(".run-button").addEventListener("click", () => runMigration(data.id));
     } catch (error) {
         showError(error);
@@ -273,9 +118,3 @@ async function runMigration(id) {
         button.textContent = "Retry start";
     }
 }
-
-if ($("#tenants")) loadTenants();
-
-document.addEventListener("htmx:afterSwap", (event) => {
-    if (event.detail?.target?.querySelector("#tenants")) loadTenants();
-});

@@ -1,0 +1,10 @@
+[Unit]
+Description=Forward public :8080 to the loopback Tagline platform host
+Requires=tagline-web-proxy.socket
+After=tagline-web-proxy.socket tagline-host.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:9080
+DynamicUser=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

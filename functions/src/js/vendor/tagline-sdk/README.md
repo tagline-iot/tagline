@@ -28,11 +28,15 @@ gateway list/read, device list, and event polling. Secure request and
 idempotency IDs use the platform's `tagline:crypto` module.
 
 The private `tagline:lns-admin` client also uses a host adapter by default.
-It is restricted to the `_default` tenant and connects to the configured
-reconciler `OrchestratorService` socket; the admin API key stays in server
-configuration. Set `TAGLINE_ORCHESTRATOR_RPC_UNIX` and
-`TAGLINE_ORCHESTRATOR_RPC_API_KEY` together. The adapter implements all
-methods in the vendored `OrchestratorService` contract.
+It is restricted to the `_default` tenant. The host routes orchestrator
+operations to the configured `OrchestratorService` socket and routes a
+limited allowlist of cross-tenant LNS operations through the server's LNS RPC
+connection. Operator credentials stay in server configuration. Set
+`TAGLINE_ORCHESTRATOR_RPC_UNIX` and `TAGLINE_ORCHESTRATOR_RPC_API_KEY`
+together, and configure the normal LNS RPC connection for LNS management.
+The cross-tenant allowlist covers tenant bootstrap/removal and gateway,
+device, device profile, device group, application, area, and network policy
+operations used by the platform admin page.
 
 Tenant HTTP functions can opt out of platform Basic Auth with `--public` and
 authenticate inside the handler with `basicAuth`, `jwtAuth`, or `apiKey` from

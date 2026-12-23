@@ -1,4 +1,4 @@
-//! Secure intake for legacy LNS migration bundles. Upload parts are staged
+//! Secure intake for Tagline LNS migration bundles. Upload parts are staged
 //! with private permissions; the native migration runner consumes pending jobs.
 const std = @import("std");
 const context_mod = @import("../../../lib/http/context.zig");
@@ -25,24 +25,24 @@ pub fn upload(ctx: *context_mod.Context) !void {
     defer ctx.allocator.free(parts);
     var lns: ?[]const u8 = null;
     var join: ?[]const u8 = null;
-    var keys: ?[]const u8 = null;
+    var legacy_keys: ?[]const u8 = null;
     var station_credentials: ?[]const u8 = null;
     var station_client_map: ?[]const u8 = null;
     for (parts) |part| {
-        const target: *?[]const u8 = if (std.mem.eql(u8, part.name, "lns_db")) &lns else if (std.mem.eql(u8, part.name, "join_db")) &join else if (std.mem.eql(u8, part.name, "app_keys")) &keys else if (std.mem.eql(u8, part.name, "station_credentials")) &station_credentials else if (std.mem.eql(u8, part.name, "station_client_map")) &station_client_map else return badRequest(ctx);
+        const target: *?[]const u8 = if (std.mem.eql(u8, part.name, "lns_db")) &lns else if (std.mem.eql(u8, part.name, "join_db")) &join else if (std.mem.eql(u8, part.name, "app_keys")) &legacy_keys else if (std.mem.eql(u8, part.name, "station_credentials")) &station_credentials else if (std.mem.eql(u8, part.name, "station_client_map")) &station_client_map else return badRequest(ctx);
         if (target.* != null or part.bytes.len == 0 or part.bytes.len > max_part_bytes) return badRequest(ctx);
         target.* = part.bytes;
     }
     const lns_bytes = lns orelse return badRequest(ctx);
     const join_bytes = join orelse return badRequest(ctx);
-    const key_bytes = keys orelse return badRequest(ctx);
+    // Older import forms included an AppKey export. Tagline stores AppKeys in
+    // join.sqlite3, which is the authoritative source used by the importer.
     if (!isSqlite(lns_bytes) or !isSqlite(join_bytes)) return badRequest(ctx);
     if (station_credentials) |contents| {
         var parsed_credentials = station_credentials_mod.parse(ctx.allocator, contents) catch return badRequest(ctx);
         defer parsed_credentials.deinit(ctx.allocator);
     }
     if (station_client_map) |contents| {
-        if (station_credentials != null) return badRequest(ctx);
         var diagnostic: ?station_listener_mod.Diagnostic = null;
         var parsed_map = station_listener_mod.parseCertificateMap(ctx.allocator, contents, &diagnostic) catch return badRequest(ctx);
         defer parsed_map.deinit(ctx.allocator);
@@ -59,7 +59,6 @@ pub fn upload(ctx: *context_mod.Context) !void {
     errdefer removeJob(job_dir);
     try writePrivate(job_dir, "lns.sqlite3", lns_bytes);
     try writePrivate(job_dir, "join.sqlite3", join_bytes);
-    try writePrivate(job_dir, "app-keys.export", key_bytes);
     try writePrivate(job_dir, "station-credentials", station_credentials orelse "");
     try writePrivate(job_dir, "station-client-map", station_client_map orelse "");
     const lns_path = try std.fs.path.join(ctx.allocator, &.{ job_dir, "lns.sqlite3" });
@@ -90,7 +89,7 @@ pub fn status(ctx: *context_mod.Context) !void {
     const parent = std.fs.path.dirname(ctx.services.control_db_path) orelse ".";
     const job_dir = try std.fs.path.join(ctx.allocator, &.{ parent, "lns-migrations", raw_id });
     defer ctx.allocator.free(job_dir);
-    for ([_][]const u8{ "lns.sqlite3", "join.sqlite3", "app-keys.export", "station-credentials", "station-client-map", "job.json" }) |name| {
+    for ([_][]const u8{ "lns.sqlite3", "join.sqlite3", "station-credentials", "station-client-map", "job.json" }) |name| {
         const path = try std.fs.path.join(ctx.allocator, &.{ job_dir, name });
         defer ctx.allocator.free(path);
         const z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{path}, 0);
@@ -158,7 +157,7 @@ fn parseParts(allocator: std.mem.Allocator, body: []const u8, boundary: []const 
         rest = data[data_end + next_marker.len ..];
         if (std.mem.startsWith(u8, rest, "--")) break;
     }
-    if (result.items.len < 3 or result.items.len > 4) return error.InvalidMultipart;
+    if (result.items.len < 2 or result.items.len > 5) return error.InvalidMultipart;
     return result.toOwnedSlice(allocator);
 }
 
@@ -188,7 +187,7 @@ fn randomId() [32]u8 {
 fn mkdirPrivate(path: []const u8) !void {
     const z = try std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0);
     defer std.heap.page_allocator.free(z);
-    if (std.c.mkdir(z, 0o700) != 0 and std.c._errno().* != @as(i32, @intCast(@intFromEnum(std.c.E.EXIST)))) return error.MigrationStorageUnavailable;
+    if (std.c.mkdir(z, 0o700) != 0 and std.c._errno().* != @as(i32, @intCast(@backingInt(std.c.E.EXIST)))) return error.MigrationStorageUnavailable;
     const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true });
     if (fd < 0) return error.MigrationStorageUnavailable;
     defer _ = std.c.close(fd);
@@ -218,7 +217,7 @@ fn writePrivate(directory: []const u8, name: []const u8, bytes: []const u8) !voi
 }
 
 fn removeJob(directory: []const u8) void {
-    for ([_][]const u8{ "job.json", "station-credentials", "station-client-map", "app-keys.export", "join.sqlite3", "lns.sqlite3" }) |name| {
+    for ([_][]const u8{ "job.json", "station-credentials", "station-client-map", "join.sqlite3", "lns.sqlite3" }) |name| {
         const path = std.fs.path.join(std.heap.page_allocator, &.{ directory, name }) catch continue;
         defer std.heap.page_allocator.free(path);
         const z = std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0) catch continue;
@@ -231,7 +230,7 @@ fn removeJob(directory: []const u8) void {
 }
 
 fn badRequest(ctx: *context_mod.Context) !void {
-    try ctx.res.setJsonStatus(.bad_request, .{ .@"error" = "invalid_migration_upload", .message = "upload lns_db, join_db and app_keys multipart files; both databases must be SQLite files" });
+    try ctx.res.setJsonStatus(.bad_request, .{ .@"error" = "invalid_migration_upload", .message = "upload lns_db and join_db multipart files; both databases must be SQLite files" });
 }
 
 fn notFound(ctx: *context_mod.Context) !void {

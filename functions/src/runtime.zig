@@ -1153,11 +1153,14 @@ fn rpcCall(self: *Invocation, args: []const qjs.JSValue, optional_source: ?RpcSo
     defer allocator.free(method);
     const json_args = get(allocator, context, args[2]) catch return throwType(context, "invalid RPC arguments");
     defer allocator.free(json_args);
-    const result = source.call(source.context, allocator, self.request.context.tenant, service, method, json_args) catch |err| {
-        return throwType(context, @errorName(err));
-    };
+    const result = source.call(source.context, allocator, self.request.context.tenant, service, method, json_args) catch |err| return throwType(context, @errorName(err));
     defer allocator.free(result);
-    const parsed = qjs.JS_ParseJSON(context, result.ptr, result.len, "lns-rpc-result");
+    const terminated_result = allocator.alloc(u8, result.len + 1) catch return throwType(context, "out of memory while decoding RPC response");
+    defer allocator.free(terminated_result);
+    @memcpy(terminated_result[0..result.len], result);
+    terminated_result[result.len] = 0;
+    // QuickJS documents that JS_ParseJSON requires buf[buf_len] == '\0'.
+    const parsed = qjs.JS_ParseJSON(context, terminated_result.ptr, result.len, "lns-rpc-result");
     if (qjs.JS_IsException(parsed)) return parsed;
     return parsed;
 }

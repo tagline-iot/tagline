@@ -66,6 +66,10 @@ function sidebar(activeId, oob = false) {
 }
 
 export function renderPage(req, res, { title, activeId, content }) {
+    // Platform admin Lambda versions share stable URLs. Always fetch the
+    // current function HTML after a deployment instead of reusing a browser
+    // cached document or HTMX fragment.
+    res.set("Cache-Control", "no-store");
     const titleText = `${title} · Tagline platform`;
     const fragment = () => html`
         <title hx-swap-oob="true">${titleText}</title>

@@ -258,13 +258,37 @@ gateway reconnection before removing old releases. Rollback by pointing
 **current** at the previous release and restarting. Test database compatibility
 before rolling back across a schema migration.
 
-## Current gaps before this is an executable deployment
+## Executable deployment (current)
 
-- Terraform resources and bootstrap files are not yet present in this repo.
-- Production systemd units and the operator-key host launcher are not yet
-  present.
-- Release packaging and publishing to a private artifact bucket need a CI
-  workflow.
+The repository now contains a working first cut:
+
+- **deploy/gcp/terraform/**: VPC, firewall, static IP, e2-micro Debian 13 VM,
+  10 GB data disk at /var/lib/tagline, a logging-only service account, and a
+  startup script that adds the tagline user, runtime packages, and 1 GB swap.
+  Copy **terraform.tfvars.example** to **terraform.tfvars** and set the values.
+  State is local for now.
+- **deploy/systemd/**: tagline-lns.socket (UDP 1700), tagline-lns-join,
+  tagline-lns (separate Join process; in-process Join requires --dev),
+  tagline-host, and tagline-web-proxy (public TCP 8080 forwarded to the
+  loopback host on 9080). Extra **lns serve** flags, such as the Station
+  options, go in **TAGLINE_LNS_EXTRA_ARGS** in /etc/tagline/lns.env.
+- **scripts/build-release-linux.sh**: builds a ReleaseSafe x86_64_v2 tarball
+  in a Debian 13 container, so it matches the VM's glibc, OpenSSL, and libzmq.
+- **scripts/deploy-gcp.sh**: uploads over SSH, switches **current**, generates
+  /etc/tagline/host.env with a random admin password on first run, runs
+  **lns init** once, and restarts the units.
+
+    make tagline-gcp-plan tagline-gcp-apply   # infrastructure
+    make tagline-release-build                # release tarball
+    make tagline-gcp-deploy                   # install and restart
+    make tagline-gcp-functions-deploy         # platform admin functions via SSH tunnel
+
+Port 8080 is plain HTTP; put Caddy on 443 before production use.
+
+## Remaining gaps
+
+- Release publishing to a private artifact bucket needs a CI workflow.
+- Terraform state should move to a versioned GCS backend.
 - Backup upload, retention, alerting, and restore automation need
   implementation.
 - A project ID, public admin/Station hostnames, SSH source CIDRs, and expected

@@ -1,0 +1,41 @@
+#!/bin/bash
+# Runs as root on every boot. Idempotent: prepares the data disk, the tagline
+# system user, runtime packages, and directories. Application releases are
+# installed separately by scripts/deploy-gcp.sh.
+set -euo pipefail
+
+disk=/dev/disk/by-id/google-${data_disk_device}
+mount_point=/var/lib/tagline
+
+if ! blkid "$disk" >/dev/null 2>&1; then
+  mkfs.ext4 -m 0 -F -E lazy_itable_init=0,discard "$disk"
+fi
+mkdir -p "$mount_point"
+uuid=$(blkid -s UUID -o value "$disk")
+if ! grep -q "$uuid" /etc/fstab; then
+  echo "UUID=$uuid $mount_point ext4 discard,defaults,nofail 0 2" >>/etc/fstab
+fi
+mountpoint -q "$mount_point" || mount "$mount_point"
+
+if ! dpkg -s libzmq5 openssl sqlite3 >/dev/null 2>&1; then
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libzmq5 openssl sqlite3
+fi
+
+id tagline >/dev/null 2>&1 || useradd --system --home-dir "$mount_point" --shell /usr/sbin/nologin tagline
+
+install -d -o tagline -g tagline -m 0750 "$mount_point"
+install -d -o tagline -g tagline -m 0700 "$mount_point/lns"
+install -d -o tagline -g tagline -m 0750 "$mount_point/host" "$mount_point/station"
+install -d -o tagline -g tagline -m 0750 /var/log/tagline
+install -d -o root -g root -m 0755 /opt/tagline /opt/tagline/releases
+install -d -o root -g root -m 0755 /etc/tagline
+
+# Small VMs: add swap so a burst in QuickJS workers does not trigger the OOM killer.
+if [ ! -f /swapfile ]; then
+  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+  echo "/swapfile none swap sw 0 0" >>/etc/fstab
+fi
+swapon --show | grep -q /swapfile || swapon /swapfile
+
+touch /var/lib/tagline-startup-done

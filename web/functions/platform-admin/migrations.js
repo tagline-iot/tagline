@@ -7,10 +7,11 @@ const app = new Router();
 app.get("/", (req, res) => {
     const content = html`<div class="page-heading">
             <div>
-                <p class="eyebrow">LEGACY IMPORT</p>
-                <h2>Migrate an LNS deployment</h2>
+                <p class="eyebrow">TAGLINE LNS IMPORT</p>
+                <h2>Import a Tagline deployment</h2>
                 <p class="muted">
-                    Upload the LNS database, matching Join database, and secure AppKey export.
+                    Import tenant configuration, gateways, devices, and AppKeys from a current Zig
+                    based Tagline LNS deployment.
                 </p>
             </div>
         </div>
@@ -19,7 +20,7 @@ app.get("/", (req, res) => {
             <form id="migration-form">
                 <div class="file-grid">
                     <label class="file-control"
-                        ><span>LNS SQLite database</span
+                        ><span>Tagline LNS SQLite database</span
                         ><input
                             required
                             name="lns_db"
@@ -27,15 +28,12 @@ app.get("/", (req, res) => {
                             accept=".db,.sqlite,.sqlite3,application/octet-stream"
                     /></label>
                     <label class="file-control"
-                        ><span>Join SQLite database</span
+                        ><span>Matching Tagline Join SQLite database</span
                         ><input
                             required
                             name="join_db"
                             type="file"
                             accept=".db,.sqlite,.sqlite3,application/octet-stream"
-                    /></label>
-                    <label class="file-control"
-                        ><span>AppKey export</span><input required name="app_keys" type="file"
                     /></label>
                     <label class="file-control"
                         ><span>Basic Station mTLS certificate map <small>(optional)</small></span
@@ -61,7 +59,11 @@ app.get("/", (req, res) => {
                     >
                 </label>
                 <div class="form-foot">
-                    <p>Files are validated and staged on this platform before import.</p>
+                    <p>
+                        AppKeys are read automatically from the matching Join database. The import
+                        copies tenant configuration, gateways, devices, and credentials; it does not
+                        copy event history, users, API keys, or live session state.
+                    </p>
                     <button id="stage-button" type="submit">Validate and stage</button>
                 </div>
             </form>

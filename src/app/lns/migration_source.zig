@@ -1,4 +1,4 @@
-//! Read-only inventory and integrity checks for a staged OCaml LNS/Join pair.
+//! Read-only inventory and integrity checks for a staged Tagline LNS/Join pair.
 const std = @import("std");
 const sqlite = @import("sqlite");
 
