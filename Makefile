@@ -112,6 +112,8 @@ tagline-host-run: tagline-host-check-deps tagline-ui-build
 			TAGLINE_LOG_DIR="$(OUTPUT_BASE)/tagline-host/logs" \
 			TAGLINE_LNS_RPC_UNIX="$${TAGLINE_LNS_RPC_UNIX:-}" \
 			TAGLINE_LNS_RPC_API_KEY="$${TAGLINE_LNS_RPC_API_KEY:-}" \
+			TAGLINE_LNS_STATION_CERT_DIR="$(TAGLINE_LNS_DIR)" \
+			TAGLINE_LNS_STATION_CERT_SCRIPT="$(TAGLINE_DIR)/scripts/tagline-lns-station-dev-certs.sh" \
 			ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \
 			ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" \
 			zig build run -Doptimize=Debug -Dsrc-dir=$(TAGLINE_SRC_DIR)/

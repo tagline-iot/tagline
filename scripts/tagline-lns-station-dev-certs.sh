@@ -78,7 +78,7 @@ if [[ ! -s "$ca_cert" || ! -s "$ca_key" ]]; then
 fi
 cp "$ca_cert" "$trust_cert"
 
-if ! cert_reusable "$server_cert" "$server_key" || \
+if [[ "${TAGLINE_LNS_STATION_REGENERATE_LEAF:-0}" == 1 ]] || ! cert_reusable "$server_cert" "$server_key" || \
   ! openssl x509 -in "$server_cert" -noout "$host_check" "$host" >/dev/null 2>&1; then
   csr="$state_dir/station-server.csr"
   ext="$state_dir/station-server.ext"
@@ -90,7 +90,7 @@ if ! cert_reusable "$server_cert" "$server_key" || \
   rm -f "$csr" "$ext"
 fi
 
-if ! cert_reusable "$client_cert" "$client_key" || \
+if [[ "${TAGLINE_LNS_STATION_REGENERATE_LEAF:-0}" == 1 ]] || ! cert_reusable "$client_cert" "$client_key" || \
   [[ "$(openssl x509 -in "$client_cert" -noout -subject 2>/dev/null)" != *"CN=$gateway_eui"* ]]; then
   csr="$state_dir/station-client.csr"
   ext="$state_dir/station-client.ext"
@@ -105,7 +105,14 @@ if ! cert_reusable "$client_cert" "$client_key" || \
 fi
 
 fingerprint="$(openssl x509 -in "$client_cert" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr '[:upper:]' '[:lower:]')"
-printf '%s %s\n' "$fingerprint" "$gateway_eui" > "$client_map"
+map_tmp="$state_dir/station-client-map.tmp"
+if [[ -s "$client_map" ]]; then
+  awk -v eui="$gateway_eui" 'tolower($2) != tolower(eui) { print }' "$client_map" > "$map_tmp"
+else
+  : > "$map_tmp"
+fi
+printf '%s %s\n' "$fingerprint" "$gateway_eui" >> "$map_tmp"
+mv "$map_tmp" "$client_map"
 chmod 0600 "$ca_key" "$server_key" "$client_key" "$client_map"
 chmod 0600 "$ca_cert" "$server_cert" "$client_cert" "$trust_cert"
 

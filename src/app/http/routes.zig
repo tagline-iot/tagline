@@ -7,6 +7,7 @@ const health_mod = @import("impl/health_handler.zig");
 const openapi_mod = @import("impl/openapi_handler.zig");
 const users_mod = @import("impl/users_handler.zig");
 const lns_admin_mod = @import("impl/lns_admin_handler.zig");
+const station_certs_mod = @import("impl/station_certificates_handler.zig");
 const lns_migrations_mod = @import("impl/lns_migrations_handler.zig");
 const lns_migration_worker_mod = @import("../lns/migration_worker.zig");
 const frontend_mod = @import("impl/frontend_handler.zig");
@@ -58,6 +59,8 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.lns_gateway_list, lns_admin_mod.gateways, &default_tenant_admin),
     api_mod.route(api_mod.lns_gateway_transport, lns_admin_mod.setGatewayTransport, &default_tenant_admin),
     api_mod.route(api_mod.lns_device_list, lns_admin_mod.devices, &default_tenant_admin),
+    api_mod.route(api_mod.station_cert_status, station_certs_mod.status, &default_tenant_admin),
+    api_mod.route(api_mod.station_cert_generate, station_certs_mod.generate, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_upload, lns_migrations_mod.upload, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_status, lns_migrations_mod.status, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_run, lns_migration_worker_mod.start, &default_tenant_admin),

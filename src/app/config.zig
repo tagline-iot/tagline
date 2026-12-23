@@ -18,6 +18,8 @@ pub const env_lns_rpc_unix = "TAGLINE_LNS_RPC_UNIX";
 pub const env_lns_rpc_timeout_ms = "TAGLINE_LNS_RPC_TIMEOUT_MS";
 /// Operator API key for the platform's privileged LNS client. Never logged.
 pub const env_lns_rpc_api_key = "TAGLINE_LNS_RPC_API_KEY";
+pub const env_lns_station_cert_dir = "TAGLINE_LNS_STATION_CERT_DIR";
+pub const env_lns_station_cert_script = "TAGLINE_LNS_STATION_CERT_SCRIPT";
 /// Private reconciler OrchestratorService socket and admin key for _default Lambdas.
 pub const env_orchestrator_rpc_unix = "TAGLINE_ORCHESTRATOR_RPC_UNIX";
 pub const env_orchestrator_rpc_api_key = "TAGLINE_ORCHESTRATOR_RPC_API_KEY";
@@ -99,6 +101,8 @@ pub const Config = struct {
     lns_rpc_unix: ?[]const u8 = null,
     lns_rpc_timeout_ms: i64 = 35_000,
     lns_rpc_api_key: ?[]const u8 = null,
+    lns_station_cert_dir: ?[]const u8 = null,
+    lns_station_cert_script: ?[]const u8 = null,
     orchestrator_rpc_unix: ?[]const u8 = null,
     orchestrator_rpc_api_key: ?[]const u8 = null,
     orchestrator_rpc_timeout_ms: i64 = 65_000,
@@ -123,6 +127,8 @@ pub const Config = struct {
     relay_tenant_id_owned: bool = false,
     lns_rpc_unix_owned: bool = false,
     lns_rpc_api_key_owned: bool = false,
+    lns_station_cert_dir_owned: bool = false,
+    lns_station_cert_script_owned: bool = false,
     orchestrator_rpc_unix_owned: bool = false,
     orchestrator_rpc_api_key_owned: bool = false,
     stream_secret: ?[]const u8 = null,
@@ -250,6 +256,12 @@ pub const Config = struct {
         cfg.lns_rpc_api_key = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_rpc_api_key);
         errdefer if (cfg.lns_rpc_api_key) |value| allocator.free(value);
         cfg.lns_rpc_api_key_owned = cfg.lns_rpc_api_key != null;
+        cfg.lns_station_cert_dir = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_station_cert_dir);
+        errdefer if (cfg.lns_station_cert_dir) |value| allocator.free(value);
+        cfg.lns_station_cert_dir_owned = cfg.lns_station_cert_dir != null;
+        cfg.lns_station_cert_script = try loadOptionalStringFromEnvMap(allocator, env_map, env_lns_station_cert_script);
+        errdefer if (cfg.lns_station_cert_script) |value| allocator.free(value);
+        cfg.lns_station_cert_script_owned = cfg.lns_station_cert_script != null;
         cfg.orchestrator_rpc_unix = try loadOptionalStringFromEnvMap(allocator, env_map, env_orchestrator_rpc_unix);
         errdefer if (cfg.orchestrator_rpc_unix) |value| allocator.free(value);
         cfg.orchestrator_rpc_unix_owned = cfg.orchestrator_rpc_unix != null;
@@ -291,6 +303,8 @@ pub const Config = struct {
         if (self.relay_tenant_id_owned) self.allocator.free(self.relay_tenant_id);
         if (self.lns_rpc_unix_owned) if (self.lns_rpc_unix) |value| self.allocator.free(value);
         if (self.lns_rpc_api_key_owned) if (self.lns_rpc_api_key) |value| self.allocator.free(value);
+        if (self.lns_station_cert_dir_owned) if (self.lns_station_cert_dir) |value| self.allocator.free(value);
+        if (self.lns_station_cert_script_owned) if (self.lns_station_cert_script) |value| self.allocator.free(value);
         if (self.orchestrator_rpc_unix_owned) if (self.orchestrator_rpc_unix) |value| self.allocator.free(value);
         if (self.orchestrator_rpc_api_key_owned) if (self.orchestrator_rpc_api_key) |value| self.allocator.free(value);
         if (self.stream_secret) |value| self.allocator.free(value);

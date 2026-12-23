@@ -9,12 +9,14 @@ export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
 
 "$fn" deploy _default platform-tenants "$here/tenants.js" --request
 "$fn" deploy _default platform-migrations "$here/migrations.js" --request
+"$fn" deploy _default platform-station-certificates "$here/station-certificates.js" --request
 
 cat <<'MSG'
 Platform admin pages deployed:
   /fn/_default/platform-tenants/
   /fn/_default/platform-migrations/
+  /fn/_default/platform-station-certificates/
 
-Both pages use the platform's authenticated HTTP trigger. Tenant inventory and
-migration actions call the protected native LNS API routes.
+These pages use the platform's authenticated HTTP trigger. Tenant inventory,
+migration, and certificate actions call protected native API routes.
 MSG

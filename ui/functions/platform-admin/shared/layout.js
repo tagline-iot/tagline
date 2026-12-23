@@ -4,6 +4,11 @@ import { render } from "tagline:htmx";
 const pages = [
     { id: "tenants", title: "Tenants", href: "/fn/_default/platform-tenants/" },
     { id: "migrations", title: "Migrations", href: "/fn/_default/platform-migrations/" },
+    {
+        id: "station-certificates",
+        title: "Basic Station",
+        href: "/fn/_default/platform-station-certificates/",
+    },
 ];
 
 function sidebar(activeId, oob = false) {
@@ -76,7 +81,7 @@ export function renderPage(req, res, { title, activeId, content }) {
                     title: titleText,
                     htmx: true,
                     styles: ["/assets/tailadmin.css", "/platform-admin.css"],
-                    scripts: ["/admin.js"],
+                    scripts: ["/admin.js", "/station-certificates.js"],
                     bodyAttributes: { class: "bg-gray-50 font-outfit text-gray-900" },
                     head: html`<link rel="icon" href="/assets/favicon.ico" sizes="any" />`,
                 },

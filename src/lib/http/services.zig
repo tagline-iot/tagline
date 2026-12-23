@@ -16,6 +16,8 @@ pub const Services = struct {
     /// Privileged LNS key from server configuration; never included in logs
     /// or passed to browser handlers as a response field.
     lns_rpc_api_key: ?[]const u8,
+    lns_station_cert_dir: ?[]const u8,
+    lns_station_cert_script: ?[]const u8,
     /// Path to the control database; migration uploads are staged beside it.
     control_db_path: []const u8,
 
@@ -27,6 +29,8 @@ pub const Services = struct {
             .functions = app.functions,
             .lns_rpc = app.lns_rpc,
             .lns_rpc_api_key = config.lns_rpc_api_key,
+            .lns_station_cert_dir = config.lns_station_cert_dir,
+            .lns_station_cert_script = config.lns_station_cert_script,
             .control_db_path = config.db_path,
         };
     }
