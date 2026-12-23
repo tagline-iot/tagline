@@ -3,54 +3,6 @@
 const $ = (selector) => document.querySelector(selector);
 let selectedTenant = null;
 
-const shell = $(".admin-shell");
-const sidebarToggle = $("#sidebar-toggle");
-const sidebarBackdrop = $("#sidebar-backdrop");
-const logoutButton = $("#logout");
-
-logoutButton?.addEventListener("click", async () => {
-    logoutButton.disabled = true;
-    logoutButton.textContent = "Signing out…";
-    try {
-        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-    } finally {
-        window.location.replace("/login");
-    }
-});
-
-function syncSidebarState() {
-    if (!shell || !sidebarToggle) return;
-    const desktop = window.matchMedia("(min-width: 1024px)").matches;
-    const isExpanded = desktop
-        ? !shell.classList.contains("sidebar-collapsed")
-        : shell.classList.contains("sidebar-open");
-    sidebarToggle.setAttribute("aria-expanded", String(isExpanded));
-    if (sidebarBackdrop) sidebarBackdrop.hidden = desktop || !isExpanded;
-}
-
-function closeMobileSidebar() {
-    if (!shell || window.matchMedia("(min-width: 1024px)").matches) return;
-    shell.classList.remove("sidebar-open");
-    syncSidebarState();
-}
-
-if (shell && sidebarToggle) {
-    sidebarToggle.addEventListener("click", () => {
-        if (window.matchMedia("(min-width: 1024px)").matches) {
-            shell.classList.toggle("sidebar-collapsed");
-        } else {
-            shell.classList.toggle("sidebar-open");
-        }
-        syncSidebarState();
-    });
-    sidebarBackdrop?.addEventListener("click", closeMobileSidebar);
-    document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") closeMobileSidebar();
-    });
-    window.addEventListener("resize", syncSidebarState);
-    syncSidebarState();
-}
-
 async function api(url, options = {}) {
     const response = await fetch(url, { credentials: "same-origin", ...options });
     const body = await response.text();
@@ -98,12 +50,7 @@ async function loadTenants() {
     const tenantList = $("#tenants");
     if (!tenantList) return;
     try {
-        let data;
-        try {
-            data = await api("/api/lns/tenants");
-        } catch {
-            data = await api("/fn/_default/lns-admin-api/tenants");
-        }
+        const data = await api("/api/lns/tenants");
         const tenants = rows(data);
         const count = $("#tenant-count");
         if (count) count.textContent = String(tenants.length);
@@ -271,14 +218,6 @@ async function stationCredentialVerifiers() {
     return output.join("\n") + "\n";
 }
 
-document.addEventListener("click", (event) => {
-    if (event.target.closest(".nav-link")) closeMobileSidebar();
-    if (!event.target.closest("#refresh")) return;
-    const notice = $("#notice");
-    if (notice) notice.hidden = true;
-    loadTenants();
-});
-
 document.addEventListener("submit", async (event) => {
     const form = event.target.closest("#migration-form");
     if (!form) return;
@@ -327,8 +266,7 @@ async function runMigration(id) {
     button.textContent = "Starting…";
     try {
         await api(`/api/lns/migrations/${encodeURIComponent(id)}/run`, { method: "POST" });
-        job.innerHTML = `<strong>Migration running · ${escapeHtml(id)}</strong><br>Tenant, gateway and device records are being imported. This page will refresh the tenant list in a moment.`;
-        if ($("#tenants")) window.setTimeout(loadTenants, 2000);
+        job.innerHTML = `<strong>Migration running · ${escapeHtml(id)}</strong><br>Tenant, gateway and device records are being imported. Refresh the tenant list to see them after import completes.`;
     } catch (error) {
         showError(error);
         button.disabled = false;

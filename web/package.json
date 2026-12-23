@@ -1,5 +1,5 @@
 {
-    "name": "@tagline/platform-ui",
+    "name": "@tagline/platform-web",
     "private": true,
     "type": "module",
     "scripts": {

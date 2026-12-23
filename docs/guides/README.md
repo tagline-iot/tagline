@@ -21,5 +21,6 @@ failing migration").
 ## Documents
 
 <!-- docs-list:start -->
+- [Deploy Tagline to Google Cloud](deploy-on-google-cloud.md)
 - [Test functions, workers and streams by hand](test-functions-workers-and-streams.md)
 <!-- docs-list:end -->

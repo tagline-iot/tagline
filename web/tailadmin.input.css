@@ -1,7 +1,6 @@
 @import "./vendor/tailadmin/style.css";
 
 @source "./functions/platform-admin";
-@source "./index.html";
-@source "./admin.js";
+@source "./assets/platform-admin";
 @source "./login.html";
 @source "./login.js";

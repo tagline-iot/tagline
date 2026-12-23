@@ -31,6 +31,10 @@ Path: `docs/README.md`
 - [Layout](README.md#layout)
 - [Working with these documents](README.md#working-with-these-documents)
 
+### [Local Basic Station setup](basic-station-local.md)
+
+Path: `docs/basic-station-local.md`
+
 ## docs/adr
 
 ### [ADR-0001: Keep project knowledge in Markdown under docs/](adr/0001-keep-project-knowledge-in-markdown.md)
@@ -243,6 +247,26 @@ Path: `docs/guides/README.md`
 - [What belongs here](guides/README.md#what-belongs-here)
 - [What does not](guides/README.md#what-does-not)
 - [Documents](guides/README.md#documents)
+
+### [Deploy Tagline to Google Cloud](guides/deploy-on-google-cloud.md)
+
+Path: `docs/guides/deploy-on-google-cloud.md`
+
+<details>
+<summary>Sections</summary>
+
+- [Initial topology](guides/deploy-on-google-cloud.md#initial-topology)
+- [Cloud resources](guides/deploy-on-google-cloud.md#cloud-resources)
+- [Files and permissions on the VM](guides/deploy-on-google-cloud.md#files-and-permissions-on-the-vm)
+- [Build and install releases](guides/deploy-on-google-cloud.md#build-and-install-releases)
+- [systemd services](guides/deploy-on-google-cloud.md#systemd-services)
+- [Basic Station certificates](guides/deploy-on-google-cloud.md#basic-station-certificates)
+- [Backups and restore](guides/deploy-on-google-cloud.md#backups-and-restore)
+- [First deployment and upgrade checklist](guides/deploy-on-google-cloud.md#first-deployment-and-upgrade-checklist)
+- [Current gaps before this is an executable deployment](guides/deploy-on-google-cloud.md#current-gaps-before-this-is-an-executable-deployment)
+- [References](guides/deploy-on-google-cloud.md#references)
+
+</details>
 
 ### [Test functions, workers and streams by hand](guides/test-functions-workers-and-streams.md)
 
@@ -5394,3 +5418,9 @@ Path: `quickjs/README.md`
 ### [sqlite](../sqlite/README.md)
 
 Path: `sqlite/README.md`
+
+## web/functions/platform-admin
+
+### [Platform admin HTMX pages](../web/functions/platform-admin/README.md)
+
+Path: `web/functions/platform-admin/README.md`

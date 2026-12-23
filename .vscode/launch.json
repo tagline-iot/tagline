@@ -12,7 +12,7 @@
         "TAGLINE_ADMIN_USER": "admin",
         "TAGLINE_ADMIN_PASS": "admin",
         "TAGLINE_DB_PATH": "${workspaceFolder}/data/tagline.db",
-        "TAGLINE_FRONTEND_PATH": "${workspaceFolder}/ui",
+        "TAGLINE_FRONTEND_PATH": "${workspaceFolder}/web",
         "TAGLINE_LOG_DIR": "${workspaceFolder}/data/logs"
       },
       "preLaunchTask": "Tagline: build",

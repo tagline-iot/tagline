@@ -1,5 +1,9 @@
 # Local Basic Station setup
 
+<!-- docs-nav:start -->
+[Docs](README.md) · [All contents](CONTENTS.md)
+<!-- docs-nav:end -->
+
 `make tagline-lns-basic-station-run` starts the UDP and Basic Station listeners
 and creates persistent development mTLS material under `output/tagline-lns/`.
 This follows the OCaml `make lns-dev` certificate flow: a private development

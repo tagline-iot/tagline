@@ -34,17 +34,14 @@ const FrontendHandler = handler_mod.requestInterface(struct {
                 };
                 ctx.res.setOwnedBody(.ok, asset.content_type, body);
             },
-            .missing_index => |path| try setMissingIndex(ctx, path),
+            .missing_index => {
+                ctx.res.setText(.not_found, "not found\n");
+            },
         }
     }
 });
 
 pub const handle = FrontendHandler.handle;
-
-fn setMissingIndex(ctx: *context_mod.Context, index_path: []const u8) !void {
-    const body = try std.fmt.allocPrint(ctx.allocator, "Frontend build missing ({s}). Set TAGLINE_FRONTEND_PATH to the frontend dist directory.\n", .{index_path});
-    ctx.res.setOwnedBody(.service_unavailable, "text/plain; charset=utf-8", body);
-}
 
 fn setFrontendUnavailable(ctx: *context_mod.Context, err: anyerror) !void {
     const body = try std.fmt.allocPrint(ctx.allocator, "Invalid frontend path ({s}): {s}. Set TAGLINE_FRONTEND_PATH to the frontend dist directory.\n", .{ ctx.services.frontend_path, @errorName(err) });

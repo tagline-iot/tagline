@@ -30,7 +30,7 @@ env \
     TAGLINE_MQTT_PORT="$mqtt_port" \
     TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/tagline.db" \
-    TAGLINE_FRONTEND_PATH="$root_dir/ui" \
+    TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/logs" \
     TAGLINE_TLS_CERT="$run_dir/server.crt" \
     TAGLINE_TLS_KEY="$run_dir/server.key" \
@@ -85,7 +85,7 @@ env \
     TAGLINE_MQTT_PORT="$mqtt_port" \
     TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/plaintext.db" \
-    TAGLINE_FRONTEND_PATH="$root_dir/ui" \
+    TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/plaintext-logs" \
     "$root_dir/zig-out/bin/tagline" >"$run_dir/plaintext-server.out" 2>&1 &
 server_pid=$!
@@ -116,7 +116,7 @@ env \
     TAGLINE_MQTT_PORT="$mqtt_port" \
     TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/invalid.db" \
-    TAGLINE_FRONTEND_PATH="$root_dir/ui" \
+    TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/invalid-logs" \
     TAGLINE_TLS_CERT="$run_dir/server.crt" \
     TAGLINE_TLS_KEY="$run_dir/missing.key" \
@@ -135,7 +135,7 @@ env \
     TAGLINE_MQTT_PORT="$mqtt_port" \
     TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/one-sided.db" \
-    TAGLINE_FRONTEND_PATH="$root_dir/ui" \
+    TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/one-sided-logs" \
     TAGLINE_TLS_CERT="$run_dir/server.crt" \
     "$root_dir/zig-out/bin/tagline" >"$run_dir/one-sided.out" 2>&1
@@ -153,7 +153,7 @@ env \
     TAGLINE_MQTT_PORT="$mqtt_port" \
     TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/key-only.db" \
-    TAGLINE_FRONTEND_PATH="$root_dir/ui" \
+    TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/key-only-logs" \
     TAGLINE_TLS_KEY="$run_dir/server.key" \
     "$root_dir/zig-out/bin/tagline" >"$run_dir/key-only.out" 2>&1

@@ -80,8 +80,12 @@ export function renderPage(req, res, { title, activeId, content }) {
                 {
                     title: titleText,
                     htmx: true,
-                    styles: ["/assets/tailadmin.css", "/platform-admin.css"],
-                    scripts: ["/admin.js", "/station-certificates.js"],
+                    styles: ["/assets/tailadmin.css", "/assets/platform-admin.css"],
+                    scripts: [
+                        "/assets/platform-admin/shell.js",
+                        "/assets/platform-admin/actions.js",
+                        "/assets/platform-admin/station-certificates.js",
+                    ],
                     bodyAttributes: { class: "bg-gray-50 font-outfit text-gray-900" },
                     head: html`<link rel="icon" href="/assets/favicon.ico" sizes="any" />`,
                 },

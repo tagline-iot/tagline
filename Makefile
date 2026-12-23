@@ -29,8 +29,8 @@ TAGLINE_LNS_STATION_CLIENT_MAP ?= $(TAGLINE_LNS_DIR)/station-client-map
 TAGLINE_LNS_STATION_REGENERATE_MTLS ?= 0
 TAGLINE_LNS_STATION_USE_DEV_MTLS ?= 1
 
-TAGLINE_UI_DIR := $(CURDIR)/ui
-TAGLINE_UI_DIST_DIR := $(TAGLINE_UI_DIR)
+TAGLINE_WEB_DIR := $(CURDIR)/web
+TAGLINE_WEB_DIST_DIR := $(TAGLINE_WEB_DIR)
 
 # build.zig lives here; the Zig sources live in src/ (passed via -Dsrc-dir).
 ZIG_BUILD = env \
@@ -39,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-ui-build tagline-ui-lint tagline-ui-format tagline-ui-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run
+.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run
 
 cleanup:
 	@rm -rf \
@@ -47,7 +47,7 @@ cleanup:
 		"$(CURDIR)"/.zig-* \
 		"$(CURDIR)/zig-out" \
 		"$(CURDIR)/zig-pkg" \
-		"$(CURDIR)/ui/node_modules" \
+		"$(TAGLINE_WEB_DIR)/node_modules" \
 		"$(CURDIR)/output"
 
 clean: cleanup
@@ -68,31 +68,31 @@ tagline-host-build: tagline-host-check-deps
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		$(ZIG_BUILD) -Doptimize=Debug
 
-tagline-ui-build:
-	@test -f "$(TAGLINE_UI_DIR)/index.html" || { \
-		echo "UI entrypoint missing: $(TAGLINE_UI_DIR)/index.html"; \
+tagline-web-build:
+	@test -f "$(TAGLINE_WEB_DIR)/login.html" || { \
+		echo "Web login page missing: $(TAGLINE_WEB_DIR)/login.html"; \
 		exit 1; \
 	}
-	@cd "$(TAGLINE_UI_DIR)" && bun run build:css
-	@echo "Using static UI from $(TAGLINE_UI_DIR)"
+	@cd "$(TAGLINE_WEB_DIR)" && bun run build:css
+	@echo "Using web assets from $(TAGLINE_WEB_DIR)"
 
-tagline-ui-lint:
-	@cd "$(TAGLINE_UI_DIR)" && bun run lint
+tagline-web-lint:
+	@cd "$(TAGLINE_WEB_DIR)" && bun run lint
 
-tagline-ui-format:
-	@cd "$(TAGLINE_UI_DIR)" && bun run format
+tagline-web-format:
+	@cd "$(TAGLINE_WEB_DIR)" && bun run format
 
-tagline-ui-format-check:
-	@cd "$(TAGLINE_UI_DIR)" && bun run format:check
+tagline-web-format-check:
+	@cd "$(TAGLINE_WEB_DIR)" && bun run format:check
 
 tagline-platform-admin-deploy:
 	@cd "$(TAGLINE_DIR)" && \
 		TAGLINE_URL="$(TAGLINE_API_ORIGIN)" \
 		TAGLINE_ADMIN_USER="$(TAGLINE_ADMIN_USER)" \
 		TAGLINE_ADMIN_PASS="$(TAGLINE_ADMIN_PASS)" \
-		ui/functions/platform-admin/deploy.sh
+		web/functions/platform-admin/deploy.sh
 
-tagline-host-run: tagline-host-check-deps tagline-ui-build
+tagline-host-run: tagline-host-check-deps tagline-web-build
 	@mkdir -p "$(OUTPUT_BASE)/tagline-host"
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
@@ -100,15 +100,15 @@ tagline-host-run: tagline-host-check-deps tagline-ui-build
 			export TAGLINE_LNS_RPC_UNIX="$(TAGLINE_LNS_RPC_UNIX)"; \
 			export TAGLINE_LNS_RPC_API_KEY="$$(cat "$(TAGLINE_LNS_OPERATOR_KEY_FILE)")"; \
 		fi; \
-		printf '==> DB: %s\n==> Frontend: %s\n' \
+		printf '==> DB: %s\n==> Web assets: %s\n' \
 			"$(OUTPUT_BASE)/tagline-host/tagline.db" \
-			"$(TAGLINE_UI_DIST_DIR)" && \
+			"$(TAGLINE_WEB_DIST_DIR)" && \
 		env \
 			TAGLINE_ADMIN_USER=$(TAGLINE_ADMIN_USER) \
 			TAGLINE_ADMIN_PASS=$(TAGLINE_ADMIN_PASS) \
 			TAGLINE_HTTP_PORT=$(TAGLINE_HTTP_PORT) \
 			TAGLINE_DB_PATH="$(OUTPUT_BASE)/tagline-host/tagline.db" \
-			TAGLINE_FRONTEND_PATH="$(TAGLINE_UI_DIST_DIR)" \
+			TAGLINE_FRONTEND_PATH="$(TAGLINE_WEB_DIST_DIR)" \
 			TAGLINE_LOG_DIR="$(OUTPUT_BASE)/tagline-host/logs" \
 			TAGLINE_LNS_RPC_UNIX="$${TAGLINE_LNS_RPC_UNIX:-}" \
 			TAGLINE_LNS_RPC_API_KEY="$${TAGLINE_LNS_RPC_API_KEY:-}" \
@@ -205,6 +205,6 @@ tagline-host-watch:
 			TAGLINE_ADMIN_PASS=$(TAGLINE_ADMIN_PASS) \
 			TAGLINE_HTTP_PORT=$(TAGLINE_HTTP_PORT) \
 			TAGLINE_DB_PATH="$(OUTPUT_BASE)/tagline-host/tagline.db" \
-			TAGLINE_FRONTEND_PATH="$(TAGLINE_UI_DIST_DIR)" \
+			TAGLINE_FRONTEND_PATH="$(TAGLINE_WEB_DIST_DIR)" \
 			TAGLINE_LOG_DIR="$(OUTPUT_BASE)/tagline-host/logs" \
 			./scripts/watcher.sh

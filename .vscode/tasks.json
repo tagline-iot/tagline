@@ -19,7 +19,7 @@
     },
     {
       "label": "Tagline: run",
-      "detail": "Starts the platform UI; automatically connects to the local LNS RPC socket when the LNS server is already running",
+      "detail": "Starts the platform host and web assets; automatically connects to the local LNS RPC socket when the LNS server is already running",
       "type": "shell",
       "command": "make",
       "args": [
