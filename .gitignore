@@ -8,6 +8,7 @@ zig-pkg/
 
 # Host-build outputs from the package Makefile.
 output/
+node_modules/
 dl/
 .swarmforge/
 .worktrees/

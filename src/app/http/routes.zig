@@ -13,6 +13,7 @@ const frontend_mod = @import("impl/frontend_handler.zig");
 const htmx_assets_mod = @import("impl/htmx_assets_handler.zig");
 const assets_mod = @import("impl/assets_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
+const platform_admin_mod = @import("impl/platform_admin_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
 const workers_mod = @import("impl/workers_handler.zig");
 const workflows_mod = @import("impl/workflows_handler.zig");
@@ -56,6 +57,8 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.lns_migration_upload, lns_migrations_mod.upload, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_status, lns_migrations_mod.status, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_run, lns_migration_worker_mod.start, &default_tenant_admin),
+    router_mod.Route.init(.GET, "/fn/_default", platform_admin_mod.defaultTenant, &.{}),
+    router_mod.Route.init(.GET, "/fn/_default/", platform_admin_mod.defaultTenant, &.{}),
     api_mod.route(api_mod.function_list, functions_mod.list, &authenticated),
     api_mod.route(api_mod.function_deploy, functions_mod.deploy, &authenticated),
     // Before the invoke routes, whose sub-path would also match "async".

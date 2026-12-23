@@ -39,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-ui-build tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run
+.PHONY: clean cleanup ci tagline-ui-build tagline-ui-lint tagline-ui-format tagline-ui-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run
 
 cleanup:
 	@rm -rf \
@@ -73,7 +73,24 @@ tagline-ui-build:
 		echo "UI entrypoint missing: $(TAGLINE_UI_DIR)/index.html"; \
 		exit 1; \
 	}
+	@cd "$(TAGLINE_UI_DIR)" && bun run build:css
 	@echo "Using static UI from $(TAGLINE_UI_DIR)"
+
+tagline-ui-lint:
+	@cd "$(TAGLINE_UI_DIR)" && bun run lint
+
+tagline-ui-format:
+	@cd "$(TAGLINE_UI_DIR)" && bun run format
+
+tagline-ui-format-check:
+	@cd "$(TAGLINE_UI_DIR)" && bun run format:check
+
+tagline-platform-admin-deploy:
+	@cd "$(TAGLINE_DIR)" && \
+		TAGLINE_URL="$(TAGLINE_API_ORIGIN)" \
+		TAGLINE_ADMIN_USER="$(TAGLINE_ADMIN_USER)" \
+		TAGLINE_ADMIN_PASS="$(TAGLINE_ADMIN_PASS)" \
+		ui/functions/platform-admin/deploy.sh
 
 tagline-host-run: tagline-host-check-deps tagline-ui-build
 	@mkdir -p "$(OUTPUT_BASE)/tagline-host"

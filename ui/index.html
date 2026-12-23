@@ -1,31 +1,139 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tagline · Platform admin</title>
-  <link rel="icon" href="/assets/favicon.ico" sizes="any">
-  <link rel="stylesheet" href="/admin.css">
-</head>
-<body>
-  <header class="topbar"><a class="brand" href="/" aria-label="Tagline platform home"><img src="/assets/panda-64.png" width="36" height="36" alt=""><strong class="brand-word">tagline</strong><span>·</span></a><span class="admin-pill">_default · platform admin</span></header>
-  <main>
-    <section class="intro"><div><p class="eyebrow">PLATFORM</p><h1>Tenant management</h1><p class="sub">Review LNS tenants, gateways and devices, or migrate an existing deployment.</p></div><button id="refresh" class="quiet">Refresh data</button></section>
-    <div id="notice" class="notice" role="status" hidden></div>
-    <section class="layout">
-      <article class="card tenants-card"><div class="card-head"><div><p class="eyebrow">LNS</p><h2>Tenants</h2></div><span id="tenant-count" class="count">—</span></div><div id="tenants" class="tenant-list"><div class="empty">Loading tenants…</div></div><p class="sub">Tenant records are read-only here. New tenants are created by importing a validated migration.</p></article>
-      <article class="card detail-card"><div class="card-head"><div><p class="eyebrow">INVENTORY</p><h2 id="selected-title">Select a tenant</h2></div></div><div id="inventory" class="inventory"><div class="empty">Choose a tenant to view its gateways and devices.</div></div></article>
-    </section>
-    <section class="card migration"><div class="card-head"><div><p class="eyebrow">LEGACY IMPORT</p><h2>Migrate an LNS deployment</h2><p class="sub">Upload the LNS database, matching Join database, and secure AppKey export.</p></div><span class="lock">Platform credentials</span></div>
-      <form id="migration-form">
-      <div class="file-grid"><label class="file-control"><span>LNS SQLite database</span><input required name="lns_db" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream"></label><label class="file-control"><span>Join SQLite database</span><input required name="join_db" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream"></label><label class="file-control"><span>AppKey export</span><input required name="app_keys" type="file"></label><label class="file-control"><span>Basic Station mTLS certificate map <small>(optional; use with a client CA on the LNS)</small></span><input id="station-client-map" name="station_client_map" type="file" accept=".map,.txt,text/plain"></label></div>
-        <label class="station-control"><span>Basic Station gateways <small>(optional; listed gateway EUIs will be imported as Basic Station)</small></span><textarea id="station-bearers" rows="3" spellcheck="false" autocomplete="off" placeholder="0011223344556677 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"></textarea><small>Enter one gateway EUI and its 64-character hex bearer token per line. The browser sends only SHA-256 verifiers; configure each token on that gateway.</small></label>
-        <div class="form-foot"><p>Files are validated and staged on this platform before import.</p><button id="stage-button" type="submit">Validate and stage</button></div>
-      </form>
-      <div id="job" class="job" hidden></div>
-    </section>
-    <footer>Tagline platform console <span>·</span> API access requires platform credentials</footer>
-  </main>
-  <script src="/admin.js" defer></script>
-</body>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Tagline · Platform admin</title>
+        <link rel="icon" href="/assets/favicon.ico" sizes="any" />
+        <link rel="stylesheet" href="/admin.css" />
+    </head>
+    <body>
+        <header class="topbar">
+            <a class="brand" href="/" aria-label="Tagline platform home"
+                ><img src="/assets/panda-64.png" width="36" height="36" alt="" /><strong
+                    class="brand-word"
+                    >tagline</strong
+                ><span>·</span></a
+            ><span class="admin-pill">_default · platform admin</span>
+        </header>
+        <main>
+            <section class="intro">
+                <div>
+                    <p class="eyebrow">PLATFORM</p>
+                    <h1>Tenant management</h1>
+                    <p class="sub">
+                        Review LNS tenants, gateways and devices, or migrate an existing deployment.
+                    </p>
+                </div>
+                <div class="intro-actions">
+                    <a class="quiet admin-link" href="/fn/_default/platform-tenants/"
+                        >Open HTMX admin</a
+                    ><button id="refresh" class="quiet">Refresh data</button>
+                </div>
+            </section>
+            <div id="notice" class="notice" role="status" hidden></div>
+            <section class="layout">
+                <article class="card tenants-card">
+                    <div class="card-head">
+                        <div>
+                            <p class="eyebrow">LNS</p>
+                            <h2>Tenants</h2>
+                        </div>
+                        <span id="tenant-count" class="count">—</span>
+                    </div>
+                    <div id="tenants" class="tenant-list">
+                        <div class="empty">Loading tenants…</div>
+                    </div>
+                    <p class="sub">
+                        Tenant records are read-only here. New tenants are created by importing a
+                        validated migration.
+                    </p>
+                </article>
+                <article class="card detail-card">
+                    <div class="card-head">
+                        <div>
+                            <p class="eyebrow">INVENTORY</p>
+                            <h2 id="selected-title">Select a tenant</h2>
+                        </div>
+                    </div>
+                    <div id="inventory" class="inventory">
+                        <div class="empty">Choose a tenant to view its gateways and devices.</div>
+                    </div>
+                </article>
+            </section>
+            <section class="card migration">
+                <div class="card-head">
+                    <div>
+                        <p class="eyebrow">LEGACY IMPORT</p>
+                        <h2>Migrate an LNS deployment</h2>
+                        <p class="sub">
+                            Upload the LNS database, matching Join database, and secure AppKey
+                            export.
+                        </p>
+                    </div>
+                    <span class="lock">Platform credentials</span>
+                </div>
+                <form id="migration-form">
+                    <div class="file-grid">
+                        <label class="file-control"
+                            ><span>LNS SQLite database</span
+                            ><input
+                                required
+                                name="lns_db"
+                                type="file"
+                                accept=".db,.sqlite,.sqlite3,application/octet-stream" /></label
+                        ><label class="file-control"
+                            ><span>Join SQLite database</span
+                            ><input
+                                required
+                                name="join_db"
+                                type="file"
+                                accept=".db,.sqlite,.sqlite3,application/octet-stream" /></label
+                        ><label class="file-control"
+                            ><span>AppKey export</span
+                            ><input required name="app_keys" type="file" /></label
+                        ><label class="file-control"
+                            ><span
+                                >Basic Station mTLS certificate map
+                                <small>(optional; use with a client CA on the LNS)</small></span
+                            ><input
+                                id="station-client-map"
+                                name="station_client_map"
+                                type="file"
+                                accept=".map,.txt,text/plain"
+                        /></label>
+                    </div>
+                    <label class="station-control"
+                        ><span
+                            >Basic Station gateways
+                            <small
+                                >(optional; listed gateway EUIs will be imported as Basic
+                                Station)</small
+                            ></span
+                        ><textarea
+                            id="station-bearers"
+                            rows="3"
+                            spellcheck="false"
+                            autocomplete="off"
+                            placeholder="0011223344556677 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                        ></textarea
+                        ><small
+                            >Enter one gateway EUI and its 64-character hex bearer token per line.
+                            The browser sends only SHA-256 verifiers; configure each token on that
+                            gateway.</small
+                        ></label
+                    >
+                    <div class="form-foot">
+                        <p>Files are validated and staged on this platform before import.</p>
+                        <button id="stage-button" type="submit">Validate and stage</button>
+                    </div>
+                </form>
+                <div id="job" class="job" hidden></div>
+            </section>
+            <footer>
+                Tagline platform console <span>·</span> API access requires platform credentials
+            </footer>
+        </main>
+        <script src="/admin.js" defer></script>
+    </body>
 </html>

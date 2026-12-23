@@ -1,0 +1,5 @@
+@import "./vendor/tailadmin/style.css";
+
+@source "./functions/platform-admin";
+@source "./index.html";
+@source "./admin.js";

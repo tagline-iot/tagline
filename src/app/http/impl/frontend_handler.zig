@@ -11,6 +11,11 @@ const FrontendHandler = handler_mod.requestInterface(struct {
             return;
         }
 
+        if (std.mem.eql(u8, ctx.req.path, "/")) {
+            try ctx.res.redirect(.found, "/fn/_default");
+            return;
+        }
+
         var result = frontend_assets_mod.lookup(ctx.allocator, ctx.services.frontend_path, ctx.req.path) catch |err| switch (err) {
             error.FileNotFound, error.NotDir, error.AccessDenied => {
                 try setFrontendUnavailable(ctx, err);
