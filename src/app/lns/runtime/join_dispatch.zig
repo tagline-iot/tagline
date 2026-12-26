@@ -404,7 +404,8 @@ const Recovery = struct {
         }
         const timing: Domain.Rx1Plan.Timing = if (self.handoff.rx1_plan.station_timing) |station|
             .{ .xtime = .{ .xtime = station.xtime, .rctx = station.rctx, .rx_delay_s = station.rx_delay_s } }
-        else .{ .tmst = self.handoff.rx1_plan.concentrator_tmst };
+        else
+            .{ .tmst = self.handoff.rx1_plan.concentrator_tmst };
         self.plan = .{ .timing = timing, .frequency_hz = self.handoff.rx1_plan.frequency_hz, .data_rate = self.dataRate() orelse return self.record(.REJECTED), .delay_ns = 5 * std.time.ns_per_s };
         const correlation = std.fmt.parseInt(i64, self.handoff.correlation_id, 10) catch 1;
         const positive_id: i64 = if (correlation > 0) correlation else 1;

@@ -72,7 +72,7 @@ pub const LoraDataRate = struct {
 
     /// `lora_data_rate_to_string`.
     pub fn format(self: LoraDataRate, w: *Writer) Writer.Error!void {
-        try w.print("SF{d}BW{d}", .{ @intFromEnum(self.spreading_factor), @intFromEnum(self.bandwidth) });
+        try w.print("SF{d}BW{d}", .{ @backingInt(self.spreading_factor), @backingInt(self.bandwidth) });
     }
 
     /// `lora_data_rate_of_string`.
@@ -105,11 +105,11 @@ pub const CodingRate = enum {
     const names = [_][]const u8{ "4/5", "4/6", "4/7", "4/8" };
 
     pub fn toString(self: CodingRate) []const u8 {
-        return names[@intFromEnum(self)];
+        return names[@backingInt(self)];
     }
 
     fn parse(s: []const u8) ?CodingRate {
-        for (names, 0..) |name, i| if (std.mem.eql(u8, s, name)) return @enumFromInt(i);
+        for (names, 0..) |name, i| if (std.mem.eql(u8, s, name)) return @fromBackingInt(@intCast(i));
         return null;
     }
 };
@@ -248,9 +248,9 @@ pub const TxAck = union(enum) {
     other: []const u8,
 
     const names = [_]struct { []const u8, TxAck }{
-        .{ "NONE", .no_error },                 .{ "TOO_LATE", .too_late },                 .{ "TOO_EARLY", .too_early },
+        .{ "NONE", .no_error },                     .{ "TOO_LATE", .too_late },                 .{ "TOO_EARLY", .too_early },
         .{ "COLLISION_PACKET", .collision_packet }, .{ "COLLISION_BEACON", .collision_beacon }, .{ "TX_FREQ", .tx_freq },
-        .{ "TX_POWER", .tx_power },             .{ "GPS_UNLOCKED", .gps_unlocked },
+        .{ "TX_POWER", .tx_power },                 .{ "GPS_UNLOCKED", .gps_unlocked },
     };
 
     /// The wire value, for example `"TOO_LATE"`.

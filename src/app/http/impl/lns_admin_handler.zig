@@ -96,7 +96,7 @@ pub fn setGatewayTransport(ctx: *context_mod.Context) !void {
     startTransportPage(pending) catch |err| return transportStartFailed(ctx, pending, err);
 }
 
-fn startTransportPage(pending: *TransportPending) error{OutOfMemory, Uv}!void {
+fn startTransportPage(pending: *TransportPending) error{ OutOfMemory, Uv }!void {
     const page: rpc.Common.PageRequest = .{ .limit = 100, .cursor = pending.cursor };
     try pending.client.listGateways(pending.allocator, pending.api_key, pending.tenant, pending.request_id, page, pending, onTransportPage);
 }

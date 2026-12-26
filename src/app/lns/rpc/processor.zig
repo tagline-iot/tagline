@@ -7,10 +7,10 @@ const Rpc = @import("../../../lib/thrift/wire.zig").Rpc;
 const Wire = @import("../../../lib/thrift/wire.zig");
 
 pub const service_names = [_][]const u8{
-    "SystemService", "TenantService", "UserService", "ApiKeyService",
-    "NetworkPolicyService", "AreaService", "GatewayService", "DeviceGroupService",
+    "SystemService",        "TenantService", "UserService",        "ApiKeyService",
+    "NetworkPolicyService", "AreaService",   "GatewayService",     "DeviceGroupService",
     "DeviceProfileService", "DeviceService", "ApplicationService", "UplinkService",
-    "DownlinkService", "EventService",
+    "DownlinkService",      "EventService",
 };
 
 /// Service dispatchers remain optional, but every service name is registered;
@@ -43,23 +43,12 @@ pub fn Services(comptime Call: type) type {
         downlink: ?Dispatch = null,
         event: ?Dispatch = null,
 
-        pub fn noServices() Self { return .{}; }
+        pub fn noServices() Self {
+            return .{};
+        }
         pub fn with(self: Self, comptime name: []const u8, dispatcher: Dispatch) Self {
             var result = self;
-            if (comptime std.mem.eql(u8, name, "SystemService")) result.system = dispatcher else
-            if (comptime std.mem.eql(u8, name, "TenantService")) result.tenant = dispatcher else
-            if (comptime std.mem.eql(u8, name, "UserService")) result.user = dispatcher else
-            if (comptime std.mem.eql(u8, name, "ApiKeyService")) result.api_key = dispatcher else
-            if (comptime std.mem.eql(u8, name, "NetworkPolicyService")) result.network_policy = dispatcher else
-            if (comptime std.mem.eql(u8, name, "AreaService")) result.area = dispatcher else
-            if (comptime std.mem.eql(u8, name, "GatewayService")) result.gateway = dispatcher else
-            if (comptime std.mem.eql(u8, name, "DeviceGroupService")) result.device_group = dispatcher else
-            if (comptime std.mem.eql(u8, name, "DeviceProfileService")) result.device_profile = dispatcher else
-            if (comptime std.mem.eql(u8, name, "DeviceService")) result.device = dispatcher else
-            if (comptime std.mem.eql(u8, name, "ApplicationService")) result.application = dispatcher else
-            if (comptime std.mem.eql(u8, name, "UplinkService")) result.uplink = dispatcher else
-            if (comptime std.mem.eql(u8, name, "DownlinkService")) result.downlink = dispatcher else
-            if (comptime std.mem.eql(u8, name, "EventService")) result.event = dispatcher;
+            if (comptime std.mem.eql(u8, name, "SystemService")) result.system = dispatcher else if (comptime std.mem.eql(u8, name, "TenantService")) result.tenant = dispatcher else if (comptime std.mem.eql(u8, name, "UserService")) result.user = dispatcher else if (comptime std.mem.eql(u8, name, "ApiKeyService")) result.api_key = dispatcher else if (comptime std.mem.eql(u8, name, "NetworkPolicyService")) result.network_policy = dispatcher else if (comptime std.mem.eql(u8, name, "AreaService")) result.area = dispatcher else if (comptime std.mem.eql(u8, name, "GatewayService")) result.gateway = dispatcher else if (comptime std.mem.eql(u8, name, "DeviceGroupService")) result.device_group = dispatcher else if (comptime std.mem.eql(u8, name, "DeviceProfileService")) result.device_profile = dispatcher else if (comptime std.mem.eql(u8, name, "DeviceService")) result.device = dispatcher else if (comptime std.mem.eql(u8, name, "ApplicationService")) result.application = dispatcher else if (comptime std.mem.eql(u8, name, "UplinkService")) result.uplink = dispatcher else if (comptime std.mem.eql(u8, name, "DownlinkService")) result.downlink = dispatcher else if (comptime std.mem.eql(u8, name, "EventService")) result.event = dispatcher;
             return result;
         }
         /// Install the configuration handlers after their services have been
@@ -101,8 +90,12 @@ pub fn Processor(comptime Call: type) type {
         limits: Wire.Limits,
         services: Services(Call),
 
-        pub fn init(limits: Wire.Limits, services: Services(Call)) Self { return .{ .limits = limits, .services = services }; }
-        pub fn noServices(limits: Wire.Limits) Self { return init(limits, Services(Call).noServices()); }
+        pub fn init(limits: Wire.Limits, services: Services(Call)) Self {
+            return .{ .limits = limits, .services = services };
+        }
+        pub fn noServices(limits: Wire.Limits) Self {
+            return init(limits, Services(Call).noServices());
+        }
         pub fn dispatch(self: *const Self, call: *Call) void {
             const parts = Rpc.nameParts(call.name);
             const selected: ?Dispatch = if (parts.service) |name| self.lookup(name) else null;
@@ -120,10 +113,10 @@ pub fn Processor(comptime Call: type) type {
         }
         fn lookup(self: *const Self, name: []const u8) ?Dispatch {
             inline for (.{
-                .{ "SystemService", "system" }, .{ "TenantService", "tenant" }, .{ "UserService", "user" },
-                .{ "ApiKeyService", "api_key" }, .{ "NetworkPolicyService", "network_policy" }, .{ "AreaService", "area" },
-                .{ "GatewayService", "gateway" }, .{ "DeviceGroupService", "device_group" }, .{ "DeviceProfileService", "device_profile" },
-                .{ "DeviceService", "device" }, .{ "ApplicationService", "application" }, .{ "UplinkService", "uplink" },
+                .{ "SystemService", "system" },     .{ "TenantService", "tenant" },                .{ "UserService", "user" },
+                .{ "ApiKeyService", "api_key" },    .{ "NetworkPolicyService", "network_policy" }, .{ "AreaService", "area" },
+                .{ "GatewayService", "gateway" },   .{ "DeviceGroupService", "device_group" },     .{ "DeviceProfileService", "device_profile" },
+                .{ "DeviceService", "device" },     .{ "ApplicationService", "application" },      .{ "UplinkService", "uplink" },
                 .{ "DownlinkService", "downlink" }, .{ "EventService", "event" },
             }) |entry| {
                 if (std.mem.eql(u8, name, entry[0])) return @field(self.services, entry[1]);

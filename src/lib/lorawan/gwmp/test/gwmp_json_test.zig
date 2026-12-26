@@ -152,9 +152,9 @@ test "gwmp json push data" {
 const Override = struct { []const u8, ?[]const u8 };
 
 const base_rx = [_][2][]const u8{
-    .{ "tmst", "1" },          .{ "freq", "868.1" },     .{ "chan", "0" },   .{ "rfch", "0" },
-    .{ "stat", "1" },          .{ "modu", "\"LORA\"" },  .{ "datr", "\"SF7BW125\"" }, .{ "codr", "\"4/5\"" },
-    .{ "rssi", "-40" },        .{ "lsnr", "9.5" },       .{ "size", "3" },   .{ "data", "\"YWJj\"" },
+    .{ "tmst", "1" },   .{ "freq", "868.1" },    .{ "chan", "0" },            .{ "rfch", "0" },
+    .{ "stat", "1" },   .{ "modu", "\"LORA\"" }, .{ "datr", "\"SF7BW125\"" }, .{ "codr", "\"4/5\"" },
+    .{ "rssi", "-40" }, .{ "lsnr", "9.5" },      .{ "size", "3" },            .{ "data", "\"YWJj\"" },
 };
 
 fn rx(a: Allocator, overrides: []const Override) ![]u8 {
@@ -265,24 +265,24 @@ test "gwmp json errors" {
     try expect(a, .push_data, try rx(a, &.{.{ "tmst", "null" }}), .{ .missing = "rxpk[0].tmst" });
     // Wrong field types.
     const wrongs = [_][2][]const u8{
-        .{ "tmst", "\"1\"" }, .{ "tmst", "1.5" },  .{ "freq", "\"868.1\"" }, .{ "chan", "true" }, .{ "rfch", "[]" },
-        .{ "stat", "1.0" },   .{ "modu", "1" },    .{ "datr", "7" },         .{ "codr", "5" },    .{ "rssi", "-40.5" },
-        .{ "lsnr", "\"9\"" }, .{ "size", "\"3\"" }, .{ "data", "3" },        .{ "time", "0" },    .{ "tmms", "\"1\"" },
+        .{ "tmst", "\"1\"" }, .{ "tmst", "1.5" },   .{ "freq", "\"868.1\"" }, .{ "chan", "true" }, .{ "rfch", "[]" },
+        .{ "stat", "1.0" },   .{ "modu", "1" },     .{ "datr", "7" },         .{ "codr", "5" },    .{ "rssi", "-40.5" },
+        .{ "lsnr", "\"9\"" }, .{ "size", "\"3\"" }, .{ "data", "3" },         .{ "time", "0" },    .{ "tmms", "\"1\"" },
     };
     for (wrongs) |kv| try expect(a, .push_data, try rx(a, &.{.{ kv[0], kv[1] }}), .{ .wrong = try std.fmt.allocPrint(a, "rxpk[0].{s}", .{kv[0]}) });
     const stat_wrongs = [_][2][]const u8{
-        .{ "time", "1" },  .{ "lati", "\"46\"" }, .{ "long", "false" }, .{ "alti", "1.5" },     .{ "rxnb", "\"2\"" },
-        .{ "rxok", "[]" }, .{ "rxfw", "{}" },     .{ "ackr", "\"1\"" }, .{ "dwnb", "0.5" },     .{ "txnb", "true" },
+        .{ "time", "1" },  .{ "lati", "\"46\"" }, .{ "long", "false" }, .{ "alti", "1.5" }, .{ "rxnb", "\"2\"" },
+        .{ "rxok", "[]" }, .{ "rxfw", "{}" },     .{ "ackr", "\"1\"" }, .{ "dwnb", "0.5" }, .{ "txnb", "true" },
     };
     for (stat_wrongs) |kv| try expect(a, .push_data, try std.fmt.allocPrint(a, "{{\"stat\":{{\"{s}\":{s}}}}}", .{ kv[0], kv[1] }), .{ .wrong = try std.fmt.allocPrint(a, "stat.{s}", .{kv[0]}) });
     // FSK datr must be a number, not a LoRa string.
     try expect(a, .push_data, try rx(a, &.{.{ "modu", "\"FSK\"" }}), .{ .wrong = "rxpk[0].datr" });
     // Invalid values.
     const invalids = [_][2][]const u8{
-        .{ "tmst", "-1" },             .{ "tmst", "4294967296" },     .{ "tmst", "99999999999999999999" }, .{ "chan", "-1" },
-        .{ "rfch", "-1" },             .{ "stat", "2" },              .{ "modu", "\"LoRa\"" },             .{ "modu", "\"GFSK\"" },
-        .{ "datr", "\"SF6BW125\"" },   .{ "datr", "\"SF7BW62\"" },    .{ "datr", "\"50000\"" },            .{ "codr", "\"4/9\"" },
-        .{ "codr", "\"OFF\"" },        .{ "size", "-1" },             .{ "tmms", "-5" },
+        .{ "tmst", "-1" },           .{ "tmst", "4294967296" },  .{ "tmst", "99999999999999999999" }, .{ "chan", "-1" },
+        .{ "rfch", "-1" },           .{ "stat", "2" },           .{ "modu", "\"LoRa\"" },             .{ "modu", "\"GFSK\"" },
+        .{ "datr", "\"SF6BW125\"" }, .{ "datr", "\"SF7BW62\"" }, .{ "datr", "\"50000\"" },            .{ "codr", "\"4/9\"" },
+        .{ "codr", "\"OFF\"" },      .{ "size", "-1" },          .{ "tmms", "-5" },
     };
     for (invalids) |kv| try expect(a, .push_data, try rx(a, &.{.{ kv[0], kv[1] }}), .{ .invalid = try std.fmt.allocPrint(a, "rxpk[0].{s}", .{kv[0]}) });
     try expect(a, .push_data, try rx(a, &.{ .{ "modu", "\"FSK\"" }, .{ "datr", "0" } }), .{ .invalid = "rxpk[0].datr" });
@@ -401,9 +401,9 @@ test "gwmp json tx ack" {
     defer arena.deinit();
     const a = arena.a();
     const values = [_]struct { []const u8, J.TxAck }{
-        .{ "NONE", .no_error },                 .{ "TOO_LATE", .too_late },                 .{ "TOO_EARLY", .too_early },
+        .{ "NONE", .no_error },                     .{ "TOO_LATE", .too_late },                 .{ "TOO_EARLY", .too_early },
         .{ "COLLISION_PACKET", .collision_packet }, .{ "COLLISION_BEACON", .collision_beacon }, .{ "TX_FREQ", .tx_freq },
-        .{ "TX_POWER", .tx_power },             .{ "GPS_UNLOCKED", .gps_unlocked },         .{ "SOMETHING_NEW", .{ .other = "SOMETHING_NEW" } },
+        .{ "TX_POWER", .tx_power },                 .{ "GPS_UNLOCKED", .gps_unlocked },         .{ "SOMETHING_NEW", .{ .other = "SOMETHING_NEW" } },
     };
     for (values) |v| {
         const json = try std.fmt.allocPrint(a, "{{\"txpk_ack\":{{\"error\":\"{s}\"}}}}", .{v[0]});

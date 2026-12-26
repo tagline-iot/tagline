@@ -115,11 +115,11 @@ pub const Reporter = struct {
     }
 
     pub fn setSourceLevel(self: *Reporter, src: Source, level: ?O.Level) void {
-        self.levels[@intFromEnum(src)] = level;
+        self.levels[@backingInt(src)] = level;
     }
 
     pub fn enabled(self: *const Reporter, severity: O.Level, event: O.Event) bool {
-        const maximum = self.levels[@intFromEnum(source(event))] orelse return false;
+        const maximum = self.levels[@backingInt(source(event))] orelse return false;
         return rank(severity) <= rank(maximum);
     }
 

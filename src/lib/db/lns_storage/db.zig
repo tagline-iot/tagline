@@ -332,7 +332,7 @@ const ZPath = struct {
 };
 
 fn errno() std.c.E {
-    return @enumFromInt(std.c._errno().*);
+    return @fromBackingInt(@intCast(std.c._errno().*));
 }
 
 /// OCaml `Printexc.to_string (Unix.Unix_error (e, call, path))`.

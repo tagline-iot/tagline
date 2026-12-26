@@ -136,11 +136,11 @@ test "gateway snapshot errors" {
     try many.writer.print("end {d}\n", .{G.max_entries + 1});
     try expectErr(.{ .too_many_entries = .{ .max = G.max_entries } }, many.written());
     for ([_]G.Error{
-        .{ .too_large = .{ .length = 1 } },  .not_a_snapshot,                   .{ .unknown_version = "2" },
-        .missing_boot_id,                    .{ .malformed_line = .{ .line = 1 } }, .{ .bad_eui = .{ .line = 1 } },
-        .{ .bad_ip = .{ .line = 1 } },       .{ .bad_port = .{ .line = 1 } },   .{ .bad_time = .{ .line = 1 } },
-        .{ .negative_time = .{ .line = 1 } }, .{ .duplicate_eui = .{ .line = 1, .eui = @splat('x') } },
-        .{ .too_many_entries = .{ .max = 1 } }, .truncated,
+        .{ .too_large = .{ .length = 1 } },   .not_a_snapshot,                                          .{ .unknown_version = "2" },
+        .missing_boot_id,                     .{ .malformed_line = .{ .line = 1 } },                    .{ .bad_eui = .{ .line = 1 } },
+        .{ .bad_ip = .{ .line = 1 } },        .{ .bad_port = .{ .line = 1 } },                          .{ .bad_time = .{ .line = 1 } },
+        .{ .negative_time = .{ .line = 1 } }, .{ .duplicate_eui = .{ .line = 1, .eui = @splat('x') } }, .{ .too_many_entries = .{ .max = 1 } },
+        .truncated,
     }) |e| {
         var b: [128]u8 = undefined;
         try testing.expect((try std.fmt.bufPrint(&b, "{f}", .{e})).len > 0);

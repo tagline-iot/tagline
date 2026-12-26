@@ -11,17 +11,17 @@ const Validate = idl.Validate;
 const Result = @import("../../../result.zig").Result;
 
 const fixture_names = [_][]const u8{
-    "annotation",            "common",                "const",                 "cpp_include",
-    "cpp_type",              "cyclic_include",        "cyclic_typedef",        "default",
-    "detail",                "duplicate_argument_id", "duplicate_definition",  "duplicate_enum_member",
-    "duplicate_field_id",    "duplicate_field",       "duplicate_include",     "duplicate_method",
-    "duplicate_namespace",   "duplicate_throws_id",   "extends",               "implicit_enum",
-    "implicit_id",           "invalid_escape",        "large_enum",            "large_id",
-    "negative_enum",         "negative_id",           "oneway",                "senum",
-    "service_type",          "union",                 "unknown_include",       "unknown_member",
-    "unknown_type",          "unqualified_import",    "unterminated_comment",  "unterminated_string",
-    "uuid",                  "valid",                 "void",                  "wrong_map_key",
-    "wrong_throws",          "xsd",                   "zero_id",
+    "annotation",          "common",                "const",                "cpp_include",
+    "cpp_type",            "cyclic_include",        "cyclic_typedef",       "default",
+    "detail",              "duplicate_argument_id", "duplicate_definition", "duplicate_enum_member",
+    "duplicate_field_id",  "duplicate_field",       "duplicate_include",    "duplicate_method",
+    "duplicate_namespace", "duplicate_throws_id",   "extends",              "implicit_enum",
+    "implicit_id",         "invalid_escape",        "large_enum",           "large_id",
+    "negative_enum",       "negative_id",           "oneway",               "senum",
+    "service_type",        "union",                 "unknown_include",      "unknown_member",
+    "unknown_type",        "unqualified_import",    "unterminated_comment", "unterminated_string",
+    "uuid",                "valid",                 "void",                 "wrong_map_key",
+    "wrong_throws",        "xsd",                   "zero_id",
 };
 
 fn fixture(file: []const u8) []const u8 {
@@ -151,10 +151,10 @@ test "acceptance" {
     try testing.expectEqual(@as(usize, 0), methods[1].throws.len);
 
     const unsupported = [_]struct { []const u8, u32 }{
-        .{ "const", 1 },      .{ "union", 1 },       .{ "default", 21 },     .{ "extends", 11 },
-        .{ "annotation", 13 }, .{ "senum", 1 },      .{ "implicit_id", 12 }, .{ "implicit_enum", 16 },
-        .{ "oneway", 13 },    .{ "void", 24 },       .{ "cpp_include", 1 },  .{ "cpp_type", 14 },
-        .{ "uuid", 9 },       .{ "xsd", 10 },
+        .{ "const", 1 },       .{ "union", 1 }, .{ "default", 21 },     .{ "extends", 11 },
+        .{ "annotation", 13 }, .{ "senum", 1 }, .{ "implicit_id", 12 }, .{ "implicit_enum", 16 },
+        .{ "oneway", 13 },     .{ "void", 24 }, .{ "cpp_include", 1 },  .{ "cpp_type", 14 },
+        .{ "uuid", 9 },        .{ "xsd", 10 },
     };
     for (unsupported) |c| try checkFixture(arena, c[0], 1, c[1], "unsupported in the Tagline IDL subset (ADR-0006 §9.2)");
 

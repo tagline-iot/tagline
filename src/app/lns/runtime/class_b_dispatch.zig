@@ -174,7 +174,10 @@ const Dispatch = struct {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
         const committed = Store.DownlinkTx.commitGps(db, self.arena.allocator(), self.candidate.tenant_id, work.claim.id, .{ .id = self.candidate.activation_id, .expected_version = session.version }, self.frame_counter, self.phy_payload.?, slot.gps, radio, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms));
         return switch (committed) {
-            .ok => |value| blk: { self.attempt_id = value.attempt_id; break :blk .{ .ok = {} }; },
+            .ok => |value| blk: {
+                self.attempt_id = value.attempt_id;
+                break :blk .{ .ok = {} };
+            },
             .err => |err| .{ .err = err },
         };
     }
@@ -219,7 +222,10 @@ const Dispatch = struct {
         if (!eligible) {
             const missed = Store.DownlinkTx.missGps(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
             return switch (missed) {
-                .ok => blk: { self.handoff_done = true; break :blk .{ .ok = {} }; },
+                .ok => blk: {
+                    self.handoff_done = true;
+                    break :blk .{ .ok = {} };
+                },
                 .err => |err| .{ .err = err },
             };
         }
@@ -317,13 +323,19 @@ const Dispatch = struct {
 pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, station: ?*StationService, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, anchor: ClassB.Anchor, cfg: ClassB.Config, now_ms: i64) bool {
     if (receptions.len == 0 or receptions.len > Domain.Dedup.max_observations) return false;
     const self = gpa.create(Dispatch) catch return false;
-    const op = gpa.create(PrepareOp) catch { gpa.destroy(self); return false; };
+    const op = gpa.create(PrepareOp) catch {
+        gpa.destroy(self);
+        return false;
+    };
     const arena = std.heap.ArenaAllocator.init(gpa);
     var saved: [Domain.Dedup.max_observations]Domain.Dedup.Reception = undefined;
     @memcpy(saved[0..receptions.len], receptions);
     self.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .schedule = schedule, .completion = completion, .candidate = candidate, .receptions = saved, .reception_len = receptions.len, .anchor = anchor, .cfg = cfg, .arena = arena, .prepare_op = op, .now_ms = now_ms };
     op.* = .{ .context = self, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
-    if (op.read(service)) |_| { self.destroy(); return false; }
+    if (op.read(service)) |_| {
+        self.destroy();
+        return false;
+    }
     self.counted = true;
     return true;
 }

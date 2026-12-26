@@ -543,11 +543,13 @@ pub fn Codec(comptime T: type) type {
                 .err => |e| return .{ .err = e },
             };
             const raw = if (comptime isBitGroup(T)) member(decoded.value, "group").? else decoded.value;
-            return .{ .ok = fromValue(T, arena, raw) catch |e| switch (e) {
-                error.OutOfMemory => return error.OutOfMemory,
-                // The interpreter's value always matches the derived schema.
-                error.ValueMismatch => unreachable,
-            } };
+            return .{
+                .ok = fromValue(T, arena, raw) catch |e| switch (e) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    // The interpreter's value always matches the derived schema.
+                    error.ValueMismatch => unreachable,
+                },
+            };
         }
     };
 }

@@ -175,8 +175,8 @@ test "basic station discovery" {
         try testing.expectEqual(case[1], got);
     }
     const rejected = [_][]const u8{
-        "{\"router\":\"f:1:\"}",          "{\"router\":\"::1::2\"}", "{\"router\":\"1:2:3:4::\"}",
-        "{\"router\":\"0xA:0:0:1\"}",     "{\"router\":18446744073709551616}",
+        "{\"router\":\"f:1:\"}",      "{\"router\":\"::1::2\"}",           "{\"router\":\"1:2:3:4::\"}",
+        "{\"router\":\"0xA:0:0:1\"}", "{\"router\":18446744073709551616}",
     };
     for (rejected) |wire| try rejectWith(try B.decodeRouterInfoRequest(a, B.default_limits, wire), Invalid("router").f);
 }

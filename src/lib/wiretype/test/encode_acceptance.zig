@@ -107,7 +107,7 @@ fn inputs(a: Allocator, case: J) ![]const W.Leaf.Input {
     return out;
 }
 
-fn toValueThenEncode(a: Allocator, schema: *const W.Schema, leaves: []const W.Leaf.Input) !W.@"Result"([]const u8, W.EncodeError) {
+fn toValueThenEncode(a: Allocator, schema: *const W.Schema, leaves: []const W.Leaf.Input) !W.Result([]const u8, W.EncodeError) {
     return switch (try W.Leaf.toValue(a, schema, leaves)) {
         .ok => |v| W.Interp.encode(a, schema, v),
         .err => |e| .{ .err = e },
@@ -131,7 +131,7 @@ fn vector(a: Allocator, name: []const u8, schema: *const W.Schema, case: J) !voi
     try check(description, expected, try resultText(a, actual));
     switch (actual) {
         .err => {
-            const leaf_only: W.@"Result"([]const u8, W.EncodeError) = switch (try W.Leaf.toValue(a, schema, leaves)) {
+            const leaf_only: W.Result([]const u8, W.EncodeError) = switch (try W.Leaf.toValue(a, schema, leaves)) {
                 .ok => .{ .ok = "" },
                 .err => |e| .{ .err = e },
             };

@@ -51,11 +51,11 @@ pub const Error = union(enum) {
 
 pub fn mtypeOfInt(value: i64) Result(MType, Error) {
     if (value < 0 or value > 7) return .{ .err = .{ .invalid_mtype = value } };
-    return .{ .ok = @enumFromInt(value) };
+    return .{ .ok = @fromBackingInt(@intCast(value)) };
 }
 
 pub fn mtypeToInt(mtype: MType) u8 {
-    return @intFromEnum(mtype);
+    return @backingInt(mtype);
 }
 
 pub const UplinkFlags = struct { adr: bool, adr_ack_req: bool, ack: bool, class_b: bool };
@@ -263,7 +263,7 @@ pub fn decode(max_size: ?usize, raw: []const u8) Result(PhyPayload, Error) {
     const header = raw[0];
     const major = header & 0x03;
     if (major != 0) return .{ .err = .{ .unsupported_major = major } };
-    const mtype: MType = @enumFromInt(header >> 5);
+    const mtype: MType = @fromBackingInt(@intCast(header >> 5));
     switch (mtype) {
         .join_request => {
             if (exact(available, 23)) |e| return .{ .err = e };

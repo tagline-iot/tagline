@@ -94,7 +94,18 @@ pub fn start(ctx: *context_mod.Context) !void {
     };
 }
 
-const Paths = struct { root: []u8, lns: []u8, join: []u8, manifest: []u8, fn deinit(self: Paths, allocator: std.mem.Allocator) void { allocator.free(self.root); allocator.free(self.lns); allocator.free(self.join); allocator.free(self.manifest); } };
+const Paths = struct {
+    root: []u8,
+    lns: []u8,
+    join: []u8,
+    manifest: []u8,
+    fn deinit(self: Paths, allocator: std.mem.Allocator) void {
+        allocator.free(self.root);
+        allocator.free(self.lns);
+        allocator.free(self.join);
+        allocator.free(self.manifest);
+    }
+};
 fn jobPaths(allocator: std.mem.Allocator, db_path: []const u8, id: []const u8) !Paths {
     const parent = std.fs.path.dirname(db_path) orelse ".";
     const root = try std.fs.path.join(allocator, &.{ parent, "lns-migrations", id });
@@ -128,7 +139,7 @@ const Job = struct {
     }
 };
 
-fn beginTenant(job: *Job) error{OutOfMemory, Uv}!void {
+fn beginTenant(job: *Job) error{ OutOfMemory, Uv }!void {
     if (job.tenant_index >= job.plan.tenants.len) {
         writeStatus(job, "completed");
         job.deinit();
@@ -212,8 +223,8 @@ fn onBootstrapGatewayUpdated(raw: ?*anyopaque, result: std.mem.Allocator.Error!r
 
 fn finishBootstrap(job: *Job) void {
     provisionFunctions(job, tenantFor(job)) catch return failJob(job);
-            job.gateway_index = 1;
-            job.device_index = 0;
+    job.gateway_index = 1;
+    job.device_index = 0;
     advance(job) catch failJob(job);
 }
 
@@ -236,7 +247,7 @@ fn provisionFunctions(job: *Job, tenant: Tenant) !void {
     if (!has_dashboard) _ = try service.deploy(tenant.id, "lns-payload-dashboard", dashboard_manifest, dashboard_source);
 }
 
-fn advance(job: *Job) error{OutOfMemory, Uv}!void {
+fn advance(job: *Job) error{ OutOfMemory, Uv }!void {
     const tenant = job.plan.tenants[job.tenant_index];
     if (job.gateway_index < tenant.gateways.len) {
         const index = job.gateway_index;
@@ -244,9 +255,16 @@ fn advance(job: *Job) error{OutOfMemory, Uv}!void {
         const idem = try std.fmt.allocPrint(job.allocator, "migration:{s}:gateway:{d}:{d}", .{ job.id, job.tenant_index, index });
         defer job.allocator.free(idem);
         try job.connection.createGateway(job.allocator, job.api_key, tenant.id, idem, idem, .{
-            .gateway_eui = gateway.eui, .name = gateway.name, .description = gateway.description, .transport = if (gateway.basic_station) .BASIC_STATION else .SEMTECH_UDP,
-            .tx_rf_chain = gateway.tx_rf_chain, .antenna_gain_db = gateway.antenna_gain_db, .latitude = gateway.latitude,
-            .longitude = gateway.longitude, .altitude_m = gateway.altitude_m, .enabled = gateway.enabled,
+            .gateway_eui = gateway.eui,
+            .name = gateway.name,
+            .description = gateway.description,
+            .transport = if (gateway.basic_station) .BASIC_STATION else .SEMTECH_UDP,
+            .tx_rf_chain = gateway.tx_rf_chain,
+            .antenna_gain_db = gateway.antenna_gain_db,
+            .latitude = gateway.latitude,
+            .longitude = gateway.longitude,
+            .altitude_m = gateway.altitude_m,
+            .enabled = gateway.enabled,
         }, job, onGateway);
         return;
     }
@@ -256,8 +274,13 @@ fn advance(job: *Job) error{OutOfMemory, Uv}!void {
         const idem = try std.fmt.allocPrint(job.allocator, "migration:{s}:device:{d}:{d}", .{ job.id, job.tenant_index, index });
         defer job.allocator.free(idem);
         try job.connection.createDevice(job.allocator, job.api_key, tenant.id, idem, idem, .{
-            .dev_eui = device.dev_eui, .join_eui = device.join_eui, .device_profile_id = job.profile_id.?,
-            .name = device.name, .description = device.description, .app_key = &device.app_key, .enabled = device.enabled,
+            .dev_eui = device.dev_eui,
+            .join_eui = device.join_eui,
+            .device_profile_id = job.profile_id.?,
+            .name = device.name,
+            .description = device.description,
+            .app_key = &device.app_key,
+            .enabled = device.enabled,
         }, job, onDevice);
         return;
     }
@@ -348,8 +371,15 @@ fn loadPlan(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []con
             if (bearer_station) matched_station_credentials += 1;
             if (certificate_station) matched_station_client_map += 1;
             try gateways.append(a, .{
-                .eui = eui, .name = try dupeColumn(a, &gw_rows, 1), .description = try dupeOptional(a, &gw_rows, 2),
-                .tx_rf_chain = gw_rows.readInt(3), .antenna_gain_db = gw_rows.readDouble(4), .latitude = optionalDouble(&gw_rows, 5), .longitude = optionalDouble(&gw_rows, 6), .altitude_m = optionalDouble(&gw_rows, 7), .enabled = gw_rows.readInt(8) != 0,
+                .eui = eui,
+                .name = try dupeColumn(a, &gw_rows, 1),
+                .description = try dupeOptional(a, &gw_rows, 2),
+                .tx_rf_chain = gw_rows.readInt(3),
+                .antenna_gain_db = gw_rows.readDouble(4),
+                .latitude = optionalDouble(&gw_rows, 5),
+                .longitude = optionalDouble(&gw_rows, 6),
+                .altitude_m = optionalDouble(&gw_rows, 7),
+                .enabled = gw_rows.readInt(8) != 0,
                 .basic_station = basic_station,
             });
         }
@@ -442,9 +472,16 @@ fn certificateMapHasGateway(credentials: *@import("station_server.zig").Certific
     return false;
 }
 
-fn dupeColumn(allocator: std.mem.Allocator, statement: *const sqlite.Statement, column: usize) ![]u8 { return allocator.dupe(u8, statement.readText(column) orelse return error.InvalidDatabase); }
-fn dupeOptional(allocator: std.mem.Allocator, statement: *const sqlite.Statement, column: usize) !?[]u8 { const value = statement.readText(column) orelse return null; return try allocator.dupe(u8, value); }
-fn optionalDouble(statement: *const sqlite.Statement, column: usize) ?f64 { return if (statement.columnType(column) == .null) null else statement.readDouble(column); }
+fn dupeColumn(allocator: std.mem.Allocator, statement: *const sqlite.Statement, column: usize) ![]u8 {
+    return allocator.dupe(u8, statement.readText(column) orelse return error.InvalidDatabase);
+}
+fn dupeOptional(allocator: std.mem.Allocator, statement: *const sqlite.Statement, column: usize) !?[]u8 {
+    const value = statement.readText(column) orelse return null;
+    return try allocator.dupe(u8, value);
+}
+fn optionalDouble(statement: *const sqlite.Statement, column: usize) ?f64 {
+    return if (statement.columnType(column) == .null) null else statement.readDouble(column);
+}
 
 fn defaultResources(db: *sqlite.Connection, tenant_id: []const u8, name: []const u8, net_id: []const u8) !bool {
     const statement = try db.prepare(
@@ -486,5 +523,11 @@ fn isPending(allocator: std.mem.Allocator, path: []const u8) !bool {
     defer parsed.deinit();
     return if (std.mem.eql(u8, parsed.value.status, "pending") or std.mem.eql(u8, parsed.value.status, "failed")) true else if (std.mem.eql(u8, parsed.value.status, "running")) parsed.value.pid != std.c.getpid() else false;
 }
-fn validId(value: []const u8) bool { if (value.len != 32) return false; for (value) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return false; return true; }
-fn unavailable(ctx: *context_mod.Context) !void { try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_rpc_unavailable", .message = "LNS RPC is not configured" }); }
+fn validId(value: []const u8) bool {
+    if (value.len != 32) return false;
+    for (value) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return false;
+    return true;
+}
+fn unavailable(ctx: *context_mod.Context) !void {
+    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_rpc_unavailable", .message = "LNS RPC is not configured" });
+}

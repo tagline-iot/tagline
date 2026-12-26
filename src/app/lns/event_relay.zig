@@ -72,7 +72,10 @@ pub const Relay = struct {
 
     fn discover(self: *Relay, cursor: ?[]const u8) void {
         self.discovering = true;
-        const request = Request.create(self, null) catch { self.discovering = false; return; };
+        const request = Request.create(self, null) catch {
+            self.discovering = false;
+            return;
+        };
         const page: @import("../lns/rpc/common.zig").Common.PageRequest = .{ .limit = 100, .cursor = cursor };
         self.connection.listTenants(request.arena.allocator(), self.api_key, "lns-event-relay", page, request, onTenants) catch {
             request.destroy();
@@ -100,14 +103,20 @@ pub const Relay = struct {
             .ok => |page| {
                 for (page.tenants) |tenant| {
                     var found = false;
-                    for (self.tenants.items) |current| if (std.mem.eql(u8, current.id, tenant.id)) { found = true; break; };
+                    for (self.tenants.items) |current| if (std.mem.eql(u8, current.id, tenant.id)) {
+                        found = true;
+                        break;
+                    };
                     if (!found and (self.functions.httpTriggerOf(tenant.id, "lns-payload-stream") catch null) != null) {
                         self.tenants.append(self.allocator, .{ .id = self.allocator.dupe(u8, tenant.id) catch continue, .cursor = self.allocator.dupe(u8, "") catch continue }) catch {};
                         logger.info("lns_event_relay", "tenant_subscribed", "LNS tenant event relay subscribed a tenant", .{ .tenant_id = tenant.id });
                     }
                 }
                 if (page.next_cursor) |next| {
-                    const copy = self.allocator.dupe(u8, next) catch { self.discovering = false; return; };
+                    const copy = self.allocator.dupe(u8, next) catch {
+                        self.discovering = false;
+                        return;
+                    };
                     if (self.tenant_page_cursor) |old| self.allocator.free(old);
                     self.tenant_page_cursor = copy;
                     self.discovering = false;
@@ -123,7 +132,10 @@ pub const Relay = struct {
 
     fn poll(self: *Relay, tenant: *TenantCursor) void {
         tenant.pending = true;
-        const request = Request.create(self, tenant) catch { tenant.pending = false; return; };
+        const request = Request.create(self, tenant) catch {
+            tenant.pending = false;
+            return;
+        };
         self.connection.pollEvents(request.arena.allocator(), self.api_key, tenant.id, tenant.cursor, "lns-event-relay", 0, request, onEvents) catch {
             request.destroy();
             tenant.pending = false;

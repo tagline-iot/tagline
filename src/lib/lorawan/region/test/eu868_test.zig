@@ -98,8 +98,8 @@ test "eu868 defaults" {
     for ([_]i64{ 0, -2, -4, -6, -8, -10, -12, -14 }, 0..) |offset, i| try testing.expectEqual(@as(?i64, offset), E.txPowerOffsetDb(@intCast(i)));
     for ([_]i64{ min_int, -1, 8, 14, 15, max_int }) |i| try testing.expectEqual(@as(?i64, null), E.txPowerOffsetDb(i));
     const bands = [_][3]i64{
-        .{ 863_000_000, 865_000_000, 1 },   .{ 865_000_000, 868_000_000, 10 },  .{ 868_000_000, 868_600_000, 10 },
-        .{ 868_700_000, 869_200_000, 1 },   .{ 869_400_000, 869_650_000, 100 }, .{ 869_700_000, 870_000_000, 10 },
+        .{ 863_000_000, 865_000_000, 1 }, .{ 865_000_000, 868_000_000, 10 },  .{ 868_000_000, 868_600_000, 10 },
+        .{ 868_700_000, 869_200_000, 1 }, .{ 869_400_000, 869_650_000, 100 }, .{ 869_700_000, 870_000_000, 10 },
     };
     try testing.expectEqual(bands.len, E.duty_cycle_sub_bands.len);
     for (bands, E.duty_cycle_sub_bands) |b, band| try testing.expectEqual(b, [3]i64{ band.lower_hz, band.upper_hz, band.duty_cycle_per_mille });

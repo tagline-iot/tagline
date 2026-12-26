@@ -27,8 +27,8 @@ fn rxRate(m: Json.RxModulation) Result(struct { G.DataRate, ?f64 }, Error) {
         .rx_lora => |l| {
             if (!std.math.isFinite(l.lsnr)) return .{ .err = .{ .invalid_uplink_field = "lsnr" } };
             return .{ .ok = .{ .{ .lora = .{
-                .spreading_factor = @intFromEnum(l.data_rate.spreading_factor),
-                .bandwidth_hz = @as(i64, @intFromEnum(l.data_rate.bandwidth)) * 1000,
+                .spreading_factor = @backingInt(l.data_rate.spreading_factor),
+                .bandwidth_hz = @as(i64, @backingInt(l.data_rate.bandwidth)) * 1000,
             } }, l.lsnr } };
         },
         .rx_fsk => |f| {
@@ -106,7 +106,7 @@ fn txModulation(coding_rate: ?Json.CodingRate, fdev: ?i64, rate: G.DataRate) Res
                 500_000 => .bw500,
                 else => return .{ .err = .{ .unsupported_lora_rate = rate } },
             };
-            const sf: Json.SpreadingFactor = @enumFromInt(l.spreading_factor);
+            const sf: Json.SpreadingFactor = @fromBackingInt(@intCast(l.spreading_factor));
             const cr = coding_rate orelse return .{ .err = .missing_lora_coding_rate };
             return .{ .ok = .{ .tx_lora = .{ .data_rate = .{ .spreading_factor = sf, .bandwidth = bw }, .coding_rate = cr } } };
         },
