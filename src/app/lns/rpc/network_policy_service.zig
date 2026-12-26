@@ -7,6 +7,7 @@ const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const Authenticator = @import("authenticator.zig").Authenticator;
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
@@ -46,6 +47,7 @@ pub fn validateWrite(arena: Allocator, value: ?*const Network.NetworkPolicyWrite
 }
 
 const Method = enum { list, get, create, update, delete };
+const rpc_names = .{ .list = "listNetworkPolicies", .get = "getNetworkPolicy", .create = "createNetworkPolicy", .update = "updateNetworkPolicy", .delete = "deleteNetworkPolicy" };
 const Response = union(enum) { list: Network.NetworkPolicyPage, network_policy: Network.NetworkPolicy, deleted: void };
 const Declared = union(enum) {
     unauthenticated: Common.Unauthenticated,
@@ -77,23 +79,23 @@ pub const Handler = struct {
 
     pub fn listNetworkPolicies(self: *Handler, reply: anytype, args: Network.NetworkPolicyService.listNetworkPolicies_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .list) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.page) |page| state.page = .{ .limit = page.limit, .cursor = if (page.cursor) |c| state.arena().dupe(u8, c) catch return state.immediateFail(error.OutOfMemory) else null };
+        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 
     pub fn getNetworkPolicy(self: *Handler, reply: anytype, args: Network.NetworkPolicyService.getNetworkPolicy_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .get) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.network_policy_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.network_policy_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 
     pub fn createNetworkPolicy(self: *Handler, reply: anytype, args: Network.NetworkPolicyService.createNetworkPolicy_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .create) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
         if (args.network_policy) |value| state.write_value = .{
             .name = state.arena().dupe(u8, value.name) catch return state.immediateFail(error.OutOfMemory),
@@ -110,9 +112,9 @@ pub const Handler = struct {
 
     pub fn updateNetworkPolicy(self: *Handler, reply: anytype, args: Network.NetworkPolicyService.updateNetworkPolicy_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .update) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .update) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.network_policy_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.network_policy_id) catch return state.immediateFail(error.OutOfMemory);
         state.expected_revision = args.expected_revision;
         if (args.network_policy) |value| state.write_value = .{
             .name = state.arena().dupe(u8, value.name) catch return state.immediateFail(error.OutOfMemory),
@@ -129,22 +131,17 @@ pub const Handler = struct {
 
     pub fn deleteNetworkPolicy(self: *Handler, reply: anytype, args: Network.NetworkPolicyService.deleteNetworkPolicy_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .delete) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.network_policy_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.network_policy_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = Network.NetworkPolicyService, .Dispatcher = Network.NetworkPolicyService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
         const StoreResult = Result(Response, ApiError);
         const StoreOperation = StoreCall.Operation(*Self, StoreResult, Store.Management.Error);
@@ -169,36 +166,20 @@ fn CallState(comptime Call: type) type {
         write: ?Write = null,
         management_context: ?Store.Management.Context = null,
 
-        fn arena(self: *Self) Allocator {
-            return self.arena_state.allocator();
-        }
-
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try self.arena().dupe(u8, source.api_key),
-                .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null,
-                .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null,
-                .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null,
-                .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null,
-                .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null,
-            };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const dupeOptional = Support.dupeOptional;
+        const copyPage = Support.copyPage;
+        const copyRequest = Support.copyRequest;
+        const authRetired = Support.authRetired;
+        const startStore = Support.startManagementStore;
+        const finishApi = Support.finishApi;
+        const requestDone = Support.requestDone;
+        const sendOk = Support.sendOk;
+        const immediateFail = Support.immediateFail;
+        pub const storageDone = Support.finishStore;
 
         fn begin(self: *Self) void {
             self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get) .gateways_read else .gateways_write, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
-        }
-
-        fn isActive(self: *Self) bool {
-            const call = self.responder.call;
-            return call.generation == self.responder.generation and !call.cancel.canceled and !call.done;
-        }
-        fn authRetired(raw: *anyopaque) void {
-            const self: *Self = @ptrCast(@alignCast(raw));
-            self.auth_pending = false;
-            self.maybeDestroy();
         }
 
         fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
@@ -253,16 +234,7 @@ fn CallState(comptime Call: type) type {
             self.startStore(.write);
         }
 
-        fn startStore(self: *Self, mode: StoreCall.Mode) void {
-            if (mode == .write) self.management_context = StoreCallModule.managementContext(&self.authorized.?, self.service.services.clock.now(), self.service.services.random);
-            self.storage = .{ .context = self, .operation = storageRun, .map_job_error = mapStoreError, .done = storageDone };
-            self.store_pending = true;
-            if (self.storage.start(&self.service.services.store, mode, self.authorized.?.trace)) |err| {
-                self.store_pending = false;
-                self.finishApi(err);
-            }
-        }
-        fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+        pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             return switch (self.method) {
                 .list => self.readList(db),
                 .get => self.readOne(db),
@@ -340,110 +312,15 @@ fn CallState(comptime Call: type) type {
             };
         }
 
-        fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
-            const outcome = result catch {
-                self.handler_done.?(&self.operation, error.StorageFailed);
-                self.store_pending = false;
-                self.maybeDestroy();
-                return;
-            };
-            switch (outcome) {
-                .err => |err| self.handler_done.?(&self.operation, .{ .err = err }),
-                .ok => |inner| switch (inner) {
-                    .ok => |v| self.handler_done.?(&self.operation, .{ .ok = v }),
-                    .err => |err| self.handler_done.?(&self.operation, .{ .err = err }),
-                },
-            }
-            self.store_pending = false;
-            self.maybeDestroy();
-        }
-        fn mapStoreError(err: Store.Management.Error) ApiError {
+        pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "network_policy", .id = "", .field = "" }, err);
         }
-        fn finishApi(self: *Self, err: ApiError) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .err = err });
-        }
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
-            if (self.completed) return;
-            self.completed = true;
-            if (self.isActive()) switch (outcome) {
-                .ok => |v| self.sendResponse(v),
-                .declared => |v| self.sendDeclared(v),
-                .failed => |request_id| self.responder.internalError(request_id),
-            };
-            self.maybeDestroy();
-        }
-        fn sendResponse(self: *Self, value: Response) void {
+        pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
-                .list => {
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).listNetworkPolicies_reply = .{ .responder = self.responder };
-                    reply.ok(value.list);
-                },
-                .get, .create, .update => {
-                    const app = value.network_policy;
-                    switch (self.method) {
-                        .get => {
-                            var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).getNetworkPolicy_reply = .{ .responder = self.responder };
-                            reply.ok(app);
-                        },
-                        .create => {
-                            var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).createNetworkPolicy_reply = .{ .responder = self.responder };
-                            reply.ok(app);
-                        },
-                        .update => {
-                            var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).updateNetworkPolicy_reply = .{ .responder = self.responder };
-                            reply.ok(app);
-                        },
-                        else => unreachable,
-                    }
-                },
-                .delete => {
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).deleteNetworkPolicy_reply = .{ .responder = self.responder };
-                    reply.ok();
-                },
+                .list => self.sendOk(.list, value.list),
+                inline .get, .create, .update => |method| self.sendOk(method, value.network_policy),
+                .delete => self.sendOk(.delete, {}),
             }
-        }
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            switch (self.method) {
-                .list => {
-                    const e = translate(Network.NetworkPolicyService.listNetworkPolicies_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).listNetworkPolicies_reply = .{ .responder = self.responder };
-                    reply.declared(e);
-                },
-                .get => {
-                    const e = translate(Network.NetworkPolicyService.getNetworkPolicy_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).getNetworkPolicy_reply = .{ .responder = self.responder };
-                    reply.declared(e);
-                },
-                .create => {
-                    const e = translate(Network.NetworkPolicyService.createNetworkPolicy_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).createNetworkPolicy_reply = .{ .responder = self.responder };
-                    reply.declared(e);
-                },
-                .update => {
-                    const e = translate(Network.NetworkPolicyService.updateNetworkPolicy_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).updateNetworkPolicy_reply = .{ .responder = self.responder };
-                    reply.declared(e);
-                },
-                .delete => {
-                    const e = translate(Network.NetworkPolicyService.deleteNetworkPolicy_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Network.NetworkPolicyService.AsyncDispatcher(Handler, Call).deleteNetworkPolicy_reply = .{ .responder = self.responder };
-                    reply.declared(e);
-                },
-            }
-        }
-        fn immediateFail(self: *Self, err: anyerror) void {
-            self.auth_pending = false;
-            if (!self.completed) {
-                self.completed = true;
-                if (self.isActive()) self.responder.fail(err);
-            }
-            self.maybeDestroy();
-        }
-        fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending or self.store_pending) return;
-            self.arena_state.deinit();
-            self.service.allocator.destroy(self);
         }
     };
 }
@@ -467,23 +344,6 @@ fn toNetworkPolicy(arena: Allocator, row: Store.Management.NetworkPolicies.Row) 
         .created_at = created,
         .updated_at = updated,
     } };
-}
-
-fn translate(comptime Exc: type, failure: Declared) ?Exc {
-    return switch (failure) {
-        .unauthenticated => |v| make(Exc, "unauthenticated", v),
-        .denied => |v| make(Exc, "denied", v),
-        .invalid => |v| make(Exc, "invalid", v),
-        .not_found => |v| make(Exc, "not_found", v),
-        .conflict => |v| make(Exc, "conflict", v),
-        .in_use => |v| make(Exc, "in_use", v),
-        .overloaded => |v| make(Exc, "overloaded", v),
-        .unavailable => |v| make(Exc, "unavailable", v),
-    };
-}
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc {
-    if (!@hasField(Exc, field)) return null;
-    return @unionInit(Exc, field, value);
 }
 
 // PORT STATUS

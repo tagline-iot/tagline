@@ -72,7 +72,7 @@ const Publisher = struct {
         }
         if ((eventIndex(event.event_id, self.events_per_writer) catch null)) |event_index| {
             const enqueued = self.metrics.enqueue_ns[event_index].load(.acquire);
-            _ = recordSample(self.metrics.latency_ns, &self.metrics.latency_index, if (enqueued == 0) 0 else nowNs() - enqueued);
+            _ = recordSample(self.metrics.latency_ns, &self.metrics.latency_index, if (enqueued == 0) 0 else time_mod.monotonicNs() - enqueued);
         }
         return .acknowledged;
     }
@@ -88,15 +88,9 @@ fn tenantFromAggregate(aggregate: []const u8, tenants: usize) ?usize {
     return tenant;
 }
 
-fn nowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
-
 fn waitUntil(deadline_ns: u64) void {
     while (true) {
-        const now = nowNs();
+        const now = time_mod.monotonicNs();
         if (now >= deadline_ns) return;
         const remaining = deadline_ns - now;
         var sleep_for: std.c.timespec = .{ .sec = 0, .nsec = @intCast(@min(remaining, 100 * std.time.ns_per_us)) };
@@ -228,7 +222,7 @@ fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePo
         var aggregate: [96]u8 = undefined;
         const event_id_text = std.fmt.bufPrint(&event_id, "bench-{d}-{d}", .{ context.writer, event_number }) catch break;
         const aggregate_text = std.fmt.bufPrint(&aggregate, "tenant-{d}-event-{d}", .{ tenant, event_number }) catch break;
-        const started = nowNs();
+        const started = time_mod.monotonicNs();
         context.metrics.enqueue_ns[event_index].store(started, .release);
         var transaction = database.beginTransaction() catch |err| {
             recordWriterFailure(context.metrics, err);
@@ -268,7 +262,7 @@ fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePo
             continue;
         };
         committed = true;
-        _ = recordSample(context.metrics.commit_ns, &context.metrics.commit_index, nowNs() - started);
+        _ = recordSample(context.metrics.commit_ns, &context.metrics.commit_index, time_mod.monotonicNs() - started);
         _ = context.metrics.generated.fetchAdd(1, .release);
         _ = context.metrics.generated_by_tenant[tenant].fetchAdd(1, .release);
         for (context.relays) |*relay| relay.wake();
@@ -328,7 +322,7 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(payload);
     @memset(payload, 'x');
 
-    const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ std.c.getpid(), nowNs() });
+    const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ std.c.getpid(), time_mod.monotonicNs() });
     defer allocator.free(database_path);
     const path_z = try allocator.dupeSentinel(u8, database_path, 0);
     defer allocator.free(path_z);
@@ -377,8 +371,8 @@ pub fn main(init: std.process.Init) !void {
         try relay.start();
         relay.wake();
     }
-    const warmup_deadline = try checkedDeadline(nowNs(), try checkedDurationNs(config.warmup_ms));
-    while (nowNs() < warmup_deadline) try loop.run(.nowait);
+    const warmup_deadline = try checkedDeadline(time_mod.monotonicNs(), try checkedDurationNs(config.warmup_ms));
+    while (time_mod.monotonicNs() < warmup_deadline) try loop.run(.nowait);
 
     var writers = try allocator.alloc(std.Thread, config.writers);
     defer allocator.free(writers);
@@ -387,7 +381,7 @@ pub fn main(init: std.process.Init) !void {
     var writer_count: usize = 0;
     var writers_joined = false;
     defer if (!writers_joined) for (writers[0..writer_count]) |writer| writer.join();
-    const measurement_start_ns = nowNs();
+    const measurement_start_ns = time_mod.monotonicNs();
     for (0..config.writers) |writer| {
         contexts[writer] = .{ .allocator = allocator, .path = database_path, .writer = writer, .events = events_per_writer, .tenants = config.tenants, .payload = payload, .relays = relays, .metrics = &metrics, .events_per_writer = events_per_writer, .measurement_start_ns = measurement_start_ns, .enqueue_rate = config.enqueue_rate };
         writers[writer] = try std.Thread.spawn(.{}, writerMain, .{contexts[writer]});
@@ -400,19 +394,19 @@ pub fn main(init: std.process.Init) !void {
     const measurement_deadline = try checkedDeadline(measurement_start_ns, measurement_duration_ns);
     const measurement_start_generated = metrics.generated.load(.acquire);
     const measurement_start_delivered = relayAcknowledgements(relays);
-    while (nowNs() < measurement_deadline) {
+    while (time_mod.monotonicNs() < measurement_deadline) {
         try loop.run(.nowait);
         const depth = try queueDepth(outbox.Repository.init(app.db()), config.tenants);
         try queue_samples.append(allocator, depth);
         peak_memory = @max(peak_memory, gpa.total_requested_bytes);
     }
-    const measurement_elapsed_ns = @max(@as(u64, 1), nowNs() - measurement_start_ns);
+    const measurement_elapsed_ns = @max(@as(u64, 1), time_mod.monotonicNs() - measurement_start_ns);
     const measurement_end_generated = metrics.generated.load(.acquire);
     const measurement_end_delivered = relayAcknowledgements(relays);
     for (writers) |writer| writer.join();
     writers_joined = true;
-    const drain_deadline = try checkedDeadline(nowNs(), 5 * std.time.ns_per_s);
-    while (metrics.generated.load(.acquire) > relayAcknowledgements(relays) and nowNs() < drain_deadline) {
+    const drain_deadline = try checkedDeadline(time_mod.monotonicNs(), 5 * std.time.ns_per_s);
+    while (metrics.generated.load(.acquire) > relayAcknowledgements(relays) and time_mod.monotonicNs() < drain_deadline) {
         try loop.run(.nowait);
     }
     for (relays) |*relay| relay.stop();
@@ -544,7 +538,7 @@ test "writer path accounts an injected SQLite step failure and rolls back" {
         .relays = &.{},
         .metrics = &metrics,
         .events_per_writer = 1,
-        .measurement_start_ns = nowNs(),
+        .measurement_start_ns = time_mod.monotonicNs(),
         .enqueue_rate = 1,
     }, .before_step);
 

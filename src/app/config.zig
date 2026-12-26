@@ -398,7 +398,7 @@ fn defaultLogDir() []const u8 {
     return if (isEmbeddedTarget()) "/var/log/tagline" else "data/logs/tagline";
 }
 
-fn currentEnvMap(allocator: std.mem.Allocator) !std.process.Environ.Map {
+pub fn currentEnvMap(allocator: std.mem.Allocator) !std.process.Environ.Map {
     const environ = switch (builtin.os.tag) {
         .windows => std.process.Environ{ .block = .global },
         else => std.process.Environ{ .block = .{ .slice = std.mem.span(std.c.environ) } },

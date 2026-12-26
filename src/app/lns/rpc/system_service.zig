@@ -4,6 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Authenticator = @import("authenticator.zig").Authenticator;
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const SystemModule = @import("system.zig");
@@ -139,20 +140,21 @@ pub const Handler = struct {
 
     pub fn getServerInfo(self: *Handler, reply: anytype, args: System.SystemService.getServerInfo_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .info) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .info) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 
     pub fn status(self: *Handler, reply: anytype, args: System.SystemService.status_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .status) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .status) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
 const Method = enum { info, status };
+const rpc_names = .{ .info = "getServerInfo", .status = "status" };
 const Response = union(enum) { info: System.ServerInfo, status: System.SystemStatus };
 const Declared = union(enum) {
     unauthenticated: Common.Unauthenticated,
@@ -161,15 +163,10 @@ const Declared = union(enum) {
     overloaded: Common.Overloaded,
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = System.SystemService, .Dispatcher = System.SystemService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
 
         service: *Service,
@@ -181,23 +178,12 @@ fn CallState(comptime Call: type) type {
         auth_pending: bool = true,
         completed: bool = false,
 
-        fn arena(self: *Self) Allocator {
-            return self.arena_state.allocator();
-        }
-
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try self.arena().dupe(u8, source.api_key),
-                .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null,
-                .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null,
-                .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null,
-                .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null,
-                .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null,
-            };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const copyRequest = Support.copyRequest;
+        const authRetired = Support.authRetired;
+        const requestDone = Support.requestDone;
+        const sendOk = Support.sendOk;
+        const immediateFail = Support.immediateFail;
 
         fn begin(self: *Self) void {
             self.operation.start(
@@ -261,69 +247,11 @@ fn CallState(comptime Call: type) type {
             } };
         }
 
-        fn isActive(self: *Self) bool {
-            const call = self.responder.call;
-            return call.generation == self.responder.generation and !call.cancel.canceled and !call.done;
-        }
-
-        fn authRetired(raw: *anyopaque) void {
-            const self: *Self = @ptrCast(@alignCast(raw));
-            self.auth_pending = false;
-            self.maybeDestroy();
-        }
-
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
-            if (self.completed) return;
-            self.completed = true;
-            if (self.isActive()) switch (outcome) {
-                .ok => |response| self.sendResponse(response),
-                .declared => |failure| self.sendDeclared(failure),
-                .failed => |request_id| self.responder.internalError(request_id),
-            };
-            self.maybeDestroy();
-        }
-
-        fn sendResponse(self: *Self, response: Response) void {
+        pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
-                .info => {
-                    var reply: System.SystemService.AsyncDispatcher(Handler, Call).getServerInfo_reply = .{ .responder = self.responder };
-                    reply.ok(response.info);
-                },
-                .status => {
-                    var reply: System.SystemService.AsyncDispatcher(Handler, Call).status_reply = .{ .responder = self.responder };
-                    reply.ok(response.status);
-                },
+                .info => self.sendOk(.info, value.info),
+                .status => self.sendOk(.status, value.status),
             }
-        }
-
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            switch (self.method) {
-                .info => {
-                    const mapped = translate(System.SystemService.getServerInfo_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: System.SystemService.AsyncDispatcher(Handler, Call).getServerInfo_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .status => {
-                    const mapped = translate(System.SystemService.status_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: System.SystemService.AsyncDispatcher(Handler, Call).status_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-            }
-        }
-
-        fn immediateFail(self: *Self, err: anyerror) void {
-            self.auth_pending = false;
-            if (!self.completed) {
-                self.completed = true;
-                if (self.isActive()) self.responder.fail(err);
-            }
-            self.maybeDestroy();
-        }
-
-        fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending) return;
-            self.arena_state.deinit();
-            self.service.allocator.destroy(self);
         }
     };
 }
@@ -349,20 +277,6 @@ fn listenerLess(_: void, a: System.ListenerHealth, b: System.ListenerHealth) boo
         .lt => true,
         .eq, .gt => false,
     };
-}
-
-fn translate(comptime Exc: type, failure: Declared) ?Exc {
-    return switch (failure) {
-        .unauthenticated => |v| make(Exc, "unauthenticated", v),
-        .denied => |v| make(Exc, "denied", v),
-        .invalid => |v| make(Exc, "invalid", v),
-        .overloaded => |v| make(Exc, "overloaded", v),
-    };
-}
-
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc {
-    if (!@hasField(Exc, field)) return null;
-    return @unionInit(Exc, field, value);
 }
 
 // PORT STATUS

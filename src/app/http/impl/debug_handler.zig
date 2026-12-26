@@ -12,18 +12,12 @@ const std = @import("std");
 const functions = @import("functions");
 
 const context_mod = @import("../../../lib/http/context.zig");
-const response_mod = @import("../../../lib/http/response.zig");
+const support = @import("../functions_support.zig");
 const stream_mod = @import("../../../lib/http/stream.zig");
 
 const Context = context_mod.Context;
-
-fn unavailable(ctx: *Context) !void {
-    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "functions_unavailable", .message = "the functions runtime is not running" });
-}
-
-fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
-    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
-}
+const unavailable = support.unavailable;
+const fail = support.fail;
 
 fn invalidTenant(ctx: *Context) !void {
     return fail(ctx, .bad_request, "invalid_tenant", "tenant names use lowercase letters, digits, '-' and '_' (at most 64)");

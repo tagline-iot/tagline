@@ -33,6 +33,7 @@
 //! runtime is freed immediately.
 
 const std = @import("std");
+const unixMs = @import("clock.zig").unixMs;
 const quickjs = @import("quickjs");
 const builtin_modules = @import("builtin_modules");
 const htmx_assets = @import("htmx_assets.zig");
@@ -668,12 +669,6 @@ fn clearException(context: *qjs.JSContext) void {
 
 fn invocationOf(context: *qjs.JSContext) *Invocation {
     return @ptrCast(@alignCast(qjs.JS_GetContextOpaque(context).?));
-}
-
-fn unixMs() i64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(std.c.CLOCK.REALTIME, &ts) != 0) return 0;
-    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
 }
 
 // ---------------------------------------------------------------------------

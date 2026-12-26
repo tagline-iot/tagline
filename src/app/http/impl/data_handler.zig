@@ -33,19 +33,17 @@ const std = @import("std");
 const functions = @import("functions");
 
 const context_mod = @import("../../../lib/http/context.zig");
+const support = @import("../functions_support.zig");
 const response_mod = @import("../../../lib/http/response.zig");
 const kv = @import("../../../lib/db/kv.zig");
 const service_mod = @import("../../functions/service.zig");
 const change_feed = @import("../../functions/change_feed.zig");
 
 const Context = context_mod.Context;
+const fail = support.fail;
 const documents = kv.documents;
 
 pub const max_change_page: usize = 1000;
-
-fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
-    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
-}
 
 fn unavailable(ctx: *Context) !void {
     try fail(ctx, .service_unavailable, "data_unavailable", "the data service is not running");

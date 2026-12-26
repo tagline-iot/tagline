@@ -11,19 +11,14 @@
 const std = @import("std");
 
 const context_mod = @import("../../../lib/http/context.zig");
+const support = @import("../functions_support.zig");
 const response_mod = @import("../../../lib/http/response.zig");
 const service_mod = @import("../../functions/service.zig");
 
 const Context = context_mod.Context;
+const unavailable = support.unavailable;
+const fail = support.fail;
 const Record = service_mod.InvocationRecord;
-
-fn unavailable(ctx: *Context) !void {
-    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "functions_unavailable", .message = "the functions runtime is not running" });
-}
-
-fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
-    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
-}
 
 fn tenantNotFound(ctx: *Context) !void {
     return fail(ctx, .not_found, "tenant_not_found", "no such tenant");

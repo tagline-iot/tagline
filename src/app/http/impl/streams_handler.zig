@@ -18,7 +18,7 @@ const std = @import("std");
 const functions = @import("functions");
 
 const context_mod = @import("../../../lib/http/context.zig");
-const response_mod = @import("../../../lib/http/response.zig");
+const support = @import("../functions_support.zig");
 const stream_mod = @import("../../../lib/http/stream.zig");
 const time_mod = @import("../../../lib/time.zig");
 const service_mod = @import("../../functions/service.zig");
@@ -26,16 +26,10 @@ const hub_mod = @import("../../streams/hub.zig");
 const token_mod = @import("../../streams/token.zig");
 
 const Context = context_mod.Context;
+const unavailable = support.unavailable;
+const fail = support.fail;
 
 const dashboard_html = @embedFile("../assets/stream_dashboard.html");
-
-fn unavailable(ctx: *Context) !void {
-    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "functions_unavailable", .message = "the functions runtime is not running" });
-}
-
-fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
-    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
-}
 
 pub fn subscribe(ctx: *Context) !void {
     const service = ctx.services.functions orelse return unavailable(ctx);

@@ -118,14 +118,6 @@ fn corrupt(db: *Db) error{Db} {
     return query.storageFail(db, "invalid commissioning row");
 }
 
-/// Eqaf.equal: constant time in the length of equal-length inputs.
-fn constantTimeEql(a: []const u8, b: []const u8) bool {
-    if (a.len != b.len) return false;
-    var diff: u8 = 0;
-    for (a, b) |x, y| diff |= x ^ y;
-    return diff == 0;
-}
-
 fn readCredential(db: *Db, arena: Allocator, tenant_id: TenantId, dev_eui: Eui64, rows: *const Db.Rows, offset: usize) Fault!Credential {
     const credential_ref = try arena.dupe(u8, rows.columnText(offset));
     const join_eui = Eui64.ofString(rows.columnText(offset + 1)) catch return corrupt(db);
@@ -175,7 +167,7 @@ const SavedReader = struct {
                 const saved = credential orelse break :blk false;
                 if (proof != .blob) break :blk false;
                 const expected = try keyProof(arena, key, saved.credential_ref);
-                break :blk constantTimeEql(proof.blob, &expected);
+                break :blk crypto.ctEqual(proof.blob, &expected);
             }
             break :blk proof == .null;
         };
@@ -566,7 +558,7 @@ fn authenticate(db: *Db, arena: Allocator, request: JoinRequest, scope: [2]Data,
                 .ok => |m| m,
                 .err => return corrupt(db),
             };
-            if (constantTimeEql(&expected, &mic)) return .{ .ok = keys[0] };
+            if (crypto.ctEqual(&expected, &mic)) return .{ .ok = keys[0] };
             return .{ .err = .{ .rejected = .bad_mic } };
         },
         else => return corrupt(db),
@@ -1081,7 +1073,7 @@ fn listBody(db: *Db, arena: Allocator, boot_id: []const u8, now_monotonic_ms: i6
         }
         if (count != 4) return invalid_cursor;
         const position = try std.mem.concat(arena, u8, &.{ parts[0], ":", parts[1], ":", parts[2] });
-        if (!constantTimeEql(parts[3], try sign(arena, &key, boot_id, position))) return invalid_cursor;
+        if (!crypto.ctEqual(parts[3], try sign(arena, &key, boot_id, position))) return invalid_cursor;
         const deadline = @import("../../../lib/compat/ocaml_parse.zig").int64OfString(parts[0]) orelse return invalid_cursor;
         break :blk .{ .deadline = deadline, .id = parts[1], .tenant_id = parts[2] };
     } else .{ .deadline = 0, .id = "", .tenant_id = "" };

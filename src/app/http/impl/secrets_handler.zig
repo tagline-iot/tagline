@@ -11,25 +11,16 @@ const std = @import("std");
 const functions = @import("functions");
 
 const context_mod = @import("../../../lib/http/context.zig");
-const response_mod = @import("../../../lib/http/response.zig");
+const support = @import("../functions_support.zig");
 const service_mod = @import("../../functions/service.zig");
 
 const Context = context_mod.Context;
+const service = support.service;
+const unavailable = support.unavailable;
+const fail = support.fail;
 
 /// The JSON body: the value, escaped, and a little framing.
 pub const max_body_bytes = 2 * functions.runtime.max_secret_value_bytes + 64;
-
-fn service(ctx: *Context) ?*service_mod.Service {
-    return ctx.services.functions;
-}
-
-fn unavailable(ctx: *Context) !void {
-    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "functions_unavailable", .message = "the functions runtime is not running" });
-}
-
-fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
-    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
-}
 
 const Body = struct { value: []const u8 };
 

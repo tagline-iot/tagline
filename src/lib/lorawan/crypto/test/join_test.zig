@@ -3,14 +3,9 @@
 const std = @import("std");
 const Aes128 = std.crypto.core.aes.Aes128;
 const crypto = @import("../../crypto.zig");
+const hex = @import("hex.zig").hex;
 const Key = crypto.Key;
 const Join = crypto.Join;
-
-fn hex(comptime text: []const u8) [text.len / 2]u8 {
-    var out: [text.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out, text) catch unreachable;
-    return out;
-}
 
 const app_key_bytes = hex("2b7e151628aed2a6abf7158809cf4f3c");
 const app_key = Key.ofString(&app_key_bytes).ok;

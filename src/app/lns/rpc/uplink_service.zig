@@ -13,6 +13,7 @@ const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const ApiError = @import("api_error.zig").ApiError;
 const ApiErrors = @import("api_error.zig");
 const Authenticator = @import("authenticator.zig").Authenticator;
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
@@ -23,7 +24,9 @@ const Thrift = @import("../../../lib/thrift/wire.zig");
 
 const stream = "uplinks";
 const select_frames = "SELECT id, dev_eui, activation_id, correlation_id, dev_addr, fcnt_up, fport, confirmed, phy_payload, application_payload, received_at FROM uplink_frames WHERE tenant_id = ? ";
-fn columnInt32(rows: *const Db.Rows, index: usize) i32 { return @intCast(rows.columnInt(index)); }
+fn columnInt32(rows: *const Db.Rows, index: usize) i32 {
+    return @intCast(rows.columnInt(index));
+}
 
 fn receptionRows(db: *Db, arena: Allocator, tenant: []const u8, id: i64) anyerror![]const Traffic.UplinkReception {
     var rows = try db.query("SELECT gateway_eui, concentrator_tmst, frequency_hz, data_rate, rssi, snr, received_at, station_xtime, station_rctx FROM uplink_receptions WHERE tenant_id = ? AND uplink_id = ? ORDER BY snr DESC, rssi DESC, received_at, gateway_eui", &.{ Db.text(tenant), Db.int(id) });
@@ -106,6 +109,7 @@ pub const Read = struct {
 };
 
 const Method = enum { list, get };
+const rpc_names = .{ .list = "listUplinks", .get = "getUplink" };
 const Response = union(enum) { page: Traffic.UplinkPage, uplink: Traffic.Uplink };
 const Declared = union(enum) {
     unauthenticated: Common.Unauthenticated,
@@ -126,36 +130,33 @@ pub const Service = struct {
     pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator, cursors: *Cursor) Service {
         return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator, .cursors = cursors };
     }
-    pub fn handler(self: *Service) Handler { return .{ .service = self }; }
+    pub fn handler(self: *Service) Handler {
+        return .{ .service = self };
+    }
 };
 
 pub const Handler = struct {
     service: *Service,
     pub fn listUplinks(self: *Handler, reply: anytype, args: Traffic.UplinkService.listUplinks_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .list) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.page) |page| state.page = .{ .limit = page.limit, .cursor = if (page.cursor) |c| state.arena().dupe(u8, c) catch return state.immediateFail(error.OutOfMemory) else null };
+        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
     pub fn getUplink(self: *Handler, reply: anytype, args: Traffic.UplinkService.getUplink_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .get) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.uplink_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.uplink_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = Traffic.UplinkService, .Dispatcher = Traffic.UplinkService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
         const StoreResult = Result(Response, ApiError);
         const StoreOperation = StoreCall.Operation(*Self, StoreResult, Store.Management.Error);
@@ -175,18 +176,20 @@ fn CallState(comptime Call: type) type {
         store_pending: bool = false,
         completed: bool = false,
 
-        fn arena(self: *Self) Allocator { return self.arena_state.allocator(); }
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{ .api_key = try self.arena().dupe(u8, source.api_key), .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null, .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null, .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null, .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null, .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const dupeOptional = Support.dupeOptional;
+        const copyPage = Support.copyPage;
+        const copyRequest = Support.copyRequest;
+        const authRetired = Support.authRetired;
+        const startStore = Support.startStore;
+        const finishStore = Support.finishStore;
+        const finishApi = Support.finishApi;
+        const requestDone = Support.requestDone;
+        const sendOk = Support.sendOk;
+        const immediateFail = Support.immediateFail;
         fn begin(self: *Self) void {
             self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, .uplinks_read, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
         }
-        fn isActive(self: *Self) bool { const call = self.responder.call; return call.generation == self.responder.generation and !call.cancel.canceled and !call.done; }
-        fn authRetired(raw: *anyopaque) void { const self: *Self = @ptrCast(@alignCast(raw)); self.auth_pending = false; self.maybeDestroy(); }
         fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
             raw.handler_done = done;
             raw.authorized = authorized;
@@ -201,51 +204,33 @@ fn CallState(comptime Call: type) type {
                 if (parsed_id <= 0 or !std.mem.eql(u8, value, std.fmt.allocPrint(raw.arena(), "{d}", .{parsed_id}) catch return raw.immediateFail(error.OutOfMemory))) return raw.finishApi(.{ .not_found = .{ .resource = "uplink", .id = value } });
                 raw.id = parsed_id;
             }
-            raw.startStore();
+            raw.startStore(.read);
         }
-        fn startStore(self: *Self) void {
-            self.storage = .{ .context = self, .operation = storageRun, .map_job_error = mapStoreError, .done = storageDone };
-            self.store_pending = true;
-            if (self.storage.start(&self.service.services.store, .read, self.authorized.?.trace)) |err| { self.store_pending = false; self.finishApi(err); }
-        }
-        fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+        pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             if (self.method == .get) {
                 const result = Read.one(db, self.arena(), self.authorized.?.tenant.toString(), self.id.?) catch return error.StorageFailed;
                 return .{ .ok = if (result) |uplink| .{ .ok = .{ .uplink = uplink } } else .{ .err = .{ .not_found = .{ .resource = "uplink", .id = self.raw_id.? } } } };
             }
             const result = Read.page(db, self.arena(), self.service.cursors, self.authorized.?.tenant, self.page) catch return error.StorageFailed;
-            return .{ .ok = switch (result) { .ok => |page| .{ .ok = .{ .page = .{ .uplinks = page.items, .next_cursor = page.next_cursor } } }, .err => |err| .{ .err = err } } };
+            return .{ .ok = switch (result) {
+                .ok => |page| .{ .ok = .{ .page = .{ .uplinks = page.items, .next_cursor = page.next_cursor } } },
+                .err => |err| .{ .err = err },
+            } };
         }
-        fn mapStoreError(err: Store.Management.Error) ApiError { return ApiErrors.ofManagement(.{ .resource = "uplink", .id = "", .field = "uplink" }, err); }
-        fn storageDone(raw: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
-            raw.store_pending = false;
-            const outer = result catch { raw.finishApi(.{ .unavailable = .storage_unavailable }); raw.maybeDestroy(); return; };
-            switch (outer) { .err => |err| raw.finishApi(err), .ok => switch (outer.ok) { .err => |err| raw.finishApi(err), .ok => |response| raw.finishOk(response) } }
-            raw.maybeDestroy();
+        pub fn mapStoreError(err: Store.Management.Error) ApiError {
+            return ApiErrors.ofManagement(.{ .resource = "uplink", .id = "", .field = "uplink" }, err);
         }
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
-            if (self.completed) return;
-            self.completed = true;
-            if (self.isActive()) switch (outcome) { .ok => |v| self.sendResponse(v), .declared => |v| self.sendDeclared(v), .failed => |request_id| self.responder.internalError(request_id) };
-            self.maybeDestroy();
+        pub fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+            self.finishStore(result catch .{ .err = .{ .unavailable = .storage_unavailable } });
         }
-        fn finishApi(self: *Self, err: ApiError) void { if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .err = err }); }
-        fn finishOk(self: *Self, value: Response) void { if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .ok = value }); }
-        fn sendResponse(self: *Self, value: Response) void {
-            if (self.method == .list) { var reply: Traffic.UplinkService.AsyncDispatcher(Handler, Call).listUplinks_reply = .{ .responder = self.responder }; reply.ok(value.page); }
-            else { var reply: Traffic.UplinkService.AsyncDispatcher(Handler, Call).getUplink_reply = .{ .responder = self.responder }; reply.ok(value.uplink); }
+        pub fn sendResponse(self: *Self, value: Response) void {
+            switch (self.method) {
+                .list => self.sendOk(.list, value.page),
+                .get => self.sendOk(.get, value.uplink),
+            }
         }
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            if (self.method == .list) { const e = translate(Traffic.UplinkService.listUplinks_exception, failure) orelse return self.responder.fail(error.RequestFailed); var reply: Traffic.UplinkService.AsyncDispatcher(Handler, Call).listUplinks_reply = .{ .responder = self.responder }; reply.declared(e); }
-            else { const e = translate(Traffic.UplinkService.getUplink_exception, failure) orelse return self.responder.fail(error.RequestFailed); var reply: Traffic.UplinkService.AsyncDispatcher(Handler, Call).getUplink_reply = .{ .responder = self.responder }; reply.declared(e); }
-        }
-        fn immediateFail(self: *Self, err: anyerror) void { self.auth_pending = false; if (!self.completed) { self.completed = true; if (self.isActive()) self.responder.fail(err); } self.maybeDestroy(); }
-        fn maybeDestroy(self: *Self) void { if (!self.completed or self.auth_pending or self.store_pending) return; self.arena_state.deinit(); self.service.allocator.destroy(self); }
     };
 }
-
-fn translate(comptime Exc: type, failure: Declared) ?Exc { return switch (failure) { .unauthenticated => |v| make(Exc, "unauthenticated", v), .denied => |v| make(Exc, "denied", v), .invalid => |v| make(Exc, "invalid", v), .not_found => |v| make(Exc, "not_found", v), .overloaded => |v| make(Exc, "overloaded", v), .unavailable => |v| make(Exc, "unavailable", v) }; }
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc { if (!@hasField(Exc, field)) return null; return @unionInit(Exc, field, value); }
 
 // PORT STATUS
 // source: lib/lns_rpc/uplink_service.ml (+ .mli)

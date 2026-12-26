@@ -5,6 +5,11 @@ const std = @import("std");
 const testing = std.testing;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const Commissioning = @import("../commissioning.zig");
+const store_support = @import("../../store/test/support.zig");
+
+pub const check = store_support.check;
+pub const ok = store_support.ok;
+pub const cells = store_support.cells;
 const schema = @import("../schema.zig");
 
 /// A fresh private directory holding `join.db`, removed with its SQLite
@@ -49,23 +54,6 @@ pub fn openSql(path: []const u8) !Db {
     };
 }
 
-pub fn check(label: []const u8, passed: bool) !void {
-    if (!passed) {
-        std.debug.print("check failed: {s}\n", .{label});
-        return error.CheckFailed;
-    }
-}
-
-pub fn ok(label: []const u8, result: anytype) !@FieldType(@TypeOf(result), "ok") {
-    return switch (result) {
-        .ok => |v| v,
-        .err => |e| {
-            std.debug.print("{s}: {any}\n", .{ label, e });
-            return error.UnexpectedError;
-        },
-    };
-}
-
 /// Structural equality of commissioning errors (OCaml `=`).
 pub fn errorEql(a: Commissioning.Error, b: Commissioning.Error) bool {
     if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
@@ -94,27 +82,4 @@ pub fn credentialEql(a: Commissioning.Credential, b: Commissioning.Credential) b
 
 pub fn isCredential(result: anytype, expected: Commissioning.Credential) bool {
     return result == .ok and credentialEql(result.ok, expected);
-}
-
-/// Every row of a query rendered as text (OCaml `Sqlite3.column` lists
-/// compared with `=`): integers in decimal, `'text'`, `x'hex'` blobs,
-/// `NULL`, floats as `f:<value>`; columns joined by `,`, rows ended by `;`.
-pub fn cells(arena: std.mem.Allocator, db: *Db, sql: []const u8, args: []const Db.Data) ![]const u8 {
-    var out: std.ArrayList(u8) = .empty;
-    var rows = try db.query(sql, args);
-    defer rows.deinit();
-    while (try rows.next()) {
-        for (0..rows.dataCount()) |i| {
-            if (i != 0) try out.append(arena, ',');
-            switch (rows.columnData(i)) {
-                .none, .null => try out.appendSlice(arena, "NULL"),
-                .int => |n| try out.print(arena, "{d}", .{n}),
-                .float => |f| try out.print(arena, "f:{d}", .{f}),
-                .text => |t| try out.print(arena, "'{s}'", .{t}),
-                .blob => |b| try out.print(arena, "x'{x}'", .{b}),
-            }
-        }
-        try out.append(arena, ';');
-    }
-    return out.items;
 }

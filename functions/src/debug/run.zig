@@ -15,6 +15,7 @@
 //! paused run holds its thread for as long as the client wants.
 
 const std = @import("std");
+const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const runtime = @import("../runtime.zig");
 const pool = @import("../pool.zig");
@@ -49,7 +50,7 @@ pub fn run(allocator: std.mem.Allocator, client: Channel, request: runtime.Reque
 }
 
 fn runDebugged(allocator: std.mem.Allocator, client: Channel, request: runtime.Request, options: Options, console: *Console) runtime.Outcome {
-    const started = monotonicNs();
+    const started = quickjs.monotonicNs();
     var debugged = request;
     debugged.host = null;
     debugged.store = null;
@@ -64,7 +65,7 @@ fn runDebugged(allocator: std.mem.Allocator, client: Channel, request: runtime.R
                 error.TooLarge => tooLarge(allocator, options.snapshot_limit_bytes),
                 else => runtime.Outcome.fail(allocator, .internal, "the tenant data could not be copied for the debug run"),
             };
-            outcome.duration_ns = monotonicNs() -| started;
+            outcome.duration_ns = quickjs.monotonicNs() -| started;
             return outcome;
         };
         debugged.store = &snapshot;
@@ -130,12 +131,6 @@ fn writeFinished(w: *std.Io.Writer, outcome: *const runtime.Outcome) !void {
         try w.writeAll(outcome.body);
     }
     try w.print(",\"durationMs\":{d}}}}}", .{outcome.duration_ns / std.time.ns_per_ms});
-}
-
-fn monotonicNs() u64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
 
 // --- tests ------------------------------------------------------------------

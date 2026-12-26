@@ -45,18 +45,7 @@ pub const Parsed = union(enum) {
     err: Message,
 };
 
-pub const Message = struct {
-    buf: [192]u8 = undefined,
-    len: usize = 0,
-
-    pub fn text(self: *const Message) []const u8 {
-        return self.buf[0..self.len];
-    }
-
-    fn set(self: *Message, comptime fmt: []const u8, args: anytype) void {
-        self.len = if (std.fmt.bufPrint(&self.buf, fmt, args)) |t| t.len else |_| self.buf.len;
-    }
-};
+pub const Message = @import("message.zig").Message(192);
 
 const Failure = error{Parse};
 

@@ -25,18 +25,7 @@ pub const snapshot_name = "gateways.snapshot";
 pub const lock_name = "active.lock";
 
 /// A failure message, or nothing.
-pub const Message = struct {
-    buf: [512]u8 = undefined,
-    len: usize = 0,
-
-    pub fn text(self: *const Message) []const u8 {
-        return self.buf[0..self.len];
-    }
-
-    pub fn set(self: *Message, comptime fmt: []const u8, args: anytype) void {
-        self.len = if (std.fmt.bufPrint(&self.buf, fmt, args)) |t| t.len else |_| self.buf.len;
-    }
-};
+pub const Message = @import("../../../lib/compat/message.zig").Message(512);
 
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;

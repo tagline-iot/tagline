@@ -11,6 +11,7 @@
 //! its manifest concurrency.
 
 const std = @import("std");
+const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const runtime = @import("runtime.zig");
 const sandbox = @import("sandbox.zig");
@@ -157,7 +158,7 @@ pub const Pool = struct {
         };
         job.next = null;
         job.outcome = null;
-        job.submitted_ns = monotonicNs();
+        job.submitted_ns = quickjs.monotonicNs();
         if (self.tail) |tail| tail.next = job else self.head = job;
         self.tail = job;
         self.queued += 1;
@@ -249,7 +250,7 @@ pub const Pool = struct {
     }
 
     fn run(self: *Pool, job: *Job, stores: *StoreCache, supervisor: ?*sandbox.Supervisor) void {
-        job.queue_ns = monotonicNs() -| job.submitted_ns;
+        job.queue_ns = quickjs.monotonicNs() -| job.submitted_ns;
         var request = job.request;
         request.store = null;
         const outcome = blk: {
@@ -334,12 +335,6 @@ fn countKey(buffer: []u8, parts: []const []const u8) ?[]const u8 {
         len += part.len;
     }
     return buffer[0..len];
-}
-
-fn monotonicNs() u64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts) != 0) return 0;
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
 
 // ---------------------------------------------------------------------------

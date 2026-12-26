@@ -7,6 +7,7 @@ const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const Authenticator = @import("authenticator.zig").Authenticator;
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
@@ -83,6 +84,7 @@ pub fn validateUpdate(arena: Allocator, input: ?*const Devices.DeviceUpdate) All
 }
 
 const Method = enum { list, get, create, update, delete, session };
+const rpc_names = .{ .list = "listDevices", .get = "getDevice", .create = "createDevice", .update = "updateDevice", .delete = "deleteDevice", .session = "getDeviceSession" };
 const Response = union(enum) { list: Devices.DevicePage, device: Devices.Device, deleted: void, session: Devices.DeviceSession };
 const Declared = union(enum) {
     unauthenticated: Common.Unauthenticated,
@@ -116,21 +118,21 @@ pub const Handler = struct {
 
     pub fn listDevices(self: *Handler, reply: anytype, args: Devices.DeviceService.listDevices_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .list) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.page) |page| state.page = .{ .limit = page.limit, .cursor = if (page.cursor) |c| state.arena().dupe(u8, c) catch return state.immediateFail(error.OutOfMemory) else null };
+        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
     pub fn getDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.getDevice_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .get) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = if (args.dev_eui) |e| state.arena().dupe(u8, e) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
     pub fn createDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.createDevice_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .create) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
         if (args.device) |d| state.create_input = .{
             .dev_eui = state.arena().dupe(u8, d.dev_eui) catch return state.immediateFail(error.OutOfMemory),
@@ -145,9 +147,9 @@ pub const Handler = struct {
     }
     pub fn updateDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.updateDevice_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .update) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .update) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = if (args.dev_eui) |e| state.arena().dupe(u8, e) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
         state.expected_revision = args.expected_revision;
         if (args.device) |d| state.update_input = .{
             .join_eui = state.arena().dupe(u8, d.join_eui) catch return state.immediateFail(error.OutOfMemory),
@@ -160,29 +162,24 @@ pub const Handler = struct {
     }
     pub fn deleteDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.deleteDevice_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .delete) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = if (args.dev_eui) |e| state.arena().dupe(u8, e) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
     pub fn getDeviceSession(self: *Handler, reply: anytype, args: Devices.DeviceService.getDeviceSession_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .session) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .session) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = if (args.dev_eui) |e| state.arena().dupe(u8, e) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = Devices.DeviceService, .Dispatcher = Devices.DeviceService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
         const StoreResult = Result(Response, ApiError);
         const StoreOperation = StoreCall.Operation(*Self, StoreResult, Store.Management.Error);
@@ -208,39 +205,27 @@ fn CallState(comptime Call: type) type {
         pending_error: ?ApiError = null,
         auth_pending: bool = true,
         store_pending: bool = false,
+        holds: u8 = 0,
         join_pending: bool = false,
         completed: bool = false,
         handler_done: ?*const fn (*Operation, anyerror!Result(Response, ApiError)) void = null,
         authorized: ?RequestContext.Authorized = null,
         management_context: ?Store.Management.Context = null,
 
-        fn arena(self: *Self) Allocator {
-            return self.arena_state.allocator();
-        }
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try self.arena().dupe(u8, source.api_key),
-                .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null,
-                .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null,
-                .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null,
-                .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null,
-                .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null,
-            };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const dupeOptional = Support.dupeOptional;
+        const copyPage = Support.copyPage;
+        const copyRequest = Support.copyRequest;
+        const authRetired = Support.authRetired;
+        const finishApi = Support.finishApi;
+        const finishOk = Support.finishOk;
+        const requestDone = Support.requestDone;
+        const sendOk = Support.sendOk;
+        const immediateFail = Support.immediateFail;
+        const hold = Support.hold;
+        const release = Support.release;
         fn begin(self: *Self) void {
             self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get or self.method == .session) .devices_read else .devices_write, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
-        }
-        fn isActive(self: *Self) bool {
-            const call = self.responder.call;
-            return call.generation == self.responder.generation and !call.cancel.canceled and !call.done;
-        }
-        fn authRetired(raw: *anyopaque) void {
-            const self: *Self = @ptrCast(@alignCast(raw));
-            self.auth_pending = false;
-            self.maybeDestroy();
         }
         fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
             raw.handler_done = done;
@@ -304,7 +289,7 @@ fn CallState(comptime Call: type) type {
             self.dev_eui = parsed.ok;
             self.startStore(.read, .session_read);
         }
-        fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+        pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             return switch (self.stage) {
                 .normal => switch (self.method) {
                     .list => self.readList(db),
@@ -423,7 +408,9 @@ fn CallState(comptime Call: type) type {
             };
         }
 
-        fn storageDone(raw: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+        pub fn storageDone(raw: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+            raw.hold();
+            defer raw.release();
             const result_value = result catch {
                 raw.storageFailed();
                 return;
@@ -472,20 +459,19 @@ fn CallState(comptime Call: type) type {
         }
         fn prepared(raw: ?*anyopaque, result: Result(JoinClient.Join.Credential, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             switch (result) {
                 .err => |err| {
                     self.finishError(joinError(self.arena(), err, "device_profile", self.create_input.?.device_profile_id));
-                    self.maybeDestroy();
                 },
                 .ok => |credential| {
                     self.credential_ref = self.arena().dupe(u8, credential.credential_ref) catch {
                         self.finishError(.internal);
-                        self.maybeDestroy();
                         return;
                     };
                     if (!self.operation.finished) self.startStore(.write, .create_write);
-                    self.maybeDestroy();
                 },
             }
         }
@@ -495,6 +481,8 @@ fn CallState(comptime Call: type) type {
         }
         fn activated(raw: ?*anyopaque, result: Result(JoinClient.Join.Credential, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             switch (result) {
                 .ok => self.finishOk(self.pending_response.?),
@@ -504,7 +492,6 @@ fn CallState(comptime Call: type) type {
                     self.startStore(.write, .create_rollback);
                 },
             }
-            self.maybeDestroy();
         }
         fn cleanupCreatedCredential(self: *Self) void {
             self.join_pending = true;
@@ -512,9 +499,10 @@ fn CallState(comptime Call: type) type {
         }
         fn rollbackCredentialDeleted(raw: ?*anyopaque, _: Result(void, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             self.finishError(self.pending_error orelse .internal);
-            self.maybeDestroy();
         }
         fn updateCredentialJoinEui(self: *Self) void {
             self.join_pending = true;
@@ -522,12 +510,13 @@ fn CallState(comptime Call: type) type {
         }
         fn joinEuiUpdated(raw: ?*anyopaque, result: Result(JoinClient.Join.Credential, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             switch (result) {
                 .err => self.finishError(joinError(self.arena(), result.err, "device", self.raw_eui.?)),
                 .ok => self.startStore(.write, .update_write),
             }
-            self.maybeDestroy();
         }
         fn rollbackJoinEui(self: *Self, err: ApiError) void {
             self.pending_error = err;
@@ -536,12 +525,13 @@ fn CallState(comptime Call: type) type {
         }
         fn updateRolledBack(raw: ?*anyopaque, result: Result(JoinClient.Join.Credential, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             // Preserve the storage error even if compensation also fails. The
             // latter is operationally visible through JoinService monitoring.
             _ = result;
             self.finishError(self.pending_error orelse .internal);
-            self.maybeDestroy();
         }
         fn deleteCredential(self: *Self) void {
             self.join_pending = true;
@@ -549,12 +539,13 @@ fn CallState(comptime Call: type) type {
         }
         fn credentialDeleted(raw: ?*anyopaque, result: Result(void, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             switch (result) {
                 .err => self.finishError(joinError(self.arena(), result.err, "device", self.raw_eui.?)),
                 .ok => self.startStore(.write, .delete_write),
             }
-            self.maybeDestroy();
         }
         fn storageFailed(self: *Self) void {
             self.store_pending = false;
@@ -565,13 +556,13 @@ fn CallState(comptime Call: type) type {
             } else if (self.stage == .update_write and !self.old_row.?.join_eui.eql(self.update.?.join_eui)) {
                 self.rollbackJoinEui(.{ .unavailable = .storage_unavailable });
             } else self.finishError(.{ .unavailable = .storage_unavailable });
-            self.maybeDestroy();
         }
         fn cleanupCredential(raw: ?*anyopaque, _: Result(void, JoinClient.CommissioningError)) void {
             const self: *Self = @ptrCast(@alignCast(raw.?));
+            self.hold();
+            defer self.release();
             self.join_pending = false;
             self.finishError(self.pending_error orelse .internal);
-            self.maybeDestroy();
         }
         fn startStore(self: *Self, mode: StoreCall.Mode, stage: Stage) void {
             if (mode == .write and self.management_context == null) self.management_context = StoreCallModule.managementContext(&self.authorized.?, self.service.services.clock.now(), self.service.services.random);
@@ -583,108 +574,19 @@ fn CallState(comptime Call: type) type {
                 if (stage == .update_write and !self.old_row.?.join_eui.eql(self.update.?.join_eui)) self.rollbackJoinEui(err) else self.finishError(err);
             }
         }
-        fn mapStoreError(err: Store.Management.Error) ApiError {
+        pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "device", .id = "", .field = "" }, err);
-        }
-        fn finishApi(self: *Self, err: ApiError) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .err = err });
         }
         fn finishError(self: *Self, err: ApiError) void {
             self.finishApi(err);
         }
-        fn finishOk(self: *Self, response: Response) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .ok = response });
-        }
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
-            if (self.completed) return;
-            self.completed = true;
-            if (self.isActive()) switch (outcome) {
-                .ok => |v| self.sendResponse(v),
-                .declared => |v| self.sendDeclared(v),
-                .failed => |request_id| self.responder.internalError(request_id),
-            };
-            self.maybeDestroy();
-        }
-        fn sendResponse(self: *Self, value: Response) void {
+        pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
-                .list => {
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).listDevices_reply = .{ .responder = self.responder };
-                    r.ok(value.list);
-                },
-                .get, .create, .update => {
-                    const d = value.device;
-                    switch (self.method) {
-                        .get => {
-                            var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).getDevice_reply = .{ .responder = self.responder };
-                            r.ok(d);
-                        },
-                        .create => {
-                            var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).createDevice_reply = .{ .responder = self.responder };
-                            r.ok(d);
-                        },
-                        .update => {
-                            var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).updateDevice_reply = .{ .responder = self.responder };
-                            r.ok(d);
-                        },
-                        else => unreachable,
-                    }
-                },
-                .delete => {
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).deleteDevice_reply = .{ .responder = self.responder };
-                    r.ok();
-                },
-                .session => {
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).getDeviceSession_reply = .{ .responder = self.responder };
-                    r.ok(value.session);
-                },
+                .list => self.sendOk(.list, value.list),
+                inline .get, .create, .update => |method| self.sendOk(method, value.device),
+                .delete => self.sendOk(.delete, {}),
+                .session => self.sendOk(.session, value.session),
             }
-        }
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            switch (self.method) {
-                .list => {
-                    const e = translate(Devices.DeviceService.listDevices_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).listDevices_reply = .{ .responder = self.responder };
-                    r.declared(e);
-                },
-                .get => {
-                    const e = translate(Devices.DeviceService.getDevice_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).getDevice_reply = .{ .responder = self.responder };
-                    r.declared(e);
-                },
-                .create => {
-                    const e = translate(Devices.DeviceService.createDevice_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).createDevice_reply = .{ .responder = self.responder };
-                    r.declared(e);
-                },
-                .update => {
-                    const e = translate(Devices.DeviceService.updateDevice_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).updateDevice_reply = .{ .responder = self.responder };
-                    r.declared(e);
-                },
-                .delete => {
-                    const e = translate(Devices.DeviceService.deleteDevice_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).deleteDevice_reply = .{ .responder = self.responder };
-                    r.declared(e);
-                },
-                .session => {
-                    const e = translate(Devices.DeviceService.getDeviceSession_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var r: Devices.DeviceService.AsyncDispatcher(Handler, Call).getDeviceSession_reply = .{ .responder = self.responder };
-                    r.declared(e);
-                },
-            }
-        }
-        fn immediateFail(self: *Self, err: anyerror) void {
-            self.auth_pending = false;
-            if (!self.completed) {
-                self.completed = true;
-                if (self.isActive()) self.responder.fail(err);
-            }
-            self.maybeDestroy();
-        }
-        fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending or self.store_pending or self.join_pending) return;
-            self.arena_state.deinit();
-            self.service.allocator.destroy(self);
         }
     };
 }
@@ -720,23 +622,68 @@ fn joinError(arena: Allocator, err: JoinClient.CommissioningError, resource: []c
         },
     };
 }
-fn translate(comptime Exc: type, failure: Declared) ?Exc {
-    return switch (failure) {
-        .unauthenticated => |v| make(Exc, "unauthenticated", v),
-        .denied => |v| make(Exc, "denied", v),
-        .invalid => |v| make(Exc, "invalid", v),
-        .not_found => |v| make(Exc, "not_found", v),
-        .conflict => |v| make(Exc, "conflict", v),
-        .in_use => |v| make(Exc, "in_use", v),
-        .overloaded => |v| make(Exc, "overloaded", v),
-        .unavailable => |v| make(Exc, "unavailable", v),
-    };
-}
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc {
-    if (!@hasField(Exc, field)) return null;
-    return @unionInit(Exc, field, value);
-}
 
 // PORT STATUS
 // source: vendor/tagline-idl/tagline/v1/devices.thrift (DeviceService)
 // note: implemented from contract; original OCaml source not present in this checkout.
+
+test "a created device frees its call once" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.join_pending = true;
+            state.pending_response = .deleted;
+        }
+        fn callback(state: *State) void {
+            State.activated(state, .{ .ok = undefined });
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .create, steps.prepare, steps.callback);
+}
+
+test "a refused credential frees its call once" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.join_pending = true;
+            state.raw_eui = "0102030405060708";
+        }
+        fn callback(state: *State) void {
+            State.credentialDeleted(state, .{ .err = .unavailable });
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .delete, steps.prepare, steps.callback);
+}
+
+test "storage finishing after the deadline frees the device call" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.store_pending = true;
+            state.completed = true;
+            state.operation.finished = true;
+        }
+        fn callback(state: *State) void {
+            State.storageDone(state, .{ .ok = .{ .ok = .deleted } });
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .get, steps.prepare, steps.callback);
+}
+
+test "running out of memory in a handler leaves the call to its authentication" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.auth_pending = true;
+        }
+        fn callback(state: *State) void {
+            state.immediateFail(error.OutOfMemory);
+            State.authRetired(state);
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .create, steps.prepare, steps.callback);
+}

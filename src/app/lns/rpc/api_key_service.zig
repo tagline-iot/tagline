@@ -23,6 +23,7 @@ const Timestamp = @import("timestamp.zig");
 const Validate = @import("validate.zig");
 const Result = @import("../../../lib/result.zig").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 
 pub const CreateRequest = struct {
@@ -116,6 +117,7 @@ pub fn ungrantable(principal: Principal, requested: []const Scope) ?Scope {
 }
 
 const Method = enum { list, get, create, revoke };
+const rpc_names = .{ .list = "listApiKeys", .get = "getApiKey", .create = "createApiKey", .revoke = "revokeApiKey" };
 const Response = union(enum) {
     list: Tenancy.ApiKeyPage,
     get: Tenancy.ApiKey,
@@ -154,23 +156,23 @@ pub const Handler = struct {
 
     pub fn listApiKeys(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.listApiKeys_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .list) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.page) |page| state.page = .{ .limit = page.limit, .cursor = if (page.cursor) |c| state.arena().dupe(u8, c) catch return state.immediateFail(error.OutOfMemory) else null };
+        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 
     pub fn getApiKey(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.getApiKey_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .get) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.key_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.key_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 
     pub fn createApiKey(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.createApiKey_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .create) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
         if (args.key) |key| {
             const scopes = state.arena().alloc([]const u8, key.scopes.len) catch return state.immediateFail(error.OutOfMemory);
@@ -187,22 +189,17 @@ pub const Handler = struct {
 
     pub fn revokeApiKey(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.revokeApiKey_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .revoke) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .revoke) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.key_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.key_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = Tenancy.ApiKeyService, .Dispatcher = Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
         const StoreResult = Result(Response, ApiError);
         const StoreOperation = StoreCall.Operation(*Self, StoreResult, Store.Management.Error);
@@ -231,23 +228,18 @@ fn CallState(comptime Call: type) type {
         token: ?ApiKeyModule.ApiKey = null,
         secret_hash: ?[]const u8 = null,
 
-        fn arena(self: *Self) Allocator {
-            return self.arena_state.allocator();
-        }
-
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try self.arena().dupe(u8, source.api_key),
-                .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null,
-                .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null,
-                .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null,
-                .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null,
-                .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null,
-            };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const dupeOptional = Support.dupeOptional;
+        const copyPage = Support.copyPage;
+        const copyRequest = Support.copyRequest;
+        const authRetired = Support.authRetired;
+        const startStore = Support.startStore;
+        const finishStore = Support.finishStore;
+        const finishApi = Support.finishApi;
+        const requestDone = Support.requestDone;
+        const sendOk = Support.sendOk;
+        const immediateFail = Support.immediateFail;
+        const maybeDestroy = Support.maybeDestroy;
 
         fn begin(self: *Self) void {
             self.operation.start(
@@ -266,17 +258,6 @@ fn CallState(comptime Call: type) type {
                 runAfterAuth,
                 requestDone,
             ) catch self.immediateFail(error.InvalidArgument);
-        }
-
-        fn isActive(self: *Self) bool {
-            const call = self.responder.call;
-            return call.generation == self.responder.generation and !call.cancel.canceled and !call.done;
-        }
-
-        fn authRetired(raw: *anyopaque) void {
-            const self: *Self = @ptrCast(@alignCast(raw));
-            self.auth_pending = false;
-            self.maybeDestroy();
         }
 
         fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
@@ -342,16 +323,7 @@ fn CallState(comptime Call: type) type {
             self.startStore(.write);
         }
 
-        fn startStore(self: *Self, mode: StoreCall.Mode) void {
-            self.storage = .{ .context = self, .operation = storageRun, .map_job_error = mapStoreError, .done = storageDone };
-            self.store_pending = true;
-            if (self.storage.start(&self.service.services.store, mode, self.authorized.?.trace)) |err| {
-                self.store_pending = false;
-                self.finishApi(err);
-            }
-        }
-
-        fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+        pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             return switch (self.method) {
                 .list => self.readList(db),
                 .get => self.readOne(db),
@@ -454,125 +426,26 @@ fn CallState(comptime Call: type) type {
             self.maybeDestroy();
         }
 
-        fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
-            const outcome = result catch {
-                self.handler_done.?(&self.operation, error.StorageFailed);
-                self.store_pending = false;
-                self.maybeDestroy();
-                return;
-            };
-            switch (outcome) {
-                .err => |err| self.handler_done.?(&self.operation, .{ .err = err }),
-                .ok => |inner| {
-                    if (self.method == .revoke and inner == .ok) self.service.authenticator.evict(self.id.?);
-                    switch (inner) {
-                        .ok => |value| self.handler_done.?(&self.operation, .{ .ok = value }),
-                        .err => |err| self.handler_done.?(&self.operation, .{ .err = err }),
-                    }
-                },
-            }
-            self.store_pending = false;
-            self.maybeDestroy();
+        pub fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+            if (result) |outcome| {
+                if (self.method == .revoke and outcome == .ok and outcome.ok == .ok) self.service.authenticator.evict(self.id.?);
+            } else |_| {}
+            self.finishStore(result);
         }
 
-        fn mapStoreError(err: Store.Management.Error) ApiError {
+        pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "api_key", .id = "", .field = "" }, err);
         }
 
-        fn finishApi(self: *Self, err: ApiError) void {
-            if (self.operation.finished) return;
-            self.handler_done.?(&self.operation, .{ .err = err });
-        }
-
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
-            if (self.completed) return;
-            self.completed = true;
-            if (self.isActive()) switch (outcome) {
-                .ok => |response| self.sendResponse(response),
-                .declared => |failure| self.sendDeclared(failure),
-                .failed => |request_id| self.responder.internalError(request_id),
-            };
-            self.maybeDestroy();
-        }
-
-        fn sendResponse(self: *Self, response: Response) void {
+        pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
-                .list => {
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).listApiKeys_reply = .{ .responder = self.responder };
-                    reply.ok(response.list);
-                },
-                .get => {
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).getApiKey_reply = .{ .responder = self.responder };
-                    reply.ok(response.get);
-                },
-                .create => {
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).createApiKey_reply = .{ .responder = self.responder };
-                    reply.ok(response.create);
-                },
-                .revoke => {
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).revokeApiKey_reply = .{ .responder = self.responder };
-                    reply.ok();
-                },
+                .list => self.sendOk(.list, value.list),
+                .get => self.sendOk(.get, value.get),
+                .create => self.sendOk(.create, value.create),
+                .revoke => self.sendOk(.revoke, {}),
             }
-        }
-
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            switch (self.method) {
-                .list => {
-                    const mapped = translate(Tenancy.ApiKeyService.listApiKeys_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).listApiKeys_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .get => {
-                    const mapped = translate(Tenancy.ApiKeyService.getApiKey_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).getApiKey_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .create => {
-                    const mapped = translate(Tenancy.ApiKeyService.createApiKey_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).createApiKey_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .revoke => {
-                    const mapped = translate(Tenancy.ApiKeyService.revokeApiKey_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.ApiKeyService.AsyncDispatcher(Handler, Call).revokeApiKey_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-            }
-        }
-
-        fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending or self.store_pending or self.verifier_pending) return;
-            self.arena_state.deinit();
-            self.service.allocator.destroy(self);
-        }
-
-        fn immediateFail(self: *Self, err: anyerror) void {
-            self.auth_pending = false;
-            if (!self.completed) {
-                self.completed = true;
-                if (self.isActive()) self.responder.fail(err);
-            }
-            self.maybeDestroy();
         }
     };
-}
-
-fn translate(comptime Exc: type, failure: Declared) ?Exc {
-    return switch (failure) {
-        .unauthenticated => |v| make(Exc, "unauthenticated", v),
-        .denied => |v| make(Exc, "denied", v),
-        .invalid => |v| make(Exc, "invalid", v),
-        .not_found => |v| make(Exc, "not_found", v),
-        .conflict => |v| make(Exc, "conflict", v),
-        .overloaded => |v| make(Exc, "overloaded", v),
-        .unavailable => |v| make(Exc, "unavailable", v),
-    };
-}
-
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc {
-    if (!@hasField(Exc, field)) return null;
-    return @unionInit(Exc, field, value);
 }
 
 // PORT STATUS

@@ -1,6 +1,7 @@
 //! Foreground `lns serve` coordinator for the currently ported runtime layers.
 
 const std = @import("std");
+const uv_stdin = @import("../../../lib/uv_stdin.zig");
 const Allocator = std.mem.Allocator;
 const c = @import("uv_c");
 const uv = @import("../../../lib/uv.zig");
@@ -188,14 +189,6 @@ const Serve = struct {
         self.poll_started = true;
     }
 
-    fn stdinAlloc(_: [*c]c.uv_handle_t, _: usize, buf: [*c]c.uv_buf_t) callconv(.c) void {
-        const Scratch = struct {
-            var bytes: [4096]u8 = undefined;
-        };
-        buf.*.base = &Scratch.bytes;
-        buf.*.len = Scratch.bytes.len;
-    }
-
     fn onStdin(stream: [*c]c.uv_stream_t, nread: isize, _: [*c]const c.uv_buf_t) callconv(.c) void {
         if (nread < 0) {
             const self: *Serve = @ptrCast(@alignCast(stream.*.data));
@@ -204,24 +197,7 @@ const Serve = struct {
     }
 
     fn watchStdin(self: *Serve) void {
-        const stream: *c.uv_stream_t = switch (c.uv_guess_handle(0)) {
-            c.UV_TTY => blk: {
-                if (c.uv_tty_init(&self.loop, &self.stdin_tty, 0, 1) != 0) return self.requestStop();
-                break :blk @ptrCast(&self.stdin_tty);
-            },
-            c.UV_NAMED_PIPE => blk: {
-                if (c.uv_pipe_init(&self.loop, &self.stdin_pipe, 0) != 0) return self.requestStop();
-                if (c.uv_pipe_open(&self.stdin_pipe, 0) != 0) {
-                    c.uv_close(@ptrCast(&self.stdin_pipe), null);
-                    return self.requestStop();
-                }
-                break :blk @ptrCast(&self.stdin_pipe);
-            },
-            else => return self.requestStop(),
-        };
-        stream.data = self;
-        self.stdin_stream = stream;
-        if (c.uv_read_start(stream, stdinAlloc, onStdin) != 0) self.requestStop();
+        uv_stdin.watch(&self.loop, &self.stdin_tty, &self.stdin_pipe, self, onStdin, &self.stdin_stream) catch self.requestStop();
     }
 
     fn sampleGpsAnchor(self: *Serve, mono_ns: i64) ?ClassB.Anchor {

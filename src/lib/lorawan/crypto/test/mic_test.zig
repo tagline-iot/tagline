@@ -2,14 +2,9 @@
 
 const std = @import("std");
 const crypto = @import("../../crypto.zig");
+const hex = @import("hex.zig").hex;
 const Key = crypto.Key;
 const Mic = crypto.Mic;
-
-fn hex(comptime text: []const u8) [text.len / 2]u8 {
-    var out: [text.len / 2]u8 = undefined;
-    _ = std.fmt.hexToBytes(&out, text) catch unreachable;
-    return out;
-}
 
 fn key(comptime text: []const u8) Key {
     return Key.ofString(&hex(text)).ok;

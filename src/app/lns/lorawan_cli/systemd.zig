@@ -22,18 +22,7 @@ pub const Inherited = struct {
     address: std.c.sockaddr.storage,
 };
 
-pub const Message = struct {
-    buf: [512]u8 = undefined,
-    len: usize = 0,
-
-    pub fn text(self: *const Message) []const u8 {
-        return self.buf[0..self.len];
-    }
-
-    pub fn set(self: *Message, comptime fmt: []const u8, args: anytype) void {
-        self.len = if (std.fmt.bufPrint(&self.buf, fmt, args)) |t| t.len else |_| self.buf.len;
-    }
-};
+pub const Message = @import("handover.zig").Message;
 
 pub const Taken = union(enum) { ok: Inherited, err: Message };
 

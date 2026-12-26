@@ -37,6 +37,13 @@ const PayloadSchemaRef = domain.PayloadSchemaRef;
 const PayloadBindingKey = domain.PayloadBinding;
 const rows_mod = @import("rows.zig");
 const payload_refs = @import("payload_refs.zig");
+const common = @import("common.zig");
+const storageFail = common.storageFail;
+const collect = common.collect;
+const inTx = common.inTx;
+const jsonString = common.jsonString;
+const euiText = common.euiText;
+const decimal = common.decimal;
 
 pub const Error = union(enum) {
     not_found,
@@ -98,11 +105,6 @@ fn resource(arena: Allocator, id: ResourceId) Allocator.Error!Data {
     return Db.text(try arena.dupe(u8, id.toString()));
 }
 
-fn euiText(arena: Allocator, id: Eui64) Allocator.Error![]const u8 {
-    const s = id.toString();
-    return arena.dupe(u8, &s);
-}
-
 fn eui(arena: Allocator, id: Eui64) Allocator.Error!Data {
     return Db.text(try euiText(arena, id));
 }
@@ -140,10 +142,6 @@ fn revisionText(arena: Allocator, r: Revision) Allocator.Error![]const u8 {
     return arena.dupe(u8, r.toString(&buf));
 }
 
-fn storageFail(db: *Db, message: []const u8) error{Db} {
-    return db.fail(Db.Error.storageText(message));
-}
-
 /// OCaml `checked`: a persisted value that does not decode is a storage
 /// failure.
 fn checked(db: *Db, comptime T: type, decoded: Result(T, rows_mod.Error)) error{Db}!T {
@@ -165,24 +163,6 @@ fn one(comptime T: type, items: []const T) Result(T, Error) {
         1 => .{ .ok = items[0] },
         else => .{ .err = .unavailable },
     };
-}
-
-/// OCaml `query`: read every row with `reader.read(arena, rows)`.
-fn collect(comptime T: type, arena: Allocator, db: *Db, sql: []const u8, args: []const Data, reader: anytype) Fault![]T {
-    var rows = try db.query(sql, args);
-    defer rows.deinit();
-    var out: std.ArrayList(T) = .empty;
-    while (try rows.next()) try out.append(arena, try reader.read(arena, &rows));
-    return out.items;
-}
-
-/// OCaml `Storage.Db.tx`: commit when `f` returns, roll back on a fault.
-fn inTx(db: *Db, comptime T: type, comptime f: anytype, args: anytype) Fault!T {
-    try db.begin();
-    errdefer db.rollback();
-    const result = try @call(.auto, f, args);
-    try db.commit();
-    return result;
 }
 
 fn startsWith(s: []const u8, prefix: []const u8) bool {
@@ -212,13 +192,6 @@ fn protectResult(db: *Db, comptime T: type, deleting: bool, result: Fault!Result
 }
 
 const sql_time = "strftime('%Y-%m-%d %H:%M:%f', ? / 1000.0, 'unixepoch')";
-
-fn jsonString(db: *Db, arena: Allocator, value: yojson.Value) Fault![]const u8 {
-    return yojson.toString(arena, value) catch |e| switch (e) {
-        error.OutOfMemory => error.OutOfMemory,
-        error.NonStandardFloat => storageFail(db, "Yojson.Json_error"),
-    };
-}
 
 fn audit(db: *Db, arena: Allocator, tenant: TenantId, context: Context, action: []const u8, table: []const u8, id: []const u8, rev: Revision, fields: []const []const u8) Fault!void {
     const names = try arena.alloc(yojson.Value, fields.len);
@@ -334,10 +307,6 @@ fn idempotent(
 
 fn invalidReceipt(db: *Db) error{Db} {
     return storageFail(db, "invalid management receipt");
-}
-
-fn decimal(arena: Allocator, n: i64) Allocator.Error![]const u8 {
-    return std.fmt.allocPrint(arena, "{d}", .{n});
 }
 
 fn encodeValue(db: *Db, arena: Allocator, value: Data) Fault!yojson.Value {
@@ -522,7 +491,7 @@ fn Repo(comptime Key: type, comptime Row: type, comptime spec: Spec) type {
         }
 
         const row_reader = struct {
-            fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!Row {
+            pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!Row {
                 return checked(rows.db, Row, try Row.ofRow(arena, rows));
             }
         }{};
@@ -540,7 +509,7 @@ fn Repo(comptime Key: type, comptime Row: type, comptime spec: Spec) type {
         const KeyedRow = Keyed([]const u8, Row);
 
         const keyed_reader = struct {
-            fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!KeyedRow {
+            pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!KeyedRow {
                 const id = try arena.dupe(u8, rows.columnText(rows.dataCount() - 1));
                 return .{ .key = id, .row = try checked(rows.db, Row, try Row.ofRow(arena, rows)) };
             }
@@ -591,7 +560,7 @@ fn Repo(comptime Key: type, comptime Row: type, comptime spec: Spec) type {
         }
 
         const values_reader = struct {
-            fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault![]const Data {
+            pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault![]const Data {
                 const values = try arena.alloc(Data, rows.dataCount());
                 for (values, 0..) |*v, i| v.* = switch (rows.columnData(i)) {
                     .text => |s| Db.text(try arena.dupe(u8, s)),
@@ -668,7 +637,7 @@ fn Repo(comptime Key: type, comptime Row: type, comptime spec: Spec) type {
         }
 
         const revision_reader = struct {
-            fn read(_: @This(), _: Allocator, rows: *const Db.Rows) Fault!Revision {
+            pub fn read(_: @This(), _: Allocator, rows: *const Db.Rows) Fault!Revision {
                 return revision(rows.db, rows.columnInt(0));
             }
         }{};
@@ -1238,7 +1207,7 @@ pub const DeviceSessions = struct {
             };
         }
 
-        fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!DeviceSession {
+        pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!DeviceSession {
             const db = rows.db;
             const device_class = if (std.mem.eql(u8, rows.columnText(10), "A")) domain.ClassC.ProfileClass.a else if (std.mem.eql(u8, rows.columnText(10), "B")) domain.ClassC.ProfileClass.b else if (std.mem.eql(u8, rows.columnText(10), "C")) domain.ClassC.ProfileClass.c else return storageFail(db, "invalid device class");
             const class_b = if (try optionalInt(rows, 11)) |value| switch (value) {
@@ -1937,7 +1906,7 @@ pub const PayloadBinding = struct {
 
     const ListReader = struct {
         device_profile_id: ResourceId,
-        fn read(self: @This(), arena: Allocator, rows: *const Db.Rows) Fault!Entry {
+        pub fn read(self: @This(), arena: Allocator, rows: *const Db.Rows) Fault!Entry {
             const db = rows.db;
             const key = PayloadBindingKey.make(self.device_profile_id, try direction(db, rows.columnText(0)), rows.columnInt(1)) catch
                 return storageFail(db, "invalid persisted management value");

@@ -12,6 +12,8 @@
 //! access.
 
 const std = @import("std");
+const unixMs = @import("clock.zig").unixMs;
+const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const envelope = @import("envelope.zig");
 const manifest_mod = @import("manifest.zig");
@@ -293,7 +295,7 @@ pub const CallTimings = struct {
 
     /// Starts timing one call; `end` adds it. With no timings, does nothing.
     pub fn start(self: ?*CallTimings, kind: CallKind) Call {
-        return .{ .timings = self, .kind = kind, .started = if (self != null) monotonicNs() else 0 };
+        return .{ .timings = self, .kind = kind, .started = if (self != null) quickjs.monotonicNs() else 0 };
     }
 
     pub const Call = struct {
@@ -303,16 +305,10 @@ pub const CallTimings = struct {
 
         pub fn end(self: Call) void {
             const timings = self.timings orelse return;
-            timings.add(self.kind, monotonicNs() -| self.started);
+            timings.add(self.kind, quickjs.monotonicNs() -| self.started);
         }
     };
 };
-
-fn monotonicNs() u64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
 
 pub const Host = struct {
     ptr: *anyopaque,
@@ -1006,10 +1002,4 @@ test "event ids sort by publish order" {
     const later = orderedEventId(1001);
     try std.testing.expect(std.mem.lessThan(u8, &first, &second) and std.mem.lessThan(u8, &second, &later));
     for (first) |byte| try std.testing.expect(std.ascii.isHex(byte));
-}
-
-fn unixMs() i64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(std.c.CLOCK.REALTIME, &ts) != 0) return 0;
-    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
 }

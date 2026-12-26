@@ -1,6 +1,6 @@
 //! Platform admin management for Basic Station mTLS material.
 const std = @import("std");
-const builtin = @import("builtin");
+const config_mod = @import("../../config.zig");
 const context_mod = @import("../../../lib/http/context.zig");
 
 const Request = struct {
@@ -67,7 +67,7 @@ pub fn generate(ctx: *context_mod.Context) !void {
 
     var io_backend = std.Io.Threaded.init(ctx.allocator, .{});
     defer io_backend.deinit();
-    var env_map = try currentEnvMap(ctx.allocator);
+    var env_map = try config_mod.currentEnvMap(ctx.allocator);
     defer env_map.deinit();
     try env_map.put("TAGLINE_LNS_DIR", dir);
     try env_map.put("TAGLINE_LNS_STATION_PUBLIC_URI", uri);
@@ -114,11 +114,4 @@ fn fileExists(allocator: std.mem.Allocator, dir: []const u8, name: []const u8) b
     defer file.close(io_backend.io());
     const stat = file.stat(io_backend.io()) catch return false;
     return stat.kind == .file;
-}
-fn currentEnvMap(allocator: std.mem.Allocator) !std.process.Environ.Map {
-    const environ = switch (builtin.os.tag) {
-        .windows => std.process.Environ{ .block = .global },
-        else => std.process.Environ{ .block = .{ .slice = std.mem.span(std.c.environ) } },
-    };
-    return std.process.Environ.createMap(environ, allocator);
 }

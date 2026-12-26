@@ -11,29 +11,17 @@ const std = @import("std");
 const functions = @import("functions");
 
 const context_mod = @import("../../../lib/http/context.zig");
-const response_mod = @import("../../../lib/http/response.zig");
+const support = @import("../functions_support.zig");
 const service_mod = @import("../../functions/service.zig");
 const time_mod = @import("../../../lib/time.zig");
 
 const Context = context_mod.Context;
+const service = support.service;
+const unavailable = support.unavailable;
+const fail = support.fail;
+const params = support.params;
 
 pub const max_spec_bytes = 64 * 1024;
-
-fn service(ctx: *Context) ?*service_mod.Service {
-    return ctx.services.functions;
-}
-
-fn unavailable(ctx: *Context) !void {
-    try ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "functions_unavailable", .message = "the functions runtime is not running" });
-}
-
-fn fail(ctx: *Context, status: response_mod.Status, code: []const u8, message: []const u8) !void {
-    try ctx.res.setJsonStatus(status, .{ .@"error" = code, .message = message });
-}
-
-fn params(ctx: *Context) ?struct { tenant: []const u8, name: []const u8 } {
-    return .{ .tenant = ctx.param("tenant") orelse return null, .name = ctx.param("name") orelse return null };
-}
 
 pub fn put(ctx: *Context) !void {
     const workers = service(ctx) orelse return unavailable(ctx);

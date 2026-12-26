@@ -10,6 +10,7 @@
 //! most QoS 1, so a broker never sends QoS 2).
 
 const std = @import("std");
+const time_mod = @import("../../lib/time.zig");
 const builtin = @import("builtin");
 const functions = @import("functions");
 const source_mod = @import("source.zig");
@@ -145,7 +146,7 @@ pub const MqttSource = struct {
         encodeConnect(&packet.writer, self.client_id, @intCast(@divExact(self.keepalive_ms, std.time.ms_per_s)), self.clean_session) catch return error.OutOfMemory;
         try self.sendAll(packet.written());
 
-        const deadline = monotonicMs() + connect_timeout_ms;
+        const deadline = time_mod.monotonicMs() + connect_timeout_ms;
         const connack = (try self.readPacket(deadline)) orelse return error.ConnectTimeout;
         if (connack.kind != 2 or connack.body.len != 2) return error.ProtocolViolation;
         switch (connack.body[1]) {
@@ -169,7 +170,7 @@ pub const MqttSource = struct {
             self.consume(self.returned_len);
             self.returned_len = 0;
         }
-        const deadline = monotonicMs() + timeout_ms;
+        const deadline = time_mod.monotonicMs() + timeout_ms;
         while (true) {
             const packet = (try self.readPacket(deadline)) orelse return null;
             switch (packet.kind) {
@@ -197,12 +198,12 @@ pub const MqttSource = struct {
     }
 
     pub fn keepalive(self: *MqttSource) Error!void {
-        if (monotonicMs() - self.last_sent_ms >= @divFloor(self.keepalive_ms, 2)) try self.ping();
+        if (time_mod.monotonicMs() - self.last_sent_ms >= @divFloor(self.keepalive_ms, 2)) try self.ping();
     }
 
     fn ping(self: *MqttSource) Error!void {
         try self.sendAll(&.{ 0xc0, 0x00 });
-        if (self.ping_sent_ms == null) self.ping_sent_ms = monotonicMs();
+        if (self.ping_sent_ms == null) self.ping_sent_ms = time_mod.monotonicMs();
     }
 
     fn consume(self: *MqttSource, len: usize) void {
@@ -218,7 +219,7 @@ pub const MqttSource = struct {
     fn readPacket(self: *MqttSource, deadline: i64) Error!?Packet {
         while (true) {
             if (try parsePacket(self.rx.items[self.rx_start..])) |packet| return packet;
-            const now = monotonicMs();
+            const now = time_mod.monotonicMs();
             if (self.ping_sent_ms) |sent| {
                 if (now - sent >= self.keepalive_ms) return error.KeepaliveTimeout;
             }
@@ -269,7 +270,7 @@ pub const MqttSource = struct {
                 else => return error.ConnectionClosed,
             }
         }
-        self.last_sent_ms = monotonicMs();
+        self.last_sent_ms = time_mod.monotonicMs();
     }
 };
 
@@ -428,12 +429,6 @@ fn attempt(fd: std.c.fd_t, address: *const std.c.sockaddr, length: std.c.socklen
         .TIMEDOUT => error.ConnectTimeout,
         else => error.SocketFailed,
     };
-}
-
-fn monotonicMs() i64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
-    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
 }
 
 test "packets encode and parse as MQTT 3.1.1" {

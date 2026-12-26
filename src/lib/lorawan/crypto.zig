@@ -22,16 +22,13 @@ fn keyArray(key: []const u8) Error![16]u8 {
     if (key.len != 16) return error.InvalidKeyLength;
     return key[0..16].*;
 }
-fn constantTimeEqual(a: []const u8, b: []const u8) bool {
+/// Compare in time that depends only on the length.
+pub fn ctEqual(a: []const u8, b: []const u8) bool {
     if (a.len != b.len) return false;
     var diff: u8 = 0;
     for (a, b) |x, y| diff |= x ^ y;
     return diff == 0;
 }
-pub fn ctEqual(a: []const u8, b: []const u8) bool {
-    return constantTimeEqual(a, b);
-}
-
 pub fn aes128Cmac(out: *[16]u8, key: []const u8, message: []const u8) Error!void {
     const k = try keyArray(key);
     cmac(out, k, message);

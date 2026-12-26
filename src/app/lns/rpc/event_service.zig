@@ -11,6 +11,7 @@ const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const Authenticator = @import("authenticator.zig").Authenticator;
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
@@ -165,9 +166,9 @@ pub const Handler = struct {
 
     pub fn poll(self: *Handler, reply: anytype, args: Traffic.EventService.poll_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .poll) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .poll) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.after_cursor_input = if (args.after_cursor) |v| state.arena().dupe(u8, v) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.after_cursor_input = state.dupeOptional(args.after_cursor) catch return state.immediateFail(error.OutOfMemory);
         state.max_events_input = args.max_events;
         state.wait_ms_input = args.wait_ms;
         state.begin();
@@ -175,14 +176,15 @@ pub const Handler = struct {
 
     pub fn listEvents(self: *Handler, reply: anytype, args: Traffic.EventService.listEvents_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .list_audit) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list_audit) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.page) |page| state.page = .{ .limit = page.limit, .cursor = if (page.cursor) |c| state.arena().dupe(u8, c) catch return state.immediateFail(error.OutOfMemory) else null };
+        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
 const Method = enum { poll, list_audit };
+const rpc_names = .{ .poll = "poll", .list_audit = "listEvents" };
 const Response = union(enum) { batch: Traffic.EventBatch, audit_page: Traffic.AuditEventPage };
 const Declared = union(enum) {
     unauthenticated: Common.Unauthenticated,
@@ -192,17 +194,12 @@ const Declared = union(enum) {
     unavailable: Common.Unavailable,
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 const PollStage = enum { initial, recheck };
 
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = Traffic.EventService, .Dispatcher = Traffic.EventService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
         const StoreResult = Result(Response, ApiError);
         const StoreOperation = StoreCall.Operation(*Self, StoreResult, Store.Management.Error);
@@ -230,37 +227,27 @@ fn CallState(comptime Call: type) type {
         timed_out: bool = false,
         auth_pending: bool = true,
         store_pending: bool = false,
+        holds: u8 = 0,
         completed: bool = false,
         handler_done: ?*const fn (*Operation, anyerror!Result(Response, ApiError)) void = null,
         authorized: ?RequestContext.Authorized = null,
 
-        fn arena(self: *Self) Allocator {
-            return self.arena_state.allocator();
-        }
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try self.arena().dupe(u8, source.api_key),
-                .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null,
-                .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null,
-                .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null,
-                .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null,
-                .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null,
-            };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const dupeOptional = Support.dupeOptional;
+        const copyPage = Support.copyPage;
+        const copyRequest = Support.copyRequest;
+        const isActive = Support.isActive;
+        const authRetired = Support.authRetired;
+        const startStore = Support.startStore;
+        const finishApi = Support.finishApi;
+        const finishOk = Support.finishOk;
+        const sendOutcome = Support.sendOutcome;
+        const sendOk = Support.sendOk;
+        const maybeDestroy = Support.maybeDestroy;
+        const hold = Support.hold;
+        const release = Support.release;
         fn begin(self: *Self) void {
             self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, .events_read, Request.connectionLimiter(self.responder.call.connection_context), if (self.method == .poll) 40 else null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
-        }
-        fn isActive(self: *Self) bool {
-            const call = self.responder.call;
-            return call.generation == self.responder.generation and !call.cancel.canceled and !call.done;
-        }
-        fn authRetired(raw: *anyopaque) void {
-            const self: *Self = @ptrCast(@alignCast(raw));
-            self.auth_pending = false;
-            self.maybeDestroy();
         }
         fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
             raw.handler_done = done;
@@ -286,22 +273,14 @@ fn CallState(comptime Call: type) type {
             self.limit = @intCast(max_events);
             self.wait_ms = self.wait_ms_input orelse return self.finishApi(ApiError.invalidArg("wait_ms", "missing"));
             if (self.wait_ms < 0 or self.wait_ms > 30_000) return self.finishApi(ApiError.invalidArg("wait_ms", "out_of_range"));
-            self.startStore();
+            self.startStore(.read);
         }
         fn startAuditList(self: *Self) void {
             const page = self.service.cursors.page(self.arena(), audit_stream, self.authorized.?.tenant.toString(), if (self.page) |p| p else null) catch return self.immediateFail(error.OutOfMemory);
             if (page == .err) return self.finishApi(page.err);
-            self.startStore();
+            self.startStore(.read);
         }
-        fn startStore(self: *Self) void {
-            self.storage = .{ .context = self, .operation = storageRun, .map_job_error = mapStoreError, .done = storageDone };
-            self.store_pending = true;
-            if (self.storage.start(&self.service.services.store, .read, self.authorized.?.trace)) |err| {
-                self.store_pending = false;
-                self.finishApi(err);
-            }
-        }
-        fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+        pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             return switch (self.method) {
                 .poll => self.readBatch(db),
                 .list_audit => self.readAuditList(db),
@@ -332,8 +311,12 @@ fn CallState(comptime Call: type) type {
             const finished = try self.service.cursors.finish(Traffic.AuditEvent, self.arena(), audit_stream, self.authorized.?.tenant.toString(), page.ok.limit, rows);
             return .{ .ok = .{ .ok = .{ .audit_page = .{ .events = finished.items, .next_cursor = finished.next_cursor } } } };
         }
-        fn storageDone(raw: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+        pub fn storageDone(raw: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+            raw.hold();
+            defer raw.release();
             raw.store_pending = false;
+            // Past its deadline there is no one to answer or to poll for.
+            if (raw.operation.finished) return;
             const outer = result catch {
                 raw.finishApi(.{ .unavailable = .storage_unavailable });
                 return;
@@ -357,10 +340,10 @@ fn CallState(comptime Call: type) type {
                         self.waiting = true;
                         Request.clock(self.service.request_env).sleep(&self.timer, @as(u64, @intCast(self.wait_ms)) * 1_000_000);
                         self.poll_stage = .recheck;
-                        self.startStore();
+                        self.startStore(.read);
                     } else if (self.wake_pending) {
                         self.wake_pending = false;
-                        self.startStore();
+                        self.startStore(.read);
                     }
                 },
             }
@@ -373,7 +356,7 @@ fn CallState(comptime Call: type) type {
             if (!self.waiting or self.operation.finished) return;
             if (self.store_pending) {
                 self.wake_pending = true;
-            } else self.startStore();
+            } else self.startStore(.read);
         }
         fn timerFired(task: *AsyncCore.Task) void {
             const timer: *AsyncCore.Clock.Timer = @fieldParentPtr("task", task);
@@ -390,53 +373,24 @@ fn CallState(comptime Call: type) type {
             }
             Request.clock(self.service.request_env).cancel(&self.timer);
         }
-        fn mapStoreError(err: Store.Management.Error) ApiError {
+        pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "event", .id = "", .field = "" }, err);
-        }
-        fn finishApi(self: *Self, err: ApiError) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .err = err });
-        }
-        fn finishOk(self: *Self, response: Response) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .ok = response });
         }
         fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
             if (self.completed) return;
             self.completed = true;
             self.cleanupWait();
-            if (self.isActive()) switch (outcome) {
-                .ok => |v| self.sendResponse(v),
-                .declared => |v| self.sendDeclared(v),
-                .failed => |request_id| self.responder.internalError(request_id),
-            };
+            self.sendOutcome(outcome);
             self.maybeDestroy();
         }
-        fn sendResponse(self: *Self, response: Response) void {
+        pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
-                .poll => {
-                    var reply: Traffic.EventService.AsyncDispatcher(Handler, Call).poll_reply = .{ .responder = self.responder };
-                    reply.ok(response.batch);
-                },
-                .list_audit => {
-                    var reply: Traffic.EventService.AsyncDispatcher(Handler, Call).listEvents_reply = .{ .responder = self.responder };
-                    reply.ok(response.audit_page);
-                },
-            }
-        }
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            switch (self.method) {
-                .poll => {
-                    const exc = translate(Traffic.EventService.poll_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Traffic.EventService.AsyncDispatcher(Handler, Call).poll_reply = .{ .responder = self.responder };
-                    reply.declared(exc);
-                },
-                .list_audit => {
-                    const exc = translate(Traffic.EventService.listEvents_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Traffic.EventService.AsyncDispatcher(Handler, Call).listEvents_reply = .{ .responder = self.responder };
-                    reply.declared(exc);
-                },
+                .poll => self.sendOk(.poll, value.batch),
+                .list_audit => self.sendOk(.list_audit, value.audit_page),
             }
         }
         fn immediateFail(self: *Self, err: anyerror) void {
+            if (self.handler_done) |_| return Support.immediateFail(self, err);
             self.auth_pending = false;
             if (!self.completed) {
                 self.completed = true;
@@ -444,11 +398,6 @@ fn CallState(comptime Call: type) type {
             }
             self.cleanupWait();
             self.maybeDestroy();
-        }
-        fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending or self.store_pending or self.waiting) return;
-            self.arena_state.deinit();
-            self.service.allocator.destroy(self);
         }
 
         const EventRow = struct { high_water: i64, sequence: ?i64, event: ?Traffic.Event };
@@ -528,22 +477,24 @@ fn CallState(comptime Call: type) type {
     };
 }
 
-fn translate(comptime Exc: type, failure: Declared) ?Exc {
-    return switch (failure) {
-        .unauthenticated => |v| make(Exc, "unauthenticated", v),
-        .denied => |v| make(Exc, "denied", v),
-        .invalid => |v| make(Exc, "invalid", v),
-        .overloaded => |v| make(Exc, "overloaded", v),
-        .unavailable => |v| make(Exc, "unavailable", v),
-    };
-}
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc {
-    if (!@hasField(Exc, field)) return null;
-    return @unionInit(Exc, field, value);
-}
-
 // PORT STATUS
 // source: lib/lns_rpc/event_service.ml (+ .mli)
 // todos: 0    confidence: medium
 // note: Pollers is a single-loop waiter list; committed-event notifications
 //       wake tenant waiters and each waiter rechecks durable SQLite state.
+
+test "storage finishing after the deadline frees the event call" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.store_pending = true;
+            state.completed = true;
+            state.operation.finished = true;
+        }
+        fn callback(state: *State) void {
+            State.storageDone(state, .{ .ok = .{ .ok = .{ .batch = .{ .events = &.{}, .next_cursor = "", .truncated = false } } } });
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .poll, steps.prepare, steps.callback);
+}

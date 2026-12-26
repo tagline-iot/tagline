@@ -9,6 +9,7 @@ const Rows = @import("../store/rows.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const Authenticator = @import("authenticator.zig").Authenticator;
+const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
@@ -25,6 +26,7 @@ const Thrift = @import("../../../lib/thrift/wire.zig");
 const Yojson = @import("../../../lib/compat/yojson.zig");
 
 const Method = enum { list, get, create, update, delete };
+const rpc_names = .{ .list = "listUsers", .get = "getUser", .create = "createUser", .update = "updateUser", .delete = "deleteUser" };
 const Response = union(enum) { list: Tenancy.UserPage, user: Tenancy.User, deleted: void };
 const Declared = union(enum) {
     unauthenticated: Common.Unauthenticated,
@@ -124,21 +126,21 @@ pub const Handler = struct {
 
     pub fn listUsers(self: *Handler, reply: anytype, args: Tenancy.UserService.listUsers_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .list) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.page) |page| state.page = .{ .limit = page.limit, .cursor = if (page.cursor) |c| state.arena().dupe(u8, c) catch return state.immediateFail(error.OutOfMemory) else null };
+        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
     pub fn getUser(self: *Handler, reply: anytype, args: Tenancy.UserService.getUser_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .get) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.user_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.user_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
     pub fn createUser(self: *Handler, reply: anytype, args: Tenancy.UserService.createUser_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .create) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
         if (args.user) |input| state.create_input = .{
             .email = state.arena().dupe(u8, input.email) catch return state.immediateFail(error.OutOfMemory),
@@ -151,9 +153,9 @@ pub const Handler = struct {
     }
     pub fn updateUser(self: *Handler, reply: anytype, args: Tenancy.UserService.updateUser_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .update) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .update) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.user_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.user_id) catch return state.immediateFail(error.OutOfMemory);
         state.expected_revision = args.expected_revision;
         if (args.user) |input| state.update_input = .{
             .email = state.arena().dupe(u8, input.email) catch return state.immediateFail(error.OutOfMemory),
@@ -166,22 +168,17 @@ pub const Handler = struct {
     }
     pub fn deleteUser(self: *Handler, reply: anytype, args: Tenancy.UserService.deleteUser_args) void {
         const Call = @TypeOf(reply.responder.call.*);
-        const state = allocateState(Call, self.service, reply.responder, .delete) catch |err| return reply.fail(err);
+        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
         state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.user_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null;
+        state.raw_id = state.dupeOptional(args.user_id) catch return state.immediateFail(error.OutOfMemory);
         state.begin();
     }
 };
 
-fn allocateState(comptime Call: type, service: *Service, responder: Thrift.Rpc.Responder(Call), method: Method) Allocator.Error!*CallState(Call) {
-    const state = try service.allocator.create(CallState(Call));
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
-    return state;
-}
-
 fn CallState(comptime Call: type) type {
     return struct {
         const Self = @This();
+        const Support = call_support.Lifecycle(Self, .{ .Response = Response, .Declared = Declared, .Rpc = Tenancy.UserService, .Dispatcher = Tenancy.UserService.AsyncDispatcher(Handler, Call) }, rpc_names);
         const Operation = Request.Operation(*Self, Response, Declared);
         const StoreResult = Result(Response, ApiError);
         const StoreOperation = StoreCall.Operation(*Self, StoreResult, Store.Management.Error);
@@ -209,39 +206,28 @@ fn CallState(comptime Call: type) type {
         management_context: ?Store.Management.Context = null,
         auth_pending: bool = true,
         store_pending: bool = false,
+        holds: u8 = 0,
         verifier_pending: bool = false,
         completed: bool = false,
         handler_done: ?Operation.HandlerDone = null,
         authorized: ?RequestContext.Authorized = null,
 
-        fn arena(self: *Self) Allocator {
-            return self.arena_state.allocator();
-        }
-        fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try self.arena().create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try self.arena().dupe(u8, source.api_key),
-                .request_id = if (source.request_id) |v| try self.arena().dupe(u8, v) else null,
-                .idempotency_key = if (source.idempotency_key) |v| try self.arena().dupe(u8, v) else null,
-                .acting_tenant_id = if (source.acting_tenant_id) |v| try self.arena().dupe(u8, v) else null,
-                .traceparent = if (source.traceparent) |v| try self.arena().dupe(u8, v) else null,
-                .tracestate = if (source.tracestate) |v| try self.arena().dupe(u8, v) else null,
-            };
-            self.request_context = copy;
-        }
+        const arena = Support.arena;
+        const dupeOptional = Support.dupeOptional;
+        const copyPage = Support.copyPage;
+        const copyRequest = Support.copyRequest;
+        const authRetired = Support.authRetired;
+        const startStore = Support.startStore;
+        const finishStore = Support.finishStore;
+        const finishApi = Support.finishApi;
+        const requestDone = Support.requestDone;
+        const sendOk = Support.sendOk;
+        const immediateFail = Support.immediateFail;
+        const hold = Support.hold;
+        const release = Support.release;
         fn begin(self: *Self) void {
             const scope: ?Scope = if (self.method == .list or self.method == .get) .users_read else .users_write;
             self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, scope, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
-        }
-        fn isActive(self: *Self) bool {
-            const call = self.responder.call;
-            return call.generation == self.responder.generation and !call.cancel.canceled and !call.done;
-        }
-        fn authRetired(raw: *anyopaque) void {
-            const self: *Self = @ptrCast(@alignCast(raw));
-            self.auth_pending = false;
-            self.maybeDestroy();
         }
         fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
             raw.handler_done = done;
@@ -315,30 +301,22 @@ fn CallState(comptime Call: type) type {
             self.verifier.start(self.service.services, self.arena(), .password, self.password_input.?, self, verifierDone);
         }
         fn verifierDone(self: *Self, result: anyerror![]const u8) void {
+            self.hold();
+            defer self.release();
             self.verifier_pending = false;
             const hash = result catch {
                 self.finishApi(.internal);
-                self.maybeDestroy();
                 return;
             };
             self.password_hash = hash;
             if (!self.operation.finished) self.startStore(if (self.method == .create) .write else .write);
-            self.maybeDestroy();
         }
         fn delete(self: *Self) void {
             if (!self.parseId()) return;
             self.management_context = StoreCallModule.managementContext(&self.authorized.?, self.service.services.clock.now(), self.service.services.random);
             self.startStore(.write);
         }
-        fn startStore(self: *Self, mode: StoreCall.Mode) void {
-            self.storage = .{ .context = self, .operation = storageRun, .map_job_error = mapStoreError, .done = storageDone };
-            self.store_pending = true;
-            if (self.storage.start(&self.service.services.store, mode, self.authorized.?.trace)) |err| {
-                self.store_pending = false;
-                self.finishApi(err);
-            }
-        }
-        fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+        pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             return switch (self.method) {
                 .list => self.readList(db),
                 .get => self.readOne(db),
@@ -444,133 +422,36 @@ fn CallState(comptime Call: type) type {
                 .err => |err| if (err == .resource_in_use) .{ .ok = .{ .err = .{ .resource_in_use = try self.referencingKeys(db) } } } else .{ .ok = .{ .err = ApiErrors.ofManagement(.{ .resource = "user", .id = self.raw_id.?, .field = "user_id" }, err) } },
             };
         }
-        fn mapStoreError(err: Store.Management.Error) ApiError {
+        pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "user", .id = "", .field = "user" }, err);
         }
-        fn storageDone(raw: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
-            raw.store_pending = false;
-            const outer = result catch {
-                raw.finishApi(.{ .unavailable = .storage_unavailable });
-                raw.maybeDestroy();
-                return;
-            };
-            switch (outer) {
-                .err => |err| raw.finishApi(err),
-                .ok => switch (outer.ok) {
-                    .err => |err| raw.finishApi(err),
-                    .ok => |value| raw.finishOk(value),
-                },
-            }
-            raw.maybeDestroy();
+        pub fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+            self.finishStore(result catch .{ .err = .{ .unavailable = .storage_unavailable } });
         }
-        fn finishApi(self: *Self, err: ApiError) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .err = err });
-        }
-        fn finishOk(self: *Self, value: Response) void {
-            if (!self.operation.finished) self.handler_done.?(&self.operation, .{ .ok = value });
-        }
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
-            if (self.completed) return;
-            self.completed = true;
-            if (self.isActive()) switch (outcome) {
-                .ok => |value| self.sendResponse(value),
-                .declared => |failure| self.sendDeclared(failure),
-                .failed => |request_id| self.responder.internalError(request_id),
-            };
-            self.maybeDestroy();
-        }
-        fn sendResponse(self: *Self, value: Response) void {
+        pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
-                .list => {
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).listUsers_reply = .{ .responder = self.responder };
-                    reply.ok(value.list);
-                },
-                .get, .create, .update => {
-                    const result = value.user;
-                    switch (self.method) {
-                        .get => {
-                            var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).getUser_reply = .{ .responder = self.responder };
-                            reply.ok(result);
-                        },
-                        .create => {
-                            var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).createUser_reply = .{ .responder = self.responder };
-                            reply.ok(result);
-                        },
-                        .update => {
-                            var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).updateUser_reply = .{ .responder = self.responder };
-                            reply.ok(result);
-                        },
-                        else => unreachable,
-                    }
-                },
-                .delete => {
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).deleteUser_reply = .{ .responder = self.responder };
-                    reply.ok();
-                },
+                .list => self.sendOk(.list, value.list),
+                inline .get, .create, .update => |method| self.sendOk(method, value.user),
+                .delete => self.sendOk(.delete, {}),
             }
-        }
-        fn sendDeclared(self: *Self, failure: Declared) void {
-            switch (self.method) {
-                .list => {
-                    const mapped = translate(Tenancy.UserService.listUsers_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).listUsers_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .get => {
-                    const mapped = translate(Tenancy.UserService.getUser_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).getUser_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .create => {
-                    const mapped = translate(Tenancy.UserService.createUser_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).createUser_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .update => {
-                    const mapped = translate(Tenancy.UserService.updateUser_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).updateUser_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-                .delete => {
-                    const mapped = translate(Tenancy.UserService.deleteUser_exception, failure) orelse return self.responder.fail(error.RequestFailed);
-                    var reply: Tenancy.UserService.AsyncDispatcher(Handler, Call).deleteUser_reply = .{ .responder = self.responder };
-                    reply.declared(mapped);
-                },
-            }
-        }
-        fn immediateFail(self: *Self, err: anyerror) void {
-            self.auth_pending = false;
-            if (!self.completed) {
-                self.completed = true;
-                if (self.isActive()) self.responder.fail(err);
-            }
-            self.maybeDestroy();
-        }
-        fn maybeDestroy(self: *Self) void {
-            if (!self.completed or self.auth_pending or self.store_pending or self.verifier_pending) return;
-            self.arena_state.deinit();
-            self.service.allocator.destroy(self);
         }
     };
-}
-
-fn translate(comptime Exc: type, failure: Declared) ?Exc {
-    return switch (failure) {
-        .unauthenticated => |v| make(Exc, "unauthenticated", v),
-        .denied => |v| make(Exc, "denied", v),
-        .invalid => |v| make(Exc, "invalid", v),
-        .not_found => |v| make(Exc, "not_found", v),
-        .conflict => |v| make(Exc, "conflict", v),
-        .in_use => |v| make(Exc, "in_use", v),
-        .overloaded => |v| make(Exc, "overloaded", v),
-        .unavailable => |v| make(Exc, "unavailable", v),
-    };
-}
-fn make(comptime Exc: type, comptime field: []const u8, value: anytype) ?Exc {
-    if (!@hasField(Exc, field)) return null;
-    return @unionInit(Exc, field, value);
 }
 
 // PORT STATUS
 // source: lib/lns_rpc/user_service.ml (+ .mli)
 // status: tenant user CRUD handlers ported; password verifier is asynchronous.
+
+test "a failed password hash frees its call once" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.verifier_pending = true;
+        }
+        fn callback(state: *State) void {
+            State.verifierDone(state, error.OutOfMemory);
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .create, steps.prepare, steps.callback);
+}

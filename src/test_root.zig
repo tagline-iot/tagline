@@ -30,6 +30,7 @@ test {
     _ = @import("lib/db/lns_storage/test/db_test.zig");
     _ = @import("lib/compat/ocaml_fmt.zig");
     _ = @import("lib/compat/test/golden_test.zig");
+    _ = @import("lib/compat/message.zig");
     _ = @import("lib/compat/ocaml_parse.zig");
     _ = @import("app/lns/cli_main/test/argv_test.zig");
     _ = @import("app/lns/cli/init_test.zig");
@@ -56,6 +57,11 @@ test {
     _ = @import("app/lns/join/test/service_test.zig");
     _ = @import("app/lns/join_main/test/main_test.zig");
     _ = @import("app/lns/join/test/client_test.zig");
+    _ = @import("app/lns/rpc/call_support.zig");
+    _ = @import("app/lns/rpc/device_service.zig");
+    _ = @import("app/lns/rpc/event_service.zig");
+    _ = @import("app/lns/rpc/gateway_service.zig");
+    _ = @import("app/lns/rpc/user_service.zig");
     _ = @import("app/lns/rpc.zig");
     _ = @import("app/lns/rpc/test/auth_unit_test.zig");
     _ = @import("app/lns/rpc/test/mapping_test.zig");

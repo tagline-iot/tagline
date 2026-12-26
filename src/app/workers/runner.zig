@@ -230,7 +230,7 @@ pub const Runner = struct {
         var next_check_ms: i64 = 0;
         var throttled = false;
         while (!self.stopRequested()) {
-            var now = monotonicMs();
+            var now = time_mod.monotonicMs();
             if (now >= next_check_ms) {
                 const pending = try outbox.Repository.init(self.deps.db).queueDepthFor(self.tenant_id, trigger_name, self.name);
                 next_check_ms = now + self.options.pending_check_ms;
@@ -253,7 +253,7 @@ pub const Runner = struct {
                 if (awaiting_ack) try self.flush(source, &batch);
                 continue;
             };
-            now = monotonicMs();
+            now = time_mod.monotonicMs();
             self.lock();
             self.status.received += 1;
             self.status.last_message_at_ms = time_mod.milliTimestamp();
@@ -382,12 +382,6 @@ pub fn encodeMessage(w: *std.Io.Writer, message: source_mod.Message, received_at
     try w.print(",\"qos\":{d},\"retained\":{},\"receivedAtMs\":{d}", .{ message.qos, message.retained, received_at_ms });
     if (message.scheduled_at_ms) |scheduled| try w.print(",\"scheduledAtMs\":{d}", .{scheduled});
     try w.writeByte('}');
-}
-
-fn monotonicMs() i64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
-    return @as(i64, @intCast(ts.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms);
 }
 
 fn sleepMs(ms: u32) void {

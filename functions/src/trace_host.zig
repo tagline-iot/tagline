@@ -3,6 +3,7 @@
 //! replay` (ADR-0012 Replay). Values are not printed, only their sizes.
 
 const std = @import("std");
+const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const host_mod = @import("host.zig");
 
@@ -47,12 +48,12 @@ pub const TracingHost = struct {
     /// `[host] kv.get "user/1"`; the result follows from `done`.
     fn start(self: *TracingHost, comptime call: []const u8, comptime format: []const u8, args: anytype) void {
         self.out.print("[host] " ++ call ++ " " ++ format, args) catch {};
-        self.started_ns = monotonicNs();
+        self.started_ns = quickjs.monotonicNs();
     }
 
     /// ` -> <result> (<ms> ms)` and the end of the line.
     fn done(self: *TracingHost, comptime format: []const u8, args: anytype) void {
-        const us = (monotonicNs() -| self.started_ns) / std.time.ns_per_us;
+        const us = (quickjs.monotonicNs() -| self.started_ns) / std.time.ns_per_us;
         self.out.print(" -> " ++ format ++ " ({d}.{d:0>3} ms)\n", args ++ .{ us / 1000, us % 1000 }) catch {};
         self.out.flush() catch {};
     }
@@ -245,12 +246,6 @@ pub const TracingHost = struct {
         return token;
     }
 };
-
-fn monotonicNs() u64 {
-    var ts: std.os.linux.timespec = undefined;
-    _ = std.os.linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
 
 test "each host call is printed with its arguments and result size" {
     const testing = std.testing;
