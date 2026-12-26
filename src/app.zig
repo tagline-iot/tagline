@@ -3,8 +3,6 @@ const std = @import("std");
 const config_mod = @import("app/config.zig");
 const sqlite_mod = @import("lib/db/sqlite.zig");
 const migrations_mod = @import("app/migrations.zig");
-const zeromq_mod = @import("lib/zeromq.zig");
-const actor_mod = @import("lib/actor/actor.zig");
 const db_mod = @import("lib/db.zig");
 const app_transaction = @import("app/repository/transaction.zig");
 const functions_service_mod = @import("app/functions/service.zig");
@@ -18,8 +16,6 @@ pub const App = struct {
     allocator: std.mem.Allocator,
     database: *Db,
     kv_database: db_mod.KvStore,
-    zeromq_context: zeromq_mod.Context,
-    actor_system: actor_mod.System,
     /// The functions runtime, owned by the server composition while it runs.
     functions: ?*functions_service_mod.Service = null,
     /// Optional platform-side connection to the independent LNS RPC server.
@@ -27,10 +23,6 @@ pub const App = struct {
     lns_rpc: ?*lns_rpc_client_mod.Connection = null,
 
     pub fn init(allocator: std.mem.Allocator, path: []const u8) !App {
-        var actor_system = try actor_mod.System.init(allocator);
-        errdefer actor_system.deinit();
-        var zeromq_context = try zeromq_mod.Context.init();
-        errdefer zeromq_context.deinit();
         const database = try sqlite_mod.create(allocator, path);
         errdefer database.destroy();
         try configureDatabase(database);
@@ -41,8 +33,6 @@ pub const App = struct {
             .allocator = allocator,
             .database = database,
             .kv_database = kv_database,
-            .zeromq_context = zeromq_context,
-            .actor_system = actor_system,
         };
     }
 
@@ -55,10 +45,8 @@ pub const App = struct {
     }
 
     pub fn deinit(self: *App) void {
-        self.actor_system.deinit();
         self.kv_database.close();
         self.database.destroy();
-        self.zeromq_context.deinit();
     }
 
     pub fn db(self: *App) *Db {
@@ -68,47 +56,7 @@ pub const App = struct {
     pub fn kv(self: *App) *db_mod.KvStore {
         return &self.kv_database;
     }
-
-    pub fn zmq(self: *App) *zeromq_mod.Context {
-        return &self.zeromq_context;
-    }
-
-    pub fn actors(self: *App) *actor_mod.System {
-        return &self.actor_system;
-    }
 };
-
-test "application owns a ZeroMQ context through its lifecycle" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(directory_path);
-    const database_path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "app.db" });
-    defer std.testing.allocator.free(database_path);
-
-    var app = try App.init(std.testing.allocator, database_path);
-
-    try std.testing.expect(app.zmq().isAvailable());
-
-    app.deinit();
-    try std.testing.expect(!app.zmq().isAvailable());
-}
-
-test "application owns and shuts down the actor shell before its resources" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const directory_path = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(directory_path);
-    const database_path = try std.fs.path.join(std.testing.allocator, &.{ directory_path, "actor-app.db" });
-    defer std.testing.allocator.free(database_path);
-
-    const noop = struct {
-        fn handle(_: ?*anyopaque, _: actor_mod.Message) !void {}
-    }.handle;
-    var app = try App.init(std.testing.allocator, database_path);
-    _ = try app.actors().spawnForTenant("tenant-a", "runtime", noop, null, .{});
-    app.deinit();
-}
 
 test "application configures SQLite durability and contention pragmas" {
     var tmp = std.testing.tmpDir(.{});

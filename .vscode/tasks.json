@@ -260,20 +260,6 @@
       "problemMatcher": []
     },
     {
-      "label": "Tagline: test actor",
-      "type": "shell",
-      "command": "make",
-      "args": [
-        "tagline-host-test",
-        "TAGLINE_TEST_FILTER=zeroMQ actors receive tenant-aware messages and stop"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "group": "test",
-      "problemMatcher": []
-    },
-    {
       "label": "Tagline: format check",
       "type": "shell",
       "command": "zig",

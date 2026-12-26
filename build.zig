@@ -301,10 +301,6 @@ fn configureNativeDeps(
     // uv.h is exported by the libuv artifact's installed headers and propagated
     // through linkLibrary.
     mod.linkLibrary(libuv_lib);
-    // The pkg-config module is named libzmq, while it emits the -lzmq
-    // linker flag. This also supplies Homebrew's library path on macOS while
-    // retaining the Buildroot sysroot behavior for target builds.
-    mod.linkSystemLibrary("libzmq", .{});
     if (openssl) {
         mod.linkSystemLibrary("ssl", .{});
         mod.linkSystemLibrary("crypto", .{});

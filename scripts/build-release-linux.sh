@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build a ReleaseSafe Tagline release tarball for the Debian 13 (trixie)
 # Compute Engine image. The build runs inside a Debian 13 container so the
-# binary links against the same glibc, OpenSSL, and libzmq versions that the
-# VM installs, regardless of the workstation's distribution.
+# binary links against the same glibc and OpenSSL versions that the VM
+# installs, regardless of the workstation's distribution.
 #
 # Output: output/release/tagline-<version>-linux-amd64.tar.gz
 set -euo pipefail
@@ -26,7 +26,7 @@ if ! "$container_cli" image exists "$image_tag" 2>/dev/null; then
 FROM $base_image
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates pkg-config libzmq3-dev libssl-dev git && \
+      ca-certificates pkg-config libssl-dev git && \
     rm -rf /var/lib/apt/lists/*
 EOF
 fi

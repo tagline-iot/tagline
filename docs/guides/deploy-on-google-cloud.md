@@ -281,7 +281,7 @@ The repository now contains a working first cut:
   loopback host on 9080). Extra **lns serve** flags, such as the Station
   options, go in **TAGLINE_LNS_EXTRA_ARGS** in /etc/tagline/lns.env.
 - **scripts/build-release-linux.sh**: builds a ReleaseSafe x86_64_v2 tarball
-  in a Debian 13 container, so it matches the VM's glibc, OpenSSL, and libzmq.
+  in a Debian 13 container, so it matches the VM's glibc and OpenSSL.
 - **scripts/deploy-gcp.sh**: uploads over SSH, switches **current**, generates
   /etc/tagline/host.env with a random admin password on first run, runs
   **lns init** once, and restarts the units.

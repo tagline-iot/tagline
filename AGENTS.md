@@ -8,9 +8,8 @@ src/app/      Application policy: migrations, repositories, routes, web and LoRa
 src/          App entry point
 ```
 
-Keep protocol and business decisions out of `src/lib`. The future Lua/ZeroMQ
-actor implementation should use the same boundaries: lib owns resources and
-callbacks; application modules decide what a message means.
+Keep protocol and business decisions out of `src/lib`. Lib owns resources
+and callbacks; application modules decide what a message means.
 
 ## Database and migrations
 
@@ -170,20 +169,18 @@ fn onSent(status: udp.SendStatus) void {
 ```
 
 The current [src/app/lorawan/handler.zig](src/app/lorawan/handler.zig) is deliberately just
-a `pingPong` callback. It is an example of the intended Lua actor boundary:
-translate an incoming datagram into an actor message, and send an actor result
-through `listener.send`.
+a `pingPong` callback. It shows the intended boundary: translate an incoming
+datagram into an application message, and send the result through
+`listener.send`.
 
-### Actor ownership
+### Actors
 
-[src/lib/actor/actor.zig](src/lib/actor/actor.zig) provides the ZeroMQ-backed
-actor boundary used by uplink/downlink workers. `actor.System` starts actors
-with `spawn`, addresses them with a `Pid`, and transports bounded, copied
-envelopes containing a mandatory `tenant_id`. Each actor owns its PULL socket;
-senders create their own PUSH socket, so ZeroMQ sockets are never shared across
-threads. The callback is application policy: it may own a tenant SQLite
-connection, decode LoRaWAN messages, or forward a committed outbox event, but
-the lib runtime does none of those things. Preserve `message_id` on retries.
+[src/lib/loop_actor.zig](src/lib/loop_actor.zig) is the actor system: bounded
+mailboxes, `ask` with timeouts, and supervisors, all on the libuv loop thread.
+The LNS transmit schedule runs on it. Handlers must not block; put blocking
+work on a worker that owns its thread, as the LNS store service and the
+functions pool do. The callback is application policy: lib does not decide
+what a message means.
 
 ## Ownership and lifecycle
 

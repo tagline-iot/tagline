@@ -112,7 +112,6 @@ test {
     _ = @import("lib/async/async_core.zig");
     _ = @import("lib/async/uv_runtime.zig");
     _ = @import("app.zig");
-    _ = @import("lib/actor/actor.zig");
     _ = @import("lib/db/memory.zig");
     _ = @import("lib/db/sqlite.zig");
     _ = @import("lib/udp.zig");
