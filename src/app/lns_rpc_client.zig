@@ -5,7 +5,7 @@
 //! socket or a raw transport handle.
 
 const std = @import("std");
-const uv_c = @import("uv_c");
+const uv = @import("../lib/uv.zig");
 const core = @import("../lib/async/async_core.zig");
 const transport = @import("../lib/thrift/transport.zig");
 const wire = @import("../lib/thrift/wire.zig");
@@ -69,7 +69,7 @@ pub const Completion = *const fn (context: ?*anyopaque, result: Result([]const u
 
 pub const Connection = struct {
     gpa: std.mem.Allocator,
-    loop: *uv_c.uv_loop_t,
+    loop: uv.Loop,
     clock: core.Clock,
     socket_path: []u8,
     timeout_ns: u64,
@@ -225,7 +225,7 @@ pub const Connection = struct {
     /// is opened for each exchange, so LNS restarts do not strand the client.
     pub fn connect(
         gpa: std.mem.Allocator,
-        loop: *uv_c.uv_loop_t,
+        loop: uv.Loop,
         clock: core.Clock,
         socket_path: []const u8,
         timeout_ns: u64,

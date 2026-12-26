@@ -1,9 +1,8 @@
 //! Foreground `lns serve` coordinator for the currently ported runtime layers.
 
 const std = @import("std");
-const uv_stdin = @import("../../../lib/uv_stdin.zig");
+const StdinWatcher = @import("../../../lib/uv_stdin.zig").Watcher;
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
 const uv = @import("../../../lib/uv.zig");
 const UvRuntime = @import("../../../lib/async/uv_runtime.zig");
 const core = @import("../../../lib/async/async_core.zig");
@@ -16,7 +15,7 @@ const Systemd = @import("../lorawan_cli/systemd.zig");
 const SdDaemon = @import("../../../lib/lorawan/gwmp/sd_daemon.zig");
 const CliConfig = @import("config.zig");
 const Station = @import("../station_server.zig");
-const StationListener = @import("../station_listener.zig");
+const StationListener = @import("../listeners/station_listener.zig");
 const LnsRuntime = @import("../runtime.zig");
 const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
@@ -27,7 +26,7 @@ const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 const AttemptExpiry = @import("../runtime/attempt_expiry.zig");
 const EventRetention = @import("event_retention.zig");
-const MetricsListener = @import("metrics_listener.zig").Listener;
+const MetricsListener = @import("../listeners/metrics_listener.zig").Listener;
 const StationCredentials = @import("../station_credentials.zig");
 const BasicStation = @import("../../../lib/lorawan/basic_station.zig");
 
@@ -83,8 +82,8 @@ const Serve = struct {
     config: CliConfig.Config,
     notifier: Systemd.Notifier = .{},
     ready_notified: bool = false,
-    loop: c.uv_loop_t = undefined,
-    loop_initialized: bool = false,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     uv_runtime: UvRuntime.Runtime = undefined,
     uv_runtime_initialized: bool = false,
     actor_scope: Actors.Scope = undefined,
@@ -98,16 +97,14 @@ const Serve = struct {
     attempt_expiry: AttemptExpiry.Sweep = .{},
     event_retention: EventRetention.Worker = .{},
     reservation_snapshot: []CachedReservation = &.{},
-    signals: [2]c.uv_signal_t = undefined,
+    signal_storage: [2]uv.Signal.Storage = undefined,
+    signals: [2]uv.Signal = undefined,
     signals_initialized: usize = 0,
-    stdin_pipe: c.uv_pipe_t = undefined,
-    stdin_tty: c.uv_tty_t = undefined,
-    stdin_stream: ?*c.uv_stream_t = null,
+    stdin: StdinWatcher = .{},
     drain_deadline_ns: ?i64 = null,
     drain_cancelled: bool = false,
-    poll_timer: c.uv_timer_t = undefined,
-    poll_initialized: bool = false,
-    poll_started: bool = false,
+    poll_storage: uv.Timer.Storage = undefined,
+    poll_timer: ?uv.Timer = null,
     station_loaded: ?StationListener.Loaded = null,
     lns: ?*LnsRuntime.Runtime = null,
     join_runtime: LnsRuntime.JoinClientRuntime = undefined,
@@ -134,17 +131,13 @@ const Serve = struct {
         var self: Serve = .{ .gpa = gpa, .config = config };
         self.notifier = Systemd.Notifier.initPreservingEnvironment();
         defer self.notifier.deinit();
-        if (c.uv_loop_init(&self.loop) != 0) return 1;
-        self.loop_initialized = true;
-        self.uv_runtime.init(&self.loop) catch {
-            _ = c.uv_loop_close(&self.loop);
-            return 1;
-        };
+        self.loop = uv.Loop.init(&self.loop_storage) catch return 1;
+        defer self.loop.close() catch {};
+        self.uv_runtime.init(self.loop) catch return 1;
         self.uv_runtime_initialized = true;
         self.setupLoopHandles() catch {
             self.closeLoopHandles();
-            _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
-            _ = c.uv_loop_close(&self.loop);
+            self.loop.run(.default) catch {};
             return 1;
         };
         if (!self.stopping) self.startServices() catch |err| {
@@ -165,39 +158,30 @@ const Serve = struct {
             self.requestStop();
         };
         if (!self.stopping and self.config.stop_on_stdin_eof) self.watchStdin();
-        _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
+        self.loop.run(.default) catch {};
         if (!self.released) {
             // A loop exit with live owners is a lifecycle bug; clean up only
             // resources whose callbacks have already drained.
             self.exit_code = 1;
         }
-        _ = c.uv_loop_close(&self.loop);
         return self.exit_code;
     }
 
-    fn setupLoopHandles(self: *Serve) error{Uv}!void {
-        for (&self.signals, [_]c_int{ @backingInt(std.posix.SIG.INT), @backingInt(std.posix.SIG.TERM) }) |*signal, signum| {
-            if (c.uv_signal_init(&self.loop, signal) != 0) return error.Uv;
+    fn setupLoopHandles(self: *Serve) !void {
+        for (&self.signals, &self.signal_storage, [_]c_int{ @backingInt(std.posix.SIG.INT), @backingInt(std.posix.SIG.TERM) }) |*signal, *storage, signum| {
+            signal.* = try uv.Signal.init(storage, self.loop);
             self.signals_initialized += 1;
-            signal.data = self;
-            if (c.uv_signal_start(signal, onSignal, signum) != 0) return error.Uv;
+            signal.setData(self);
+            try signal.start(onSignal, signum);
         }
-        if (c.uv_timer_init(&self.loop, &self.poll_timer) != 0) return error.Uv;
-        self.poll_initialized = true;
-        self.poll_timer.data = self;
-        if (c.uv_timer_start(&self.poll_timer, onPoll, 10, 10) != 0) return error.Uv;
-        self.poll_started = true;
-    }
-
-    fn onStdin(stream: [*c]c.uv_stream_t, nread: isize, _: [*c]const c.uv_buf_t) callconv(.c) void {
-        if (nread < 0) {
-            const self: *Serve = @ptrCast(@alignCast(stream.*.data));
-            self.requestStop();
-        }
+        const poll_timer = try uv.Timer.init(&self.poll_storage, self.loop);
+        self.poll_timer = poll_timer;
+        poll_timer.setData(self);
+        try poll_timer.start(onPoll, 10, 10);
     }
 
     fn watchStdin(self: *Serve) void {
-        uv_stdin.watch(&self.loop, &self.stdin_tty, &self.stdin_pipe, self, onStdin, &self.stdin_stream) catch self.requestStop();
+        self.stdin.start(self.loop, Serve, self, requestStop) catch self.requestStop();
     }
 
     fn sampleGpsAnchor(self: *Serve, mono_ns: i64) ?ClassB.Anchor {
@@ -234,7 +218,6 @@ const Serve = struct {
 
     fn startServices(self: *Serve) anyerror!void {
         const clock = self.uv_runtime.clock();
-        const uv_loop: uv.Loop = .{ .handle = &self.loop };
         var db = switch (Store.openDb(self.gpa, self.config.db)) {
             .ok => |opened| opened,
             .err => return error.DatabaseOpen,
@@ -278,13 +261,13 @@ const Serve = struct {
         station_callbacks.outcome_context = self;
         station_callbacks.on_outcome = onStationOutcome;
         station_callbacks.on_confirmed_async = onStationConfirmed;
-        self.lns = LnsRuntime.Runtime.create(self.gpa, uv_loop, lns_config, station_callbacks) catch return error.LnsRuntimeCreate;
+        self.lns = LnsRuntime.Runtime.create(self.gpa, self.loop, lns_config, station_callbacks) catch return error.LnsRuntimeCreate;
         self.announce("storage service started");
         self.event_retention.init(self.gpa, self.lns.?.storeService(), self.config.event_retention) catch return error.EventRetentionInit;
 
         self.join_runtime.init(
             self.gpa,
-            &self.loop,
+            self.loop,
             clock,
             self.config.join,
             self.config.join_timeout,
@@ -299,7 +282,7 @@ const Serve = struct {
                 self.announce("AppKeys are handled inside the LNS process");
             },
         }
-        self.dependencies.init(self.gpa, &self.loop, clock, self.lns.?.storeService(), observability.noop, .{}) catch return error.DependenciesInit;
+        self.dependencies.init(self.gpa, self.loop, clock, self.lns.?.storeService(), observability.noop, .{}) catch return error.DependenciesInit;
         self.dependencies_ready = true;
         self.dependencies.bindJoinRuntime(&self.join_runtime);
 
@@ -320,13 +303,13 @@ const Serve = struct {
             self.setupTxSchedule() catch return error.TxScheduleSetup;
             self.announce("actor runtime started");
         }
-        self.rpc_servers.init(self.gpa, &self.loop, self.config.rpc, &self.owner, 64) catch |err| switch (err) {
+        self.rpc_servers.init(self.gpa, self.loop, self.config.rpc, &self.owner, 64) catch |err| switch (err) {
             error.UnsafeDirectory => return error.RpcUnsafeDirectory,
             error.PrivateKeyPermissions => return error.RpcPrivateKey,
             else => return error.RpcServerInit,
         };
         self.rpc_servers_ready = true;
-        self.rpc_servers.start(&self.loop, clock, .{
+        self.rpc_servers.start(self.loop, clock, .{
             .max_connections = self.config.rpc_max_connections,
             .idle_timeout_ns = 60 * std.time.ns_per_s,
             .request_timeout_ns = 10 * std.time.ns_per_s,
@@ -338,7 +321,7 @@ const Serve = struct {
             .tls => |value| self.announceEndpoint("rpc listening on tls ", value.endpoint),
         };
         if (self.config.metrics_listen) |endpoint| {
-            self.metrics_listener.start(self.gpa, &self.loop, endpoint, .{
+            self.metrics_listener.start(self.gpa, self.loop, endpoint, .{
                 .context = self.lns.?,
                 .write = renderRuntimeMetrics,
             }) catch return error.MetricsListenerStart;
@@ -487,7 +470,7 @@ const Serve = struct {
         const budget_f = self.config.drain_timeout * @as(f64, @floatFromInt(std.time.ns_per_s));
         const budget: i64 = if (budget_f >= @as(f64, @floatFromInt(std.math.maxInt(i64)))) std.math.maxInt(i64) else @intFromFloat(budget_f);
         self.drain_deadline_ns = std.math.add(i64, now, budget) catch std.math.maxInt(i64);
-        if (self.stdin_stream) |stream| _ = c.uv_read_stop(stream);
+        self.stdin.stop();
         if (self.rpc_servers_ready) self.rpc_servers.stop();
         self.announce("RPC listeners stopped");
         if (self.actor_system_initialized) self.announce("draining the actor runtime");
@@ -567,19 +550,10 @@ const Serve = struct {
     }
 
     fn closeLoopHandles(self: *Serve) void {
-        if (self.stdin_stream) |stream| {
-            c.uv_close(@ptrCast(stream), null);
-            self.stdin_stream = null;
-        }
-        if (self.poll_initialized) {
-            if (self.poll_started) _ = c.uv_timer_stop(&self.poll_timer);
-            c.uv_close(@ptrCast(&self.poll_timer), null);
-            self.poll_initialized = false;
-        }
-        for (self.signals[0..self.signals_initialized]) |*signal| {
-            _ = c.uv_signal_stop(signal);
-            c.uv_close(@ptrCast(signal), null);
-        }
+        self.stdin.close();
+        if (self.poll_timer) |timer| timer.close(null);
+        self.poll_timer = null;
+        for (self.signals[0..self.signals_initialized]) |signal| signal.close(null);
         self.signals_initialized = 0;
         if (self.uv_runtime_initialized) {
             self.uv_runtime.close(null);
@@ -791,14 +765,12 @@ const Serve = struct {
         _ = std.c.write(std.posix.STDERR_FILENO, message.ptr, message.len);
     }
 
-    fn onSignal(raw: ?*c.uv_signal_t, _: c_int) callconv(.c) void {
-        const self: *Serve = @ptrCast(@alignCast(raw.?.data));
-        self.requestStop();
+    fn onSignal(signal: *uv.Signal, _: c_int) void {
+        signal.getData(Serve).?.requestStop();
     }
 
-    fn onPoll(raw: ?*c.uv_timer_t) callconv(.c) void {
-        const self: *Serve = @ptrCast(@alignCast(raw.?.data));
-        self.poll();
+    fn onPoll(timer: *uv.Timer) void {
+        timer.getData(Serve).?.poll();
     }
 };
 

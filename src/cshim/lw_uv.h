@@ -80,7 +80,7 @@ int lw_timer_start(lw_timer *timer, void *context, lw_timer_cb on_fire, uint64_t
 void lw_timer_close(lw_timer *timer, void *context, lw_timer_close_cb on_closed);
 
 /*
- * TLS server contexts and reporting listeners (Basic Station WSS, D6 in
+ * TLS server contexts and their listeners (Basic Station WSS, D6 in
  * tagline/docs/lns-port/PORTING.md).
  *
  * lw_tls_server_new builds a TLS 1.2-1.3 server context from in-memory PEM,

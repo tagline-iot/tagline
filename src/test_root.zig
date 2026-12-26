@@ -32,7 +32,7 @@ test {
     _ = @import("lib/compat/test/golden_test.zig");
     _ = @import("lib/compat/message.zig");
     _ = @import("lib/compat/ocaml_parse.zig");
-    _ = @import("app/lns/cli_main/test/argv_test.zig");
+    _ = @import("app/lns/lns_cli/test/argv_test.zig");
     _ = @import("app/lns/cli/init_test.zig");
     _ = @import("app/lns/lorawan_cli.zig");
     _ = @import("app/lns/lorawan_cli/test/listen_test.zig");
@@ -76,6 +76,7 @@ test {
     _ = @import("app/lns/domain/test/class_b_acceptance.zig");
     _ = @import("app/lns/domain/test/class_c_acceptance.zig");
     _ = @import("app/lns/station_server.zig");
+    _ = @import("app/lns/listeners/test/metrics_listener_test.zig");
     _ = @import("app/lns/station_server/test/configuration_feasibility_test.zig");
     _ = @import("app/lns/station_server/test/certificate_credentials_test.zig");
     _ = @import("app/lns/station_server/test/service_test.zig");

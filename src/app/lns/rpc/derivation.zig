@@ -3,7 +3,7 @@
 //! every connection, so the server runs it on libuv's thread pool with a
 //! bounded number in flight. OCaml `lib/lns_rpc/derivation.ml`.
 
-const c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 
 /// One CPU-bound job. `work` runs off the loop thread: it must be pure (no
 /// loop, store or shared mutable state). `complete` then runs on the loop
@@ -11,7 +11,8 @@ const c = @import("uv_c");
 pub const Job = struct {
     work: *const fn (*Job) void,
     complete: *const fn (*Job) void,
-    req: c.uv_work_t = undefined,
+    req: uv.Loop.WorkRequest = undefined,
+    pool: *Pool = undefined,
     next: ?*Job = null,
 };
 
@@ -35,14 +36,14 @@ pub const Derivation = union(enum) {
 /// OCaml `on_domains ~max_parallel`: at most `max_parallel` jobs on the
 /// thread pool; the rest wait in FIFO order (`Eio.Semaphore`).
 pub const Pool = struct {
-    loop: *c.uv_loop_t,
+    loop: uv.Loop,
     max_parallel: usize,
     running: usize = 0,
     head: ?*Job = null,
     tail: ?*Job = null,
 
     /// `error.InvalidArgument` when `max_parallel` is not positive.
-    pub fn init(loop: *c.uv_loop_t, max_parallel: usize) error{InvalidArgument}!Pool {
+    pub fn init(loop: uv.Loop, max_parallel: usize) error{InvalidArgument}!Pool {
         if (max_parallel == 0) return error.InvalidArgument;
         return .{ .loop = loop, .max_parallel = max_parallel };
     }
@@ -60,23 +61,22 @@ pub const Pool = struct {
 
     fn start(self: *Pool, job: *Job) void {
         self.running += 1;
-        job.req.data = self;
-        if (c.uv_queue_work(self.loop, &job.req, onWork, onAfter) != 0) {
+        job.pool = self;
+        self.loop.queueWork(&job.req, onWork, onAfter) catch {
             // Cannot happen with valid callbacks; keep the contract anyway.
             job.work(job);
             self.finished(job);
-        }
+        };
     }
 
-    fn onWork(req: [*c]c.uv_work_t) callconv(.c) void {
-        const job: *Job = @fieldParentPtr("req", @as(*c.uv_work_t, req));
+    fn onWork(req: *uv.Loop.WorkRequest) void {
+        const job: *Job = @fieldParentPtr("req", req);
         job.work(job);
     }
 
-    fn onAfter(req: [*c]c.uv_work_t, _: c_int) callconv(.c) void {
-        const job: *Job = @fieldParentPtr("req", @as(*c.uv_work_t, req));
-        const self: *Pool = @ptrCast(@alignCast(job.req.data));
-        self.finished(job);
+    fn onAfter(req: *uv.Loop.WorkRequest) void {
+        const job: *Job = @fieldParentPtr("req", req);
+        job.pool.finished(job);
     }
 
     fn finished(self: *Pool, job: *Job) void {

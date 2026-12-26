@@ -287,17 +287,9 @@ pub const Service = struct {
         // Platform administration functions have their own isolated state
         // namespace. This reserved functions tenant is not an LNS TenantId.
         try self.ensureTenant("_default");
-        const async_memory = try self.allocator.create(uv_mod.c.uv_async_t);
-        self.async_handle = uv_mod.Async.init(async_memory, loop, onAsync) catch |err| {
-            self.allocator.destroy(async_memory);
-            return err;
-        };
+        self.async_handle = try uv_mod.Async.create(self.allocator, loop, onAsync);
         self.async_handle.?.setData(self);
-        const timer_memory = try self.allocator.create(uv_mod.c.uv_timer_t);
-        self.timer = uv_mod.Timer.init(timer_memory, loop) catch |err| {
-            self.allocator.destroy(timer_memory);
-            return err;
-        };
+        self.timer = try uv_mod.Timer.create(self.allocator, loop);
         self.timer.?.setData(self);
         try self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
         try self.hub.start(loop);
@@ -347,8 +339,8 @@ pub const Service = struct {
         self.hub.destroy();
         for (self.schedules.items) |*schedule| schedule.deinit(self.allocator);
         self.schedules.deinit(self.allocator);
-        if (self.timer) |timer| timer.closeWith(onTimerClosed);
-        if (self.async_handle) |handle| handle.close(onAsyncClosed);
+        if (self.timer) |timer| timer.destroy();
+        if (self.async_handle) |handle| handle.destroy();
         if (self.loop) |loop| loop.run(.nowait) catch {};
         // The pool has stopped, so no invocation reads the cache any more.
         self.key_sets.deinit();
@@ -537,18 +529,6 @@ pub const Service = struct {
             self.in_flight -= 1;
             item.respond();
         }
-    }
-
-    fn onAsyncClosed(raw: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv_mod.c.uv_async_t = @ptrCast(@alignCast(raw.?));
-        const self: *Service = @ptrCast(@alignCast(handle.data.?));
-        self.allocator.destroy(handle);
-    }
-
-    fn onTimerClosed(raw: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv_mod.c.uv_timer_t = @ptrCast(@alignCast(raw.?));
-        const self: *Service = @ptrCast(@alignCast(handle.data.?));
-        self.allocator.destroy(handle);
     }
 
     fn onAsync(handle: *uv_mod.Async) void {

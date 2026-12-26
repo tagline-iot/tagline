@@ -8,7 +8,7 @@ const rpc = @import("../lns/rpc.zig");
 const sqlite = @import("sqlite");
 const functions_service_mod = @import("../functions/service.zig");
 const station_credentials_mod = @import("station_credentials.zig");
-const station_listener_mod = @import("station_listener.zig");
+const station_listener_mod = @import("listeners/station_listener.zig");
 
 const payload_stream_manifest = "{\"triggers\":[{\"type\":\"http\"}],\"grants\":{\"publish\":[\"stream:lns-payload\"]}}";
 const dashboard_manifest = "{\"triggers\":[{\"type\":\"http\",\"event\":\"request\"}],\"grants\":{\"publish\":[\"stream:lns-payload\"]}}";

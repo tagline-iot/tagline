@@ -9,9 +9,9 @@
 //! are expired at startup and every second.
 
 const std = @import("std");
-const uv_stdin = @import("../../../lib/uv_stdin.zig");
+const StdinWatcher = @import("../../../lib/uv_stdin.zig").Watcher;
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 const wire = @import("../../../lib/thrift/wire.zig");
 const transport = @import("../../../lib/thrift/transport.zig");
 const uv_runtime = @import("../../../lib/async/uv_runtime.zig");
@@ -101,7 +101,7 @@ fn hostBootId(out: *[36]u8) bool {
 }
 
 fn monotonicMs(_: ?*const anyopaque) i64 {
-    return @intCast(c.uv_hrtime() / std.time.ns_per_ms);
+    return @intCast(uv.hrtime() / std.time.ns_per_ms);
 }
 
 /// The adapter's clock and randomness (OCaml: `Eio.Time.Mono` and
@@ -113,7 +113,7 @@ const SystemSource = struct {
     }
     fn emit(_: *anyopaque, _: *const O.Entry) void {}
     fn nowNs(_: *anyopaque) i64 {
-        return @intCast(c.uv_hrtime());
+        return @intCast(uv.hrtime());
     }
     fn randomBytes(_: *anyopaque, out: []u8) void {
         std.c.arc4random_buf(out.ptr, out.len);
@@ -124,7 +124,8 @@ const SystemSource = struct {
 
 const App = struct {
     gpa: Allocator,
-    loop: c.uv_loop_t = undefined,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
     listener: *transport.Listener = undefined,
     server: ?*transport.Server = null,
@@ -133,54 +134,47 @@ const App = struct {
     handler: join.Service.Handler = undefined,
     sync: wire.Rpc.Dispatch = undefined,
     dispatcher: join.Service.Dispatcher = undefined,
-    expiry: c.uv_timer_t = undefined,
-    drain: c.uv_timer_t = undefined,
-    sigterm: c.uv_signal_t = undefined,
-    stdin_pipe: c.uv_pipe_t = undefined,
-    stdin_tty: c.uv_tty_t = undefined,
-    stdin_stream: ?*c.uv_stream_t = null,
+    expiry_storage: uv.Timer.Storage = undefined,
+    expiry: uv.Timer = undefined,
+    drain_storage: uv.Timer.Storage = undefined,
+    drain: uv.Timer = undefined,
+    sigterm_storage: uv.Signal.Storage = undefined,
+    sigterm: uv.Signal = undefined,
+    stdin: StdinWatcher = .{},
     stopping: bool = false,
-
-    fn from(h: anytype) *App {
-        return @ptrCast(@alignCast(h.*.data));
-    }
 
     fn expire(self: *App) void {
         // Failures are retried on the next tick (OCaml ignores the result).
         _ = C.expireHandoffs(&self.db, &self.boot_id, monotonicMs(null));
     }
 
-    fn onExpiry(t: [*c]c.uv_timer_t) callconv(.c) void {
-        from(t).expire();
+    fn onExpiry(timer: *uv.Timer) void {
+        timer.getData(App).?.expire();
     }
 
-    fn onSigterm(s: [*c]c.uv_signal_t, _: c_int) callconv(.c) void {
-        from(s).requestStop();
-    }
-
-    fn onStdin(s: [*c]c.uv_stream_t, nread: isize, _: [*c]const c.uv_buf_t) callconv(.c) void {
-        if (nread < 0) from(s).requestStop();
+    fn onSigterm(signal: *uv.Signal, _: c_int) void {
+        signal.getData(App).?.requestStop();
     }
 
     /// Watch stdin for EOF. A regular file or /dev/null reaches EOF at
     /// once, like the OCaml read loop.
     fn watchStdin(self: *App) void {
-        uv_stdin.watch(&self.loop, &self.stdin_tty, &self.stdin_pipe, self, onStdin, &self.stdin_stream) catch self.requestStop();
+        self.stdin.start(self.loop, App, self, requestStop) catch self.requestStop();
     }
 
     fn requestStop(self: *App) void {
         if (self.stopping) return;
         self.stopping = true;
-        _ = c.uv_signal_stop(&self.sigterm);
-        if (self.stdin_stream) |s| _ = c.uv_read_stop(s);
+        self.sigterm.stop();
+        self.stdin.stop();
         const server = self.server orelse return self.finish();
         // Bound the drain even if a peer holds a connection open.
-        _ = c.uv_timer_start(&self.drain, onDrainTimeout, 2_000, 0);
+        self.drain.start(onDrainTimeout, 2_000, 0) catch {};
         server.stop(onServerDone);
     }
 
-    fn onDrainTimeout(t: [*c]c.uv_timer_t) callconv(.c) void {
-        const self = from(t);
+    fn onDrainTimeout(timer: *uv.Timer) void {
+        const self = timer.getData(App).?;
         if (self.server) |server| server.cancel(onServerDone);
     }
 
@@ -196,12 +190,10 @@ const App = struct {
 
     /// Close every handle; the loop then runs dry.
     fn finish(self: *App) void {
-        _ = c.uv_timer_stop(&self.expiry);
-        _ = c.uv_timer_stop(&self.drain);
-        c.uv_close(@ptrCast(&self.expiry), null);
-        c.uv_close(@ptrCast(&self.drain), null);
-        c.uv_close(@ptrCast(&self.sigterm), null);
-        if (self.stdin_stream) |s| c.uv_close(@ptrCast(s), null);
+        self.expiry.close(null);
+        self.drain.close(null);
+        self.sigterm.close(null);
+        self.stdin.close();
         self.listener.close(null);
         self.rt.close(null);
     }
@@ -210,6 +202,17 @@ const App = struct {
 /// The one running service (transport callbacks carry no user data).
 var current: ?*App = null;
 
+fn openHandles(app: *App) !void {
+    app.expiry = try uv.Timer.init(&app.expiry_storage, app.loop);
+    errdefer app.expiry.close(null);
+    app.expiry.setData(app);
+    app.drain = try uv.Timer.init(&app.drain_storage, app.loop);
+    errdefer app.drain.close(null);
+    app.drain.setData(app);
+    app.sigterm = try uv.Signal.init(&app.sigterm_storage, app.loop);
+    app.sigterm.setData(app);
+}
+
 fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     const app = gpa.create(App) catch {
         fail("out of memory", .{});
@@ -217,24 +220,24 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     };
     defer gpa.destroy(app);
     app.* = .{ .gpa = gpa };
-    if (c.uv_loop_init(&app.loop) != 0) {
+    app.loop = uv.Loop.init(&app.loop_storage) catch {
         fail("cannot start the event loop", .{});
         return exit_failure;
-    }
-    defer _ = c.uv_loop_close(&app.loop);
-    app.rt.init(&app.loop) catch {
+    };
+    defer app.loop.close() catch {};
+    app.rt.init(app.loop) catch {
         fail("cannot start the event loop", .{});
         return exit_failure;
     };
     var started = false;
     defer if (!started) {
         app.rt.close(null);
-        _ = c.uv_run(&app.loop, c.UV_RUN_DEFAULT);
+        app.loop.run(.default) catch {};
     };
 
     // Validate the socket directory before opening the database, which may
     // tighten the mode of its own parent.
-    app.listener = transport.listenUnix(gpa, &app.loop, options.socket, 64) catch |e| {
+    app.listener = transport.listenUnix(gpa, app.loop, options.socket, 64) catch |e| {
         fail("cannot listen on {s}: {s}", .{ options.socket, @errorName(e) });
         return exit_failure;
     };
@@ -268,34 +271,32 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     current = app;
     defer current = null;
 
-    for ([_]*c.uv_timer_t{ &app.expiry, &app.drain }) |t| {
-        _ = c.uv_timer_init(&app.loop, t);
-        t.data = app;
-    }
-    _ = c.uv_signal_init(&app.loop, &app.sigterm);
-    app.sigterm.data = app;
+    openHandles(app) catch {
+        fail("cannot start the event loop", .{});
+        return exit_failure;
+    };
     // From here on `finish` closes the listener and the runtime.
     started = true;
     listening = false;
 
     app.expire();
-    _ = c.uv_timer_start(&app.expiry, App.onExpiry, 1_000, 1_000);
-    if (c.uv_signal_start(&app.sigterm, App.onSigterm, @backingInt(std.posix.SIG.TERM)) != 0) {
+    app.expiry.start(App.onExpiry, 1_000, 1_000) catch {};
+    app.sigterm.start(App.onSigterm, @backingInt(std.posix.SIG.TERM)) catch {
         fail("cannot install the SIGTERM handler", .{});
         app.finish();
-        _ = c.uv_run(&app.loop, c.UV_RUN_DEFAULT);
+        app.loop.run(.default) catch {};
         return exit_failure;
-    }
-    const server = transport.Server.start(gpa, &app.loop, app.rt.clock(), .{ .limits = limits }, app.listener, .fromSync(&app.sync)) catch {
+    };
+    const server = transport.Server.start(gpa, app.loop, app.rt.clock(), .{ .limits = limits }, app.listener, .fromSync(&app.sync)) catch {
         fail("cannot start the join service", .{});
         app.requestStop();
-        _ = c.uv_run(&app.loop, c.UV_RUN_DEFAULT);
+        app.loop.run(.default) catch {};
         return exit_failure;
     };
     server.on_ended = App.onServerEnded;
     app.server = server;
     if (options.stop_on_stdin_eof) app.watchStdin();
-    _ = c.uv_run(&app.loop, c.UV_RUN_DEFAULT);
+    app.loop.run(.default) catch {};
     return 0;
 }
 

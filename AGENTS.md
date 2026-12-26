@@ -128,6 +128,22 @@ defer http_listener.deinit();
 Keep this dependency direction: lib accepts behavior; `src/app/server.zig`
 selects the behavior.
 
+## libuv
+
+[src/lib/uv.zig](src/lib/uv.zig) is the only module that imports libuv
+(`uv_c`) or the TCP/TLS shim (`lw_uv_c`). Everything else takes a `uv.Loop`
+and uses its types: `Tcp`/`TcpListener` (`listenTcp`, TLS included), `Stream`
+(Unix sockets, stdin), `Udp`, `Timer`, `Async`, `Signal`, `Idle`. If an
+operation is missing, add it there; do not import `uv_c` elsewhere.
+
+`Timer.create`/`Async.create` own their handle memory and release it with
+`destroy`, also after their owner is gone. `X.init(&storage, loop)` uses the
+owner's storage, which must outlive the close callback.
+
+The listeners of `lns serve` (metrics, station, RPC) live in
+`src/app/lns/listeners` and build on the same `uv.zig`, `lib/tcp.zig` and
+Thrift transport as the HTTP and MQTT listeners.
+
 ## Asynchronous UDP
 
 `src/lib/udp.zig` is the reusable UDP API. `Listener` owns the libuv socket,

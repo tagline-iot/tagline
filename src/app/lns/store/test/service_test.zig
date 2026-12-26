@@ -37,14 +37,15 @@ fn await(flag: *const std.atomic.Value(bool)) !void {
 }
 
 const Loop = struct {
-    raw: uv.c.uv_loop_t = undefined,
+    storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
 
     fn init(self: *Loop) !void {
-        if (uv.c.uv_loop_init(&self.raw) != 0) return error.Uv;
+        self.loop = try uv.Loop.init(&self.storage);
     }
 
     fn handle(self: *Loop) uv.Loop {
-        return .{ .handle = &self.raw };
+        return self.loop;
     }
 
     fn turn(self: *Loop) void {
@@ -63,7 +64,7 @@ const Loop = struct {
 
     fn deinit(self: *Loop) void {
         self.handle().run(.default) catch {};
-        _ = uv.c.uv_loop_close(&self.raw);
+        self.loop.close() catch {};
     }
 };
 

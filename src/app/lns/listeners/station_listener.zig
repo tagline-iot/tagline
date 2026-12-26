@@ -3,11 +3,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Config = @import("cli/config.zig");
-const Credentials = @import("station_credentials.zig");
-const Server = @import("station_server.zig");
-const Net = @import("../../lib/tcp/stream_listener.zig");
-const Bs = @import("../../lib/lorawan/basic_station.zig");
+const Config = @import("../cli/config.zig");
+const Credentials = @import("../station_credentials.zig");
+const Server = @import("../station_server.zig");
+const uv = @import("../../../lib/uv.zig");
+const Bs = @import("../../../lib/lorawan/basic_station.zig");
 
 pub const Error = Allocator.Error || error{
     InvalidConfiguration,
@@ -23,7 +23,7 @@ pub const Diagnostic = struct { option: []const u8, message: []const u8 };
 pub const Loaded = struct {
     gpa: Allocator,
     config: Server.Service.Config,
-    tls: Net.TlsServer,
+    tls: uv.TlsServer,
     credentials: ?Credentials.Credentials,
     certificate_credentials: ?Server.CertificateCredentials,
 
@@ -94,7 +94,7 @@ pub fn parseCertificateMap(gpa: Allocator, contents: []const u8, diagnostic: *?D
         if (rows.items.len >= 4096) return mapError(diagnostic, "too many credential entries");
         const split = std.mem.indexOfScalar(u8, line, ' ') orelse return mapError(diagnostic, "expected fingerprint and gateway EUI");
         if (split == 0 or split + 1 >= line.len or std.mem.indexOfScalar(u8, line[split + 1 ..], ' ') != null) return mapError(diagnostic, "expected fingerprint and gateway EUI");
-        const gateway = @import("domain.zig").Eui64.ofString(line[split + 1 ..]) catch return mapError(diagnostic, "invalid gateway EUI");
+        const gateway = @import("../domain.zig").Eui64.ofString(line[split + 1 ..]) catch return mapError(diagnostic, "invalid gateway EUI");
         try rows.append(gpa, .{ .fingerprint_sha256 = line[0..split], .gateway = gateway.bits });
     }
     if (rows.items.len == 0) return mapError(diagnostic, "file is empty");
@@ -123,7 +123,7 @@ pub fn loadWithDiagnostic(gpa: Allocator, station: Config.StationConfig, diagnos
     defer if (ca) |bytes| gpa.free(bytes);
     if (station.client_ca) |path| {
         ca = try read(gpa, path, false, "--station-client-ca", diagnostic);
-        const count = Net.TlsServer.certificateCount(ca.?) catch |err| {
+        const count = uv.TlsServer.certificateCount(ca.?) catch |err| {
             diagnostic.* = .{ .option = "--station-client-ca", .message = "invalid PEM certificates" };
             return switch (err) {
                 error.OutOfMemory => error.OutOfMemory,
@@ -136,7 +136,7 @@ pub fn loadWithDiagnostic(gpa: Allocator, station: Config.StationConfig, diagnos
             return error.InvalidTlsMaterial;
         }
     }
-    var tls = Net.TlsServer.init(.{ .cert_pem = cert, .key_pem = key, .client_ca_pem = ca }) catch |err| return switch (err) {
+    var tls = uv.TlsServer.init(.{ .cert_pem = cert, .key_pem = key, .client_ca_pem = ca }) catch |err| return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Unsupported => error.TlsUnsupported,
         else => error.InvalidTlsMaterial,

@@ -24,7 +24,6 @@ struct lw_tcp {
     size_t read_capacity;
     void *close_context;
     lw_tcp_close_cb on_closed;
-    int report_errors;
     void *drain_context;
     lw_tcp_drain_cb on_drain;
     uv_shutdown_t shutdown_request;
@@ -47,7 +46,6 @@ struct lw_tcp_listener {
     lw_tcp_accept_cb on_accept;
     void *close_context;
     lw_tcp_listener_close_cb on_closed;
-    int report_errors;
 #if TAGLINE_HAS_OPENSSL
     SSL_CTX *ssl_ctx;
 #endif
@@ -114,14 +112,10 @@ static int tls_append_output(struct lw_tcp *tcp) {
 static void tcp_flush_tls(struct lw_tcp *tcp);
 #endif
 
-/* A failure on a reporting connection goes to the owner, which closes. */
+/* A failure goes to the owner, which closes the connection. */
 static void tcp_fail(struct lw_tcp *tcp, int64_t status) {
-    if (tcp->report_errors) {
-        if (tcp->on_read != NULL) tcp->on_read(tcp->read_context, tcp, NULL, 0, status);
-        uv_read_stop((uv_stream_t *)&tcp->handle);
-        return;
-    }
-    lw_tcp_close(tcp, NULL, NULL);
+    if (tcp->on_read != NULL) tcp->on_read(tcp->read_context, tcp, NULL, 0, status);
+    uv_read_stop((uv_stream_t *)&tcp->handle);
 }
 
 #if TAGLINE_HAS_OPENSSL
@@ -153,8 +147,6 @@ static void tcp_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     (void)buf;
 #if TAGLINE_HAS_OPENSSL
     if (tcp->ssl != NULL && nread < 0) {
-        /* EOF or a read error during the handshake must release the TLS
-         * connection through the normal libuv close callback. */
         tcp_fail(tcp, nread);
         return;
     }
@@ -183,11 +175,6 @@ static void tcp_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
         tcp_flush_tls(tcp);
         if (SSL_is_init_finished(tcp->ssl) == 0) return;
         tls_deliver(tcp);
-        return;
-    }
-#else
-    if (nread < 0) {
-        lw_tcp_close(tcp, NULL, NULL);
         return;
     }
 #endif
@@ -287,7 +274,6 @@ static void tcp_accept(uv_stream_t *stream, int status) {
     }
     client->handle.data = client;
     client->data = listener->data;
-    client->report_errors = listener->report_errors;
 #if TAGLINE_HAS_OPENSSL
     if (listener->ssl_ctx != NULL) {
         client->ssl = SSL_new(listener->ssl_ctx);
@@ -431,9 +417,9 @@ int lw_tcp_read_start(lw_tcp *tcp, void *context, lw_tcp_read_cb on_read) {
     tcp->on_read = on_read;
     const int status = uv_read_start((uv_stream_t *)&tcp->handle, tcp_alloc, tcp_read);
 #if TAGLINE_HAS_OPENSSL
-    /* Resuming a reporting TLS connection delivers plaintext that was
+    /* Resuming a TLS connection delivers plaintext that was
      * decrypted before it paused. This may call on_read before returning. */
-    if (status == 0 && tcp->report_errors && tcp->ssl != NULL && SSL_is_init_finished(tcp->ssl)) tls_deliver(tcp);
+    if (status == 0 && tcp->ssl != NULL && SSL_is_init_finished(tcp->ssl)) tls_deliver(tcp);
 #endif
     return status;
 }
@@ -540,7 +526,7 @@ void lw_timer_close(lw_timer *timer, void *context, lw_timer_close_cb on_closed)
 }
 
 /* ------------------------------------------------------------------ */
-/* TLS server contexts and reporting listeners (Basic Station WSS).    */
+/* TLS server contexts and their listeners (Basic Station WSS).        */
 
 struct lw_tls_server {
 #if TAGLINE_HAS_OPENSSL
@@ -712,7 +698,6 @@ int lw_tcp_listen(
     listener->handle.data = listener;
     listener->accept_context = context;
     listener->on_accept = on_accept;
-    listener->report_errors = 1;
 #if TAGLINE_HAS_OPENSSL
     if (tls != NULL) {
         SSL_CTX_up_ref(tls->ctx);

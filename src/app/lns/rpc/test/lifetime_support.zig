@@ -34,7 +34,8 @@ pub const tenant = store_support.tenant("alpha");
 /// The store and join services over temporary databases. The store holds the
 /// rows of `schema_test.fixture`.
 pub const Backend = struct {
-    loop: uv.c.uv_loop_t = undefined,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     runtime: uv_runtime.Runtime = undefined,
     store_path: store_support.TempPath = .{},
     join_path: join_support.TempPath = .{},
@@ -44,15 +45,15 @@ pub const Backend = struct {
     services: ServiceEnv = undefined,
 
     pub fn init(self: *Backend) !void {
-        try uv_runtime.check(uv.c.uv_loop_init(&self.loop));
-        try self.runtime.init(&self.loop);
+        self.loop = try uv.Loop.init(&self.loop_storage);
+        try self.runtime.init(self.loop);
         try self.store_path.init("rpc-store");
         var db = try store_support.openDb(self.store_path.path);
         {
             defer db.close();
             try db.exec(schema_test.fixture);
         }
-        self.store = try Store.Service.Service.start(testing.allocator, .{ .handle = &self.loop }, .{
+        self.store = try Store.Service.Service.start(testing.allocator, self.loop, .{
             .path = self.store_path.path,
             .deadline_capacity = 1,
             .normal_capacity = 1,
@@ -77,14 +78,14 @@ pub const Backend = struct {
         self.join_db.close();
         self.store.destroy();
         self.runtime.close(null);
-        _ = uv.c.uv_run(&self.loop, uv.c.UV_RUN_DEFAULT);
-        _ = uv.c.uv_loop_close(&self.loop);
+        self.loop.run(.default) catch {};
+        self.loop.close() catch {};
         self.join_path.deinit();
         self.store_path.deinit();
     }
 
     fn turn(self: *Backend) void {
-        _ = uv.c.uv_run(&self.loop, uv.c.UV_RUN_NOWAIT);
+        self.loop.run(.nowait) catch {};
         _ = self.runtime.queue.drain();
         _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
     }

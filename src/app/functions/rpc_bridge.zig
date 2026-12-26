@@ -30,25 +30,21 @@ pub const Bridge = struct {
     head: ?*Request = null,
     tail: ?*Request = null,
     stopping: bool = false,
-    async_memory: *uv.c.uv_async_t,
     async: uv.Async,
     dispatcher: Dispatcher,
 
     pub fn init(allocator: std.mem.Allocator, loop: uv.Loop, dispatcher: Dispatcher) !*Bridge {
         const self = try allocator.create(Bridge);
         errdefer allocator.destroy(self);
-        const async_memory = try allocator.create(uv.c.uv_async_t);
-        errdefer allocator.destroy(async_memory);
         self.* = .{
             .allocator = allocator,
             .loop = loop,
             .io_backend = std.Io.Threaded.init(allocator, .{}),
-            .async_memory = async_memory,
             .async = undefined,
             .dispatcher = dispatcher,
         };
         errdefer self.io_backend.deinit();
-        self.async = try uv.Async.init(async_memory, loop, onAsync);
+        self.async = try uv.Async.create(allocator, loop, onAsync);
         self.async.setData(self);
         return self;
     }
@@ -65,7 +61,7 @@ pub const Bridge = struct {
             request.failed = true;
             request.done.set(self.io_backend.io());
         }
-        self.async.close(onClosed);
+        self.async.destroy();
         self.loop.run(.nowait) catch {};
         self.io_backend.deinit();
         self.allocator.destroy(self);
@@ -113,11 +109,5 @@ pub const Bridge = struct {
             const item = request orelse return;
             self.dispatcher.dispatch(self.dispatcher.context, item);
         }
-    }
-
-    fn onClosed(raw: ?*uv.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv.c.uv_async_t = @ptrCast(@alignCast(raw.?));
-        const self: *Bridge = @ptrCast(@alignCast(handle.data.?));
-        self.allocator.destroy(handle);
     }
 };

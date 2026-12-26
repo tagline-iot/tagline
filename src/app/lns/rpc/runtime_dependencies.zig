@@ -5,7 +5,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const AsyncCore = @import("../../../lib/async/async_core.zig");
-const uv_c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 const time = @import("../../../lib/time.zig");
 const observability = @import("../../../lib/observability.zig");
 const Store = @import("../store.zig");
@@ -58,7 +58,7 @@ pub const Runtime = struct {
     pub fn init(
         self: *Runtime,
         gpa: Allocator,
-        loop: *uv_c.uv_loop_t,
+        loop: uv.Loop,
         clock: AsyncCore.Clock,
         store: *Store.Service.Service,
         observer: observability.Observer,

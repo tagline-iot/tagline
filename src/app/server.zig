@@ -64,13 +64,13 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
     var orchestrator_rpc_bridge: ?*LnsRpcBridge = null;
     defer if (orchestrator_rpc_bridge) |bridge| bridge.deinit();
     if (runtime_config.lns_rpc_unix != null or runtime_config.orchestrator_rpc_unix != null) {
-        lns_uv_runtime.init(loop.handle) catch return error.ServerStartupFailed;
+        lns_uv_runtime.init(loop) catch return error.ServerStartupFailed;
         lns_uv_runtime_initialized = true;
     }
     if (runtime_config.lns_rpc_unix) |socket_path| {
         lns_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
             app.allocator,
-            loop.handle,
+            loop,
             lns_uv_runtime.clock(),
             socket_path,
             @as(u64, @intCast(runtime_config.lns_rpc_timeout_ms)) * std.time.ns_per_ms,
@@ -96,7 +96,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
     if (runtime_config.orchestrator_rpc_unix) |socket_path| {
         orchestrator_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
             app.allocator,
-            loop.handle,
+            loop,
             lns_uv_runtime.clock(),
             socket_path,
             @as(u64, @intCast(runtime_config.orchestrator_rpc_timeout_ms)) * std.time.ns_per_ms,

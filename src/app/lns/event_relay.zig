@@ -12,7 +12,6 @@ const TenantCursor = struct {
     cursor: []u8,
     pending: bool = false,
 };
-const CloseContext = struct { allocator: std.mem.Allocator };
 
 pub const Relay = struct {
     allocator: std.mem.Allocator,
@@ -20,8 +19,6 @@ pub const Relay = struct {
     functions: *FunctionService,
     api_key: []const u8,
     timer: uv.Timer,
-    timer_memory: *uv.c.uv_timer_t,
-    close_context: *CloseContext,
     tenants: std.ArrayList(TenantCursor) = .empty,
     tenant_page_cursor: ?[]u8 = null,
     discovering: bool = false,
@@ -30,20 +27,16 @@ pub const Relay = struct {
     pub fn init(allocator: std.mem.Allocator, loop: uv.Loop, connection: *rpc.Connection, functions: *FunctionService, api_key: []const u8) !*Relay {
         const self = try allocator.create(Relay);
         errdefer allocator.destroy(self);
-        const timer_memory = try allocator.create(uv.c.uv_timer_t);
-        errdefer allocator.destroy(timer_memory);
-        const close_context = try allocator.create(CloseContext);
-        errdefer allocator.destroy(close_context);
-        close_context.* = .{ .allocator = allocator };
-        self.* = .{ .allocator = allocator, .connection = connection, .functions = functions, .api_key = api_key, .timer = try uv.Timer.init(timer_memory, loop), .timer_memory = timer_memory, .close_context = close_context };
+        const timer = try uv.Timer.create(allocator, loop);
+        errdefer timer.destroy();
+        self.* = .{ .allocator = allocator, .connection = connection, .functions = functions, .api_key = api_key, .timer = timer };
         self.timer.setData(self);
         try self.timer.start(onTimer, 0, 100);
         return self;
     }
 
     pub fn deinit(self: *Relay) void {
-        self.timer.setData(self.close_context);
-        self.timer.closeWith(onTimerClosed);
+        self.timer.destroy();
         for (self.tenants.items) |tenant| {
             self.allocator.free(tenant.id);
             self.allocator.free(tenant.cursor);
@@ -51,15 +44,6 @@ pub const Relay = struct {
         self.tenants.deinit(self.allocator);
         if (self.tenant_page_cursor) |cursor| self.allocator.free(cursor);
         self.allocator.destroy(self);
-    }
-
-    fn onTimerClosed(handle: ?*uv.c.uv_handle_t) callconv(.c) void {
-        if (handle) |raw| {
-            const memory: *uv.c.uv_timer_t = @ptrCast(@alignCast(raw));
-            const context: *CloseContext = @ptrCast(@alignCast(memory.data.?));
-            context.allocator.destroy(memory);
-            context.allocator.destroy(context);
-        }
     }
 
     fn onTimer(timer: *uv.Timer) void {

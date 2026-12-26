@@ -17,8 +17,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
-const argv = @import("../cli_main/argv.zig");
+const argv = @import("../lns_cli/argv.zig");
 const handover = @import("handover.zig");
 const systemd = @import("systemd.zig");
 const unix = @import("unix.zig");
@@ -348,7 +347,7 @@ const Phase = enum { standby, active, draining, finished };
 
 const Server = struct {
     gpa: Allocator,
-    loop: *c.uv_loop_t,
+    loop: uv.Loop,
     runtime: *uv_runtime.Runtime,
     config: udp_listener.Config,
     drain_timeout_s: f64,
@@ -358,7 +357,8 @@ const Server = struct {
     lock: ?handover.Lock = null,
     listener: ?*udp_listener.Listener = null,
     phase: Phase = .standby,
-    signals: [2]c.uv_signal_t = undefined,
+    signal_storage: [2]uv.Signal.Storage = undefined,
+    signals: [2]?uv.Signal = .{ null, null },
     timer: core.Clock.Timer = .{ .task = .{ .run = onTimer } },
     taker: core.Stream(udp_listener.QueuedUplink).Taker = .{ .task = .{ .run = onUplink } },
     decode_failures: u64 = 0,
@@ -372,9 +372,9 @@ const Server = struct {
     }
 
     fn startSignals(self: *Server) !void {
-        const loop: uv.Loop = .{ .handle = self.loop };
-        for (&self.signals, [_]c_int{ @backingInt(std.c.SIG.INT), @backingInt(std.c.SIG.TERM) }) |*h, signum| {
-            const s = try uv.Signal.init(h, loop);
+        for (&self.signals, &self.signal_storage, [_]c_int{ @backingInt(std.c.SIG.INT), @backingInt(std.c.SIG.TERM) }) |*signal, *storage, signum| {
+            const s = try uv.Signal.init(storage, self.loop);
+            signal.* = s;
             s.setData(self);
             try s.start(onSignal, signum);
         }
@@ -532,9 +532,7 @@ const Server = struct {
             self.listener = null;
         }
         if (self.lock) |*l| l.release();
-        for (&self.signals) |*h| {
-            if (h.data != null) (uv.Signal{ .handle = h }).close(null);
-        }
+        for (self.signals) |signal| if (signal) |s| s.close(null);
         self.runtime.close(null);
     }
 
@@ -721,20 +719,20 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
     printErr("lorawan: udp listening on {s}\n", .{where});
     logAllowlist(args.config);
 
-    var loop: c.uv_loop_t = undefined;
-    if (c.uv_loop_init(&loop) != 0) {
-        printErr("lorawan: uv_loop_init failed\n", .{});
+    var loop_storage: uv.Loop.Storage = undefined;
+    const loop = uv.Loop.init(&loop_storage) catch {
+        printErr("lorawan: event loop setup failed\n", .{});
         return 1;
-    }
-    defer _ = c.uv_loop_close(&loop);
+    };
+    defer loop.close() catch {};
     var runtime: uv_runtime.Runtime = undefined;
-    runtime.init(&loop) catch {
+    runtime.init(loop) catch {
         printErr("lorawan: event loop setup failed\n", .{});
         return 1;
     };
     var server: Server = .{
         .gpa = gpa,
-        .loop = &loop,
+        .loop = loop,
         .runtime = &runtime,
         .config = args.config,
         .drain_timeout_s = args.drain_timeout_s,
@@ -742,9 +740,8 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
         .notifier = &notifier,
         .fd = fd,
     };
-    for (&server.signals) |*h| h.data = null;
     server.start() catch |e| server.fail("{s}", .{@errorName(e)});
-    _ = c.uv_run(&loop, c.UV_RUN_DEFAULT);
+    loop.run(.default) catch {};
     if (server.failure) |f| {
         printErr("lorawan: {s}\n", .{f});
         return 1;

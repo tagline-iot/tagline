@@ -6,7 +6,7 @@ const uv = @import("../../lib/uv.zig");
 const Store = @import("store.zig");
 const Station = @import("station_server.zig");
 const StationRuntime = @import("runtime/station_runtime.zig");
-const StationListener = @import("station_listener.zig");
+const StationListener = @import("listeners/station_listener.zig");
 const GatewayBridge = @import("gateway_bridge.zig");
 const UdpListener = @import("../../lib/lorawan/gwmp/udp_listener.zig");
 const UdpSession = @import("../../lib/lorawan/gwmp/udp_session.zig");
@@ -71,7 +71,7 @@ pub const Runtime = struct {
         if (config.station) |station_config| {
             const station = try gpa.create(Station.Service);
             errdefer gpa.destroy(station);
-            station.init(gpa, @ptrCast(loop.handle), station_config, self.uplink.callbacks(), config.station_options) catch |err| return switch (err) {
+            station.init(gpa, loop, station_config, self.uplink.callbacks(), config.station_options) catch |err| return switch (err) {
                 error.InvalidArgument => error.InvalidArgument,
                 error.OutOfMemory => error.OutOfMemory,
                 error.Uv => error.Uv,
@@ -106,7 +106,7 @@ pub const Runtime = struct {
         if (self.gateway != null) return error.AlreadyAttached;
         self.gateway = try GatewayBridge.Bridge.create(
             self.gpa,
-            self.loop.handle,
+            self.loop,
             config,
             address,
             self.queue,
@@ -122,7 +122,7 @@ pub const Runtime = struct {
         if (self.station != null) return error.AlreadyAttached;
         const station = try self.gpa.create(Station.Service);
         errdefer self.gpa.destroy(station);
-        try station.init(self.gpa, @ptrCast(self.loop.handle), config, self.uplink.callbacks(), options);
+        try station.init(self.gpa, self.loop, config, self.uplink.callbacks(), options);
         self.station = station;
     }
 
@@ -159,7 +159,7 @@ pub const Runtime = struct {
         if (self.gateway != null) return error.AlreadyAttached;
         self.gateway = try GatewayBridge.Bridge.ofSocket(
             self.gpa,
-            self.loop.handle,
+            self.loop,
             config,
             fd,
             self.queue,

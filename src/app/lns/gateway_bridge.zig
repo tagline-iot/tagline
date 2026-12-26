@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("../../lib/async/async_core.zig");
-const uv_c = @import("uv_c");
+const uv = @import("../../lib/uv.zig");
 const GatewayCore = @import("../../lib/lorawan/gateway_core.zig");
 const Gwmp = @import("../../lib/lorawan/gwmp/gwmp.zig");
 const Json = @import("../../lib/lorawan/gwmp/gwmp_json.zig");
@@ -51,7 +51,7 @@ pub const Bridge = struct {
     /// stay owned by this bridge until `destroy`.
     pub fn create(
         gpa: Allocator,
-        loop: *uv_c.uv_loop_t,
+        loop: uv.Loop,
         config: ListenerMod.Config,
         address: Session.Address,
         queue: *core.RunQueue,
@@ -77,7 +77,7 @@ pub const Bridge = struct {
     /// duplicates the descriptor, preserving ownership of the caller's fd.
     pub fn ofSocket(
         gpa: Allocator,
-        loop: *uv_c.uv_loop_t,
+        loop: uv.Loop,
         config: ListenerMod.Config,
         fd: std.posix.socket_t,
         queue: *core.RunQueue,

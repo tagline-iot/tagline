@@ -7,7 +7,7 @@
 //!   `lorawan serve`.
 
 const std = @import("std");
-const cli_main = @import("../../cli_main.zig");
+const lns_cli = @import("../../lns_cli.zig");
 const argv = @import("../argv.zig");
 
 const Run = struct { out: []const u8, err: []const u8, code: u8, ran: bool };
@@ -15,7 +15,7 @@ const Run = struct { out: []const u8, err: []const u8, code: u8, ran: bool };
 fn run(arena: std.mem.Allocator, args: []const []const u8) !Run {
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
-    const prepared = try cli_main.prepare(arena, "cli", args, &out.writer, &err.writer);
+    const prepared = try lns_cli.prepare(arena, "cli", args, &out.writer, &err.writer);
     return .{
         .out = out.written(),
         .err = err.written(),
@@ -95,7 +95,7 @@ test "a valid serve command line is read in full" {
     const arena = arena_state.allocator();
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
-    const prepared = try cli_main.prepare(arena, "cli", &.{
+    const prepared = try lns_cli.prepare(arena, "cli", &.{
         "lorawan",        "serve",             "--udp-listen=0:0:0:0:0:0:0:1:1701", "--udp-queue",       "0x10",
         "--gateway",      "0102030405060708",  "--gateway=A1A2A3A4A5A6A7A8",        "-vv",               "--drain-timeout",
         "0.5",            "--gateway-timeout", "1_0",                               "--udp-recv-buffer", "2048",

@@ -7,7 +7,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 const wire = @import("../../../lib/thrift/wire.zig");
 const transport = @import("../../../lib/thrift/transport.zig");
 const uv_runtime = @import("../../../lib/async/uv_runtime.zig");
@@ -48,7 +48,7 @@ fn golden(gpa: Allocator, io: Io) !void {
 }
 
 fn serve(gpa: Allocator, io: Io, path: []const u8) !void {
-    const loop = c.uv_default_loop() orelse return error.LoopUnavailable;
+    const loop = try uv.Loop.default();
     var rt: uv_runtime.Runtime = undefined;
     try rt.init(loop);
     const listener = try transport.listenUnix(gpa, loop, path, 8);
@@ -60,7 +60,7 @@ fn serve(gpa: Allocator, io: Io, path: []const u8) !void {
     const dispatcher: Example.Dispatcher(Handler) = .{ .limits = limits, .handler = &handler };
     const sync = dispatcher.dispatch();
     _ = try transport.Server.start(gpa, loop, rt.clock(), .{ .limits = limits }, listener, .fromSync(&sync));
-    _ = c.uv_run(loop, c.UV_RUN_DEFAULT);
+    try loop.run(.default);
 }
 
 pub fn main(init: std.process.Init) !u8 {

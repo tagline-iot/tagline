@@ -216,7 +216,7 @@ test "runtime expiry sweep rejects a missed planned handoff and releases recover
     try testing.expectEqual(@as(usize, 1), restored_only.items.len);
     var recovery: RecoverySnapshot = .{ .gateway = Schema.gateway, .tenant = Schema.alpha, .intervals = restored_only.items };
 
-    const store_service = try StoreService.Service.start(async_gpa, .{ .handle = &loop.loop }, .{
+    const store_service = try StoreService.Service.start(async_gpa, loop.loop, .{
         .path = tmp.path,
         .deadline_capacity = 8,
         .normal_capacity = 8,
@@ -287,7 +287,7 @@ test "runtime event retention prunes in batches and waits after a short batch" {
             \\       ('alpha', 3, 'app', 3, 'application.join', '{}', '1970-01-01 00:00:06');
         );
     }
-    const service = try StoreService.Service.start(async_gpa, .{ .handle = &loop.loop }, .{ .path = tmp.path, .deadline_capacity = 8, .normal_capacity = 8, .read_capacity = 8, .reader_count = 1 });
+    const service = try StoreService.Service.start(async_gpa, loop.loop, .{ .path = tmp.path, .deadline_capacity = 8, .normal_capacity = 8, .read_capacity = 8, .reader_count = 1 });
     defer service.destroy();
     var worker: EventRetention.Worker = .{};
     try worker.init(async_gpa, service, 5);
@@ -385,7 +385,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
         recovered_timeout = try createGpsAttemptWithDeadline(&db, arena, 94, 1, 10_000);
     }
 
-    const store_service = try StoreService.Service.start(async_gpa, .{ .handle = &loop.loop }, .{
+    const store_service = try StoreService.Service.start(async_gpa, loop.loop, .{
         .path = tmp.path,
         .deadline_capacity = 8,
         .normal_capacity = 8,

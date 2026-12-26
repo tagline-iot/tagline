@@ -6,16 +6,15 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const AsyncCore = @import("../../../lib/async/async_core.zig");
-const c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const Wire = @import("../../../lib/thrift/wire.zig");
-const TcpNet = @import("../../../lib/tcp/stream_listener.zig");
 const AuthLimit = @import("auth_limit.zig");
 
 pub const Listener = union(enum) {
     unix_socket: []const u8,
     tcp: struct { host: []const u8, port: u16 },
-    tls_tcp: struct { host: []const u8, port: u16, config: TcpNet.TlsServer },
+    tls_tcp: struct { host: []const u8, port: u16, config: uv.TlsServer },
 };
 
 pub const ListenError = error{PlaintextNonLoopback} || Thrift.ListenError;
@@ -31,7 +30,7 @@ pub fn isLoopback(host: []const u8) bool {
 }
 
 /// Bind Unix, TCP, or TLS TCP sockets. Plain TCP is loopback-only.
-pub fn listen(allocator: Allocator, loop: *c.uv_loop_t, backlog: c_int, listener: Listener) ListenError!*Thrift.Listener {
+pub fn listen(allocator: Allocator, loop: uv.Loop, backlog: c_int, listener: Listener) ListenError!*Thrift.Listener {
     return switch (listener) {
         .unix_socket => |path| Thrift.listenUnix(allocator, loop, path, backlog),
         .tcp => |tcp| if (isLoopback(tcp.host)) Thrift.listenTcp(allocator, loop, tcp.host, tcp.port, backlog) else error.PlaintextNonLoopback,
@@ -82,7 +81,7 @@ fn limiterFactory(config: AuthLimit.Config) Thrift.ConnectionContextFactory {
 /// TLS handshakes share the idle timeout and close after protocol errors.
 pub fn serve(
     allocator: Allocator,
-    loop: *c.uv_loop_t,
+    loop: uv.Loop,
     clock: AsyncCore.Clock,
     limits: Limits,
     listener: *Thrift.Listener,

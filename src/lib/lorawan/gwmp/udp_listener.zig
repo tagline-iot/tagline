@@ -20,7 +20,7 @@ const posix = std.posix;
 const Result = @import("../../result.zig").Result;
 const core = @import("../../async/async_core.zig");
 const udp = @import("../../udp.zig");
-const c = @import("uv_c");
+const uv = @import("../../uv.zig");
 const logger = @import("../../logger.zig");
 const Gwmp = @import("gwmp.zig");
 const Json = @import("gwmp_json.zig");
@@ -129,14 +129,14 @@ pub const Listener = struct {
     session: S.Session,
     running: bool = false,
 
-    fn make(gpa: Allocator, loop: *c.uv_loop_t, config: Config, o: Options, session: S.Session) !*Listener {
+    fn make(gpa: Allocator, loop: uv.Loop, config: Config, o: Options, session: S.Session) !*Listener {
         const self = try gpa.create(Listener);
         errdefer gpa.destroy(self);
         const buffer = try gpa.alloc(u8, config.recv_buffer_bytes);
         errdefer gpa.free(buffer);
         var uplinks = try core.Stream(QueuedUplink).init(gpa, o.queue, config.queue_capacity);
         errdefer uplinks.deinit(gpa);
-        const socket = try udp.Socket.create(gpa, .{ .handle = loop });
+        const socket = try udp.Socket.create(gpa, loop);
         self.* = .{ .gpa = gpa, .socket = socket, .clock = o.clock, .buffer = buffer, .queue_capacity = config.queue_capacity, .uplinks = uplinks, .on_transmit_ready = o.on_transmit_ready, .session = session };
         socket.setData(self);
         return self;
@@ -148,7 +148,7 @@ pub const Listener = struct {
     /// `error.InvalidArgument` if a numeric `config` field is not positive or
     /// `recv_buffer_bytes` exceeds `Gwmp.max_datagram_bytes`;
     /// `error.AddressInUse`/`error.BindFailed` if the socket cannot be bound.
-    pub fn create(gpa: Allocator, loop: *c.uv_loop_t, config: Config, o: Options, address: S.Address) !*Listener {
+    pub fn create(gpa: Allocator, loop: uv.Loop, config: Config, o: Options, address: S.Address) !*Listener {
         var session = try newSession(gpa, config);
         errdefer session.deinit();
         const self = try make(gpa, loop, config, o, session);
@@ -178,7 +178,7 @@ pub const Listener = struct {
     /// `error.InvalidArgument` if `config` is invalid or `session` does not
     /// match it. `session` is taken over only on success: after any error
     /// the caller still owns it.
-    pub fn ofSocket(gpa: Allocator, loop: *c.uv_loop_t, config: Config, o: Options, session: ?S.Session, fd: posix.socket_t) !*Listener {
+    pub fn ofSocket(gpa: Allocator, loop: uv.Loop, config: Config, o: Options, session: ?S.Session, fd: posix.socket_t) !*Listener {
         var fresh = try newSession(gpa, config);
         var initial = fresh;
         if (session) |s| {
@@ -269,7 +269,7 @@ pub const Listener = struct {
         return self.buffer;
     }
 
-    fn receive(socket: *udp.Socket, nread: isize, _: []u8, address: ?*const c.sockaddr, _: c_uint) void {
+    fn receive(socket: *udp.Socket, nread: isize, _: []u8, address: ?*const uv.SocketAddress, _: c_uint) void {
         const self = socket.getData(Listener) orelse return;
         if (nread < 0) {
             logger.warn(log_source, "udp_recv_failed", "receive failed", .{ .code = nread });
@@ -409,7 +409,7 @@ fn packetName(datagram: []const u8) []const u8 {
     };
 }
 
-fn fromSockaddr(raw: *const c.sockaddr) ?S.Address {
+fn fromSockaddr(raw: *const uv.SocketAddress) ?S.Address {
     switch (raw.sa_family) {
         posix.AF.INET => {
             const in: *const posix.sockaddr.in = @ptrCast(@alignCast(raw));
@@ -423,7 +423,7 @@ fn fromSockaddr(raw: *const c.sockaddr) ?S.Address {
     }
 }
 
-fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const c.sockaddr {
+fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const uv.SocketAddress {
     storage.* = std.mem.zeroes(posix.sockaddr.storage);
     if (address.len == 4) {
         const in: *posix.sockaddr.in = @ptrCast(@alignCast(storage));

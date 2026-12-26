@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
+const uv = @import("../../lib/uv.zig");
 const wire = @import("../../lib/thrift/wire.zig");
 const transport = @import("../../lib/thrift/transport.zig");
 const core = @import("../../lib/async/async_core.zig");
@@ -59,7 +59,7 @@ pub const Client = struct {
     clock: core.Clock,
     budget_ns: u64,
     target: union(enum) {
-        unix: struct { loop: *c.uv_loop_t, path: []u8 },
+        unix: struct { loop: uv.Loop, path: []u8 },
         in_process: InProcess,
     },
 
@@ -71,7 +71,7 @@ pub const Client = struct {
     /// Open a fresh Unix connection for each call. `timeout_ns` covers
     /// connection establishment and the RPC. An invalid timeout, or an
     /// empty path or one containing NUL, is `error.InvalidArgument`.
-    pub fn unixSocket(gpa: Allocator, loop: *c.uv_loop_t, clock: core.Clock, timeout_ns: u64, path: []const u8) error{ InvalidArgument, OutOfMemory }!*Client {
+    pub fn unixSocket(gpa: Allocator, loop: uv.Loop, clock: core.Clock, timeout_ns: u64, path: []const u8) error{ InvalidArgument, OutOfMemory }!*Client {
         if (!validBudget(timeout_ns)) return error.InvalidArgument;
         if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidArgument;
         const self = try gpa.create(Client);

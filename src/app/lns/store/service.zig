@@ -70,12 +70,6 @@ pub const Config = struct {
     reader_count: usize,
 };
 
-const AsyncBox = struct {
-    handle: uv.c.uv_async_t,
-    gpa: Allocator,
-    service: ?*Service,
-};
-
 pub const Service = struct {
     gpa: Allocator,
     io_backend: std.Io.Threaded,
@@ -96,7 +90,6 @@ pub const Service = struct {
     readers_failed: usize = 0,
     writer: ?std.Thread = null,
     readers: []?std.Thread,
-    box: *AsyncBox,
     async_handle: uv.Async,
 
     fn io(self: *Service) std.Io {
@@ -134,9 +127,6 @@ pub const Service = struct {
         @memset(readers, null);
         const path = try gpa.dupe(u8, config.path);
         errdefer gpa.free(path);
-        const box = try gpa.create(AsyncBox);
-        errdefer gpa.destroy(box);
-        box.* = .{ .handle = undefined, .gpa = gpa, .service = self };
         self.* = .{
             .gpa = gpa,
             .io_backend = std.Io.Threaded.init(gpa, .{}),
@@ -146,12 +136,11 @@ pub const Service = struct {
             .maintenance = .{ .capacity = 1 },
             .reads = .{ .capacity = config.read_capacity },
             .readers = readers,
-            .box = box,
             .async_handle = undefined,
         };
         errdefer self.io_backend.deinit();
-        self.async_handle = try uv.Async.init(&box.handle, loop, onAsync);
-        self.async_handle.setData(box);
+        self.async_handle = try uv.Async.create(gpa, loop, onAsync);
+        self.async_handle.setData(self);
         return self;
     }
 
@@ -243,8 +232,7 @@ pub const Service = struct {
     }
 
     fn onAsync(handle: *uv.Async) void {
-        const box = handle.getData(AsyncBox) orelse return;
-        if (box.service) |self| self.deliver();
+        if (handle.getData(Service)) |self| self.deliver();
     }
 
     /// Run the completions of finished jobs on the loop thread.
@@ -330,18 +318,11 @@ pub const Service = struct {
     /// loop, which frees it afterwards.
     pub fn destroy(self: *Service) void {
         self.shutdown();
-        self.box.service = null;
-        self.async_handle.close(onClosed);
+        self.async_handle.destroy();
         self.io_backend.deinit();
         self.gpa.free(self.readers);
         self.gpa.free(self.path);
         self.gpa.destroy(self);
-    }
-
-    fn onClosed(raw: ?*uv.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv.c.uv_async_t = @ptrCast(@alignCast(raw.?));
-        const box: *AsyncBox = @fieldParentPtr("handle", handle);
-        box.gpa.destroy(box);
     }
 };
 

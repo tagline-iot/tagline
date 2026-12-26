@@ -272,7 +272,7 @@ bin/lns/serve.ml	y	1263	module	library:lns_cli	8	src/app/lns/cli/serve.zig	n
 bin/lns/station_admission.ml	y	34	module	library:lns_cli	8	src/app/lns/cli/station_admission.zig	n
 bin/lns/station_certificate.ml	y	30	module	library:lns_cli	8	src/app/lns/cli/station_certificate.zig	n
 bin/lns/station_credentials.ml	y	99	module	library:lns_cli	8	src/app/lns/cli/station_credentials.zig	n
-bin/lns/station_listener.ml	y	242	module	library:lns_cli	8	src/app/lns/cli/station_listener.zig	n
+bin/lns/station_listener.ml	y	242	module	library:lns_cli	8	src/app/lns/listeners/station_listener.zig	n
 bin/lns/transmit_ready.ml	y	84	module	library:lns_cli	8	src/app/lns/cli/transmit_ready.zig	n
 test/lns/acceptance_rpc.ml	n	240	test	executable:acceptance_rpc	8	src/app/lns/cli/test/acceptance_rpc.zig	n
 test/lns/lns_fixture.ml	n	349	test	executable:lns_fixture	8	src/app/lns/cli/test/lns_fixture.zig	n
@@ -284,7 +284,7 @@ test/lns_rpc/mapping_test.ml	n	480	test	test:mapping_test	8	src/app/lns/rpc/test
 test/lns_rpc/system_rpc_test.ml	n	466	test	test:system_rpc_test	n	src/app/lns/rpc/test/system_rpc_test.zig	n
 test/lns_rpc/traffic_rpc_test.ml	n	502	test	test:traffic_rpc_test	n	src/app/lns/rpc/test/traffic_rpc_test.zig	n
 test/lns_runtime/ingress_test.ml	n	2979	test	test:ingress_test	8	src/app/lns/runtime/test/ingress_test.zig	n
-bin/cli.ml	n	10	module	executable:cli	9	src/app/lns/cli_main.zig	n
+bin/cli.ml	n	10	module	executable:cli	9	src/app/lns/lns_cli.zig	n
 test/basic_station_server/service_test.ml	n	970	test	test:service_test	9	src/app/lns/station_server/test/service_test.zig	n
 test/lns/class_b_acceptance.ml	n	550	test	test:class_b_acceptance	9	src/app/lns/cli/test/class_b_acceptance.zig	n
 test/lns/class_c_acceptance.ml	n	1155	test	test:class_c_acceptance	9	src/app/lns/cli/test/class_c_acceptance.zig	n

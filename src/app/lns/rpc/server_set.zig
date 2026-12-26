@@ -5,10 +5,10 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("../../../lib/async/async_core.zig");
-const uv_c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const Cli = @import("../cli/config.zig");
-const CliListener = @import("cli_listener.zig");
+const RpcListener = @import("../listeners/rpc_listener.zig");
 const ServiceOwner = @import("service_owner.zig");
 const Server = @import("server.zig");
 
@@ -46,7 +46,7 @@ pub const ServerSet = struct {
     pub fn init(
         self: *ServerSet,
         gpa: Allocator,
-        loop: *uv_c.uv_loop_t,
+        loop: uv.Loop,
         configs: []const Cli.Rpc,
         owner: *const ServiceOwner.Owner,
         backlog: c_int,
@@ -60,7 +60,7 @@ pub const ServerSet = struct {
             .processor = owner.processor(),
         };
         for (configs, slots) |config, *slot| {
-            slot.listener = CliListener.listen(gpa, loop, config, backlog) catch |err| {
+            slot.listener = RpcListener.listen(gpa, loop, config, backlog) catch |err| {
                 for (slots) |*bound| if (bound.listener) |listener| {
                     bound.listener = null;
                     listener.close(null);
@@ -75,7 +75,7 @@ pub const ServerSet = struct {
     /// Start all bound listeners. On a partial failure, stop already-started
     /// servers and close the rest; call `drained` and then `deinit` before
     /// releasing the owner or its dependencies.
-    pub fn start(self: *ServerSet, loop: *uv_c.uv_loop_t, clock: core.Clock, limits: Server.Limits, connection_limit: ?*Thrift.ConnectionSemaphore) anyerror!void {
+    pub fn start(self: *ServerSet, loop: uv.Loop, clock: core.Clock, limits: Server.Limits, connection_limit: ?*Thrift.ConnectionSemaphore) anyerror!void {
         if (self.stopping or self.active_servers != 0) return error.InvalidState;
         for (self.slots, 0..) |*slot, i| {
             const listener = slot.listener orelse return error.InvalidState;

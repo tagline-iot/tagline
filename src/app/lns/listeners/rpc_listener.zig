@@ -5,10 +5,9 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Cli = @import("../cli/config.zig");
-const Server = @import("server.zig");
-const Tcp = @import("../../../lib/tcp/stream_listener.zig");
+const Server = @import("../rpc/server.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
-const uv_c = @import("uv_c");
+const uv = @import("../../../lib/uv.zig");
 const storage_db = @import("../../../lib/db/lns_storage/db.zig");
 
 const max_pem_bytes = 1_048_576;
@@ -31,7 +30,7 @@ fn hostText(gpa: Allocator, endpoint: Cli.Endpoint) Allocator.Error![]u8 {
 /// Bind one configured Unix, loopback TCP, or TLS TCP RPC listener.
 /// The returned listener owns its socket and TLS reference; close it only
 /// after stopping the server that serves it.
-pub fn listen(gpa: Allocator, loop: *uv_c.uv_loop_t, config: Cli.Rpc, backlog: c_int) !*Thrift.Listener {
+pub fn listen(gpa: Allocator, loop: uv.Loop, config: Cli.Rpc, backlog: c_int) !*Thrift.Listener {
     return switch (config) {
         .unix => |path| Server.listen(gpa, loop, backlog, .{ .unix_socket = path }),
         .tcp => |endpoint| blk: {
@@ -46,7 +45,7 @@ pub fn listen(gpa: Allocator, loop: *uv_c.uv_loop_t, config: Cli.Rpc, backlog: c
             defer gpa.free(cert);
             const key = try readPrivateKey(io_backend.io(), gpa, tls_config.key);
             defer gpa.free(key);
-            const tls = try Tcp.TlsServer.init(.{ .cert_pem = cert, .key_pem = key });
+            const tls = try uv.TlsServer.init(.{ .cert_pem = cert, .key_pem = key });
             defer tls.deinit();
             const host = try hostText(gpa, tls_config.endpoint);
             defer gpa.free(host);

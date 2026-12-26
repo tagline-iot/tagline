@@ -1,5 +1,5 @@
 //! Port of lib/thrift_eio: sequential framed Apache Thrift connections over
-//! Unix-domain sockets on the libuv loop (`uv_pipe_t`).
+//! Unix-domain, TCP and TLS sockets on the libuv loop (`uv.zig`).
 //!
 //! Eio → libuv mapping (PORTING.md §10):
 //! - The blocking `read_frame`/`write_frame` over flows become per-connection
@@ -24,13 +24,10 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
+const uv = @import("../uv.zig");
 const core = @import("../async/async_core.zig");
 const wire = @import("wire.zig");
 const Result = @import("../result.zig").Result;
-const TcpNet = @import("../tcp/stream_listener.zig");
-var unused_tls_close_context: u8 = 0;
-fn ignoreTlsClosed(_: *u8) void {}
 
 const List = std.DoublyLinkedList;
 
@@ -99,26 +96,6 @@ const Inbox = struct {
 };
 
 const read_chunk = 64 * 1024;
-
-fn stream(pipe: *c.uv_pipe_t) *c.uv_stream_t {
-    return @ptrCast(pipe);
-}
-
-fn handle(pipe: *c.uv_pipe_t) *c.uv_handle_t {
-    return @ptrCast(pipe);
-}
-
-const Stream = union(enum) { pipe: c.uv_pipe_t, tcp: c.uv_tcp_t, tls: TcpNet.Stream };
-fn streamRef(socket: *Stream) *c.uv_stream_t {
-    return switch (socket.*) {
-        .pipe => |*v| @ptrCast(v),
-        .tcp => |*v| @ptrCast(v),
-        .tls => unreachable,
-    };
-}
-fn handleRef(socket: *Stream) *c.uv_handle_t {
-    return @ptrCast(streamRef(socket));
-}
 
 // ------------------------------------------------------------- dispatch
 
@@ -194,9 +171,9 @@ pub const ListenError = error{
 /// A listening Unix socket (`listen_unix`). Serve it with `Server.start`.
 pub const Listener = struct {
     gpa: Allocator,
-    socket: Stream,
-    tls_listener: ?TcpNet.Listener = null,
-    tls_pending: ?TcpNet.Stream = null,
+    socket: Socket = undefined,
+    storage: uv.Stream.Storage = undefined,
+    tls_pending: ?uv.Tcp = null,
     path: ?[:0]u8 = null,
     server: ?*Server = null,
     /// libuv announced a connection that is not accepted yet; libuv stops
@@ -204,31 +181,32 @@ pub const Listener = struct {
     pending: bool = false,
     on_closed: ?*const fn (*Listener) void = null,
 
-    fn onConnection(raw: [*c]c.uv_stream_t, status: c_int) callconv(.c) void {
-        const self: *Listener = @ptrCast(@alignCast(raw.*.data));
+    const Socket = union(enum) {
+        plain: struct { stream: uv.Stream, kind: uv.Stream.Kind },
+        tls: uv.TcpListener,
+    };
+
+    fn onConnection(stream: *uv.Stream, status: c_int) void {
+        const self = stream.getData(Listener).?;
         if (status != 0) return;
         self.pending = true;
         if (self.server) |s| s.acceptPending();
     }
 
-    fn onTlsAccept(self: *Listener, accepted: ?TcpNet.Stream) void {
-        const stream_value = accepted orelse return;
-        const server = self.server orelse return closeUnclaimedTls(self, stream_value);
+    fn onTlsAccept(tcp: *uv.Tcp, status: c_int) void {
+        if (status < 0) return;
+        const self = tcp.getData(Listener).?;
+        const server = self.server orelse return tcp.close(null);
         if (server.state != .serving or server.open >= server.options.max_connections or self.tls_pending != null)
-            return closeUnclaimedTls(self, stream_value);
-        self.tls_pending = stream_value;
+            return tcp.close(null);
+        self.tls_pending = tcp.*;
         server.acceptPending();
-    }
-
-    fn closeUnclaimedTls(self: *Listener, stream_value: TcpNet.Stream) void {
-        _ = self;
-        stream_value.close(u8, &unused_tls_close_context, ignoreTlsClosed);
     }
 
     fn discardTlsPending(self: *Listener) void {
         if (self.tls_pending) |tls| {
             self.tls_pending = null;
-            tls.close(u8, &unused_tls_close_context, ignoreTlsClosed);
+            tls.close(null);
         }
     }
 
@@ -239,18 +217,25 @@ pub const Listener = struct {
         self.on_closed = on_closed;
         self.discardTlsPending();
         if (self.path) |path| _ = std.c.unlink(path.ptr);
-        if (self.tls_listener) |listener| {
-            listener.close(Listener, self, onTlsClosed);
-        } else c.uv_close(handleRef(&self.socket), onClose);
+        switch (self.socket) {
+            .plain => |plain| plain.stream.close(onPlainClosed),
+            .tls => |tls| tls.close(onTlsClosed),
+        }
     }
 
-    fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
-        const self: *Listener = @ptrCast(@alignCast(raw.*.data));
-        self.finishClose();
+    fn onPlainClosed(stream: uv.Stream) void {
+        stream.getData(Listener).?.finishClose();
     }
 
-    fn onTlsClosed(self: *Listener) void {
-        self.finishClose();
+    fn onTlsClosed(tls: uv.TcpListener) void {
+        tls.getData(Listener).?.finishClose();
+    }
+
+    /// Opens the plaintext socket; `close` releases it from then on.
+    fn open(self: *Listener, loop: uv.Loop, kind: uv.Stream.Kind) !void {
+        const stream = try uv.Stream.init(&self.storage, loop, kind);
+        stream.setData(self);
+        self.socket = .{ .plain = .{ .stream = stream, .kind = kind } };
     }
 
     fn finishClose(self: *Listener) void {
@@ -274,7 +259,7 @@ fn lstatInfo(path: [*:0]const u8) ?Info {
 /// parent with mode 0700 if missing; an existing parent must be owned by
 /// the current user with mode 0700. The socket gets mode 0600. The caller
 /// supplies a trusted ancestor path.
-pub fn listenUnix(gpa: Allocator, loop: *c.uv_loop_t, path: []const u8, backlog: c_int) ListenError!*Listener {
+pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_int) ListenError!*Listener {
     if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidPath;
     const path_z = try gpa.dupeSentinel(u8, path, 0);
     var path_owned = true;
@@ -289,16 +274,16 @@ pub fn listenUnix(gpa: Allocator, loop: *c.uv_loop_t, path: []const u8, backlog:
         return error.UnsafeDirectory;
 
     const self = try gpa.create(Listener);
-    self.* = .{ .gpa = gpa, .path = path_z, .socket = .{ .pipe = undefined } };
-    path_owned = false;
-    if (c.uv_pipe_init(loop, &self.socket.pipe, 0) != 0) {
+    self.* = .{ .gpa = gpa, .path = path_z };
+    self.open(loop, .pipe) catch {
         gpa.destroy(self);
         return error.Uv;
-    }
-    self.socket.pipe.data = self;
+    };
+    path_owned = false;
+    const stream = self.socket.plain.stream;
     const failed: ListenError = blk: {
-        if (c.uv_pipe_bind(&self.socket.pipe, path_z.ptr) != 0) break :blk error.Uv;
-        if (c.uv_listen(streamRef(&self.socket), backlog, Listener.onConnection) != 0) break :blk error.Uv;
+        stream.bindPath(path_z) catch break :blk error.Uv;
+        stream.listen(backlog, Listener.onConnection) catch break :blk error.Uv;
         if (std.c.chmod(path_z.ptr, 0o600) != 0) break :blk error.SystemError;
         return self;
     };
@@ -308,43 +293,33 @@ pub fn listenUnix(gpa: Allocator, loop: *c.uv_loop_t, path: []const u8, backlog:
 }
 
 /// Bind a TCP listener to an IPv4 or IPv6 literal address.
-pub fn listenTcp(gpa: Allocator, loop: *c.uv_loop_t, host: []const u8, port: u16, backlog: c_int) ListenError!*Listener {
+pub fn listenTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, backlog: c_int) ListenError!*Listener {
     if (std.mem.indexOfScalar(u8, host, 0) != null or host.len == 0) return error.InvalidPath;
     const host_z = try gpa.dupeSentinel(u8, host, 0);
     defer gpa.free(host_z);
     const self = try gpa.create(Listener);
-    self.* = .{ .gpa = gpa, .socket = .{ .tcp = undefined } };
-    if (c.uv_tcp_init(loop, &self.socket.tcp) != 0) {
+    self.* = .{ .gpa = gpa };
+    self.open(loop, .tcp) catch {
         gpa.destroy(self);
         return error.Uv;
-    }
-    self.socket.tcp.data = self;
-    const bound = blk: {
-        var addr4: c.struct_sockaddr_in = undefined;
-        if (c.uv_ip4_addr(host_z.ptr, port, &addr4) == 0) {
-            break :blk c.uv_tcp_bind(&self.socket.tcp, @ptrCast(&addr4), 0);
-        }
-        var addr6: c.struct_sockaddr_in6 = undefined;
-        if (c.uv_ip6_addr(host_z.ptr, port, &addr6) != 0) break :blk -1;
-        break :blk c.uv_tcp_bind(&self.socket.tcp, @ptrCast(&addr6), 0);
     };
-    if (bound != 0 or c.uv_listen(streamRef(&self.socket), backlog, Listener.onConnection) != 0) {
-        self.close(null);
-        return error.Uv;
-    }
+    // Closing frees `self`.
+    errdefer self.close(null);
+    const stream = self.socket.plain.stream;
+    stream.bindIp(host_z, port) catch return error.Uv;
+    stream.listen(backlog, Listener.onConnection) catch return error.Uv;
     return self;
 }
 
-/// Bind a TLS TCP listener using the shared OpenSSL and libuv stream layer.
-pub fn listenTlsTcp(gpa: Allocator, loop: *c.uv_loop_t, host: []const u8, port: u16, backlog: c_int, tls: TcpNet.TlsServer) ListenError!*Listener {
+/// Bind a TLS TCP listener.
+pub fn listenTlsTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, backlog: c_int, tls: uv.TlsServer) ListenError!*Listener {
     const host_z = try gpa.dupeSentinel(u8, host, 0);
     defer gpa.free(host_z);
     const self = try gpa.create(Listener);
-    self.* = .{ .gpa = gpa, .socket = .{ .tcp = undefined } };
-    self.tls_listener = TcpNet.Listener.listen(loop, host_z, port, backlog, tls, Listener, self, Listener.onTlsAccept) catch {
-        gpa.destroy(self);
-        return error.Uv;
-    };
+    errdefer gpa.destroy(self);
+    const listener = uv.listenTcp(loop, host_z, port, backlog, tls, Listener.onTlsAccept) catch return error.Uv;
+    listener.setData(self);
+    self.* = .{ .gpa = gpa, .socket = .{ .tls = listener } };
     return self;
 }
 
@@ -437,7 +412,7 @@ pub const ConnectionContextFactory = struct {
 /// Dispatchers should use the same wire limits as the server.
 pub const Server = struct {
     gpa: Allocator,
-    loop: *c.uv_loop_t,
+    loop: uv.Loop,
     clock: core.Clock,
     options: Options,
     listener: *Listener,
@@ -461,7 +436,7 @@ pub const Server = struct {
 
     /// Start serving `listener`. Zero timeouts or connection bound are
     /// rejected (OCaml `Invalid_argument`). One server per listener.
-    pub fn start(gpa: Allocator, loop: *c.uv_loop_t, clock: core.Clock, options: Options, listener: *Listener, dispatch: Dispatch) StartError!*Server {
+    pub fn start(gpa: Allocator, loop: uv.Loop, clock: core.Clock, options: Options, listener: *Listener, dispatch: Dispatch) StartError!*Server {
         if (options.max_connections == 0 or options.request_timeout_ns == 0 or options.idle_timeout_ns == 0)
             return error.InvalidArgument;
         std.debug.assert(listener.server == null);
@@ -521,12 +496,12 @@ pub const Server = struct {
         self.listener.tls_pending = null;
         const conn = Connection.create(self, tls_stream) catch {
             if (self.options.connection_semaphore) |semaphore| semaphore.release();
-            if (tls_stream) |tls| tls.close(u8, &unused_tls_close_context, ignoreTlsClosed);
+            if (tls_stream) |tls| tls.close(null);
             return;
         };
-        if (tls_stream == null and c.uv_accept(streamRef(&self.listener.socket), streamRef(&conn.socket)) != 0) {
-            conn.close();
-            return;
+        switch (conn.socket) {
+            .plain => |stream| self.listener.socket.plain.stream.accept(stream) catch return conn.close(),
+            .tls => {},
         }
         self.accepted += 1;
         conn.readNext();
@@ -564,7 +539,8 @@ pub const Server = struct {
 const Connection = struct {
     server: *Server,
     node: List.Node = .{},
-    socket: Stream,
+    socket: Socket = undefined,
+    storage: uv.Stream.Storage = undefined,
     connection_context: ?*anyopaque = null,
     inbox: Inbox = .{},
     read_buf: [read_chunk]u8 = undefined,
@@ -572,13 +548,15 @@ const Connection = struct {
     arena: std.heap.ArenaAllocator,
     call: Call = undefined,
     call_generation: u64 = 0,
-    write_req: c.uv_write_t = undefined,
+    write_req: uv.Stream.WriteRequest = undefined,
     out: []u8 = &.{},
     closes_after: bool = false,
     timer: core.Clock.Timer = .{ .task = .{ .run = onTimer } },
     state: enum { reading, dispatching, writing, closing } = .reading,
 
-    fn create(server: *Server, tls_stream: ?TcpNet.Stream) Allocator.Error!*Connection {
+    const Socket = union(enum) { plain: uv.Stream, tls: uv.Tcp };
+
+    fn create(server: *Server, tls_stream: ?uv.Tcp) Allocator.Error!*Connection {
         const context_factory = server.options.connection_context;
         const connection_context = if (context_factory) |factory|
             factory.create(server.gpa, factory.payload[0..factory.payload_len]) catch return error.OutOfMemory
@@ -586,22 +564,16 @@ const Connection = struct {
             null;
         errdefer if (connection_context) |context| if (context_factory) |factory| factory.destroy(server.gpa, context);
         const self = try server.gpa.create(Connection);
-        const socket: Stream = if (tls_stream) |tls| .{ .tls = tls } else switch (server.listener.socket) {
-            .pipe => .{ .pipe = undefined },
-            .tcp => .{ .tcp = undefined },
-            .tls => unreachable,
-        };
-        self.* = .{ .server = server, .arena = .init(server.gpa), .socket = socket, .connection_context = connection_context };
-        switch (self.socket) {
-            .pipe => {
-                _ = c.uv_pipe_init(server.loop, &self.socket.pipe, 0);
-                self.socket.pipe.data = self;
-            },
-            .tcp => {
-                _ = c.uv_tcp_init(server.loop, &self.socket.tcp);
-                self.socket.tcp.data = self;
-            },
-            .tls => |tls| tls.onDrain(Connection, self, onTlsDrain),
+        errdefer server.gpa.destroy(self);
+        self.* = .{ .server = server, .arena = .init(server.gpa), .connection_context = connection_context };
+        if (tls_stream) |tls| {
+            self.socket = .{ .tls = tls };
+            tls.setData(self);
+            tls.onDrain(onTlsDrain);
+        } else {
+            const stream = uv.Stream.init(&self.storage, server.loop, server.listener.socket.plain.kind) catch return error.OutOfMemory;
+            self.socket = .{ .plain = stream };
+            stream.setData(self);
         }
         server.connections.append(&self.node);
         server.open += 1;
@@ -630,31 +602,31 @@ const Connection = struct {
         if (!self.reading) {
             switch (self.socket) {
                 .tls => |tls| {
-                    tls.readStart(Connection, self, onTlsRead) catch return self.close();
+                    tls.readStart(onTlsRead) catch return self.close();
                     self.reading = true;
                 },
-                else => {
-                    if (c.uv_read_start(streamRef(&self.socket), onAlloc, onRead) != 0) return self.close();
+                .plain => |stream| {
+                    if (stream.readStart(onAlloc, onRead) != 0) return self.close();
                     self.reading = true;
                 },
             }
         }
     }
 
-    fn onAlloc(raw: [*c]c.uv_handle_t, _: usize, buf: [*c]c.uv_buf_t) callconv(.c) void {
-        const self: *Connection = @ptrCast(@alignCast(raw.*.data));
-        buf.* = c.uv_buf_init(&self.read_buf, self.read_buf.len);
+    fn onAlloc(stream: *uv.Stream) []u8 {
+        return &stream.getData(Connection).?.read_buf;
     }
 
-    fn onRead(raw: [*c]c.uv_stream_t, nread: isize, buf: [*c]const c.uv_buf_t) callconv(.c) void {
-        const self: *Connection = @ptrCast(@alignCast(raw.*.data));
-        if (nread < 0) return self.close(); // EOF or I/O error ends the loop
-        if (nread == 0) return;
-        self.received(buf.*.base[0..@intCast(nread)]);
+    fn onRead(stream: *uv.Stream, status: isize, data: []const u8) void {
+        stream.getData(Connection).?.readDone(status, data);
     }
 
-    fn onTlsRead(self: *Connection, data: []const u8, status: i64) void {
-        if (status < 0) return self.close();
+    fn onTlsRead(tls: *uv.Tcp, status: i64, data: []const u8) void {
+        tls.getData(Connection).?.readDone(status, data);
+    }
+
+    fn readDone(self: *Connection, status: i64, data: []const u8) void {
+        if (status < 0) return self.close(); // EOF or I/O error ends the loop
         if (data.len > 0) self.received(data);
     }
 
@@ -674,8 +646,7 @@ const Connection = struct {
     fn pauseReading(self: *Connection) void {
         if (!self.reading) return;
         switch (self.socket) {
-            .tls => |tls| tls.readStop(),
-            else => _ = c.uv_read_stop(streamRef(&self.socket)),
+            inline else => |stream| stream.readStop(),
         }
         self.reading = false;
     }
@@ -731,10 +702,8 @@ const Connection = struct {
                 self.freeOut();
                 self.close();
             },
-            else => {
-                const buf = c.uv_buf_init(self.out.ptr, @intCast(self.out.len));
-                self.write_req.data = self;
-                if (c.uv_write(&self.write_req, streamRef(&self.socket), &buf, 1, onWrite) != 0) {
+            .plain => |stream| {
+                if (stream.write(&self.write_req, self.out, onWrite) != 0) {
                     self.freeOut();
                     self.close();
                 }
@@ -747,13 +716,12 @@ const Connection = struct {
         self.out = &.{};
     }
 
-    fn onWrite(req: [*c]c.uv_write_t, status: c_int) callconv(.c) void {
-        const self: *Connection = @ptrCast(@alignCast(req.*.data));
-        self.writeDone(status);
+    fn onWrite(stream: *uv.Stream, status: c_int) void {
+        stream.getData(Connection).?.writeDone(status);
     }
 
-    fn onTlsDrain(self: *Connection) void {
-        self.writeDone(0);
+    fn onTlsDrain(tls: uv.Tcp) void {
+        tls.getData(Connection).?.writeDone(0);
     }
 
     fn writeDone(self: *Connection, status: c_int) void {
@@ -791,18 +759,17 @@ const Connection = struct {
             self.call.cancel.cancel();
         }
         switch (self.socket) {
-            .tls => |tls| tls.close(Connection, self, onTlsClosed),
-            else => c.uv_close(handleRef(&self.socket), onClose),
+            .plain => |stream| stream.close(onPlainClosed),
+            .tls => |tls| tls.close(onTlsClosed),
         }
     }
 
-    fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
-        const self: *Connection = @ptrCast(@alignCast(raw.*.data));
-        self.finishClose();
+    fn onPlainClosed(stream: uv.Stream) void {
+        stream.getData(Connection).?.finishClose();
     }
 
-    fn onTlsClosed(self: *Connection) void {
-        self.finishClose();
+    fn onTlsClosed(tls: uv.Tcp) void {
+        tls.getData(Connection).?.finishClose();
     }
 
     fn finishClose(self: *Connection) void {
@@ -829,9 +796,10 @@ pub const Client = struct {
     clock: core.Clock,
     limits: wire.Limits,
     timeout_ns: ?u64,
-    pipe: c.uv_pipe_t = undefined,
-    connect_req: c.uv_connect_t = undefined,
-    write_req: c.uv_write_t = undefined,
+    storage: uv.Stream.Storage = undefined,
+    stream: uv.Stream = undefined,
+    connect_req: uv.Stream.ConnectRequest = undefined,
+    write_req: uv.Stream.WriteRequest = undefined,
     read_buf: [read_chunk]u8 = undefined,
     inbox: Inbox = .{},
     out: []u8 = &.{},
@@ -859,23 +827,22 @@ pub const Client = struct {
 
     /// Connect to the Unix socket at `path`; calls made before the
     /// connection completes wait for it.
-    pub fn connect(gpa: Allocator, loop: *c.uv_loop_t, clock: core.Clock, path: []const u8, options: ClientOptions) error{ OutOfMemory, Uv }!*Client {
+    pub fn connect(gpa: Allocator, loop: uv.Loop, clock: core.Clock, path: []const u8, options: ClientOptions) error{ OutOfMemory, Uv }!*Client {
         const path_z = try gpa.dupeSentinel(u8, path, 0);
         defer gpa.free(path_z);
         const self = try gpa.create(Client);
         self.* = .{ .gpa = gpa, .clock = clock, .limits = options.limits, .timeout_ns = options.timeout_ns };
-        if (c.uv_pipe_init(loop, &self.pipe, 0) != 0) {
+        self.stream = uv.Stream.init(&self.storage, loop, .pipe) catch {
             gpa.destroy(self);
             return error.Uv;
-        }
-        self.pipe.data = self;
-        self.connect_req.data = self;
-        c.uv_pipe_connect(&self.connect_req, &self.pipe, path_z.ptr, onConnect);
+        };
+        self.stream.setData(self);
+        self.stream.connectPath(&self.connect_req, path_z, onConnect);
         return self;
     }
 
-    fn onConnect(req: [*c]c.uv_connect_t, status: c_int) callconv(.c) void {
-        const self: *Client = @ptrCast(@alignCast(req.*.data));
+    fn onConnect(stream: *uv.Stream, status: c_int) void {
+        const self = stream.getData(Client).?;
         if (self.state == .closed) return;
         if (status != 0) return self.shutdown(.{ .io = status });
         self.state = .ready;
@@ -896,13 +863,11 @@ pub const Client = struct {
         const current: *Client.Exchange = @fieldParentPtr("node", node);
         self.current = current;
         if (self.timeout_ns) |t| self.clock.sleep(&self.timer, t);
-        self.out = switch (encodeFrame(self.gpa, self.limits, current.request) catch return self.finish(.{ .err = .{ .io = c.UV_ENOMEM } }, true)) {
+        self.out = switch (encodeFrame(self.gpa, self.limits, current.request) catch return self.finish(.{ .err = .{ .io = uv.enomem } }, true)) {
             .ok => |bytes| bytes,
             .err => |e| return self.finish(.{ .err = e }, true),
         };
-        const buf = c.uv_buf_init(self.out.ptr, @intCast(self.out.len));
-        self.write_req.data = self;
-        const rc = c.uv_write(&self.write_req, stream(&self.pipe), &buf, 1, onWrite);
+        const rc = self.stream.write(&self.write_req, self.out, onWrite);
         if (rc != 0) {
             self.freeOut();
             self.finish(.{ .err = .{ .io = rc } }, true);
@@ -917,27 +882,26 @@ pub const Client = struct {
         self.out = &.{};
     }
 
-    fn onWrite(req: [*c]c.uv_write_t, status: c_int) callconv(.c) void {
-        const self: *Client = @ptrCast(@alignCast(req.*.data));
+    fn onWrite(stream: *uv.Stream, status: c_int) void {
+        const self = stream.getData(Client).?;
         self.freeOut();
         if (self.current == null) return; // timed out or closed meanwhile
         if (status != 0) return self.finish(.{ .err = .{ .io = status } }, true);
         if (self.takeReply()) return;
-        const rc = c.uv_read_start(stream(&self.pipe), onAlloc, onRead);
+        const rc = self.stream.readStart(onAlloc, onRead);
         if (rc != 0) self.finish(.{ .err = .{ .io = rc } }, true);
     }
 
-    fn onAlloc(raw: [*c]c.uv_handle_t, _: usize, buf: [*c]c.uv_buf_t) callconv(.c) void {
-        const self: *Client = @ptrCast(@alignCast(raw.*.data));
-        buf.* = c.uv_buf_init(&self.read_buf, self.read_buf.len);
+    fn onAlloc(stream: *uv.Stream) []u8 {
+        return &stream.getData(Client).?.read_buf;
     }
 
-    fn onRead(raw: [*c]c.uv_stream_t, nread: isize, buf: [*c]const c.uv_buf_t) callconv(.c) void {
-        const self: *Client = @ptrCast(@alignCast(raw.*.data));
+    fn onRead(stream: *uv.Stream, status: isize, data: []const u8) void {
+        const self = stream.getData(Client).?;
         if (self.current == null) return;
-        if (nread == c.UV_EOF) return self.finish(.{ .err = .end_of_stream }, true);
-        if (nread < 0) return self.finish(.{ .err = .{ .io = @intCast(nread) } }, true);
-        self.inbox.append(self.gpa, buf.*.base[0..@intCast(nread)]) catch return self.finish(.{ .err = .{ .io = c.UV_ENOMEM } }, true);
+        if (status == uv.eof) return self.finish(.{ .err = .end_of_stream }, true);
+        if (status < 0) return self.finish(.{ .err = .{ .io = @intCast(status) } }, true);
+        self.inbox.append(self.gpa, data) catch return self.finish(.{ .err = .{ .io = uv.enomem } }, true);
         _ = self.takeReply();
     }
 
@@ -947,7 +911,7 @@ pub const Client = struct {
             .need_more => return false,
             .invalid => |e| self.finish(.{ .err = .{ .frame = e } }, true),
             .frame => |payload| {
-                _ = c.uv_read_stop(stream(&self.pipe));
+                self.stream.readStop();
                 self.finish(.{ .ok = payload }, wire.Rpc.closesConnection(self.limits, payload));
             },
         }
@@ -976,7 +940,7 @@ pub const Client = struct {
         if (self.state == .closed) return;
         self.state = .closed;
         self.clock.cancel(&self.timer);
-        c.uv_close(handle(&self.pipe), onClose);
+        self.stream.close(onClosed);
         while (self.queue.popFirst()) |node| {
             const queued: *Client.Exchange = @fieldParentPtr("node", node);
             queued.on_done(queued, .{ .err = failure orelse .closed });
@@ -1000,8 +964,8 @@ pub const Client = struct {
         if (self.handle_closed) self.free();
     }
 
-    fn onClose(raw: [*c]c.uv_handle_t) callconv(.c) void {
-        const self: *Client = @ptrCast(@alignCast(raw.*.data));
+    fn onClosed(stream: uv.Stream) void {
+        const self = stream.getData(Client).?;
         self.handle_closed = true;
         if (self.release) self.free();
     }
@@ -1016,7 +980,7 @@ pub const Client = struct {
 // PORT STATUS
 // source: lib/thrift_eio/thrift_eio.ml (+ .mli)
 // todos: 0    confidence: medium
-// note: Eio flows/fibers → libuv uv_pipe_t state machines; dispatch is
+// note: Eio flows/fibers → `uv.Stream`/`uv.Tcp` state machines; dispatch is
 //       asynchronous (`Call` + `Cancel`); `Client.call` takes a callback;
 //       `serve` takes explicit `stop`/`cancel`; the listener unlinks its path
 //       on close; TCP/TLS listeners belong to lns_rpc

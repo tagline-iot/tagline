@@ -1,12 +1,12 @@
 //! Port of test/thrift_eio/thrift_eio_test.ml against the libuv transport.
-//! The loop is a private `uv_loop_t`; timeouts run on a `MockClock`, so
+//! The loop is a private `uv.Loop`; timeouts run on a `MockClock`, so
 //! `advance` plays `Eio_mock.Clock.Mono.advance`. Raw peers are plain
 //! non-blocking libc sockets, independent of the transport under test.
 
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
+const uv = @import("../../../uv.zig");
 const core = @import("../../../async/async_core.zig");
 const uv_runtime = @import("../../../async/uv_runtime.zig");
 const wire = @import("../../wire.zig");
@@ -149,13 +149,14 @@ const Routes = struct {
 // ------------------------------------------------------------ event loop
 
 const Env = struct {
-    loop: c.uv_loop_t = undefined,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
     mock: core.MockClock = undefined,
 
     fn init(self: *Env) !void {
-        try uv_runtime.check(c.uv_loop_init(&self.loop));
-        try self.rt.init(&self.loop);
+        self.loop = try uv.Loop.init(&self.loop_storage);
+        try self.rt.init(self.loop);
         self.mock = .init(&self.rt.queue);
     }
 
@@ -164,7 +165,7 @@ const Env = struct {
     }
 
     fn turn(self: *Env) void {
-        _ = c.uv_run(&self.loop, c.UV_RUN_NOWAIT);
+        self.loop.run(.nowait) catch {};
         _ = self.rt.queue.drain();
     }
 
@@ -188,8 +189,8 @@ const Env = struct {
 
     fn deinit(self: *Env) !void {
         self.rt.close(null);
-        _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
-        try uv_runtime.check(c.uv_loop_close(&self.loop));
+        self.loop.run(.default) catch {};
+        try self.loop.close();
     }
 };
 
@@ -418,12 +419,12 @@ test "thrift_eio unix" {
     var routes: Routes = undefined;
     routes.init();
 
-    const listener = try transport.listenUnix(gpa, &env.loop, paths.socket, 8);
+    const listener = try transport.listenUnix(gpa, env.loop, paths.socket, 8);
     try testing.expectEqual(@as(u32, 0o700), try statMode(paths.dir));
     try testing.expectEqual(@as(u32, 0o600), try statMode(paths.socket));
-    const server = try transport.Server.start(gpa, &env.loop, env.clock(), .{ .limits = lim }, listener, routes.dispatch());
+    const server = try transport.Server.start(gpa, env.loop, env.clock(), .{ .limits = lim }, listener, routes.dispatch());
 
-    const client = try transport.Client.connect(gpa, &env.loop, env.clock(), paths.socket, .{ .limits = lim });
+    const client = try transport.Client.connect(gpa, env.loop, env.clock(), paths.socket, .{ .limits = lim });
     const sync: Sync = .{ .env = &env, .client = client };
     const T = transport.Error;
     try testing.expectEqual(@as(i32, 47), (try Echo.Client.ping(T, a, lim, sync, true, 1, .{ .value = 42, .add = &.{ 2, 3 } })).ok);
@@ -496,7 +497,7 @@ test "thrift_eio unix" {
     client.close();
     try testing.expect((try sync.call(a, "")).err == .closed);
 
-    const malformed_client = try transport.Client.connect(gpa, &env.loop, env.clock(), paths.socket, .{ .limits = lim });
+    const malformed_client = try transport.Client.connect(gpa, env.loop, env.clock(), paths.socket, .{ .limits = lim });
     const bad: Sync = .{ .env = &env, .client = malformed_client };
     // The client receives the protocol error, then is closed.
     try checkError((try bad.call(a, try message(a, .call, "Echo:ping", 17, empty))).ok, "ping", 17, .protocol_error);
@@ -508,7 +509,7 @@ test "thrift_eio unix" {
     try env.spin(@as(usize, 1), serversDone);
 
     // A handler that propagates cancellation ends the server.
-    const cancelling = try transport.Server.start(gpa, &env.loop, env.clock(), .{ .limits = lim }, listener, routes.dispatch());
+    const cancelling = try transport.Server.start(gpa, env.loop, env.clock(), .{ .limits = lim }, listener, routes.dispatch());
     cancelling.on_ended = onServerEnded;
     {
         var raw = try Raw.connect(&env, paths.socket);
@@ -546,8 +547,8 @@ test "thrift_eio connection bound" {
     var routes: Routes = undefined;
     routes.init();
 
-    const listener = try transport.listenUnix(gpa, &env.loop, paths.socket, 8);
-    const server = try transport.Server.start(gpa, &env.loop, env.clock(), .{ .limits = lim, .max_connections = 1 }, listener, routes.dispatch());
+    const listener = try transport.listenUnix(gpa, env.loop, paths.socket, 8);
+    const server = try transport.Server.start(gpa, env.loop, env.clock(), .{ .limits = lim, .max_connections = 1 }, listener, routes.dispatch());
     var first = try Raw.connect(&env, paths.socket);
     defer first.close();
     try env.spin(@as(*const transport.Server, server), acceptedAtLeast(1));
@@ -637,9 +638,9 @@ test "thrift_eio async dispatcher" {
     const routes = [_]R.Route{.{ .name = "Echo", .dispatch = d.dispatch() }};
     const router: R = .{ .limits = lim, .default = d.dispatch(), .services = &routes };
 
-    const listener = try transport.listenUnix(gpa, &env.loop, paths.socket, 8);
-    const server = try transport.Server.start(gpa, &env.loop, env.clock(), .{ .limits = lim }, listener, router.asDispatch());
-    const client = try transport.Client.connect(gpa, &env.loop, env.clock(), paths.socket, .{ .limits = lim });
+    const listener = try transport.listenUnix(gpa, env.loop, paths.socket, 8);
+    const server = try transport.Server.start(gpa, env.loop, env.clock(), .{ .limits = lim }, listener, router.asDispatch());
+    const client = try transport.Client.connect(gpa, env.loop, env.clock(), paths.socket, .{ .limits = lim });
     const sync: Sync = .{ .env = &env, .client = client };
     const T = transport.Error;
 

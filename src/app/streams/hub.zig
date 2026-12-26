@@ -229,17 +229,9 @@ pub const Hub = struct {
     pub fn start(self: *Hub, loop: uv_mod.Loop) !void {
         // libuv handles outlive `destroy` until their close callbacks run, so
         // they come from the C allocator rather than `self.allocator`.
-        const async_memory = try std.heap.c_allocator.create(uv_mod.c.uv_async_t);
-        self.async_handle = uv_mod.Async.init(async_memory, loop, onAsync) catch |err| {
-            std.heap.c_allocator.destroy(async_memory);
-            return err;
-        };
+        self.async_handle = try uv_mod.Async.create(std.heap.c_allocator, loop, onAsync);
         self.async_handle.?.setData(self);
-        const timer_memory = try std.heap.c_allocator.create(uv_mod.c.uv_timer_t);
-        self.timer = uv_mod.Timer.init(timer_memory, loop) catch |err| {
-            std.heap.c_allocator.destroy(timer_memory);
-            return err;
-        };
+        self.timer = try uv_mod.Timer.create(std.heap.c_allocator, loop);
         self.timer.?.setData(self);
         try self.timer.?.start(onTimer, self.config.heartbeat_ms, self.config.heartbeat_ms);
     }
@@ -261,8 +253,8 @@ pub const Hub = struct {
             self.allocator.destroy(channel);
         }
         self.channels.deinit(self.allocator);
-        if (self.timer) |timer| timer.closeWith(onTimerClosed);
-        if (self.async_handle) |handle| handle.close(onAsyncClosed);
+        if (self.timer) |timer| timer.destroy();
+        if (self.async_handle) |handle| handle.destroy();
         self.io_backend.deinit();
         // The close callbacks free the handles; they no longer need `self`.
         self.allocator.destroy(self);
@@ -721,16 +713,6 @@ pub const Hub = struct {
             channel.deinit(self.allocator);
             self.allocator.destroy(channel);
         }
-    }
-
-    fn onAsyncClosed(raw: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv_mod.c.uv_async_t = @ptrCast(@alignCast(raw.?));
-        std.heap.c_allocator.destroy(handle);
-    }
-
-    fn onTimerClosed(raw: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv_mod.c.uv_timer_t = @ptrCast(@alignCast(raw.?));
-        std.heap.c_allocator.destroy(handle);
     }
 
     // --- inspection -------------------------------------------------------------------

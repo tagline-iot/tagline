@@ -5,7 +5,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
+const uv = @import("../../../../lib/uv.zig");
 const wire = @import("../../../../lib/thrift/wire.zig");
 const transport = @import("../../../../lib/thrift/transport.zig");
 const uv_runtime = @import("../../../../lib/async/uv_runtime.zig");
@@ -31,16 +31,17 @@ const app_key: [16]u8 = @splat(0x42);
 
 /// One libuv loop with the real runtime clock.
 const Env = struct {
-    loop: c.uv_loop_t = undefined,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
 
     fn init(self: *Env) !void {
-        try uv_runtime.check(c.uv_loop_init(&self.loop));
-        try self.rt.init(&self.loop);
+        self.loop = try uv.Loop.init(&self.loop_storage);
+        try self.rt.init(self.loop);
     }
 
     fn turn(self: *Env) void {
-        _ = c.uv_run(&self.loop, c.UV_RUN_NOWAIT);
+        self.loop.run(.nowait) catch {};
         _ = self.rt.queue.drain();
     }
 
@@ -64,8 +65,8 @@ const Env = struct {
 
     fn deinit(self: *Env) void {
         self.rt.close(null);
-        _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
-        _ = c.uv_loop_close(&self.loop);
+        self.loop.run(.default) catch {};
+        self.loop.close() catch {};
     }
 };
 
@@ -286,7 +287,7 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
         }
         _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 1_000_000 }, null);
     }
-    const client = try transport.Client.connect(testing.allocator, &env.loop, env.rt.clock(), paths.socket, .{ .limits = limits, .timeout_ns = 10 * std.time.ns_per_s });
+    const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = limits, .timeout_ns = 10 * std.time.ns_per_s });
     const calls: Calls = .{ .arena = arena, .sync = .{ .env = env, .client = client } };
     const result = body(body_ctx, calls);
     // Leave the RPC connection open when sending SIGTERM.
@@ -446,14 +447,14 @@ test "lns_join service: handoff deadlines" {
     var handler: join.Service.Handler = .{ .observer = O.noop, .boot_id = boot_id, .clock = C.Clock.fixed(&now), .db = &db };
     const dispatcher = join.Service.dispatcher(limits, &handler);
     const sync = dispatcher.dispatch();
-    const listener = try transport.listenUnix(testing.allocator, &env.loop, paths.socket, 4);
-    const server = try transport.Server.start(testing.allocator, &env.loop, env.rt.clock(), .{ .limits = limits }, listener, .fromSync(&sync));
+    const listener = try transport.listenUnix(testing.allocator, env.loop, paths.socket, 4);
+    const server = try transport.Server.start(testing.allocator, env.loop, env.rt.clock(), .{ .limits = limits }, listener, .fromSync(&sync));
     defer {
         server.cancel(onServerDone);
         listener.close(null);
         env.settle();
     }
-    const client = try transport.Client.connect(testing.allocator, &env.loop, env.rt.clock(), paths.socket, .{ .limits = limits });
+    const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = limits });
     defer {
         client.destroy();
         env.settle();

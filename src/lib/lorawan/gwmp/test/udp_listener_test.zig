@@ -4,7 +4,7 @@
 const std = @import("std");
 const testing = std.testing;
 const C = std.c;
-const c = @import("uv_c");
+const uv = @import("../../../uv.zig");
 const uv_runtime = @import("../../../async/uv_runtime.zig");
 const Gwmp = @import("../gwmp.zig");
 const Json = @import("../gwmp_json.zig");
@@ -44,12 +44,13 @@ fn loopbackSocket(nonblock: bool) !struct { fd: c_int, port: u16 } {
 
 /// A libuv loop with the run queue and clock of the port's runtime.
 const Loop = struct {
-    loop: c.uv_loop_t,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime,
 
     fn init(self: *Loop) !void {
-        try testing.expectEqual(@as(c_int, 0), c.uv_loop_init(&self.loop));
-        try self.rt.init(&self.loop);
+        self.loop = try uv.Loop.init(&self.loop_storage);
+        try self.rt.init(self.loop);
     }
 
     fn options(self: *Loop, notify: ?U.TransmitReady) U.Options {
@@ -57,15 +58,15 @@ const Loop = struct {
     }
 
     fn pump(self: *Loop) void {
-        _ = c.uv_run(&self.loop, c.UV_RUN_NOWAIT);
+        self.loop.run(.nowait) catch {};
         _ = self.rt.queue.drain();
     }
 
     /// Runs every close callback, then closes the loop.
     fn deinit(self: *Loop) !void {
         self.rt.close(null);
-        _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
-        try testing.expectEqual(@as(c_int, 0), c.uv_loop_close(&self.loop));
+        self.loop.run(.default) catch {};
+        try self.loop.close();
     }
 };
 
@@ -79,7 +80,7 @@ const Harness = struct {
 
     fn init(self: *Harness, config: U.Config, notify: ?U.TransmitReady) !void {
         try self.l.init();
-        self.listener = try Listener.create(testing.allocator, &self.l.loop, config, self.l.options(notify), loopback);
+        self.listener = try Listener.create(testing.allocator, self.l.loop, config, self.l.options(notify), loopback);
         self.port = try self.listener.localPort();
         const client = try loopbackSocket(true);
         self.client = client.fd;
@@ -233,7 +234,7 @@ test "udp listener config rejects" {
         .{ .recv_buffer_bytes = 0 },
         .{ .recv_buffer_bytes = Gwmp.max_datagram_bytes + 1 },
         .{ .gateway_timeout_s = 0 },
-    }) |config| try testing.expectError(error.InvalidArgument, Listener.create(testing.allocator, &l.loop, config, l.options(null), loopback));
+    }) |config| try testing.expectError(error.InvalidArgument, Listener.create(testing.allocator, l.loop, config, l.options(null), loopback));
     _ = d;
     try l.deinit();
 }
@@ -253,7 +254,7 @@ test "udp listener of socket" {
     try l.init();
     const raw = try loopbackSocket(false);
     defer _ = C.close(raw.fd);
-    const listener = try Listener.ofSocket(testing.allocator, &l.loop, U.default_config, l.options(null), null, raw.fd);
+    const listener = try Listener.ofSocket(testing.allocator, l.loop, U.default_config, l.options(null), null, raw.fd);
     const client = try loopbackSocket(true);
     defer _ = C.close(client.fd);
     var buf: [1024]u8 = undefined;
@@ -279,11 +280,11 @@ test "udp listener of socket session" {
     const d = U.default_config;
     var bad = d;
     bad.queue_capacity = 0;
-    try testing.expectError(error.InvalidArgument, Listener.ofSocket(gpa, &l.loop, bad, l.options(null), null, raw.fd));
+    try testing.expectError(error.InvalidArgument, Listener.ofSocket(gpa, l.loop, bad, l.options(null), null, raw.fd));
     var session = try U.newSession(gpa, d);
     defer session.deinit();
     // A matching session is accepted (the listener takes over a clone).
-    const matching = try Listener.ofSocket(gpa, &l.loop, d, l.options(null), try session.clone(), raw.fd);
+    const matching = try Listener.ofSocket(gpa, l.loop, d, l.options(null), try session.clone(), raw.fd);
     matching.destroy();
     var timeout = d;
     timeout.gateway_timeout_s = 31;
@@ -292,13 +293,13 @@ test "udp listener of socket session" {
     var allow = d;
     allow.allowlist = &.{gw};
     for ([_]U.Config{ timeout, bound, allow }) |config|
-        try testing.expectError(error.InvalidArgument, Listener.ofSocket(gpa, &l.loop, config, l.options(null), session, raw.fd));
+        try testing.expectError(error.InvalidArgument, Listener.ofSocket(gpa, l.loop, config, l.options(null), session, raw.fd));
     // A restored session is used as given: the downlink path is known.
     const now: S.Time = @intCast(l.rt.clock().now());
     var restored = try session.clone();
     const stats = try restored.restore(now, &.{.{ .gateway = gw, .address = S.Address.v("\x7f\x00\x00\x01", 9).?, .last_pull = now }});
     try testing.expectEqual(1, stats.restored);
-    const listener = try Listener.ofSocket(gpa, &l.loop, d, l.options(null), restored, raw.fd);
+    const listener = try Listener.ofSocket(gpa, l.loop, d, l.options(null), restored, raw.fd);
     try testing.expect(listener.sendDownlink(gw, txpk) == .ok);
     listener.destroy();
     try l.deinit();
@@ -365,8 +366,8 @@ test "udp listener handover" {
     const raw = try loopbackSocket(false);
     defer _ = C.close(raw.fd);
     const listeners = [2]*Listener{
-        try Listener.ofSocket(testing.allocator, &l.loop, U.default_config, l.options(null), null, raw.fd),
-        try Listener.ofSocket(testing.allocator, &l.loop, U.default_config, l.options(null), null, raw.fd),
+        try Listener.ofSocket(testing.allocator, l.loop, U.default_config, l.options(null), null, raw.fd),
+        try Listener.ofSocket(testing.allocator, l.loop, U.default_config, l.options(null), null, raw.fd),
     };
     const client = try testing.allocator.create(HandoverClient);
     defer testing.allocator.destroy(client);

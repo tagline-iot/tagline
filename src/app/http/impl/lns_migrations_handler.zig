@@ -5,7 +5,7 @@ const sqlite = @import("sqlite");
 const context_mod = @import("../../../lib/http/context.zig");
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
-const station_listener_mod = @import("../../lns/station_listener.zig");
+const station_listener_mod = @import("../../lns/listeners/station_listener.zig");
 
 // The HTTP transport caps the whole request at 64 MiB. Keep an individual
 // database below that so multipart headers and the matching Join/AppKey files

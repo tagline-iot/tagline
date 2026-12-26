@@ -19,7 +19,7 @@ const Allocator = std.mem.Allocator;
 const Bs = @import("../../../lib/lorawan/basic_station.zig");
 const G = @import("../../../lib/lorawan/gateway_core.zig");
 const core = @import("../../../lib/async/async_core.zig");
-const Net = @import("../../../lib/tcp/stream_listener.zig");
+const uv = @import("../../../lib/uv.zig");
 const logger = @import("../../../lib/logger.zig");
 const root = @import("../station_server.zig");
 const Policy = @import("policy.zig");
@@ -35,7 +35,7 @@ const max_int: u62 = std.math.maxInt(u62);
 const Service = @This();
 
 pub const Security = union(enum) {
-    wss: Net.TlsServer,
+    wss: uv.TlsServer,
     loopback_plaintext,
 };
 
@@ -105,7 +105,7 @@ pub const Callbacks = struct {
 };
 
 /// A connection's byte stream. `Service.adopt` takes one (tests); accepted
-/// sockets use `Net.Stream`. Implementations report through
+/// sockets use `uv.Tcp`. Implementations report through
 /// `Connection.received`, `drained`, `shutdownDone` and `transportClosed`.
 pub const Transport = struct {
     context: *anyopaque,
@@ -148,7 +148,7 @@ wall_now: *const fn () f64,
 utc_gps_offset_s: i64,
 timeout_ns: u64,
 base: WssBase,
-listener: ?Net.Listener = null,
+listener: ?uv.TcpListener = null,
 port: u16 = 0,
 stopped: bool = false,
 work_changed: core.Condition,
@@ -207,7 +207,7 @@ pub const Options = struct {
 
 /// `create`: validates and binds. `loop` is null for a service that only
 /// adopts transports (tests). The service must not move afterwards.
-pub fn init(self: *Service, gpa: Allocator, loop: ?*anyopaque, config: Config, callbacks: Callbacks, options: Options) (Allocator.Error || error{ InvalidArgument, Uv })!void {
+pub fn init(self: *Service, gpa: Allocator, loop: ?uv.Loop, config: Config, callbacks: Callbacks, options: Options) (Allocator.Error || error{ InvalidArgument, Uv })!void {
     try validate(config);
     self.* = .{
         .gpa = gpa,
@@ -224,13 +224,16 @@ pub fn init(self: *Service, gpa: Allocator, loop: ?*anyopaque, config: Config, c
     };
     errdefer self.base.deinit(gpa);
     if (loop) |l| {
-        const tls: ?Net.TlsServer = switch (config.security) {
+        const tls: ?uv.TlsServer = switch (config.security) {
             .wss => |t| t,
             .loopback_plaintext => null,
         };
         const backlog: c_int = @intCast(@min(config.max_connections, std.math.maxInt(c_int)));
-        self.listener = try Net.Listener.listen(@ptrCast(@alignCast(l)), config.bind_address, config.bind_port, backlog, tls, Service, self, onAccept);
-        self.port = try self.listener.?.port();
+        const listener = uv.listenTcp(l, config.bind_address, config.bind_port, backlog, tls, onAccept) catch return error.Uv;
+        errdefer listener.close(null);
+        listener.setData(self);
+        self.port = listener.port() catch return error.Uv;
+        self.listener = listener;
     }
 }
 
@@ -251,9 +254,7 @@ pub fn listeningPort(self: *const Service) u16 {
 fn closeListener(self: *Service) void {
     if (self.listener) |l| {
         self.listener = null;
-        l.close(Service, self, struct {
-            fn closed(_: *Service) void {}
-        }.closed);
+        l.close(null);
     }
 }
 
@@ -295,15 +296,12 @@ pub fn outboundWork(self: *const Service) usize {
     return self.outbound_work;
 }
 
-fn onAccept(self: *Service, stream: ?Net.Stream) void {
-    const s = stream orelse return;
-    const transport = self.gpa.create(StreamTransport) catch {
-        s.close(Service, self, struct {
-            fn closed(_: *Service) void {}
-        }.closed);
-        return;
-    };
-    transport.* = .{ .stream = s, .gpa = self.gpa };
+fn onAccept(tcp: *uv.Tcp, status: c_int) void {
+    if (status < 0) return;
+    const self = tcp.getData(Service).?;
+    const transport = self.gpa.create(StreamTransport) catch return tcp.close(null);
+    transport.* = .{ .stream = tcp.*, .gpa = self.gpa };
+    tcp.setData(transport);
     if (!self.admit(transport.transport())) transport.release();
 }
 
@@ -463,7 +461,7 @@ pub fn renderMetrics(self: *const Service, w: *std.Io.Writer) std.Io.Writer.Erro
 // --------------------------------------------------------------- transport
 
 const StreamTransport = struct {
-    stream: Net.Stream,
+    stream: uv.Tcp,
     gpa: Allocator,
     conn: ?*Connection = null,
 
@@ -486,8 +484,9 @@ const StreamTransport = struct {
     }
 
     fn release(self: *StreamTransport) void {
-        self.stream.close(StreamTransport, self, struct {
-            fn closed(t: *StreamTransport) void {
+        self.stream.close(struct {
+            fn closed(tcp: uv.Tcp) void {
+                const t = tcp.getData(StreamTransport).?;
                 t.gpa.destroy(t);
             }
         }.closed);
@@ -496,15 +495,17 @@ const StreamTransport = struct {
     fn readStart(ctx: *anyopaque, conn: *Connection) void {
         const self = of(ctx);
         self.conn = conn;
-        self.stream.onDrain(StreamTransport, self, onDrain);
-        self.stream.readStart(StreamTransport, self, onRead) catch conn.received(&.{}, Net.eproto);
+        self.stream.onDrain(onDrain);
+        self.stream.readStart(onRead) catch conn.received(&.{}, uv.eproto);
     }
 
-    fn onRead(self: *StreamTransport, data: []const u8, status: i64) void {
+    fn onRead(tcp: *uv.Tcp, status: i64, data: []const u8) void {
+        const self = tcp.getData(StreamTransport).?;
         if (self.conn) |conn| conn.received(data, status);
     }
 
-    fn onDrain(self: *StreamTransport) void {
+    fn onDrain(tcp: uv.Tcp) void {
+        const self = tcp.getData(StreamTransport).?;
         if (self.conn) |conn| conn.drained();
     }
 
@@ -523,10 +524,11 @@ const StreamTransport = struct {
 
     fn shutdown(ctx: *anyopaque, conn: *Connection) void {
         const self = of(ctx);
-        self.stream.shutdown(StreamTransport, self, onShutdown) catch conn.shutdownDone(-1);
+        self.stream.shutdown(onShutdown) catch conn.shutdownDone(-1);
     }
 
-    fn onShutdown(self: *StreamTransport, status: c_int) void {
+    fn onShutdown(tcp: uv.Tcp, status: c_int) void {
+        const self = tcp.getData(StreamTransport).?;
         if (self.conn) |conn| conn.shutdownDone(status);
     }
 
@@ -537,8 +539,9 @@ const StreamTransport = struct {
     fn close(ctx: *anyopaque, conn: *Connection) void {
         const self = of(ctx);
         _ = conn;
-        self.stream.close(StreamTransport, self, struct {
-            fn closed(t: *StreamTransport) void {
+        self.stream.close(struct {
+            fn closed(tcp: uv.Tcp) void {
+                const t = tcp.getData(StreamTransport).?;
                 const c = t.conn;
                 t.gpa.destroy(t);
                 if (c) |owner| owner.transportClosed();
@@ -718,7 +721,7 @@ pub const Connection = struct {
     pub fn received(self: *Connection, data: []const u8, status: i64) void {
         if (self.termination != null or self.shutting_down) return;
         if (status < 0) {
-            if (status == Net.eof) {
+            if (status == uv.eof) {
                 self.eof = true;
             } else {
                 self.finish(.{ .rejected = .transport_error });

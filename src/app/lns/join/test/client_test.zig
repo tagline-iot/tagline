@@ -4,7 +4,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const c = @import("uv_c");
+const uv = @import("../../../../lib/uv.zig");
 const wire = @import("../../../../lib/thrift/wire.zig");
 const transport = @import("../../../../lib/thrift/transport.zig");
 const core = @import("../../../../lib/async/async_core.zig");
@@ -33,18 +33,19 @@ const empty: O.Context = .empty;
 const second_ns = std.time.ns_per_s;
 
 const Env = struct {
-    loop: c.uv_loop_t = undefined,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
     mock: core.MockClock = undefined,
 
     fn init(self: *Env) !void {
-        try uv_runtime.check(c.uv_loop_init(&self.loop));
-        try self.rt.init(&self.loop);
+        self.loop = try uv.Loop.init(&self.loop_storage);
+        try self.rt.init(self.loop);
         self.mock = .init(&self.rt.queue);
     }
 
     fn turn(self: *Env) void {
-        _ = c.uv_run(&self.loop, c.UV_RUN_NOWAIT);
+        self.loop.run(.nowait) catch {};
         _ = self.rt.queue.drain();
     }
 
@@ -66,8 +67,8 @@ const Env = struct {
 
     fn deinit(self: *Env) void {
         self.rt.close(null);
-        _ = c.uv_run(&self.loop, c.UV_RUN_DEFAULT);
-        _ = c.uv_loop_close(&self.loop);
+        self.loop.run(.default) catch {};
+        self.loop.close() catch {};
     }
 };
 
@@ -316,8 +317,8 @@ const Served = struct {
     fn start(self: *Served, env: *Env, path: []const u8) !void {
         self.dispatcher = join.Service.dispatcher(limits, &self.handler);
         self.sync = self.dispatcher.dispatch();
-        self.listener = try transport.listenUnix(testing.allocator, &env.loop, path, 4);
-        self.server = try transport.Server.start(testing.allocator, &env.loop, env.rt.clock(), .{ .limits = limits }, self.listener, .fromSync(&self.sync));
+        self.listener = try transport.listenUnix(testing.allocator, env.loop, path, 4);
+        self.server = try transport.Server.start(testing.allocator, env.loop, env.rt.clock(), .{ .limits = limits }, self.listener, .fromSync(&self.sync));
     }
 
     fn stop(self: *Served, env: *Env) void {
@@ -346,7 +347,7 @@ test "lns_join client: Unix socket and in-process development" {
     defer env.deinit();
     const now = C.Clock.fixed(&fixed_now);
 
-    const socket_client = try JC.Client.unixSocket(testing.allocator, &env.loop, env.rt.clock(), second_ns, path);
+    const socket_client = try JC.Client.unixSocket(testing.allocator, env.loop, env.rt.clock(), second_ns, path);
     defer socket_client.destroy();
     const socket_api: Api = .{ .env = &env, .client = socket_client, .arena = arena };
 
@@ -415,11 +416,11 @@ fn testTimeout(during_exchange: bool) !void {
     var listener: ?*transport.Listener = null;
     var server: ?*transport.Server = null;
     if (during_exchange) {
-        listener = try transport.listenUnix(testing.allocator, &env.loop, path, 4);
-        server = try transport.Server.start(testing.allocator, &env.loop, env.rt.clock(), .{ .limits = limits }, listener.?, .{ .ctx = &stall, .start = Stall.startCall });
+        listener = try transport.listenUnix(testing.allocator, env.loop, path, 4);
+        server = try transport.Server.start(testing.allocator, env.loop, env.rt.clock(), .{ .limits = limits }, listener.?, .{ .ctx = &stall, .start = Stall.startCall });
     }
     defer if (server) |s| stopServer(&env, s, listener.?);
-    const client = try JC.Client.unixSocket(testing.allocator, &env.loop, env.mock.clock(), 125 * std.time.ns_per_ms, path);
+    const client = try JC.Client.unixSocket(testing.allocator, env.loop, env.mock.clock(), 125 * std.time.ns_per_ms, path);
     defer client.destroy();
     var slot: Slot(Join.JoinAccepted, JC.Error) = .{};
     client.handleJoinRequest(arena, "join", empty, try request(arena, "fixture", 7), &slot, @TypeOf(slot).done);

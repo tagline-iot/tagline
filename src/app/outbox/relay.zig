@@ -139,22 +139,12 @@ pub const Relay = struct {
             .config = config,
         };
         errdefer self.io_backend.deinit();
-        const async_memory = try allocator.create(uv_mod.c.uv_async_t);
-        errdefer allocator.destroy(async_memory);
-        self.async_handle = try uv_mod.Async.init(async_memory, loop, onAsync);
+        self.async_handle = try uv_mod.Async.create(allocator, loop, onAsync);
         errdefer {
-            self.async_handle.?.close(null);
+            self.async_handle.?.destroy();
             loop.run(.nowait) catch {};
         }
-
-        const timer_memory = try allocator.create(uv_mod.c.uv_timer_t);
-        errdefer allocator.destroy(timer_memory);
-        self.timer = try uv_mod.Timer.init(timer_memory, loop);
-        errdefer {
-            self.timer.?.close();
-            self.async_handle.?.close(null);
-            loop.run(.nowait) catch {};
-        }
+        self.timer = try uv_mod.Timer.create(allocator, loop);
         return self;
     }
 
@@ -229,15 +219,13 @@ pub const Relay = struct {
         self.stop();
         self.mutex.lockUncancelable(self.io_backend.io());
         self.stopping = true;
-        if (self.timer) |timer| timer.setData(self);
-        if (self.async_handle) |async_handle| async_handle.setData(self);
         self.mutex.unlock(self.io_backend.io());
         if (self.timer) |timer| {
-            timer.closeWith(onTimerClosed);
+            timer.destroy();
             self.timer = null;
         }
         if (self.async_handle) |async_handle| {
-            async_handle.close(onAsyncClosed);
+            async_handle.destroy();
             self.async_handle = null;
         }
         self.loop.run(.nowait) catch {};
@@ -334,18 +322,6 @@ pub const Relay = struct {
     fn onTimer(timer: *uv_mod.Timer) void {
         if (timer.getData(Relay)) |self| self.signalWorker();
     }
-
-    fn onAsyncClosed(raw_handle: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv_mod.c.uv_async_t = @ptrCast(@alignCast(raw_handle.?));
-        const self: *Relay = @ptrCast(@alignCast(handle.data.?));
-        self.allocator.destroy(handle);
-    }
-
-    fn onTimerClosed(raw_handle: ?*uv_mod.c.uv_handle_t) callconv(.c) void {
-        const handle: *uv_mod.c.uv_timer_t = @ptrCast(@alignCast(raw_handle.?));
-        const self: *Relay = @ptrCast(@alignCast(handle.data.?));
-        self.allocator.destroy(handle);
-    }
 };
 
 fn defaultClock(_: ?*anyopaque) i64 {
@@ -382,19 +358,17 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     relay.wake();
 
     var heartbeat: usize = 0;
-    const timer_memory = try std.testing.allocator.create(uv_mod.c.uv_timer_t);
-    defer std.testing.allocator.destroy(timer_memory);
     const Heartbeat = struct {
         fn tick(timer: *uv_mod.Timer) void {
             const value: *usize = @ptrCast(@alignCast(timer.getData(usize).?));
             value.* += 1;
         }
     };
-    var heartbeat_timer = try uv_mod.Timer.init(timer_memory, loop);
+    var heartbeat_timer = try uv_mod.Timer.create(std.testing.allocator, loop);
     heartbeat_timer.setData(&heartbeat);
     try heartbeat_timer.start(Heartbeat.tick, 1, 1);
     defer {
-        heartbeat_timer.close();
+        heartbeat_timer.destroy();
         loop.run(.nowait) catch {};
     }
     for (0..100) |_| {

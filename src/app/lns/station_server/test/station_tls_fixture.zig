@@ -10,12 +10,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const uv = @import("uv_c");
+const uv = @import("../../../../lib/uv.zig");
 const Bs = @import("../../../../lib/lorawan/basic_station.zig");
 const G = @import("../../../../lib/lorawan/gateway_core.zig");
 const core = @import("../../../../lib/async/async_core.zig");
 const Runtime = @import("../../../../lib/async/uv_runtime.zig").Runtime;
-const Net = @import("../../../../lib/tcp/stream_listener.zig");
 const Server = @import("../../station_server.zig");
 const Service = Server.Service;
 
@@ -68,19 +67,20 @@ pub fn serverIdentity() !Identity {
 // --------------------------------------------------------------- the loop
 
 pub const Loop = struct {
-    loop: uv.uv_loop_t = undefined,
+    loop_storage: uv.Loop.Storage = undefined,
+    loop: uv.Loop = undefined,
     runtime: Runtime = undefined,
     mock: core.MockClock = undefined,
 
     /// Must not move after `init`.
     pub fn init(self: *Loop) !void {
-        if (uv.uv_loop_init(&self.loop) != 0) return error.Uv;
-        try self.runtime.init(&self.loop);
+        self.loop = try uv.Loop.init(&self.loop_storage);
+        try self.runtime.init(self.loop);
         self.mock = .init(&self.runtime.queue);
     }
 
     pub fn pump(self: *Loop) void {
-        _ = uv.uv_run(&self.loop, uv.UV_RUN_NOWAIT);
+        self.loop.run(.nowait) catch {};
     }
 
     /// Mono time in milliseconds (`Eio_mock.Clock.Mono.set_time`).
@@ -98,8 +98,8 @@ pub const Loop = struct {
     pub fn deinit(self: *Loop) void {
         self.runtime.close(null);
         var spins: usize = 0;
-        while (uv.uv_run(&self.loop, uv.UV_RUN_NOWAIT) != 0 and spins < 10_000) : (spins += 1) {}
-        _ = uv.uv_loop_close(&self.loop);
+        while (self.loop.alive() and spins < 10_000) : (spins += 1) self.pump();
+        self.loop.close() catch {};
     }
 };
 
@@ -435,6 +435,16 @@ pub const Client = struct {
         }
     }
 
+    /// Everything the server sends until it closes, for plain HTTP.
+    pub fn readToEof(self: *Client) ![]const u8 {
+        try self.wait(self, struct {
+            fn done(c: *Client) !bool {
+                return c.eof;
+            }
+        }.done);
+        return self.input.items;
+    }
+
     pub fn raw(self: *Client, bytes: []const u8) !void {
         var rest = bytes;
         const start = nowNs();
@@ -666,7 +676,7 @@ pub const Fixture = struct {
     recorder: Recorder,
     service: Service = undefined,
     router_config: Bs.RouterConfig,
-    tls: ?Net.TlsServer = null,
+    tls: ?uv.TlsServer = null,
     identity: ?Identity = null,
 
     pub const Options = struct {
@@ -691,13 +701,13 @@ pub const Fixture = struct {
         if (options.tls) {
             const id = try serverIdentity();
             self.identity = id;
-            const server = try Net.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
+            const server = try uv.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
             self.tls = server;
             security = .{ .wss = server };
         }
         var cfg = options.config orelse config(security);
         cfg.security = security;
-        try self.service.init(gpa, &self.loop.loop, cfg, self.recorder.callbacks(), .{
+        try self.service.init(gpa, self.loop.loop, cfg, self.recorder.callbacks(), .{
             .queue = &self.loop.runtime.queue,
             .clock = self.loop.mock.clock(),
             .wall_now = wallNow,

@@ -3,13 +3,13 @@
 //! the upgrade parser and the WebSocket framing) without the service.
 //!
 //! OCaml exercised Tls_eio and ocaml-websocket over a socketpair; here the
-//! server side is `stream_listener` on a libuv loop and the client the
+//! server side is `uv.listenTcp` on a libuv loop and the client the
 //! OpenSSL test fixture (station_tls_fixture.zig).
 
 const std = @import("std");
 const testing = std.testing;
 const gpa = testing.allocator;
-const Net = @import("../../../../lib/tcp/stream_listener.zig");
+const uv = @import("../../../../lib/uv.zig");
 const Server = @import("../../station_server.zig");
 const Ws = Server.WebSocket;
 const Http = Server.UpgradeRequest;
@@ -29,7 +29,7 @@ const reply = "{\"router\":\"::1\",\"muxs\":\"::2\",\"uri\":\"wss://station.test
 /// The server half of `wss ()`: upgrade, one text frame, the reply, the
 /// peer's close, then close_notify and shutdown.
 const WssServer = struct {
-    stream: ?Net.Stream = null,
+    stream: ?uv.Tcp = null,
     input: std.ArrayList(u8) = .empty,
     upgraded: bool = false,
     got_text: bool = false,
@@ -38,15 +38,16 @@ const WssServer = struct {
     closed: bool = false,
     failure: ?anyerror = null,
 
-    fn onAccept(self: *WssServer, stream: ?Net.Stream) void {
-        const s = stream orelse return;
-        self.stream = s;
-        s.readStart(WssServer, self, onRead) catch |err| {
+    fn onAccept(s: *uv.Tcp, _: c_int) void {
+        const self = s.getData(WssServer).?;
+        self.stream = s.*;
+        s.readStart(onRead) catch |err| {
             self.failure = err;
         };
     }
 
-    fn onRead(self: *WssServer, data: []const u8, status: i64) void {
+    fn onRead(tcp: *uv.Tcp, status: i64, data: []const u8) void {
+        const self = tcp.getData(WssServer).?;
         if (status < 0) return;
         self.input.appendSlice(gpa, data) catch unreachable;
         self.step() catch |err| {
@@ -103,28 +104,29 @@ const WssServer = struct {
                     defer out.deinit(gpa);
                     try Ws.appendFrame(&out, gpa, .close, &Ws.closePayload(1000));
                     try s.write(out.items);
-                    try s.shutdown(WssServer, self, onShutdown);
+                    try s.shutdown(onShutdown);
                     return;
                 }
             },
         };
     }
 
-    fn onShutdown(self: *WssServer, _: c_int) void {
-        self.shut_down = true;
-        self.stream.?.close(WssServer, self, onClosed);
+    fn onShutdown(tcp: uv.Tcp, _: c_int) void {
+        tcp.getData(WssServer).?.shut_down = true;
+        tcp.close(onClosed);
     }
 
-    fn onClosed(self: *WssServer) void {
-        self.closed = true;
+    fn onClosed(tcp: uv.Tcp) void {
+        tcp.getData(WssServer).?.closed = true;
     }
 };
 
-fn closeListener(listener: Net.Listener, loop: *H.Loop) void {
+fn closeListener(listener: uv.TcpListener, loop: *H.Loop) void {
     var done = false;
-    listener.close(bool, &done, struct {
-        fn closed(d: *bool) void {
-            d.* = true;
+    listener.setData(&done);
+    listener.close(struct {
+        fn closed(l: uv.TcpListener) void {
+            l.getData(bool).?.* = true;
         }
     }.closed);
     while (!done) loop.pump();
@@ -136,11 +138,12 @@ test "transport wss" {
     defer loop.deinit();
     const id = try H.serverIdentity();
     defer id.deinit();
-    const tls = try Net.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
+    const tls = try uv.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
     defer tls.deinit();
     var server: WssServer = .{};
     defer server.input.deinit(gpa);
-    const listener = try Net.Listener.listen(&loop.loop, "127.0.0.1", 0, 4, tls, WssServer, &server, WssServer.onAccept);
+    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, WssServer.onAccept);
+    listener.setData(&server);
     defer closeListener(listener, &loop);
     const client = try H.Client.connect(gpa, &loop, try listener.port(), .{}, upgrade_request);
     defer client.close();
@@ -187,21 +190,22 @@ test "transport peer EOF" {
 /// The server half of `mutual_tls`: the handshake result as seen from the
 /// first byte the client sends after it.
 const MutualServer = struct {
-    stream: ?Net.Stream = null,
+    stream: ?uv.Tcp = null,
     result: enum { waiting, rejected, handshake } = .waiting,
     peer: [4096]u8 = undefined,
     peer_len: usize = 0,
     closed: bool = false,
 
-    fn onAccept(self: *MutualServer, stream: ?Net.Stream) void {
-        const s = stream orelse return;
-        self.stream = s;
-        s.readStart(MutualServer, self, onRead) catch {
+    fn onAccept(s: *uv.Tcp, _: c_int) void {
+        const self = s.getData(MutualServer).?;
+        self.stream = s.*;
+        s.readStart(onRead) catch {
             self.result = .rejected;
         };
     }
 
-    fn onRead(self: *MutualServer, _: []const u8, status: i64) void {
+    fn onRead(tcp: *uv.Tcp, status: i64, _: []const u8) void {
+        const self = tcp.getData(MutualServer).?;
         if (self.result != .waiting) return;
         if (status < 0) {
             self.result = .rejected;
@@ -209,9 +213,9 @@ const MutualServer = struct {
             self.result = .handshake;
             if (self.stream.?.peerCertificateDer(&self.peer) catch null) |der| self.peer_len = der.len;
         }
-        self.stream.?.close(MutualServer, self, struct {
-            fn closed(m: *MutualServer) void {
-                m.closed = true;
+        self.stream.?.close(struct {
+            fn closed(closing: uv.Tcp) void {
+                closing.getData(MutualServer).?.closed = true;
             }
         }.closed);
     }
@@ -228,7 +232,7 @@ fn mutualTls(client_certificate: bool, trust_client: bool, verification_time: i6
     const other = try H.Identity.generate("other.test", 0, 2_000_000_000);
     defer other.deinit();
     const anchor = if (trust_client) client_id else other;
-    const tls = try Net.TlsServer.init(.{
+    const tls = try uv.TlsServer.init(.{
         .cert_pem = server_id.cert,
         .key_pem = server_id.key,
         .client_ca_pem = anchor.cert,
@@ -236,7 +240,8 @@ fn mutualTls(client_certificate: bool, trust_client: bool, verification_time: i6
     });
     defer tls.deinit();
     var server: MutualServer = .{};
-    const listener = try Net.Listener.listen(&loop.loop, "127.0.0.1", 0, 4, tls, MutualServer, &server, MutualServer.onAccept);
+    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, MutualServer.onAccept);
+    listener.setData(&server);
     defer closeListener(listener, &loop);
     const client = try H.Client.open(gpa, &loop, try listener.port(), if (client_certificate) .{ .cert = client_id.cert, .key = client_id.key } else .{});
     defer client.close();
@@ -274,27 +279,28 @@ test "transport mutual TLS" {
 /// `cancellation`: closing a connection whose read (a frame, or the TLS
 /// handshake) is pending ends it without a read callback.
 const Idle = struct {
-    stream: ?Net.Stream = null,
+    stream: ?uv.Tcp = null,
     reads: usize = 0,
     closed: bool = false,
 
-    fn onAccept(self: *Idle, stream: ?Net.Stream) void {
-        const s = stream orelse return;
-        self.stream = s;
-        s.readStart(Idle, self, struct {
-            fn read(i: *Idle, _: []const u8, _: i64) void {
-                i.reads += 1;
+    fn onAccept(s: *uv.Tcp, _: c_int) void {
+        const self = s.getData(Idle).?;
+        self.stream = s.*;
+        s.readStart(struct {
+            fn read(tcp: *uv.Tcp, _: i64, _: []const u8) void {
+                tcp.getData(Idle).?.reads += 1;
             }
         }.read) catch unreachable;
     }
 };
 
-fn cancellation(tls: ?Net.TlsServer) !void {
+fn cancellation(tls: ?uv.TlsServer) !void {
     var loop: H.Loop = .{};
     try loop.init();
     defer loop.deinit();
     var server: Idle = .{};
-    const listener = try Net.Listener.listen(&loop.loop, "127.0.0.1", 0, 4, tls, Idle, &server, Idle.onAccept);
+    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, Idle.onAccept);
+    listener.setData(&server);
     defer closeListener(listener, &loop);
     const client = try H.Client.open(gpa, &loop, try listener.port(), null);
     defer client.close();
@@ -303,9 +309,9 @@ fn cancellation(tls: ?Net.TlsServer) !void {
             return s.stream != null;
         }
     }.accepted);
-    server.stream.?.close(Idle, &server, struct {
-        fn closed(i: *Idle) void {
-            i.closed = true;
+    server.stream.?.close(struct {
+        fn closed(tcp: uv.Tcp) void {
+            tcp.getData(Idle).?.closed = true;
         }
     }.closed);
     try H.waitUntil(&loop, &server, struct {
@@ -320,7 +326,7 @@ test "transport cancellation" {
     try cancellation(null); // cancel frame read
     const id = try H.serverIdentity();
     defer id.deinit();
-    const tls = try Net.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
+    const tls = try uv.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
     defer tls.deinit();
     try cancellation(tls); // cancel TLS handshake
 }
