@@ -40,7 +40,7 @@ fn expectDiscard(mb: *MB, expected: []const i64) !void {
 fn noop(_: *core.Task) void {}
 var dummy_waiter: core.Condition.Waiter = .{ .task = .{ .run = noop } };
 
-test "loop_actor mailbox invalid capacity" {
+test "actor mailbox invalid capacity" {
     var q: core.RunQueue = .{};
     try testing.expectError(error.InvalidArgument, MB.init(testing.allocator, &q, 0, .reject));
     var mb = try MB.init(testing.allocator, &q, 1, .reject);
@@ -49,7 +49,7 @@ test "loop_actor mailbox invalid capacity" {
     try testing.expectEqual(@as(usize, 1), mb.capacity());
 }
 
-test "loop_actor mailbox policies at capacity" {
+test "actor mailbox policies at capacity" {
     var q: core.RunQueue = .{};
     {
         var mb = try MB.init(testing.allocator, &q, 2, .reject);
@@ -100,7 +100,7 @@ const Sender = struct {
     }
 };
 
-test "loop_actor mailbox wait" {
+test "actor mailbox wait" {
     var q: core.RunQueue = .{};
     var mb = try MB.init(testing.allocator, &q, 1, .wait);
     defer mb.deinit(testing.allocator);
@@ -119,7 +119,7 @@ test "loop_actor mailbox wait" {
     try testing.expect(st.accepted == 2 and st.rejected == 1 and st.dropped == 0);
 }
 
-test "loop_actor mailbox close wakes waiting senders" {
+test "actor mailbox close wakes waiting senders" {
     var q: core.RunQueue = .{};
     var mb = try MB.init(testing.allocator, &q, 1, .wait);
     defer mb.deinit(testing.allocator);
@@ -154,7 +154,7 @@ const Receiver = struct {
     }
 };
 
-test "loop_actor mailbox close wakes receiver" {
+test "actor mailbox close wakes receiver" {
     var q: core.RunQueue = .{};
     var mb = try MB.init(testing.allocator, &q, 4, .reject);
     defer mb.deinit(testing.allocator);
@@ -167,7 +167,7 @@ test "loop_actor mailbox close wakes receiver" {
     try testing.expect(r.got.? == .closed);
 }
 
-test "loop_actor mailbox drain and discard" {
+test "actor mailbox drain and discard" {
     var q: core.RunQueue = .{};
     {
         var mb = try MB.init(testing.allocator, &q, 4, .reject);
@@ -209,7 +209,7 @@ test "loop_actor mailbox drain and discard" {
     }
 }
 
-test "loop_actor mailbox cancelled sender" {
+test "actor mailbox cancelled sender" {
     var q: core.RunQueue = .{};
     var mb = try MB.init(testing.allocator, &q, 1, .wait);
     defer mb.deinit(testing.allocator);
@@ -323,7 +323,7 @@ const FifoConsumer = struct {
     }
 };
 
-test "loop_actor mailbox fifo under concurrent senders" {
+test "actor mailbox fifo under concurrent senders" {
     const gpa = testing.allocator;
     for (1..201) |seed| {
         var prng = std.Random.DefaultPrng.init(seed);
@@ -362,7 +362,7 @@ test "loop_actor mailbox fifo under concurrent senders" {
     }
 }
 
-test "loop_actor mailbox capacity never exceeded" {
+test "actor mailbox capacity never exceeded" {
     const gpa = testing.allocator;
     const policies = [_]M.Overflow{ .reject, .wait, .drop_newest, .drop_oldest };
     for (1..201) |seed| {

@@ -5,7 +5,7 @@
 const std = @import("std");
 const testing = std.testing;
 const core = @import("../../async/async_core.zig");
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -140,7 +140,7 @@ fn half(_: *anyopaque) f64 {
 var dummy: u8 = 0;
 const fixed_random: S.Random = .{ .context = &dummy, .call = half };
 
-test "loop_actor system ordered shutdown" {
+test "actor system ordered shutdown" {
     var loop: H.Loop = undefined;
     loop.init();
     var events: Events = .{};
@@ -192,7 +192,7 @@ fn probeR(_: *Worker) void {
     p.n += 1;
 }
 
-test "loop_actor system supervisors end after children" {
+test "actor system supervisors end after children" {
     var loop: H.Loop = undefined;
     loop.init();
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{});
@@ -211,7 +211,7 @@ test "loop_actor system supervisors end after children" {
     try testing.expectEqualStrings("child r stopped (mid ended=true)", probe.log[1]);
 }
 
-test "loop_actor system metrics" {
+test "actor system metrics" {
     var loop: H.Loop = undefined;
     loop.init();
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{ .random = fixed_random });
@@ -272,7 +272,7 @@ test "loop_actor system metrics" {
     try testing.expectEqualStrings("actors=0 mailbox_depth=0 restarts=1 failures=1 dead_letters=2 send_rejected=2", try std.fmt.bufPrint(&buf, "{f}", .{m3}));
 }
 
-test "loop_actor system deadline" {
+test "actor system deadline" {
     var loop: H.Loop = undefined;
     loop.init();
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{ .shutdown_timeout = 2 });
@@ -304,7 +304,7 @@ test "loop_actor system deadline" {
     try testing.expect(loop.scope.failure == null);
 }
 
-test "loop_actor system after shutdown" {
+test "actor system after shutdown" {
     var loop: H.Loop = undefined;
     loop.init();
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{});
@@ -337,7 +337,7 @@ const EscLog = struct {
     }
 };
 
-test "loop_actor system escalation and errors" {
+test "actor system escalation and errors" {
     var loop: H.Loop = undefined;
     loop.init();
     var esc: EscLog = .{};
@@ -378,7 +378,7 @@ test "loop_actor system escalation and errors" {
     for (bads) |o| try testing.expectError(error.InvalidArgument, Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), o));
 }
 
-test "loop_actor system parent scope failure cancels the tree" {
+test "actor system parent scope failure cancels the tree" {
     // test_run_reraises: without `run`, the equivalent is the caller's
     // switch failing; every actor terminates before shutdown reports.
     var loop: H.Loop = undefined;

@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -86,7 +86,7 @@ fn key(name: []const u8) Reg.Key(IntMsg) {
     return .init(name, int_w);
 }
 
-test "loop_actor registry typed lookup" {
+test "actor registry typed lookup" {
     witnesses();
     var loop: H.Loop = undefined;
     loop.init();
@@ -137,7 +137,7 @@ test "loop_actor registry typed lookup" {
     loop.settle();
 }
 
-test "loop_actor registry removal on termination" {
+test "actor registry removal on termination" {
     witnesses();
     var loop: H.Loop = undefined;
     loop.init();
@@ -186,7 +186,7 @@ fn half(_: *anyopaque) f64 {
 }
 var dummy: u8 = 0;
 
-test "loop_actor registry generations" {
+test "actor registry generations" {
     witnesses();
     var loop: H.Loop = undefined;
     loop.init();
@@ -231,7 +231,7 @@ test "loop_actor registry generations" {
     try testing.expectEqual(@as(usize, 0), reg.length());
 }
 
-test "loop_actor registry bound" {
+test "actor registry bound" {
     witnesses();
     try testing.expectError(error.InvalidArgument, Reg.Registry.init(gpa, 0));
     var loop: H.Loop = undefined;

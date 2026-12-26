@@ -23,7 +23,7 @@ const Counter = struct {
     }
 };
 
-test "loop_actor behavior" {
+test "actor behavior" {
     var c: Counter = .{};
     try testing.expectEqual(@as(?i64, 2), (try c.handle(1, .increment)).state());
     try testing.expectEqual(@as(usize, 0), (try c.handle(1, .increment)).effects().len);

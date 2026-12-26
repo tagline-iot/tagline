@@ -1,10 +1,10 @@
 //! Port of lib/eio_actor/log.ml: the one log scope shared by the runtime
-//! (`Logs` source "eio_actor" → logger scope "loop_actor"). Payloads are never
+//! (`Logs` source "eio_actor" → logger scope "actor"). Payloads are never
 //! logged; callers pass ids, generations and error names only.
 
 const logger = @import("../logger.zig");
 
-pub const scope = "loop_actor";
+pub const scope = "actor";
 
 pub fn debug(event: []const u8, fields: anytype) void {
     logger.debug(scope, event, event, fields);

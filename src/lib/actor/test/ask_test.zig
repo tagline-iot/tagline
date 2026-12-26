@@ -3,7 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const core = @import("../../async/async_core.zig");
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -117,7 +117,7 @@ fn spawn(loop: *H.Loop, impl: *Asked, capacity: usize, max_pending: usize) !*A.A
     return A.spawn(Asked, gpa, &loop.queue, &loop.scope, impl, .{ .name = "asked", .capacity = capacity, .max_pending_asks = max_pending });
 }
 
-test "loop_actor ask success" {
+test "actor ask success" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Asked = .{};
@@ -144,7 +144,7 @@ fn near(a: f64, b: f64) bool {
     return @abs(a - b) < 1e-9;
 }
 
-test "loop_actor ask timeout and late reply" {
+test "actor ask timeout and late reply" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Asked = .{};
@@ -172,7 +172,7 @@ test "loop_actor ask timeout and late reply" {
     try testing.expect(a.exitReason().?.isNormal("stopped"));
 }
 
-test "loop_actor ask caller cancellation" {
+test "actor ask caller cancellation" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Asked = .{};
@@ -194,7 +194,7 @@ test "loop_actor ask caller cancellation" {
     loop.settle();
 }
 
-test "loop_actor ask termination fails pending" {
+test "actor ask termination fails pending" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Asked = .{};
@@ -241,7 +241,7 @@ fn half(_: *anyopaque) f64 {
 }
 var dummy: u8 = 0;
 
-test "loop_actor ask restart fails pending" {
+test "actor ask restart fails pending" {
     var loop: H.Loop = undefined;
     loop.init();
     const sup = try S.Supervisor.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{ .random = .{ .context = &dummy, .call = half } });
@@ -271,7 +271,7 @@ test "loop_actor ask restart fails pending" {
     try testing.expect(sup.outcome() != null);
 }
 
-test "loop_actor ask mailbox full and bound" {
+test "actor ask mailbox full and bound" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Asked = .{};
@@ -312,7 +312,7 @@ test "loop_actor ask mailbox full and bound" {
     loop.settle();
 }
 
-test "loop_actor ask validation" {
+test "actor ask validation" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Asked = .{};

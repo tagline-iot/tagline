@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -100,7 +100,7 @@ fn do_(a: *A.Actor(Message), f: *const fn (*Timed, *Ctx) anyerror!void) void {
     _ = a.ref().send(.{ .do = f });
 }
 
-test "loop_actor timer once and schedule" {
+test "actor timer once and schedule" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Timed = .{ .loop = &loop };
@@ -125,7 +125,7 @@ test "loop_actor timer once and schedule" {
     loop.settle();
 }
 
-test "loop_actor timer replacement by key" {
+test "actor timer replacement by key" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Timed = .{ .loop = &loop };
@@ -169,7 +169,7 @@ test "loop_actor timer replacement by key" {
     loop.settle();
 }
 
-test "loop_actor timer cancellation" {
+test "actor timer cancellation" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Timed = .{ .loop = &loop };
@@ -228,7 +228,7 @@ test "loop_actor timer cancellation" {
     try testing.expect(a.exitReason() != null);
 }
 
-test "loop_actor timer fixed delay no burst" {
+test "actor timer fixed delay no burst" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Timed = .{ .loop = &loop };
@@ -261,7 +261,7 @@ test "loop_actor timer fixed delay no burst" {
     try testing.expect(!loop.tryAdvance());
 }
 
-test "loop_actor timer bounds and errors" {
+test "actor timer bounds and errors" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Timed = .{ .loop = &loop };
@@ -327,7 +327,7 @@ test "loop_actor timer bounds and errors" {
     loop.settle();
 }
 
-test "loop_actor timer scope finishes" {
+test "actor timer scope finishes" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Timed = .{ .loop = &loop };

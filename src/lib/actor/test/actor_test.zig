@@ -6,7 +6,7 @@
 const std = @import("std");
 const testing = std.testing;
 const core = @import("../../async/async_core.zig");
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -55,7 +55,7 @@ fn get(loop: *H.Loop, r: A.Actor(Command).Ref) ?i64 {
     return slot;
 }
 
-test "loop_actor actor counter" {
+test "actor counter" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Counter = .{};
@@ -131,7 +131,7 @@ const Pinger = struct {
     }
 };
 
-test "loop_actor actor ping pong" {
+test "actor ping pong" {
     var loop: H.Loop = undefined;
     loop.init();
     var pong_impl: Ponger = .{};
@@ -186,7 +186,7 @@ const EffectOrder = struct {
     }
 };
 
-test "loop_actor actor effect order" {
+test "actor effect order" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: EffectOrder = .{ .queue = &loop.queue };
@@ -273,7 +273,7 @@ const SerialSender = struct {
     }
 };
 
-test "loop_actor actor one handler at a time" {
+test "actor one handler at a time" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Serial = .{ .queue = &loop.queue };
@@ -368,7 +368,7 @@ const Waiting = struct {
     }
 };
 
-test "loop_actor actor stop rejects" {
+test "actor stop rejects" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Plain = .{};
@@ -440,7 +440,7 @@ const SlowInit = struct {
     }
 };
 
-test "loop_actor actor stop during init" {
+test "actor stop during init" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: SlowInit = .{};
@@ -459,7 +459,7 @@ test "loop_actor actor stop during init" {
 
 // --- stale references never reach a newer generation ------------------------
 
-test "loop_actor actor stale reference" {
+test "actor stale reference" {
     var q: core.RunQueue = .{};
     const S = L.ActorRef.Slot([]const u8);
     var slot = S.init(&q, "stale#0", null, null);
@@ -555,7 +555,7 @@ const BadCleanup = struct {
     }
 };
 
-test "loop_actor actor failure isolation" {
+test "actor failure isolation" {
     var loop: H.Loop = undefined;
     loop.init();
     var sib_impl: Counter = .{};
@@ -643,7 +643,7 @@ const Failing = struct {
     }
 };
 
-test "loop_actor actor on_stop under cancellation" {
+test "actor on_stop under cancellation" {
     var loop: H.Loop = undefined;
     loop.init();
     var stops: std.ArrayList(A.ExitReason) = .empty;
@@ -697,7 +697,7 @@ test "loop_actor actor on_stop under cancellation" {
 
 // --- no leaks: the scope is idle after stop ---------------------------------
 
-test "loop_actor actor no leak" {
+test "actor no leak" {
     var loop: H.Loop = undefined;
     loop.init();
     var impls: [5]Plain = @splat(.{});
@@ -716,7 +716,7 @@ test "loop_actor actor no leak" {
     }
 }
 
-test "loop_actor actor invalid capacity" {
+test "actor invalid capacity" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Plain = .{};

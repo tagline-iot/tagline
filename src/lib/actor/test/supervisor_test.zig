@@ -4,7 +4,7 @@
 const std = @import("std");
 const testing = std.testing;
 const core = @import("../../async/async_core.zig");
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -48,7 +48,7 @@ fn expected(policy: S.RestartPolicy, strategy: S.FailureStrategy, reason: A.Exit
     };
 }
 
-test "loop_actor supervisor decide table" {
+test "actor supervisor decide table" {
     var cases: usize = 0;
     const reasons = [_]A.ExitReason{ .{ .normal = "done" }, .{ .crashed = error.Exit }, .cancelled };
     for ([_]S.RestartPolicy{ .permanent, .transient, .temporary }) |policy| {
@@ -68,7 +68,7 @@ test "loop_actor supervisor decide table" {
     try testing.expectEqual(@as(usize, 3 * 4 * 3 * 2), cases);
 }
 
-test "loop_actor supervisor decide defaults" {
+test "actor supervisor decide defaults" {
     const c = S.default_config;
     try testing.expectEqual(S.FailureStrategy.stop, c.strategy);
     try testing.expect(c.limit.max_restarts == 5 and c.limit.window == 60);
@@ -77,7 +77,7 @@ test "loop_actor supervisor decide defaults" {
     try testing.expect(d.decision == .stop_child);
 }
 
-test "loop_actor supervisor decide limit" {
+test "actor supervisor decide limit" {
     var base = S.default_config;
     base.restart = .permanent;
     base.strategy = .restart;
@@ -111,7 +111,7 @@ test "loop_actor supervisor decide limit" {
     try testing.expectEqual(@as(usize, 0), S.restartsInWindow(base, cn.history, at(0)));
 }
 
-test "loop_actor supervisor validation" {
+test "actor supervisor validation" {
     const c = S.default_config;
     var bad: [7]S.Config = @splat(c);
     bad[0].limit.max_restarts = 0;
@@ -128,7 +128,7 @@ test "loop_actor supervisor validation" {
     try testing.expectError(error.InvalidArgument, S.backoffDelay(c.backoff, 1, -0.1));
 }
 
-test "loop_actor supervisor backoff" {
+test "actor supervisor backoff" {
     var b = S.default_backoff;
     b.jitter = 0;
     for ([_]f64{ 0.1, 0.2, 0.4, 0.8, 1.6, 3.2 }, 1..) |want, attempt| try testing.expect(near(try S.backoffDelay(b, attempt, 0.3), want));
@@ -242,7 +242,7 @@ const Env = struct {
     }
 };
 
-test "loop_actor supervisor restart fresh state" {
+test "actor supervisor restart fresh state" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();
@@ -280,7 +280,7 @@ test "loop_actor supervisor restart fresh state" {
     try testing.expectEqual(@as(usize, 3), impl.stops().len);
 }
 
-test "loop_actor supervisor stale reference" {
+test "actor supervisor stale reference" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();
@@ -322,7 +322,7 @@ const Escalations = struct {
     }
 };
 
-test "loop_actor supervisor limit stop" {
+test "actor supervisor limit stop" {
     var esc: Escalations = .{};
     defer esc.notices.deinit(gpa);
     var env: Env = .{};
@@ -354,7 +354,7 @@ test "loop_actor supervisor limit stop" {
     try testing.expect(env.sup.outcome().? == .shut_down);
 }
 
-test "loop_actor supervisor limit escalate" {
+test "actor supervisor limit escalate" {
     var esc: Escalations = .{};
     defer esc.notices.deinit(gpa);
     var env: Env = .{};
@@ -384,7 +384,7 @@ test "loop_actor supervisor limit escalate" {
     try testing.expect(env.loop.scope.failure == null);
 }
 
-test "loop_actor supervisor escalate strategy" {
+test "actor supervisor escalate strategy" {
     var env: Env = .{};
     try env.init(.{});
     defer env.deinit();
@@ -407,7 +407,7 @@ const NoticeLog = struct {
     }
 };
 
-test "loop_actor supervisor scope cancellation" {
+test "actor supervisor scope cancellation" {
     var env: Env = .{};
     try env.init(.{});
     defer env.deinit();
@@ -432,7 +432,7 @@ test "loop_actor supervisor scope cancellation" {
     try testing.expect(c.lifecycle() == .stopped);
 }
 
-test "loop_actor supervisor cancel during backoff" {
+test "actor supervisor cancel during backoff" {
     var env: Env = .{};
     try env.init(.{});
     defer env.deinit();
@@ -449,7 +449,7 @@ test "loop_actor supervisor cancel during backoff" {
     try testing.expect(c.exitReason().? == .cancelled);
 }
 
-test "loop_actor supervisor siblings untouched" {
+test "actor supervisor siblings untouched" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();
@@ -479,7 +479,7 @@ test "loop_actor supervisor siblings untouched" {
     try testing.expect(env.sup.outcome().? == .shut_down);
 }
 
-test "loop_actor supervisor resume" {
+test "actor supervisor resume" {
     var env: Env = .{};
     try env.init(.{});
     defer env.deinit();
@@ -502,7 +502,7 @@ test "loop_actor supervisor resume" {
     try testing.expectEqual(error.Boom, b.exitReason().?.crashed);
 }
 
-test "loop_actor supervisor policies" {
+test "actor supervisor policies" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();
@@ -524,7 +524,7 @@ test "loop_actor supervisor policies" {
     try testing.expect(perm.exitReason().?.isNormal("supervisor stopped") and perm.generation() == 2);
 }
 
-test "loop_actor supervisor stop child during backoff" {
+test "actor supervisor stop child during backoff" {
     var env: Env = .{};
     try env.init(.{});
     defer env.deinit();
@@ -569,7 +569,7 @@ fn identity(n: A.Termination) A.Termination {
     return n;
 }
 
-test "loop_actor supervisor watch per incarnation" {
+test "actor supervisor watch per incarnation" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();
@@ -629,7 +629,7 @@ test "loop_actor supervisor watch per incarnation" {
     env.loop.settle();
 }
 
-test "loop_actor supervisor start errors" {
+test "actor supervisor start errors" {
     var loop: H.Loop = undefined;
     loop.init();
     try testing.expectError(error.InvalidArgument, S.Supervisor.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{ .max_children = 0 }));
@@ -660,7 +660,7 @@ fn startHeartbeat(t: *T.Timed, c: *T.Ctx) anyerror!void {
     if (try c.startTimer("hb", .{ .fixed_delay = 1 }, 1, .{ .tick = label }) != .ok) return error.StartTimer;
 }
 
-test "loop_actor timer no stale timer after restart" {
+test "actor timer no stale timer after restart" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();

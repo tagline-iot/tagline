@@ -175,7 +175,7 @@ datagram into an application message, and send the result through
 
 ### Actors
 
-[src/lib/loop_actor.zig](src/lib/loop_actor.zig) is the actor system: bounded
+[src/lib/actor.zig](src/lib/actor.zig) is the actor system: bounded
 mailboxes, `ask` with timeouts, and supervisors, all on the libuv loop thread.
 The LNS transmit schedule runs on it. Handlers must not block; put blocking
 work on a worker that owns its thread, as the LNS store service and the

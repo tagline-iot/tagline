@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const L = @import("../../loop_actor.zig");
+const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
@@ -95,7 +95,7 @@ const Recorder = struct {
     }
 };
 
-test "loop_actor monitor watch once" {
+test "actor monitor watch once" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Impl = .{};
@@ -146,7 +146,7 @@ fn identity(n: A.Termination) A.Termination {
     return n;
 }
 
-test "loop_actor monitor watch failure and ref" {
+test "actor monitor watch failure and ref" {
     var loop: H.Loop = undefined;
     loop.init();
     var wimpl: TermWatcher = .{};
@@ -181,7 +181,7 @@ test "loop_actor monitor watch failure and ref" {
     loop.settle();
 }
 
-test "loop_actor monitor watch cancelled" {
+test "actor monitor watch cancelled" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Impl = .{};
@@ -199,7 +199,7 @@ test "loop_actor monitor watch cancelled" {
     try testing.expect(w.seen.items[0].reason == .cancelled);
 }
 
-test "loop_actor monitor dead letter ring" {
+test "actor monitor dead letter ring" {
     try testing.expectError(error.InvalidArgument, D.init(gpa, 0));
     var d = try D.init(gpa, 3);
     defer d.deinit(gpa);
@@ -226,7 +226,7 @@ fn expectCauses(d: *const D, expected: []const struct { D.Cause, ?[]const u8 }) 
     }
 }
 
-test "loop_actor monitor discarded and stopped" {
+test "actor monitor discarded and stopped" {
     var loop: H.Loop = undefined;
     loop.init();
     var dl = try D.init(gpa, 16);
@@ -272,7 +272,7 @@ test "loop_actor monitor discarded and stopped" {
     for (0..dl.length()) |i| try testing.expectEqualStrings(c.id, dl.get(i).recipient());
 }
 
-test "loop_actor monitor overflow dead letters" {
+test "actor monitor overflow dead letters" {
     var loop: H.Loop = undefined;
     loop.init();
     var dl = try D.init(gpa, 16);
