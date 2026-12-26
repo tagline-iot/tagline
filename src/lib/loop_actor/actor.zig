@@ -40,7 +40,6 @@ const context_mod = @import("context.zig");
 const DeadLetters = @import("dead_letters.zig");
 const Scope = @import("scope.zig");
 const log = @import("log.zig");
-const result_mod = @import("../result.zig");
 const List = std.DoublyLinkedList;
 
 pub const default_max_watchers = 64;

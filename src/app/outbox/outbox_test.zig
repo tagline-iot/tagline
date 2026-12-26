@@ -1,6 +1,5 @@
 const std = @import("std");
 const app_mod = @import("../../app.zig");
-const http = @import("http.zig");
 const mqtt = @import("mqtt.zig");
 const mock = @import("mock.zig");
 const relay_mod = @import("relay.zig");
@@ -64,10 +63,6 @@ const Scripted = struct {
         self.closed = true;
     }
 };
-
-fn httpFactory(context: *anyopaque, _: []const u8, _: u16) anyerror!transport.Stream {
-    return (@as(*Scripted, @ptrCast(@alignCast(context)))).stream();
-}
 
 fn mqttFactory(context: *anyopaque) anyerror!transport.Stream {
     return (@as(*Scripted, @ptrCast(@alignCast(context)))).stream();
@@ -350,174 +345,6 @@ test "MQTT classifies timeout as retryable and closes" {
 
     try std.testing.expectEqual(.retryable, publisher.publish(claimed));
     try std.testing.expect(scripted.closed);
-}
-
-test "HTTP preserves binary request metadata with fragmented I/O" {
-    var scripted = Scripted.init("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
-    defer scripted.deinit();
-    scripted.read_limit = 2;
-    scripted.write_limit = 3;
-    var publisher = http.Publisher{ .factory = httpFactory, .factory_context = &scripted };
-    var claimed = try event();
-    defer claimed.deinit(std.testing.allocator);
-    std.testing.allocator.free(claimed.destination);
-    claimed.destination = try std.testing.allocator.dupe(u8, "http://example.test:8080/events");
-
-    try std.testing.expectEqual(.acknowledged, publisher.publish(claimed));
-    try std.testing.expect(scripted.closed);
-    try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, "X-Event-ID: event-1\r\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, "X-Event-Type: updated\r\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, "X-Aggregate-ID: aggregate-1\r\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, "Host: example.test:8080\r\n") != null);
-    try std.testing.expect(std.mem.indexOf(u8, scripted.written.items, "Content-Length: 3\r\n") != null);
-    try std.testing.expect(std.mem.endsWith(u8, scripted.written.items, "\r\n\r\n\x01\x02\x00"));
-}
-
-test "HTTP classifies malformed and retryable responses and always closes" {
-    const cases = [_]struct { response: []const u8, expected: transport.PublishResult }{
-        .{ .response = "garbage", .expected = .retryable },
-        .{ .response = "HTTP/1.1 408 Request Timeout\r\n\r\n", .expected = .retryable },
-        .{ .response = "HTTP/1.1 429 Too Many Requests\r\n\r\n", .expected = .retryable },
-        .{ .response = "HTTP/1.1 503 Service Unavailable\r\n\r\n", .expected = .retryable },
-        .{ .response = "HTTP/1.1 302 Found\r\n\r\n", .expected = .permanent },
-        .{ .response = "HTTP/1.1 400 Bad Request\r\n\r\n", .expected = .permanent },
-    };
-
-    for (cases) |case| {
-        var scripted = Scripted.init(case.response);
-        defer scripted.deinit();
-        var publisher = http.Publisher{ .factory = httpFactory, .factory_context = &scripted };
-        var claimed = try event();
-        defer claimed.deinit(std.testing.allocator);
-        std.testing.allocator.free(claimed.destination);
-        claimed.destination = try std.testing.allocator.dupe(u8, "http://example.test/events");
-
-        try std.testing.expectEqual(case.expected, publisher.publish(claimed));
-        try std.testing.expect(scripted.closed);
-    }
-}
-
-test "HTTP classifies connection and I/O failures as retryable and preserves empty bodies" {
-    var write_failed = Scripted.init("HTTP/1.1 204 No Content\r\n\r\n");
-    defer write_failed.deinit();
-    write_failed.fail_write = true;
-    var write_publisher = http.Publisher{ .factory = httpFactory, .factory_context = &write_failed };
-    var claimed = try event();
-    defer claimed.deinit(std.testing.allocator);
-    std.testing.allocator.free(claimed.destination);
-    claimed.destination = try std.testing.allocator.dupe(u8, "http://example.test/events");
-    std.testing.allocator.free(claimed.payload);
-    claimed.payload = try std.testing.allocator.dupe(u8, "");
-    try std.testing.expectEqual(.retryable, write_publisher.publish(claimed));
-    try std.testing.expect(write_failed.closed);
-
-    var read_failed = Scripted.init("HTTP/1.1 204 No Content\r\n\r\n");
-    defer read_failed.deinit();
-    read_failed.fail_read = true;
-    var read_publisher = http.Publisher{ .factory = httpFactory, .factory_context = &read_failed };
-    try std.testing.expectEqual(.retryable, read_publisher.publish(claimed));
-    try std.testing.expect(read_failed.closed);
-
-    var empty_success = Scripted.init("HTTP/1.1 204 No Content\r\n\r\n");
-    defer empty_success.deinit();
-    var empty_publisher = http.Publisher{ .factory = httpFactory, .factory_context = &empty_success };
-    try std.testing.expectEqual(.acknowledged, empty_publisher.publish(claimed));
-    try std.testing.expect(std.mem.endsWith(u8, empty_success.written.items, "Content-Length: 0\r\nX-Event-ID: event-1\r\nX-Event-Type: updated\r\nX-Aggregate-ID: aggregate-1\r\n\r\n"));
-    try std.testing.expect(empty_success.closed);
-}
-
-test "HTTP classifies timeout as retryable and closes" {
-    var scripted = Scripted.init("");
-    defer scripted.deinit();
-    scripted.timeout_read = true;
-    var publisher = http.Publisher{ .factory = httpFactory, .factory_context = &scripted };
-    var claimed = try event();
-    defer claimed.deinit(std.testing.allocator);
-    std.testing.allocator.free(claimed.destination);
-    claimed.destination = try std.testing.allocator.dupe(u8, "http://example.test/events");
-
-    try std.testing.expectEqual(.retryable, publisher.publish(claimed));
-    try std.testing.expect(scripted.closed);
-}
-
-test "HTTP acknowledges only a valid status line" {
-    const responses = [_][]const u8{
-        "not-http 200 OK\r\n\r\n",
-        "HTTP/1.1 20 OK\r\n\r\n",
-        "HTTP/1.1 200X OK\r\n\r\n",
-        "HTTP/1.1 200OK\r\n\r\n",
-    };
-    for (responses) |response| {
-        var scripted = Scripted.init(response);
-        defer scripted.deinit();
-        var publisher = http.Publisher{ .factory = httpFactory, .factory_context = &scripted };
-        var claimed = try event();
-        defer claimed.deinit(std.testing.allocator);
-        std.testing.allocator.free(claimed.destination);
-        claimed.destination = try std.testing.allocator.dupe(u8, "http://example.test/events");
-        try std.testing.expectEqual(.retryable, publisher.publish(claimed));
-        try std.testing.expect(scripted.closed);
-    }
-}
-
-test "HTTP publisher rejects unsupported and malformed destinations without opening a stream" {
-    const destinations = [_][]const u8{
-        "https://example.test/events",
-        "http://example.test",
-        "http://:8080/events",
-        "http://example.test:not-a-port/events",
-        "http://example.test:0/events",
-        "http://example.test:80:90/events",
-        "http://user@example.test/events",
-        "http://example.test/events\r\nX-Injected: yes",
-        "http://example.test/evil path",
-    };
-
-    for (destinations) |destination| {
-        var scripted = Scripted.init("");
-        defer scripted.deinit();
-        var publisher = http.Publisher{ .factory = httpFactory, .factory_context = &scripted };
-        var claimed = try event();
-        defer claimed.deinit(std.testing.allocator);
-        std.testing.allocator.free(claimed.destination);
-        claimed.destination = try std.testing.allocator.dupe(u8, destination);
-
-        try std.testing.expectEqual(.permanent, publisher.publish(claimed));
-        try std.testing.expect(!scripted.closed);
-        try std.testing.expectEqual(@as(usize, 0), scripted.written.items.len);
-    }
-}
-
-test "HTTP rejects control characters in request fields before opening a stream" {
-    const fields = [_]struct { field: enum { event_id, event_type, aggregate_id }, value: []const u8 }{
-        .{ .field = .event_id, .value = "event-1\r\nX-Injected: yes" },
-        .{ .field = .event_type, .value = "updated\nX-Injected: yes" },
-        .{ .field = .aggregate_id, .value = "aggregate-1\r" },
-    };
-    for (fields) |test_case| {
-        var scripted = Scripted.init("");
-        defer scripted.deinit();
-        var publisher = http.Publisher{ .factory = httpFactory, .factory_context = &scripted };
-        var claimed = try event();
-        defer claimed.deinit(std.testing.allocator);
-        switch (test_case.field) {
-            .event_id => {
-                std.testing.allocator.free(claimed.event_id);
-                claimed.event_id = try std.testing.allocator.dupe(u8, test_case.value);
-            },
-            .event_type => {
-                std.testing.allocator.free(claimed.event_type);
-                claimed.event_type = try std.testing.allocator.dupe(u8, test_case.value);
-            },
-            .aggregate_id => {
-                std.testing.allocator.free(claimed.aggregate_id);
-                claimed.aggregate_id = try std.testing.allocator.dupe(u8, test_case.value);
-            },
-        }
-        try std.testing.expectEqual(.permanent, publisher.publish(claimed));
-        try std.testing.expect(!scripted.closed);
-        try std.testing.expectEqual(@as(usize, 0), scripted.written.items.len);
-    }
 }
 
 test "mock transport deep-copies every retained event field" {

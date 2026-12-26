@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const testing = std.testing;
-const core = @import("../../async/async_core.zig");
 const L = @import("../../loop_actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;

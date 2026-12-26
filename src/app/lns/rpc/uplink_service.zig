@@ -10,7 +10,6 @@ const Store = @import("../store.zig");
 const Traffic = @import("traffic.zig").Traffic;
 const TrafficRead = @import("traffic_read.zig");
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
-const Timestamp = @import("timestamp.zig");
 const ApiError = @import("api_error.zig").ApiError;
 const ApiErrors = @import("api_error.zig");
 const Authenticator = @import("authenticator.zig").Authenticator;

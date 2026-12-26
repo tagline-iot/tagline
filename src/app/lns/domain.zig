@@ -26,7 +26,6 @@ pub const ClassB = @import("domain/class_b.zig");
 pub const ClassC = @import("domain/class_c.zig");
 pub const PayloadBinding = @import("domain/payload_binding.zig");
 pub const PayloadSchemaRef = @import("domain/payload_schema_ref.zig");
-pub const PayloadDecode = @import("domain/payload_decode.zig").PayloadDecode;
 
 test {
     @import("std").testing.refAllDecls(@This());

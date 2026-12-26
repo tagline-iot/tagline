@@ -1,7 +1,6 @@
 //! SQLite readers shared by traffic projections.
 //! OCaml `lib/lns_rpc/traffic_read.ml`.
 
-const std = @import("std");
 const Db = @import("../../../lib/db/lns_storage/db.zig");
 const StorageQuery = @import("../../../lib/db/lns_storage/query.zig");
 const ApiError = @import("api_error.zig").ApiError;

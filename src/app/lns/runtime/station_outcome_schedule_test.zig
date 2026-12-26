@@ -17,7 +17,6 @@ const StoreService = @import("../store/service.zig");
 const Support = @import("../store/test/support.zig");
 const Schema = @import("../store/test/schema_test.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
-const Uv = @import("../../../lib/uv.zig");
 const StationHarness = @import("../station_server/test/station_tls_fixture.zig");
 const StationServer = @import("../station_server.zig");
 const Bs = @import("../../../lib/lorawan/basic_station.zig");

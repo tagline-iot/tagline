@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
 const core = @import("../../../lib/async/async_core.zig");
 const Actors = @import("../../../lib/loop_actor.zig");
 const Domain = @import("../domain.zig");

@@ -6,7 +6,6 @@
 //! shutdown). TLS failures arrive as read status `UV_EPROTO`, end of stream
 //! (including a TLS close_notify) as `UV_EOF`; the owner then closes.
 
-const std = @import("std");
 const lw = @import("lw_uv_c");
 const uv = @import("uv_c");
 

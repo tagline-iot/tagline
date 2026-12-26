@@ -2,7 +2,6 @@
 //! (ADR-0006 §10.2, §10.5). No I/O: authentication happens between
 //! `validate` and `authorize`. OCaml `lib/lns_rpc/request_context.ml`.
 
-const std = @import("std");
 const domain = @import("../domain.zig");
 const observability = @import("../../../lib/observability.zig");
 const Result = @import("../../../lib/result.zig").Result;

@@ -21,7 +21,6 @@
 
 const std = @import("std");
 const functions = @import("functions");
-const kvstore = @import("kvstore");
 const remote = @import("remote.zig");
 const local = @import("local.zig");
 const Options = local.Options;

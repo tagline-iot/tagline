@@ -1,7 +1,6 @@
 //! Deterministic test loop (Eio_mock.Backend + Eio_mock.Clock.Mono): a
 //! RunQueue, a mock monotonic clock and a root scope. Nothing sleeps.
 
-const std = @import("std");
 const core = @import("../../async/async_core.zig");
 const Scope = @import("../scope.zig");
 

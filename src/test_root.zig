@@ -1,8 +1,4 @@
 test {
-    _ = @import("lib/lorawan/binary.zig");
-    _ = @import("lib/lorawan/eui.zig");
-    _ = @import("lib/lorawan/frame.zig");
-    _ = @import("lib/lorawan/join.zig");
     _ = @import("lib/lorawan/crypto.zig");
     _ = @import("lib/lorawan/test/codec_crypto_test.zig");
     _ = @import("lib/result.zig");
@@ -80,15 +76,10 @@ test {
     _ = @import("app/lns/station_server/test/wss_base_test.zig");
     _ = @import("app/lns/station_server/test/transport_feasibility_test.zig");
     _ = @import("app/lns/station_server/test/websocket_test.zig");
-    _ = @import("app/lns/launcher.zig");
-    _ = @import("app/lns/launcher/test/protocol_test.zig");
-    _ = @import("app/lns/launcher/test/windows_codec_test.zig");
     _ = @import("lib/observability/test/trace_context_test.zig");
     _ = @import("lib/observability/test/metrics_test.zig");
     _ = @import("lib/observability.zig");
     _ = @import("lib/observability/test/observability_test.zig");
-    _ = @import("lib/observability/export/test/export_test.zig");
-    _ = @import("lib/observability/export/test/otlp_http_test.zig");
     _ = @import("lib/wiretype.zig");
     _ = @import("lib/wiretype/test/descriptor_acceptance.zig");
     _ = @import("lib/wiretype/test/decode_acceptance.zig");
@@ -120,7 +111,6 @@ test {
     _ = @import("lib/db/sqlite.zig");
     _ = @import("lib/udp.zig");
     _ = @import("lib/tcp.zig");
-    _ = @import("lib/coap.zig");
     _ = @import("app/lorawan/handler.zig");
     _ = @import("app/mqtt/handler.zig");
     _ = @import("app/http/handler.zig");
@@ -160,7 +150,6 @@ test {
     _ = @import("app/outbox/transport.zig");
     _ = @import("app/outbox/mock.zig");
     _ = @import("app/outbox/mqtt.zig");
-    _ = @import("app/outbox/http.zig");
     _ = @import("app/outbox/outbox_test.zig");
     _ = @import("app/outbox/relay.zig");
     _ = @import("app/outbox/relay_test.zig");

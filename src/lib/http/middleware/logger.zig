@@ -1,5 +1,3 @@
-const std = @import("std");
-
 const context_mod = @import("../context.zig");
 const runtime_mod = @import("../runtime.zig");
 const logger_mod = @import("../../logger.zig");

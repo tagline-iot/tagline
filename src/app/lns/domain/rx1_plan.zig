@@ -3,7 +3,6 @@
 //!
 //! Port of lib/lns_domain/rx1_plan.ml.
 
-const std = @import("std");
 const gateway_core = @import("../../../lib/lorawan/gateway_core.zig");
 const Eu868 = @import("../../../lib/lorawan/region.zig").Eu868;
 

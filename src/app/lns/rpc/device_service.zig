@@ -15,7 +15,6 @@ const StoreCallModule = @import("store_call.zig");
 const StoreCall = StoreCallModule.StoreCall;
 const JoinClient = @import("../join_client.zig");
 const Devices = @import("devices.zig").Devices;
-const Scope = @import("scope.zig").Scope;
 const Timestamp = @import("timestamp.zig");
 const Validate = @import("validate.zig");
 const Result = @import("../../../lib/result.zig").Result;

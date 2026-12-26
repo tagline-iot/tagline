@@ -16,7 +16,6 @@ const Event = @import("event_service.zig");
 const Request = @import("request.zig");
 const SecretHash = @import("secret_hash.zig");
 const ServiceEnv = @import("service_env.zig").ServiceEnv;
-const StoreCall = @import("store_call.zig");
 const TrafficCursor = @import("traffic_cursor.zig").TrafficCursor;
 const ServiceOwner = @import("service_owner.zig");
 const SystemService = @import("system_service.zig");

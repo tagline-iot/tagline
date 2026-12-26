@@ -9,7 +9,6 @@ const TxSchedule = @import("tx_schedule.zig");
 const Station = @import("../station_server.zig").Service;
 const Clock = @import("../../../lib/async/async_core.zig").Clock;
 const Bridge = @import("../gateway_bridge.zig").Bridge;
-const Route = @import("../gateway_route.zig");
 const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
 const Mac = @import("../../../lib/lorawan/codec/mac_command.zig");
 

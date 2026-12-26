@@ -6,7 +6,6 @@ const Allocator = std.mem.Allocator;
 const Authenticator = @import("authenticator.zig").Authenticator;
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
-const Scope = @import("scope.zig").Scope;
 const SystemModule = @import("system.zig");
 const System = SystemModule.System;
 const Thrift = @import("../../../lib/thrift/wire.zig");

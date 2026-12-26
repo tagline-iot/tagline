@@ -1,5 +1,3 @@
-const std = @import("std");
-
 const Context = @import("context.zig").Context;
 const Router = @import("router.zig").Router;
 

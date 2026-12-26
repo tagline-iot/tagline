@@ -3,7 +3,6 @@
 //!
 //! Port of lib/wiretype/reader.ml.
 
-const std = @import("std");
 const Schema = @import("schema.zig");
 const bits_ = @import("cursor_bits.zig");
 const Result = @import("../result.zig").Result;

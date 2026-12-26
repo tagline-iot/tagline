@@ -13,7 +13,6 @@ const RequestContext = @import("request_context.zig");
 const ServiceEnv = @import("service_env.zig").ServiceEnv;
 const StoreCallModule = @import("store_call.zig");
 const StoreCall = StoreCallModule.StoreCall;
-const Scope = @import("scope.zig").Scope;
 const Timestamp = @import("timestamp.zig");
 const Tenancy = @import("tenancy.zig").Tenancy;
 const Validate = @import("validate.zig");

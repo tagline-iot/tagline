@@ -20,8 +20,6 @@ const Traffic = @import("traffic.zig").Traffic;
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const Notifier = @import("notifier.zig").Notifier;
 const Timestamp = @import("timestamp.zig");
-const Scope = @import("scope.zig").Scope;
-const Validate = @import("validate.zig");
 const Result = @import("../../../lib/result.zig").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 

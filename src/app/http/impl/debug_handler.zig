@@ -14,7 +14,6 @@ const functions = @import("functions");
 const context_mod = @import("../../../lib/http/context.zig");
 const response_mod = @import("../../../lib/http/response.zig");
 const stream_mod = @import("../../../lib/http/stream.zig");
-const service_mod = @import("../../functions/service.zig");
 
 const Context = context_mod.Context;
 

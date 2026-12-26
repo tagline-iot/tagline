@@ -8,7 +8,6 @@ const ClassC = @import("class_c.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
-const Route = @import("../gateway_route.zig");
 const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
 
 const DispatchOp = Store.Service.Op(*Dispatch, void, Store.Error);

@@ -3,7 +3,6 @@
 //! every connection, so the server runs it on libuv's thread pool with a
 //! bounded number in flight. OCaml `lib/lns_rpc/derivation.ml`.
 
-const std = @import("std");
 const c = @import("uv_c");
 
 /// One CPU-bound job. `work` runs off the loop thread: it must be pure (no
