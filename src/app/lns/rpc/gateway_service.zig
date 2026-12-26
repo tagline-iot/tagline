@@ -441,13 +441,16 @@ fn CallState(comptime Call: type) type {
             self.store_pending = false;
             self.releaseDeleteLease(self.delete_lease_token.?);
         }
+        /// Tell listeners about a write. Reads change nothing, and a list has
+        /// no `id`.
         fn notifyChanged(self: *Self) void {
-            self.service.notifier.notify(.{ .configuration_changed = .{ .tenant = self.authorized.?.tenant, .target = .{ .gateway = self.id.? }, .change = switch (self.method) {
+            const change: Notifier.Change = switch (self.method) {
                 .create => .created,
                 .update => .updated,
                 .delete => .deleted,
                 .list, .get => return,
-            } } });
+            };
+            self.service.notifier.notify(.{ .configuration_changed = .{ .tenant = self.authorized.?.tenant, .target = .{ .gateway = self.id.? }, .change = change } });
         }
 
         pub fn mapStoreError(err: Store.Management.Error) ApiError {
@@ -622,4 +625,19 @@ test "a delete that storage rejects releases its lease" {
     backend.store.stop();
     try lifetime.expectFreedOnceWith(State, Response, State.requestDone, .delete, steps.prepare, State.beginDeleteLease, &backend);
     try std.testing.expectEqual(0, try backend.joinRows("gateway_handoff_quiescence"));
+}
+
+test "listing gateways answers without a gateway id" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.store_pending = true;
+            state.authorized = lifetime.Backend.authorized();
+        }
+        fn callback(state: *State) void {
+            State.storageDone(state, .{ .ok = .{ .ok = .{ .list = .{ .gateways = &.{}, .next_cursor = null } } } });
+        }
+    };
+    try lifetime.expectFreedOnce(State, Response, State.requestDone, .list, steps.prepare, steps.callback);
 }
