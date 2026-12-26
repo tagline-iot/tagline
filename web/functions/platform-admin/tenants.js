@@ -340,7 +340,7 @@ app.get("/:tenant", (req, res) => page(req, res, req.params.tenant));
 app.post("/tenants", async (req, res) => {
     const input = formValues(req);
     return action(req, res, input.tenant_id, `Tenant ${input.tenant_id} created.`, async () => {
-        await admin.bootstrapLnsTenant({
+        await admin.createLnsTenant({
             tenantId: input.tenant_id,
             name: input.name,
             gatewayEui: input.gateway_eui.toLowerCase(),

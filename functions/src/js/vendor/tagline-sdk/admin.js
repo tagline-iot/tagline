@@ -125,6 +125,17 @@ export class AdminClient {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError('limit must be an integer in 1..100');
     return this.#invokeLns(null, 'TenantService', 'listTenants', { page: { cursor, limit } });
   }
+  /**
+   * Create a tenant with its default network, application, device profile and
+   * first gateway directly in the host's LNS. `bootstrapLnsTenant` does this
+   * through the orchestrator instead.
+   */
+  createLnsTenant(request) {
+    return this.#invokeLns(null, 'TenantService', 'bootstrap', { request: {
+      id: request.tenantId, name: request.name, gateway_eui: request.gatewayEui,
+      gateway_name: request.gatewayName, net_id: request.netId,
+    } }, request.operationId);
+  }
   deleteLnsTenant(tenantId) { return this.#invokeLns(null, 'TenantService', 'deleteTenant', { tenant_id: tenantId }); }
   listGateways(tenantId, { cursor = null, limit = 100 } = {}) { return this.#invokeLns(tenantId, 'GatewayService', 'listGateways', { page: { cursor, limit } }); }
   getGateway(tenantId, gatewayEui) { return this.#invokeLns(tenantId, 'GatewayService', 'getGateway', { gateway_eui: gatewayEui }); }

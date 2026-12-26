@@ -39,6 +39,7 @@ pub const Dispatcher = struct {
         if (!std.mem.eql(u8, request.tenant_id, "_default")) return bridge.Bridge.complete(request, error.AdminTenantRequired);
         if (self.lns_connection == null or self.lns_api_key == null) return bridge.Bridge.complete(request, error.AdminLnsUnavailable);
         if (std.mem.eql(u8, request.method, "TenantService.listTenants")) return self.callLns(request, lns_rpc.Tenancy.TenantService.Client.listTenants, client.TenantPageResult);
+        if (std.mem.eql(u8, request.method, "TenantService.bootstrap")) return self.callLns(request, lns_rpc.Tenancy.TenantService.Client.bootstrap, client.TenantBootstrapResult);
         if (std.mem.eql(u8, request.method, "TenantService.deleteTenant")) return self.callLns(request, lns_rpc.Tenancy.TenantService.Client.deleteTenant, client.RpcResult(void, lns_rpc.Tenancy.TenantService.deleteTenant_exception));
         if (std.mem.eql(u8, request.method, "GatewayService.listGateways")) return self.callLns(request, lns_rpc.Network.GatewayService.Client.listGateways, client.GatewayPageResult);
         if (std.mem.eql(u8, request.method, "GatewayService.getGateway")) return self.callLns(request, lns_rpc.Network.GatewayService.Client.getGateway, client.GatewayGetResult);
