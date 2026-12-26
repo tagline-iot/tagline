@@ -97,7 +97,7 @@ pub const Dispatcher = struct {
             .description = input.args.device.description,
             .app_key = &app_key,
             .enabled = input.args.device.enabled,
-        }, request, onAdminDeviceCreated) catch bridge.Bridge.complete(request, error.AdminLnsRpcUnavailable);
+        }, request, &Completion(client.DeviceCreateResult).complete) catch bridge.Bridge.complete(request, error.AdminLnsRpcUnavailable);
     }
 
     fn callLns(self: *Dispatcher, request: *bridge.Request, comptime method: anytype, comptime Output: type) void {
@@ -110,20 +110,7 @@ pub const Dispatcher = struct {
         var context: lns_rpc.Common.RequestContext = .{ .api_key = self.lns_api_key.?, .request_id = "lambda-admin", .idempotency_key = input.idempotency_key, .acting_tenant_id = input.tenant_id };
         var args = input.args;
         args.ctx = &context;
-        const State = struct {
-            fn complete(raw: ?*anyopaque, result: std.mem.Allocator.Error!Output) void {
-                const request_: *bridge.Request = @ptrCast(@alignCast(raw.?));
-                const response = result catch return bridge.Bridge.complete(request_, error.AdminLnsRpcFailed);
-                switch (response) {
-                    .ok => |value| if (comptime @TypeOf(value) == void)
-                        bridge.Bridge.complete(request_, request_.allocator.dupe(u8, "null"))
-                    else
-                        bridge.Bridge.complete(request_, std.json.Stringify.valueAlloc(request_.allocator, value, .{})),
-                    .err => bridge.Bridge.complete(request_, error.AdminLnsRpcFailed),
-                }
-            }
-        };
-        self.lns_connection.?.invoke(request.allocator, method, args, Output, request, &State.complete) catch bridge.Bridge.complete(request, error.AdminLnsRpcUnavailable);
+        self.lns_connection.?.invoke(request.allocator, method, args, Output, request, &Completion(Output).complete) catch bridge.Bridge.complete(request, error.AdminLnsRpcUnavailable);
     }
 
     fn call(self: *Dispatcher, request: *bridge.Request, comptime method: anytype, comptime Output: type) void {
@@ -134,28 +121,72 @@ pub const Dispatcher = struct {
         const request_context: admin.RequestContext = .{ .api_key = self.api_key.? };
         var args = parsed.value;
         args.ctx = &request_context;
-        const State = struct {
-            fn complete(raw: ?*anyopaque, result: std.mem.Allocator.Error!Output) void {
-                const request_: *bridge.Request = @ptrCast(@alignCast(raw.?));
-                const response = result catch return bridge.Bridge.complete(request_, error.AdminRpcFailed);
-                switch (response) {
-                    .ok => |value| if (comptime @TypeOf(value) == void)
-                        bridge.Bridge.complete(request_, request_.allocator.dupe(u8, "null"))
-                    else
-                        bridge.Bridge.complete(request_, std.json.Stringify.valueAlloc(request_.allocator, value, .{})),
-                    .err => bridge.Bridge.complete(request_, error.AdminRpcFailed),
-                }
-            }
-        };
-        self.connection.?.invoke(request.allocator, method, args, Output, request, &State.complete) catch bridge.Bridge.complete(request, error.AdminRpcUnavailable);
+        self.connection.?.invoke(request.allocator, method, args, Output, request, &Completion(Output).complete) catch bridge.Bridge.complete(request, error.AdminRpcUnavailable);
     }
 };
 
-fn onAdminDeviceCreated(raw: ?*anyopaque, result: std.mem.Allocator.Error!client.DeviceCreateResult) void {
-    const request: *bridge.Request = @ptrCast(@alignCast(raw.?));
-    const response = result catch return bridge.Bridge.complete(request, error.AdminLnsRpcFailed);
-    switch (response) {
-        .ok => |value| bridge.Bridge.complete(request, std.json.Stringify.valueAlloc(request.allocator, value, .{})),
-        .err => bridge.Bridge.complete(request, error.AdminLnsRpcFailed),
+/// Answers a function with the outcome of a typed RPC call.
+fn Completion(comptime Output: type) type {
+    return struct {
+        fn complete(raw: ?*anyopaque, result: std.mem.Allocator.Error!Output) void {
+            const request: *bridge.Request = @ptrCast(@alignCast(raw.?));
+            const response = result catch return bridge.Bridge.complete(request, error.AdminRpcFailed);
+            switch (response) {
+                .ok => |value| bridge.Bridge.complete(request, if (comptime @TypeOf(value) == void)
+                    request.allocator.dupe(u8, "null")
+                else
+                    std.json.Stringify.valueAlloc(request.allocator, value, .{})),
+                .err => |err| bridge.Bridge.fail(request, failureJson(request.allocator, err) catch return bridge.Bridge.complete(request, error.AdminRpcFailed)),
+            }
+        }
+    };
+}
+
+/// The error an SDK client maps: `kind`, and the fields of a declared exception.
+fn failureJson(allocator: std.mem.Allocator, err: anytype) std.mem.Allocator.Error![]u8 {
+    return switch (err) {
+        .declared => |declared| switch (declared) {
+            inline else => |exception, tag| declaredJson(allocator, comptime errorKind(@tagName(tag)), exception) catch error.OutOfMemory,
+        },
+        .transport => allocator.dupe(u8, "{\"kind\":\"transport\"}"),
+        .application, .decode, .invalid_reply => allocator.dupe(u8, "{\"kind\":\"application\"}"),
+    };
+}
+
+/// The SDK's name for an exception, from its name in the IDL `throws` lists.
+fn errorKind(comptime name: []const u8) []const u8 {
+    if (std.mem.eql(u8, name, "denied")) return "permission_denied";
+    if (std.mem.eql(u8, name, "in_use")) return "resource_in_use";
+    if (std.mem.eql(u8, name, "stale")) return "stale_generation";
+    return name;
+}
+
+fn declaredJson(allocator: std.mem.Allocator, kind: []const u8, exception: anytype) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(allocator);
+    errdefer out.deinit();
+    var json: std.json.Stringify = .{ .writer = &out.writer };
+    try json.beginObject();
+    try json.objectField("kind");
+    try json.write(kind);
+    inline for (comptime std.meta.fieldNames(@TypeOf(exception))) |field| {
+        try json.objectField(field);
+        try json.write(@field(exception, field));
+    }
+    try json.endObject();
+    return out.toOwnedSlice();
+}
+
+test "a declared exception keeps its fields for the SDK" {
+    const allocator = std.testing.allocator;
+    const Failure = @FieldType(client.RpcResult(void, lns_rpc.Tenancy.TenantService.deleteTenant_exception), "err");
+    const cases = [_]struct { err: Failure, json: []const u8 }{
+        .{ .err = .{ .declared = .{ .in_use = .{ .dependents = &.{.{ .resource = "device", .id = "d1" }} } } }, .json = "{\"kind\":\"resource_in_use\",\"dependents\":[{\"resource\":\"device\",\"id\":\"d1\"}]}" },
+        .{ .err = .{ .declared = .{ .denied = .{ .required_scope = "operator" } } }, .json = "{\"kind\":\"permission_denied\",\"required_scope\":\"operator\"}" },
+        .{ .err = .invalid_reply, .json = "{\"kind\":\"application\"}" },
+    };
+    for (cases) |case| {
+        const json = try failureJson(allocator, case.err);
+        defer allocator.free(json);
+        try std.testing.expectEqualStrings(case.json, json);
     }
 }

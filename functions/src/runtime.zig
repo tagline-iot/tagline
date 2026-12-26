@@ -62,8 +62,15 @@ pub const Host = host_mod.Host;
 /// Host supplied LNS RPC transport. The runtime binds tenant_id to the
 /// invocation context; scripts only select a service, method, and JSON args.
 pub const RpcSource = struct {
+    pub const Reply = union(enum) {
+        /// The JSON result.
+        ok: []u8,
+        /// A JSON object that `rpc.call` throws: `kind` and its fields.
+        failure: []u8,
+    };
+
     context: ?*anyopaque = null,
-    call: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror![]u8,
+    call: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror!Reply,
 };
 
 /// The key prefix of the function KV namespace in a tenant store.
@@ -1148,7 +1155,10 @@ fn rpcCall(self: *Invocation, args: []const qjs.JSValue, optional_source: ?RpcSo
     defer allocator.free(method);
     const json_args = get(allocator, context, args[2]) catch return throwType(context, "invalid RPC arguments");
     defer allocator.free(json_args);
-    const result = source.call(source.context, allocator, self.request.context.tenant, service, method, json_args) catch |err| return throwType(context, @errorName(err));
+    const reply = source.call(source.context, allocator, self.request.context.tenant, service, method, json_args) catch |err| return throwType(context, @errorName(err));
+    const result = switch (reply) {
+        inline else => |json| json,
+    };
     defer allocator.free(result);
     const terminated_result = allocator.alloc(u8, result.len + 1) catch return throwType(context, "out of memory while decoding RPC response");
     defer allocator.free(terminated_result);
@@ -1157,7 +1167,7 @@ fn rpcCall(self: *Invocation, args: []const qjs.JSValue, optional_source: ?RpcSo
     // QuickJS documents that JS_ParseJSON requires buf[buf_len] == '\0'.
     const parsed = qjs.JS_ParseJSON(context, terminated_result.ptr, result.len, "lns-rpc-result");
     if (qjs.JS_IsException(parsed)) return parsed;
-    return parsed;
+    return if (reply == .failure) qjs.JS_Throw(context, parsed) else parsed;
 }
 
 fn throwType(context: *qjs.JSContext, message: [*:0]const u8) qjs.JSValue {
@@ -2075,12 +2085,14 @@ const RpcCapture = struct {
     expected_tenant: []const u8,
     expected_service: []const u8,
     expected_method: []const u8,
+    failure: ?[]const u8 = null,
     called: bool = false,
 
-    fn call(raw: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, service: []const u8, method: []const u8, _: []const u8) anyerror![]u8 {
+    fn call(raw: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, service: []const u8, method: []const u8, _: []const u8) anyerror!RpcSource.Reply {
         const self: *RpcCapture = @ptrCast(@alignCast(raw.?));
         self.called = std.mem.eql(u8, tenant, self.expected_tenant) and std.mem.eql(u8, service, self.expected_service) and std.mem.eql(u8, method, self.expected_method);
-        return allocator.dupe(u8, "{\"ok\":true}");
+        if (self.failure) |json| return .{ .failure = try allocator.dupe(u8, json) };
+        return .{ .ok = try allocator.dupe(u8, "{\"ok\":true}") };
     }
 };
 
@@ -2113,6 +2125,31 @@ test "the native OrchestratorService adapter is restricted to _default" {
     var allowed = invoke(testing.allocator, request);
     try expectSuccess(&allowed, "{\"ok\":true}");
     try testing.expect(capture.called);
+}
+
+test "the admin SDK throws the typed error of a failed RPC" {
+    const cases = [_]struct { failure: []const u8, message: []const u8 }{
+        .{ .failure = "{\"kind\":\"conflict\",\"reason\":\"already_exists\"}", .message = "AdminConflictError conflict: already_exists" },
+        .{ .failure = "{\"kind\":\"not_found\",\"resource\":\"tenant\",\"id\":\"acme\"}", .message = "AdminNotFoundError tenant not found: acme" },
+        .{ .failure = "{\"kind\":\"resource_in_use\",\"dependents\":[{\"resource\":\"device\",\"id\":\"d1\"}]}", .message = "AdminResourceInUseError in use by: device d1" },
+        .{ .failure = "{\"kind\":\"unavailable\",\"reason\":\"storage_unavailable\"}", .message = "AdminUnavailableError service unavailable: storage_unavailable" },
+    };
+    for (cases) |case| {
+        var capture = RpcCapture{ .expected_tenant = "_default", .expected_service = "LnsAdminService", .expected_method = "TenantService.deleteTenant", .failure = case.failure };
+        var request = testRequest(
+            \\import { AdminClient } from 'tagline:lns-admin';
+            \\export async function handler() {
+            \\  try { await new AdminClient().deleteLnsTenant('acme'); } catch (error) { return `${error.name} ${error.message}`; }
+            \\}
+        );
+        request.context.tenant = "_default";
+        request.admin_rpc = .{ .context = &capture, .call = RpcCapture.call };
+        var outcome = invoke(testing.allocator, request);
+        const expected = try std.fmt.allocPrint(testing.allocator, "\"{s}\"", .{case.message});
+        defer testing.allocator.free(expected);
+        try expectSuccess(&outcome, expected);
+        try testing.expect(capture.called);
+    }
 }
 
 test "context.workflow for a workflow task; e.code kept from a thrown error" {

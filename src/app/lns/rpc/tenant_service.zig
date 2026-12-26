@@ -299,8 +299,18 @@ fn CallState(comptime Call: type) type {
             };
             return switch (Store.Management.Tenants.delete(db, self.arena(), id, self.management_context.?, tenant.revision)) {
                 .ok => .{ .ok = .{ .ok = .{ .deleted = {} } } },
-                .err => |err| .{ .ok = .{ .err = ApiErrors.ofManagement(.{ .resource = "tenant", .id = self.raw_id.?, .field = "tenant_id" }, err) } },
+                .err => |err| if (err == .resource_in_use)
+                    .{ .ok = .{ .err = .{ .resource_in_use = try self.dependents(db, id) } } }
+                else
+                    .{ .ok = .{ .err = ApiErrors.ofManagement(.{ .resource = "tenant", .id = self.raw_id.?, .field = "tenant_id" }, err) } },
             };
+        }
+
+        fn dependents(self: *Self, db: *Store.T, id: domain.TenantId) anyerror![]const ApiErrors.ResourceRef {
+            const found = try Store.Management.Tenants.dependents(db, self.arena(), id, self.management_context.?);
+            const refs = try self.arena().alloc(ApiErrors.ResourceRef, found.len);
+            for (found, refs) |dependent, *ref| ref.* = .{ .resource = dependent.resource, .id = dependent.id };
+            return refs;
         }
 
         fn writeBootstrap(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {

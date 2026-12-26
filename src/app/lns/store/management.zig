@@ -752,6 +752,51 @@ pub const Tenants = struct {
         return R.delete(db, arena, tenant, context, tenant, expected_revision);
     }
 
+    pub const Dependent = struct { resource: []const u8, id: []const u8 };
+
+    /// The kinds of rows that block deleting a tenant. Rows that exist only
+    /// with a listed one are left out, such as a gateway's status.
+    pub const dependent_kinds = [_]struct { resource: []const u8, table: []const u8, key: []const u8 }{
+        .{ .resource = "user", .table = "users", .key = "id" },
+        .{ .resource = "api_key", .table = "api_keys", .key = "id" },
+        .{ .resource = "network_policy", .table = "network_policies", .key = "id" },
+        .{ .resource = "area", .table = "areas", .key = "id" },
+        .{ .resource = "gateway", .table = "gateways", .key = "gateway_eui" },
+        .{ .resource = "application", .table = "applications", .key = "id" },
+        .{ .resource = "device_group", .table = "device_groups", .key = "id" },
+        .{ .resource = "device_profile", .table = "device_profiles", .key = "id" },
+        .{ .resource = "device", .table = "devices", .key = "dev_eui" },
+        .{ .resource = "device_session", .table = "device_sessions", .key = "dev_eui" },
+        .{ .resource = "dev_addr_state", .table = "tenant_dev_addr_state", .key = "tenant_id" },
+        .{ .resource = "uplink", .table = "uplink_frames", .key = "id" },
+        .{ .resource = "downlink", .table = "downlink_queue", .key = "id" },
+        .{ .resource = "application_event_sequence", .table = "application_event_sequences", .key = "tenant_id" },
+        .{ .resource = "dead_letter", .table = "actor_dead_letters", .key = "id" },
+        .{ .resource = "payload_schema", .table = "payload_schemas", .key = "schema_id" },
+    };
+
+    const dependent_id_reader = struct {
+        pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault![]const u8 {
+            return arena.dupe(u8, rows.columnText(0));
+        }
+    }{};
+
+    /// What blocks deleting the tenant: one row of each kind. A
+    /// "command_result" is a create that can still be replayed; it stops
+    /// blocking when its replay window ends.
+    pub fn dependents(db: *Db, arena: Allocator, tenant: TenantId, context: Context) Fault![]const Dependent {
+        var found: std.ArrayList(Dependent) = .empty;
+        const value = try tenantValue(arena, tenant);
+        inline for (dependent_kinds) |kind| {
+            const ids = try collect([]const u8, arena, db, "SELECT CAST(" ++ kind.key ++ " AS TEXT) FROM " ++ kind.table ++ " WHERE tenant_id = ? LIMIT 1", &.{value}, dependent_id_reader);
+            for (ids) |id| try found.append(arena, .{ .resource = kind.resource, .id = id });
+        }
+        const receipts = try collect([]const u8, arena, db, "SELECT message_id FROM command_results WHERE tenant_id = ? AND " ++
+            "(idempotency_key IS NULL OR committed_at > " ++ sql_time ++ ") LIMIT 1", &.{ value, int64(context.now_ms -% replay_window_ms) }, dependent_id_reader);
+        for (receipts) |id| try found.append(arena, .{ .resource = "command_result", .id = id });
+        return found.items;
+    }
+
     pub const Bootstrap = struct {
         name: []const u8,
         gateway_eui: Eui64,

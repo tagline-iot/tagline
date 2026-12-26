@@ -1,7 +1,16 @@
 import { Router } from "tagline:http";
 import { html, hx } from "tagline:html";
 import { htmx } from "tagline:htmx";
-import { AdminClient } from "tagline:lns-admin";
+import {
+    AdminClient,
+    AdminConflictError,
+    AdminInvalidError,
+    AdminNotFoundError,
+    AdminOverloadedError,
+    AdminResourceInUseError,
+    AdminTransportError,
+    AdminUnavailableError,
+} from "tagline:lns-admin";
 import { randomBytes } from "tagline:crypto";
 import { renderPage } from "./shared/layout.js";
 const app = new Router();
@@ -274,11 +283,21 @@ function deviceBox(req, tenantId, devices, profiles) {
 }
 
 async function page(req, res, selected = "", message = "", isError = false) {
-    const tenants = await allPages((params) => admin.listLnsTenants(params), "tenants");
+    let tenants = [];
+    let inventory = await loadTenantData("");
     const requestedTenantId = typeof selected === "string" ? selected : "";
-    const selectedTenant = tenants.find((tenant) => tenant.id === requestedTenantId);
+    let selectedTenant;
+    try {
+        tenants = await allPages((params) => admin.listLnsTenants(params), "tenants");
+        const found = tenants.find((tenant) => tenant.id === requestedTenantId);
+        inventory = await loadTenantData(found?.id);
+        selectedTenant = found;
+    } catch (error) {
+        console.error("could not load the tenants:", error?.stack ?? String(error));
+        message = [message, describeError(error)].filter(Boolean).join(" ");
+        isError = true;
+    }
     const selectedTenantId = selectedTenant?.id ?? "";
-    const inventory = await loadTenantData(selectedTenantId);
     const content = html`<div id="platform-console">
         <div class="page-heading">
             <div>
@@ -325,12 +344,72 @@ function operationId() {
     return Array.from(randomBytes(16), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
+const resourceNames = {
+    api_key: "API key",
+    dead_letter: "undelivered message",
+    join_accept_handoff: "join in progress",
+    network_policy: "network",
+};
+
+function resourceName(resource) {
+    return resourceNames[resource] ?? resource.replaceAll("_", " ");
+}
+
+const conflicts = {
+    already_exists: "The ID, name, or EUI is already in use.",
+    idempotency_key_reused: "This request was already sent with different values. Try again.",
+    revision_mismatch: "Someone else changed this in the meantime. Try again.",
+};
+
+function describeError(error) {
+    if (error instanceof AdminConflictError)
+        return conflicts[error.reason] ?? `The change is not possible: ${error.reason}.`;
+    if (error instanceof AdminInvalidError)
+        return `The value of ${error.field.split(".").pop().replaceAll("_", " ")} is not valid (${error.reason.replaceAll("_", " ")}).`;
+    if (error instanceof AdminNotFoundError)
+        return `The ${resourceName(error.resource)} ${error.id} does not exist.`;
+    if (error instanceof AdminResourceInUseError)
+        return `Still in use by: ${error.dependents.map(({ resource, id }) => `${resourceName(resource)} ${id}`).join(", ")}.`;
+    if (error instanceof AdminOverloadedError) return "The LNS is busy. Try again in a moment.";
+    if (error instanceof AdminUnavailableError || error instanceof AdminTransportError)
+        return "The LNS is not available right now. Try again in a moment.";
+    return error.message;
+}
+
+// What removing a tenant deletes first. Anything else that blocks its removal
+// cannot be deleted here.
+const removable = new Set([
+    "application",
+    "area",
+    "device",
+    "device_group",
+    "device_profile",
+    "gateway",
+    "network_policy",
+]);
+
+function removalBlocked(tenantId, blockers) {
+    const kinds = blockers.map(({ resource }) => resource);
+    const unchanged = `Tenant ${tenantId} was not removed, and nothing in it was deleted.`;
+    if (kinds.every((kind) => kind === "command_result"))
+        return new Error(
+            `${unchanged} The LNS keeps a record of everything added for 24 hours. Try again 24 hours after the last tenant, gateway, or device was added.`,
+        );
+    const reasons = [];
+    const accounts = kinds.filter((kind) => kind === "user" || kind === "api_key");
+    if (accounts.length)
+        reasons.push(`it still has a${accounts.includes("user") ? " user" : "n API key"}`);
+    if (kinds.some((kind) => !accounts.includes(kind) && kind !== "command_result"))
+        reasons.push("the LNS keeps its device sessions, traffic, or payload schemas");
+    return new Error(`${unchanged} It cannot be removed here because ${reasons.join(", and ")}.`);
+}
+
 async function action(req, res, tenant, success, callback) {
     try {
         await callback();
         return page(req, res, tenant, success);
     } catch (error) {
-        return page(req, res, tenant, error.message, true);
+        return page(req, res, tenant, describeError(error), true);
     }
 }
 
@@ -380,6 +459,16 @@ app.post("/tenants", async (req, res) => {
 app.post("/tenants/:tenant/delete", async (req, res) => {
     const tenantId = req.params.tenant;
     return action(req, res, "", `Tenant ${tenantId} removed.`, async () => {
+        // The LNS refuses to delete a tenant that is in use and changes
+        // nothing. Ask first, so that a tenant that has to stay keeps its
+        // gateways and devices.
+        try {
+            return await admin.deleteLnsTenant(tenantId);
+        } catch (error) {
+            if (!(error instanceof AdminResourceInUseError)) throw error;
+            const blockers = error.dependents.filter(({ resource }) => !removable.has(resource));
+            if (blockers.length) throw removalBlocked(tenantId, blockers);
+        }
         const [devices, gateways, profiles, groups, applications, areas, policies] =
             await Promise.all([
                 allPages((page) => admin.listDevices(tenantId, page), "devices"),
@@ -454,15 +543,15 @@ app.post("/tenants/:tenant/transport", async (req, res) => {
 
 app.post("/tenants/:tenant/gateways/:eui/location", async (req, res) => {
     const input = formValues(req);
-    const gateway = await admin.getGateway(req.params.tenant, req.params.eui);
     const numberOrNull = (value) => (value === "" ? null : Number(value));
     return action(
         req,
         res,
         req.params.tenant,
         `Location for gateway ${req.params.eui} updated.`,
-        () =>
-            admin.updateGateway(req.params.tenant, req.params.eui, gateway.revision, {
+        async () => {
+            const gateway = await admin.getGateway(req.params.tenant, req.params.eui);
+            await admin.updateGateway(req.params.tenant, req.params.eui, gateway.revision, {
                 area_id: gateway.area_id,
                 name: gateway.name,
                 description: gateway.description,
@@ -475,7 +564,8 @@ app.post("/tenants/:tenant/gateways/:eui/location", async (req, res) => {
                 enabled: gateway.enabled,
                 beacon_enabled: gateway.beacon_enabled,
                 class_b_downlink: gateway.class_b_downlink,
-            }),
+            });
+        },
     );
 });
 

@@ -507,7 +507,7 @@ pub const Service = struct {
         };
     }
 
-    fn callLnsRpc(context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror![]u8 {
+    fn callLnsRpc(context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror!functions.runtime.RpcSource.Reply {
         const bridge: *rpc_bridge_mod.Bridge = @ptrCast(@alignCast(context.?));
         return bridge.call(allocator, tenant_id, service, method, args_json);
     }

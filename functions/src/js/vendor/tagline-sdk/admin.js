@@ -26,7 +26,14 @@ export class StaleGenerationError extends AdminError {
   constructor(currentGeneration, requestId) { super('tenant generation is stale', requestId); this.currentGeneration = currentGeneration; }
 }
 export class AdminNotFoundError extends AdminError {
-  constructor(tenantId, requestId) { super(`tenant not found: ${tenantId}`, requestId); this.tenantId = tenantId; }
+  constructor(resource, id, requestId) { super(`${resource} not found: ${id}`, requestId); this.resource = resource; this.id = id; this.tenantId = resource === 'tenant' ? id : null; }
+}
+/** `dependents` holds some of the blocking resources, as `{ resource, id }`. */
+export class AdminResourceInUseError extends AdminError {
+  constructor(dependents, requestId) { super(`in use by: ${dependents.map(({ resource, id }) => `${resource} ${id}`).join(', ')}`, requestId); this.dependents = Object.freeze([...dependents]); }
+}
+export class AdminUnavailableError extends AdminError {
+  constructor(reason, requestId) { super(`service unavailable: ${reason}`, requestId); this.reason = reason; }
 }
 export class AdminOverloadedError extends AdminError {
   constructor(retryAfterMs, requestId) { super('admin service overloaded', requestId); this.retryAfterMs = retryAfterMs; }
@@ -68,12 +75,14 @@ function mapAdminError(error, requestId) {
     case 'invalid': return new AdminInvalidError(error.field, error.reason, requestId);
     case 'conflict': return new AdminConflictError(error.reason, requestId);
     case 'stale_generation': return new StaleGenerationError(error.current_generation, requestId);
-    case 'not_found': return new AdminNotFoundError(error.tenant_id, requestId);
+    case 'not_found': return new AdminNotFoundError(error.resource ?? 'tenant', error.id ?? error.tenant_id, requestId);
+    case 'resource_in_use': return new AdminResourceInUseError(error.dependents ?? [], requestId);
+    case 'unavailable': return new AdminUnavailableError(error.reason, requestId);
     case 'overloaded': return new AdminOverloadedError(error.retry_after_ms ?? 0, requestId);
     case 'unknown_method': return new UnsupportedByReconcilerError('unsupported by this reconciler', requestId);
     case 'transport': return new AdminTransportError('admin transport failure', requestId);
     case 'application': return new AdminError('admin protocol error', requestId);
-    default: return new AdminTransportError('admin RPC call failed', requestId);
+    default: return new AdminTransportError(`admin RPC call failed: ${error?.message ?? error}`, requestId);
   }
 }
 

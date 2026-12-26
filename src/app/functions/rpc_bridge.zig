@@ -4,6 +4,8 @@
 const std = @import("std");
 const uv = @import("../../lib/uv.zig");
 
+const Reply = @import("functions").runtime.RpcSource.Reply;
+
 pub const Request = struct {
     bridge: *Bridge,
     tenant_id: []const u8,
@@ -12,7 +14,7 @@ pub const Request = struct {
     args_json: []const u8,
     allocator: std.mem.Allocator,
     done: std.Io.Event = .unset,
-    result: ?[]u8 = null,
+    result: ?Reply = null,
     failed: bool = false,
     next: ?*Request = null,
 };
@@ -67,7 +69,7 @@ pub const Bridge = struct {
         self.allocator.destroy(self);
     }
 
-    pub fn call(self: *Bridge, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror![]u8 {
+    pub fn call(self: *Bridge, allocator: std.mem.Allocator, tenant_id: []const u8, service: []const u8, method: []const u8, args_json: []const u8) anyerror!Reply {
         var request: Request = .{ .bridge = self, .tenant_id = tenant_id, .service = service, .method = method, .args_json = args_json, .allocator = allocator };
         self.mutex.lockUncancelable(self.io_backend.io());
         if (self.stopping) {
@@ -88,10 +90,16 @@ pub const Bridge = struct {
 
     pub fn complete(request: *Request, result: anyerror![]u8) void {
         if (result) |json| {
-            request.result = json;
+            request.result = .{ .ok = json };
         } else |_| {
             request.failed = true;
         }
+        request.done.set(request.bridge.io_backend.io());
+    }
+
+    /// Complete with an error for the function to throw: a JSON object.
+    pub fn fail(request: *Request, json: []u8) void {
+        request.result = .{ .failure = json };
         request.done.set(request.bridge.io_backend.io());
     }
 

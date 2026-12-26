@@ -348,6 +348,68 @@ test "lns_store management delete cleanup" {
     try check("successful deletes audited", 10 == try count(&db, "audit_events", alpha));
 }
 
+test "lns_store management tenant dependents" {
+    var f: Fixture = undefined;
+    try f.init("management");
+    defer f.deinit();
+    const arena = f.arena();
+    var db = try support.openDb(f.tmp.path);
+    defer db.close();
+    const kinds = struct {
+        fn of(d: *Db, a: std.mem.Allocator, at: management.Context) ![]const u8 {
+            var out: std.ArrayList([]const u8) = .empty;
+            for (try Tenant.dependents(d, a, alpha, at)) |dependent| try out.append(a, dependent.resource);
+            return std.mem.join(a, " ", out.items);
+        }
+    };
+    const boot = try ok("bootstrap", Tenant.bootstrap(&db, arena, alpha, context, idem, provision));
+    try expectError("contents block deletion", "Resource_in_use", Tenant.delete(&db, arena, alpha, context, revision_one));
+    try std.testing.expectEqualStrings("network_policy area gateway application device_group device_profile command_result", try kinds.of(&db, arena, context));
+
+    _ = try ok("gateway", management.Gateways.delete(&db, arena, alpha, context, gateway, revision_one));
+    _ = try ok("profile", management.DeviceProfiles.delete(&db, arena, alpha, context, boot.device_profile_id, revision_one));
+    _ = try ok("group", management.DeviceGroups.delete(&db, arena, alpha, context, boot.device_group_id, revision_one));
+    _ = try ok("application", Applications.delete(&db, arena, alpha, context, boot.application_id, revision_one));
+    _ = try ok("area", management.Areas.delete(&db, arena, alpha, context, boot.area_id, revision_one));
+    _ = try ok("policy", management.NetworkPolicies.delete(&db, arena, alpha, context, boot.network_policy_id, revision_one));
+    try expectError("the replayable create blocks deletion", "Resource_in_use", Tenant.delete(&db, arena, alpha, context, revision_one));
+    try std.testing.expectEqualStrings("command_result", try kinds.of(&db, arena, context));
+
+    var later = context;
+    later.now_ms += 86_400_000;
+    try std.testing.expectEqualStrings("", try kinds.of(&db, arena, later));
+    _ = try ok("deletion after the replay window", Tenant.delete(&db, arena, alpha, later, revision_one));
+}
+
+/// Tables whose rows exist only with a row of a reported kind.
+const implied_dependents = [_][]const u8{ "gateway_status", "device_activations", "uplink_receptions", "uplink_payload_refs", "application_events", "downlink_attempts", "payload_bindings" };
+
+test "lns_store management tenant dependents cover the schema" {
+    var f: Fixture = undefined;
+    try f.init("management");
+    defer f.deinit();
+    var db = try support.openDb(f.tmp.path);
+    defer db.close();
+    var rows = try db.query("SELECT DISTINCT m.name FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) k " ++
+        "WHERE m.type = 'table' AND k.\"table\" = 'tenants'", &.{});
+    defer rows.deinit();
+    var tables: usize = 0;
+    while (try rows.next()) : (tables += 1) {
+        const table = rows.columnText(0);
+        const known = std.mem.eql(u8, table, "command_results") or
+            for (implied_dependents) |name| {
+                if (std.mem.eql(u8, table, name)) break true;
+            } else for (Tenant.dependent_kinds) |kind| {
+                if (std.mem.eql(u8, table, kind.table)) break true;
+            } else false;
+        if (!known) {
+            std.debug.print("{s} can block a tenant's deletion but is not reported\n", .{table});
+            return error.TestUnexpectedResult;
+        }
+    }
+    try std.testing.expectEqual(1 + implied_dependents.len + Tenant.dependent_kinds.len, tables);
+}
+
 test "lns_store management legacy receipt" {
     var f: Fixture = undefined;
     try f.init("management");
