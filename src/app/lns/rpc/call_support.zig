@@ -85,13 +85,18 @@ pub fn Lifecycle(comptime Self: type, comptime spec: Spec, comptime rpc_names: a
         }
 
         /// Queue `Self.storageRun`; `Self.storageDone` receives its result.
-        pub fn startStore(self: *Self, mode: StoreCall.Mode) void {
+        /// An error means that the job was rejected and neither will run.
+        pub fn queueStore(self: *Self, mode: StoreCall.Mode) ?ApiError {
             self.storage = .{ .context = self, .operation = Self.storageRun, .map_job_error = Self.mapStoreError, .done = Self.storageDone };
             self.store_pending = true;
-            if (self.storage.start(&self.service.services.store, mode, self.authorized.?.trace)) |err| {
-                self.store_pending = false;
-                finishApi(self, err);
-            }
+            const rejected = self.storage.start(&self.service.services.store, mode, self.authorized.?.trace);
+            if (rejected != null) self.store_pending = false;
+            return rejected;
+        }
+
+        /// `queueStore`, finishing the request if the job is rejected.
+        pub fn startStore(self: *Self, mode: StoreCall.Mode) void {
+            if (queueStore(self, mode)) |err| finishApi(self, err);
         }
 
         /// `startStore`, with fresh audit data for a write.

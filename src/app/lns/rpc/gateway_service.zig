@@ -201,6 +201,7 @@ fn CallState(comptime Call: type) type {
         const copyRequest = Support.copyRequest;
         const isActive = Support.isActive;
         const authRetired = Support.authRetired;
+        const queueStore = Support.queueStore;
         const startStore = Support.startManagementStore;
         const finishStore = Support.finishStore;
         const finishApi = Support.finishApi;
@@ -300,7 +301,11 @@ fn CallState(comptime Call: type) type {
                     } else if (!self.isActive()) {
                         self.releaseDeleteLease(lease.token);
                     } else {
-                        self.startStore(.write);
+                        self.management_context = StoreCallModule.managementContext(&self.authorized.?, self.service.services.clock.now(), self.service.services.random);
+                        if (self.queueStore(.write)) |err| {
+                            self.pending_error = err;
+                            self.releaseDeleteLease(lease.token);
+                        }
                     }
                 },
             }
@@ -599,4 +604,22 @@ test "releasing the delete lease frees its call once" {
         }
     };
     try lifetime.expectFreedOnce(State, Response, State.requestDone, .delete, steps.prepare, steps.callback);
+}
+
+test "a delete that storage rejects releases its lease" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const State = CallState(lifetime.Call);
+    const steps = struct {
+        fn prepare(state: *State) void {
+            state.responder.call.done = false;
+            state.authorized = lifetime.Backend.authorized();
+            state.id = domain.Eui64.ofString("00112233445566aa") catch unreachable;
+        }
+    };
+    var backend: lifetime.Backend = .{};
+    try backend.init();
+    defer backend.deinit();
+    backend.store.stop();
+    try lifetime.expectFreedOnceWith(State, Response, State.requestDone, .delete, steps.prepare, State.beginDeleteLease, &backend);
+    try std.testing.expectEqual(0, try backend.joinRows("gateway_handoff_quiescence"));
 }

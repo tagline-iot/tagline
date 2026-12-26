@@ -96,7 +96,7 @@ const Declared = union(enum) {
     overloaded: Common.Overloaded,
     unavailable: Common.Unavailable,
 };
-const Stage = enum { normal, create_profile_check, create_write, create_rollback, update_read, update_write, delete_read, delete_write, session_read };
+const Stage = enum { normal, create_profile_check, create_write, create_rollback, create_abandoned, update_read, update_write, delete_read, delete_write, session_read };
 
 pub const Service = struct {
     allocator: Allocator,
@@ -299,6 +299,7 @@ fn CallState(comptime Call: type) type {
                 .create_profile_check => self.checkCreateProfile(db),
                 .create_write => self.writeCreate(db),
                 .create_rollback, .delete_write => self.writeDelete(db),
+                .create_abandoned => self.checkAbandoned(db),
                 .update_read => self.readUpdate(db),
                 .update_write => self.writeUpdate(db),
                 .delete_read => self.readDelete(db),
@@ -396,6 +397,17 @@ fn CallState(comptime Call: type) type {
             }
             return self.readOne(db);
         }
+        /// Clear `credential_ref` if a stored device uses it: a client that
+        /// reused its request ID gets the credential of its earlier create.
+        fn checkAbandoned(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
+            switch (Store.Management.Devices.get(db, self.arena(), self.authorized.?.tenant, self.dev_eui.?)) {
+                .ok => |row| if (std.mem.eql(u8, row.join_credential_ref, self.credential_ref.?)) {
+                    self.credential_ref = null;
+                },
+                .err => |err| if (err != .not_found) return .{ .err = err },
+            }
+            return .{ .ok = .{ .ok = .deleted } };
+        }
         fn writeDelete(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             const row = Store.Management.Devices.get(db, self.arena(), self.authorized.?.tenant, self.dev_eui.?);
             const value = switch (row) {
@@ -436,7 +448,8 @@ fn CallState(comptime Call: type) type {
         fn afterStorage(self: *Self, response: Response) void {
             self.store_pending = false;
             switch (self.stage) {
-                .create_profile_check => self.prepareCredential(),
+                // Past the deadline, do not start what would need undoing.
+                .create_profile_check => if (!self.operation.finished) self.prepareCredential(),
                 .create_write => {
                     self.pending_response = response;
                     self.activateCredential();
@@ -448,6 +461,7 @@ fn CallState(comptime Call: type) type {
                 .delete_read => self.deleteCredential(),
                 .delete_write => self.finishOk(response),
                 .create_rollback => self.cleanupCreatedCredential(),
+                .create_abandoned => if (self.credential_ref != null) self.cleanupCreatedCredential(),
                 .normal, .session_read => self.finishOk(response),
             }
         }
@@ -471,9 +485,16 @@ fn CallState(comptime Call: type) type {
                         self.finishError(.internal);
                         return;
                     };
-                    if (!self.operation.finished) self.startStore(.write, .create_write);
+                    if (self.operation.finished) self.abandonCreate() else self.startStore(.write, .create_write);
                 },
             }
+        }
+        /// The deadline passed before the device was stored, so its credential
+        /// would block creating the device again. With an idempotency key it
+        /// stays: repeating the create gets the same credential and uses it.
+        fn abandonCreate(self: *Self) void {
+            if (self.authorized.?.idempotency_key != null) return;
+            self.startStore(.read, .create_abandoned);
         }
         fn activateCredential(self: *Self) void {
             self.join_pending = true;
@@ -686,4 +707,43 @@ test "running out of memory in a handler leaves the call to its authentication" 
         }
     };
     try lifetime.expectFreedOnce(State, Response, State.requestDone, .create, steps.prepare, steps.callback);
+}
+
+test "a credential prepared after the deadline is deleted unless it is needed" {
+    const lifetime = @import("test/lifetime_support.zig");
+    const Commissioning = @import("../join.zig").Commissioning;
+    const State = CallState(lifetime.Call);
+    const Case = enum { unused, idempotent, stored };
+    const steps = struct {
+        const dev_eui = domain.Eui64.ofString("00112233445566bb") catch unreachable;
+        const join_eui = domain.Eui64.ofString("fedcba9876543210") catch unreachable;
+        const app_key: [16]u8 = @splat(0x42);
+        var case: Case = .unused;
+
+        fn prepare(state: *State) void {
+            state.completed = true;
+            state.operation.finished = true;
+            state.authorized = lifetime.Backend.authorized();
+            if (case == .idempotent) state.authorized.?.idempotency_key = "retry-1";
+            state.dev_eui = dev_eui;
+            state.create = .{ .dev_eui = dev_eui, .join_eui = join_eui, .profile_id = domain.ResourceId.ofString("profile") catch unreachable, .name = "Device", .description = null, .app_key = &app_key, .enabled = true };
+        }
+    };
+    for ([_]Case{ .unused, .idempotent, .stored }) |case| {
+        steps.case = case;
+        var backend: lifetime.Backend = .{};
+        try backend.init();
+        defer backend.deinit();
+        if (case == .stored) {
+            // An earlier create with the same request ID stored the device.
+            var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+            defer arena_state.deinit();
+            const credential = Commissioning.prepareCredential(&backend.join_db, arena_state.allocator(), "request-1", lifetime.tenant, steps.dev_eui, steps.join_eui, &steps.app_key).ok;
+            var db = try @import("../store/test/support.zig").openDb(backend.store_path.path);
+            defer db.close();
+            try db.run("UPDATE devices SET join_credential_ref = ?", &.{Store.T.text(credential.credential_ref)});
+        }
+        try lifetime.expectFreedOnceWith(State, Response, State.requestDone, .create, steps.prepare, State.prepareCredential, &backend);
+        try std.testing.expectEqual(@as(i64, if (case == .unused) 0 else 1), try backend.joinRows("join_credentials"));
+    }
 }
