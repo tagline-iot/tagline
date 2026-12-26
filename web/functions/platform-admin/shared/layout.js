@@ -73,7 +73,13 @@ export function renderPage(req, res, { title, activeId, content }) {
     const titleText = `${title} · Tagline platform`;
     const fragment = () => html`
         <title hx-swap-oob="true">${titleText}</title>
-        <h1 id="header-title" hx-swap-oob="true">${title}</h1>
+        <h1
+            id="header-title"
+            hx-swap-oob="true"
+            class="min-w-0 truncate text-xl font-semibold text-gray-900"
+        >
+            ${title}
+        </h1>
         ${sidebar(activeId, true)} ${content}
     `;
 
@@ -123,7 +129,7 @@ export function renderPage(req, res, { title, activeId, content }) {
                                 <button
                                     id="sidebar-toggle"
                                     type="button"
-                                    class="sidebar-toggle flex size-10 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-sm hover:bg-gray-50"
+                                    class="sidebar-toggle flex size-10 shrink-0 items-center justify-center rounded-md border border-gray-200 bg-white text-gray-700 shadow-sm hover:bg-gray-50"
                                     aria-label="Toggle sidebar"
                                     aria-controls="platform-sidebar"
                                     aria-expanded="true"

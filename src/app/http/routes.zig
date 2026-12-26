@@ -62,6 +62,7 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.station_cert_status, station_certs_mod.status, &default_tenant_admin),
     api_mod.route(api_mod.station_cert_generate, station_certs_mod.generate, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_upload, lns_migrations_mod.upload, &default_tenant_admin),
+    api_mod.route(api_mod.lns_migration_download, lns_migrations_mod.downloadDatabase, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_status, lns_migrations_mod.status, &default_tenant_admin),
     api_mod.route(api_mod.lns_migration_run, lns_migration_worker_mod.start, &default_tenant_admin),
     router_mod.Route.init(.GET, "/fn/_default", platform_admin_mod.defaultTenant, &.{}),

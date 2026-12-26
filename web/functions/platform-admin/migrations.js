@@ -1,3 +1,4 @@
+// @tagline-function tenant=_default name=platform-migrations
 import { Router } from "tagline:http";
 import { html } from "tagline:html";
 import { renderPage } from "./shared/layout.js";
@@ -8,14 +9,97 @@ app.get("/", (req, res) => {
     const content = html`<div class="page-heading">
             <div>
                 <p class="eyebrow">TAGLINE LNS IMPORT</p>
-                <h2>Import a Tagline deployment</h2>
+                <h2>Migrate a Tagline deployment</h2>
                 <p class="muted">
-                    Import tenant configuration, gateways, devices, and AppKeys from a current Zig
+                    Migrate tenant configuration, gateways, devices, and AppKeys from a current Zig
                     based Tagline LNS deployment.
                 </p>
             </div>
         </div>
         <div id="notice" class="notice" role="status" hidden></div>
+        <section class="panel migration export-panel">
+            <h3>Download this deployment for migration</h3>
+            <p class="muted">
+                Download online SQLite backups and the Basic Station files needed to restore this
+                deployment on another LNS version. The database backups include committed WAL data.
+            </p>
+            <div class="export-links">
+                <a
+                    class="run-button"
+                    href="/api/lns/migrations/download?file=lns"
+                    download="lns.sqlite3"
+                    >Download LNS database</a
+                >
+                <a
+                    class="run-button"
+                    href="/api/lns/migrations/download?file=join"
+                    download="join.sqlite3"
+                    >Download Join database</a
+                >
+            </div>
+            <h4>Basic Station migration files</h4>
+            <div class="export-links">
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=gateway-ca"
+                    download="tc.trust.crt"
+                    >Gateway trust CA</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=gateway-cert"
+                    download="tc.crt"
+                    >Gateway client certificate</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=gateway-key"
+                    download="tc.key"
+                    >Gateway private key</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=server-cert"
+                    download="station-cert.pem"
+                    >Station server certificate</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=server-key"
+                    download="station-key.pem"
+                    >Station server private key</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=issuing-ca"
+                    download="station-dev-ca.pem"
+                    >Gateway issuing CA</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=issuing-ca-key"
+                    download="station-dev-ca-key.pem"
+                    >Gateway issuing CA private key</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=client-map"
+                    download="station-client-map"
+                    >Gateway certificate map</a
+                >
+                <a
+                    class="button-secondary"
+                    href="/api/lns/station-certificates?file=ca-serial"
+                    download="station-dev-ca.srl"
+                    >CA serial file</a
+                >
+            </div>
+            <p class="sensitive-note">
+                Database backups and certificate keys contain secrets, including device AppKeys and
+                private keys. Store and transfer these files securely. Certificate downloads include
+                the server key, gateway issuing CA key, and client map when present.
+            </p>
+        </section>
         <section class="panel migration">
             <form id="migration-form">
                 <div class="file-grid">

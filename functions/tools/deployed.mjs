@@ -2,7 +2,7 @@
 // again: shared by tagline-debug.mjs and tagline-deploy.mjs.
 //
 // Environment: TAGLINE_URL (http://127.0.0.1:9080), TAGLINE_ADMIN_USER and
-// TAGLINE_ADMIN_PASS (admin/admin), TAGLINE_TENANT (acme), TAGLINE_FN
+// TAGLINE_ADMIN_PASS (admin/admin), TAGLINE_TENANT (acme unless annotated), TAGLINE_FN
 // (functions/zig-out/bin/tagline-fn).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -16,7 +16,8 @@ export const base = (process.env.TAGLINE_URL || "http://127.0.0.1:9080").replace
 export const adminUser = process.env.TAGLINE_ADMIN_USER || "admin";
 export const adminPass = process.env.TAGLINE_ADMIN_PASS || "admin";
 export const admin = "Basic " + Buffer.from(`${adminUser}:${adminPass}`).toString("base64");
-export const tenant = process.env.TAGLINE_TENANT || "acme";
+const configuredTenant = process.env.TAGLINE_TENANT;
+export let tenant = configuredTenant || "acme";
 
 export const fail = (message) => {
     console.error(`error: ${message}`);
@@ -68,6 +69,15 @@ function forget(file) {
 /** Whether `source` exports `name`, as a function's entry exports its handler. */
 const exportsName = (source, name) =>
     new RegExp(`export\\s+(async\\s+)?(function\\*?|const|let|var|class)\\s+${name}\\b|export\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`).test(source);
+
+/** Optional source annotation for a function whose deployed name differs from its file name. */
+function functionIdentity(file) {
+    const source = readFileSync(file, "utf8");
+    const line = source.match(/^\s*\/\/\s*@tagline-function\s+([^\r\n]+)$/m)?.[1];
+    if (!line) return null;
+    const values = Object.fromEntries([...line.matchAll(/([a-z]+)=([a-z0-9_-]+)/g)].map((match) => [match[1], match[2]]));
+    return values.name ? { name: values.name, tenant: values.tenant } : null;
+}
 
 /**
  * The file next to `file`, or one directory up, that imports it and exports
@@ -135,10 +145,13 @@ function sameFiles(entryFile, version) {
  * the function's entry. `same` says whether the deployed files are the
  * ones on disk. Tried in order: the same content; the function this file
  * was deployed or debugged as before; a function that imports the file;
- * the function named like the file; the answer to a question in the
- * terminal. The function is remembered for the entry.
+ * the optional @tagline-function source annotation; the function named like
+ * the file; the answer to a question in the terminal. The function is
+ * remembered for the entry.
  */
 export async function findFunction(file, hash) {
+    const identity = functionIdentity(file);
+    if (!configuredTenant && identity?.tenant) tenant = identity.tenant;
     const listed = await api("GET", `/api/functions/${tenant}`);
     if (listed.status !== 200) fail(`listing ${tenant}'s functions: ${listed.status} ${listed.text}`);
     const deployed = listed.json.functions;
@@ -185,7 +198,9 @@ export async function findFunction(file, hash) {
             return { fn, entryFile, same: sameFiles(entryFile, version) };
         }
     }
-    let fn = named(basename(file, extname(file)));
+    const fileStem = basename(file, extname(file));
+    const preferredNames = [identity?.name, fileStem].filter(Boolean);
+    let fn = preferredNames.map(named).find(Boolean);
     if (!fn && deployed.length > 0 && process.stdin.isTTY) {
         console.log(`Which function of ${tenant} is ${basename(file)}?`);
         deployed.forEach((item, index) => console.log(`  ${index + 1}) ${item.name}`));

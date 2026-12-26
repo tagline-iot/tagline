@@ -21,10 +21,42 @@
     color: #dee4ee;
 }
 .sidebar-toggle {
+    box-sizing: border-box;
     cursor: pointer;
+    display: flex;
+    flex: 0 0 2.5rem;
+    width: 2.5rem;
+    height: 2.5rem;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    background: #fff;
+    color: #374151;
+    box-shadow: 0 1px 2px #0f172a0b;
+}
+.sidebar-toggle:hover {
+    background: #f9fafb;
+}
+.sidebar-toggle:focus-visible {
+    outline: 2px solid #465fff;
+    outline-offset: 2px;
+}
+.burger-icon {
+    flex: none;
+    width: 20px;
+    height: 20px;
+}
+.topbar > div:first-child {
+    min-width: 0;
+    flex: 1;
 }
 #header-title {
+    min-width: 0;
+    overflow: hidden;
     margin: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .admin-pill {
     white-space: nowrap;
@@ -276,6 +308,28 @@
     display: flex;
     justify-content: flex-end;
     padding-top: 6px;
+}
+.export-panel h4 {
+    margin: 18px 0 9px;
+    color: #334155;
+    font-size: 13px;
+}
+.export-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.export-links a {
+    text-decoration: none;
+}
+.sensitive-note {
+    margin: 14px 0 0;
+    border-left: 3px solid #c2413b;
+    padding: 8px 11px;
+    background: #fff7f6;
+    color: #7f1d1d;
+    font-size: 11px;
+    line-height: 1.55;
 }
 .transport-content {
     display: grid;

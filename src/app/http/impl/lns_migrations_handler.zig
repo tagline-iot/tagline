@@ -1,6 +1,7 @@
 //! Secure intake for Tagline LNS migration bundles. Upload parts are staged
 //! with private permissions; the native migration runner consumes pending jobs.
 const std = @import("std");
+const sqlite = @import("sqlite");
 const context_mod = @import("../../../lib/http/context.zig");
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
@@ -11,6 +12,50 @@ const station_listener_mod = @import("../../lns/station_listener.zig");
 // fit in one request; real OCaml LNS backups can exceed 20 MiB.
 const max_part_bytes = 56 * 1024 * 1024;
 const Part = struct { name: []const u8, bytes: []const u8 };
+
+/// Download a consistent online backup of one database from the configured
+/// Tagline LNS state directory. SQLite's backup API includes committed WAL
+/// content while the LNS continues serving requests.
+pub fn downloadDatabase(ctx: *context_mod.Context) !void {
+    const kind = (try ctx.req.queryParamAlloc(ctx.allocator, "file")) orelse return invalidDatabaseDownload(ctx);
+    defer ctx.allocator.free(kind);
+    const file_name = if (std.mem.eql(u8, kind, "lns")) "lns.sqlite3" else if (std.mem.eql(u8, kind, "join")) "join.sqlite3" else return invalidDatabaseDownload(ctx);
+    const source_dir = ctx.services.lns_station_cert_dir orelse return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_storage_unavailable", .message = "LNS storage directory is not configured on this host" });
+    const configured_path = if (std.mem.eql(u8, kind, "lns")) std.c.getenv("TAGLINE_LNS_DB_PATH") else std.c.getenv("TAGLINE_LNS_JOIN_DB_PATH");
+    const source_path = if (configured_path) |path| try ctx.allocator.dupe(u8, std.mem.span(path)) else try std.fs.path.join(ctx.allocator, &.{ source_dir, file_name });
+    defer ctx.allocator.free(source_path);
+    const source_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{source_path}, 0);
+    defer ctx.allocator.free(source_z);
+    var source = sqlite.Connection.open(source_z) catch return ctx.res.setJsonStatus(.not_found, .{ .@"error" = "lns_database_not_found", .message = "The requested LNS database is not available" });
+    defer source.close() catch {};
+    source.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;") catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_database_unavailable", .message = "Could not prepare the source database for backup" });
+    source.setBusyTimeout(5_000) catch {};
+
+    const parent = std.fs.path.dirname(ctx.services.control_db_path) orelse ".";
+    const migration_dir = try std.fs.path.join(ctx.allocator, &.{ parent, "lns-migrations" });
+    defer ctx.allocator.free(migration_dir);
+    try mkdirPrivate(migration_dir);
+    const export_dir = try std.fs.path.join(ctx.allocator, &.{ parent, "lns-migrations", "downloads" });
+    defer ctx.allocator.free(export_dir);
+    try mkdirPrivate(export_dir);
+    const id = randomId();
+    const snapshot_name = try std.fmt.allocPrint(ctx.allocator, "{s}-{s}.sqlite3", .{ kind, &id });
+    defer ctx.allocator.free(snapshot_name);
+    const snapshot_path = try std.fs.path.join(ctx.allocator, &.{ export_dir, snapshot_name });
+    defer ctx.allocator.free(snapshot_path);
+    try createEmptyPrivate(snapshot_path);
+    var transferred = false;
+    defer if (!transferred) unlinkPath(ctx.allocator, snapshot_path);
+    const snapshot_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{snapshot_path}, 0);
+    defer ctx.allocator.free(snapshot_z);
+    var snapshot = sqlite.Connection.open(snapshot_z) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create the database backup" });
+    defer snapshot.close() catch {};
+    snapshot.copyFrom(source) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create a consistent SQLite backup" });
+    try ctx.res.setTemporaryFile(snapshot_path, "application/vnd.sqlite3");
+    try ctx.res.setHeader("Content-Disposition", try std.fmt.allocPrint(ctx.allocator, "attachment; filename=\"{s}\"", .{file_name}));
+    try ctx.res.setHeader("Cache-Control", "no-store");
+    transferred = true;
+}
 
 pub fn upload(ctx: *context_mod.Context) !void {
     defer std.crypto.secureZero(u8, @constCast(ctx.req.body));
@@ -216,6 +261,20 @@ fn writePrivate(directory: []const u8, name: []const u8, bytes: []const u8) !voi
     }
 }
 
+fn createEmptyPrivate(path: []const u8) !void {
+    const z = try std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0);
+    defer std.heap.page_allocator.free(z);
+    const fd = std.c.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
+    if (fd < 0) return error.MigrationStorageUnavailable;
+    _ = std.c.close(fd);
+}
+
+fn unlinkPath(allocator: std.mem.Allocator, path: []const u8) void {
+    const z = std.mem.concatWithSentinel(allocator, u8, &.{path}, 0) catch return;
+    defer allocator.free(z);
+    _ = std.c.unlink(z);
+}
+
 fn removeJob(directory: []const u8) void {
     for ([_][]const u8{ "job.json", "station-credentials", "station-client-map", "join.sqlite3", "lns.sqlite3" }) |name| {
         const path = std.fs.path.join(std.heap.page_allocator, &.{ directory, name }) catch continue;
@@ -231,6 +290,10 @@ fn removeJob(directory: []const u8) void {
 
 fn badRequest(ctx: *context_mod.Context) !void {
     try ctx.res.setJsonStatus(.bad_request, .{ .@"error" = "invalid_migration_upload", .message = "upload lns_db and join_db multipart files; both databases must be SQLite files" });
+}
+
+fn invalidDatabaseDownload(ctx: *context_mod.Context) !void {
+    try ctx.res.setJsonStatus(.bad_request, .{ .@"error" = "invalid_database_download", .message = "file must be lns or join" });
 }
 
 fn notFound(ctx: *context_mod.Context) !void {

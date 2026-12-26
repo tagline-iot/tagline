@@ -191,8 +191,10 @@ Replace the example hostname and mux EUI with the deployment's values. The
 host service uses **TAGLINE_DB_PATH** for its own database,
 **TAGLINE_FRONTEND_PATH=/opt/tagline/current/web**,
 **TAGLINE_LNS_RPC_UNIX=/run/tagline/lns-rpc.sock**, and the matching operator
-key. It also needs **TAGLINE_ADMIN_USER**, **TAGLINE_ADMIN_PASS**, and a
-persistent log directory.
+key. Set **TAGLINE_LNS_DB_PATH** and **TAGLINE_LNS_JOIN_DB_PATH** to the
+matching files passed to **lns serve** so the platform migration page can
+create online backups for download. It also needs **TAGLINE_ADMIN_USER**,
+**TAGLINE_ADMIN_PASS**, and a persistent log directory.
 
 When Caddy is the trusted TLS-terminating reverse proxy, set
 **TAGLINE_TRUSTED_REVERSE_PROXY=true** so the host can use the forwarded client
@@ -217,6 +219,12 @@ certificate. Rotating the CA invalidates every gateway certificate issued by
 the old CA; distribute the new gateway bundle to each gateway being rotated.
 
 ## Backups and restore
+
+The platform admin migration page downloads online snapshots of **lns.sqlite3**
+and **join.sqlite3**, plus the Basic Station server and gateway certificate
+files. Store those downloads securely; the databases contain AppKeys and the
+certificate set includes private signing keys. Back up the platform database
+**tagline.db** separately.
 
 Back up all three SQLite databases (lns.sqlite3, join.sqlite3, and tagline.db)
 with SQLite's online backup API or **.backup** command. Do not copy live

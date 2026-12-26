@@ -14,6 +14,11 @@ const files = [_]File{
     .{ .id = "gateway-cert", .name = "tc.crt" },
     .{ .id = "gateway-key", .name = "tc.key" },
     .{ .id = "server-cert", .name = "station-cert.pem" },
+    .{ .id = "server-key", .name = "station-key.pem" },
+    .{ .id = "issuing-ca", .name = "station-dev-ca.pem" },
+    .{ .id = "issuing-ca-key", .name = "station-dev-ca-key.pem" },
+    .{ .id = "client-map", .name = "station-client-map" },
+    .{ .id = "ca-serial", .name = "station-dev-ca.srl" },
 };
 
 pub fn status(ctx: *context_mod.Context) !void {
@@ -41,6 +46,7 @@ pub fn download(ctx: *context_mod.Context) !void {
             return err;
         };
         try ctx.res.setHeader("Content-Disposition", try std.fmt.allocPrint(ctx.allocator, "attachment; filename=\"{s}\"", .{file.name}));
+        try ctx.res.setHeader("Cache-Control", "no-store");
         return;
     }
     try ctx.res.setJsonStatus(.not_found, .{ .@"error" = "certificate_not_found" });

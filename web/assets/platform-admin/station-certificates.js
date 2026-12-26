@@ -5,6 +5,11 @@ const stationCertFiles = [
     ["gateway-cert", "Gateway client certificate", "tc.crt"],
     ["gateway-key", "Gateway private key", "tc.key"],
     ["server-cert", "Station server certificate", "station-cert.pem"],
+    ["server-key", "Station server private key", "station-key.pem"],
+    ["issuing-ca", "Gateway issuing CA", "station-dev-ca.pem"],
+    ["issuing-ca-key", "Gateway issuing CA private key", "station-dev-ca-key.pem"],
+    ["client-map", "Gateway certificate map", "station-client-map"],
+    ["ca-serial", "CA serial file", "station-dev-ca.srl"],
 ];
 
 async function stationCertApi(path, options = {}) {

@@ -32,7 +32,12 @@ if (shell && sidebarToggle) {
         if (event.key === "Escape") closeMobileSidebar();
     });
     document.addEventListener("click", (event) => {
-        if (event.target.closest(".nav-link")) closeMobileSidebar();
+        const target = event.target;
+        if (target.closest(".nav-link")) closeMobileSidebar();
+        if (target.closest(".tenant")) {
+            shell.classList.remove("sidebar-collapsed", "sidebar-open");
+            syncSidebarState();
+        }
     });
     window.addEventListener("resize", syncSidebarState);
     syncSidebarState();

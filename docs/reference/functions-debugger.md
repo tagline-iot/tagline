@@ -170,8 +170,9 @@ The entry runs `functions/tools/tagline-debug.mjs <file>`, which you can
 also run from a terminal (`functions/tools/tagline-deploy.mjs <file>` is
 the deploy task). Both find the function the file is: the deployed function
 whose source has the file's SHA-256; otherwise the one the file was
-deployed or debugged as before, the one named like the file, or the one you
-choose in the terminal. The choice is kept in
+deployed or debugged as before, the file's optional `@tagline-function`
+annotation, the one named like the file, or the one you choose in the
+terminal. The choice is kept in
 `~/.cache/tagline-debug/links.json`. Requests to earlier versions are
 listed too, marked with their version (`made to @3`), and replayed against
 the version deployed now: a request made just before a change can be
@@ -180,6 +181,18 @@ it debugs the deployed version, and warns that lines may be off when the
 files differ. It creates the session with the file
 as `sourceUrl` and relays it to `ws://127.0.0.1:9229/`, where the editor
 attaches. Stopping the debugger closes the session.
+
+If the deployed function name differs from the file name, add this optional
+comment to the entry file so deploy and debug can select it without guessing:
+
+```js
+// @tagline-function tenant=acme name=lns-payload-dashboard
+```
+
+The annotation supplies the tenant and deployed function name. An explicit
+`TAGLINE_TENANT` environment variable takes precedence over its tenant. Files
+without an annotation continue to use source matches, remembered associations,
+and the file name before asking you to choose.
 
 The replay is a copy: the caller has already had its answer, and what the
 run writes is discarded. Capture also removes cookies, tokens, passwords

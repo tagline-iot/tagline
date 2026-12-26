@@ -158,6 +158,7 @@ pub const Response = struct {
 
     pub const File = struct {
         path: []u8,
+        delete_after_response: bool = false,
         content_range: ?[]u8 = null,
         start: u64 = 0,
         length: u64 = 0,
@@ -210,6 +211,13 @@ pub const Response = struct {
         self.file = .{ .path = try self.allocator.dupe(u8, path) };
         self.status = .ok;
         self.content_type = content_type;
+    }
+
+    /// Stream a private temporary file and unlink it when this response is
+    /// released. The HTTP server opens the file before releasing the request.
+    pub fn setTemporaryFile(self: *Response, path: []const u8, content_type: []const u8) !void {
+        try self.setFile(path, content_type);
+        self.file.?.delete_after_response = true;
     }
 
     pub fn redirect(self: *Response, status: Status, location: []const u8) !void {
@@ -445,6 +453,13 @@ pub const Response = struct {
 
     fn resetFile(self: *Response) void {
         if (self.file) |file| {
+            if (file.delete_after_response) {
+                const zpath = std.mem.concatWithSentinel(self.allocator, u8, &.{file.path}, 0) catch null;
+                if (zpath) |path| {
+                    defer self.allocator.free(path);
+                    _ = std.c.unlink(path);
+                }
+            }
             self.allocator.free(file.path);
             if (file.content_range) |content_range| self.allocator.free(content_range);
         }

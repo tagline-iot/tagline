@@ -112,6 +112,8 @@ tagline-host-run: tagline-host-check-deps tagline-web-build
 			TAGLINE_LOG_DIR="$(OUTPUT_BASE)/tagline-host/logs" \
 			TAGLINE_LNS_RPC_UNIX="$${TAGLINE_LNS_RPC_UNIX:-}" \
 			TAGLINE_LNS_RPC_API_KEY="$${TAGLINE_LNS_RPC_API_KEY:-}" \
+			TAGLINE_LNS_DB_PATH="$(TAGLINE_LNS_DB)" \
+			TAGLINE_LNS_JOIN_DB_PATH="$(TAGLINE_LNS_JOIN_DB)" \
 			TAGLINE_LNS_STATION_CERT_DIR="$(TAGLINE_LNS_DIR)" \
 			TAGLINE_LNS_STATION_CERT_SCRIPT="$(TAGLINE_DIR)/scripts/tagline-lns-station-dev-certs.sh" \
 			ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \

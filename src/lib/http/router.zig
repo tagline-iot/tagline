@@ -230,7 +230,7 @@ pub const Router = struct {
 };
 
 const Bucket = struct {
-    const capacity = 64;
+    const capacity = 128;
 
     items: [capacity]usize = undefined,
     len: usize = 0,
