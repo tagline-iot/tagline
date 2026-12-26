@@ -40,6 +40,6 @@ operations used by the platform admin page.
 
 Tenant HTTP functions can opt out of platform Basic Auth with `--public` and
 authenticate inside the handler with `basicAuth`, `jwtAuth`, or `apiKey` from
-`tagline:http`. The payload dashboard uses `basicAuth` with tenant `acme` as
+`tagline:http`. The payload dashboard uses `basicAuth` with the tenant ID as
 the username and the tenant secret `dashboard-password` as its password. Set
 that secret before deploying the example dashboard.

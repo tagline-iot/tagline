@@ -1,4 +1,5 @@
-// Tenant dashboard for points published by lns-payload-stream.js.
+// Tenant dashboard for points published by lns-payload-stream.js. Sign in with
+// the tenant ID and the tenant secret dashboard-password.
 import { Router, basicAuth } from "tagline:http";
 import { html, page, raw } from "tagline:html";
 import { streamToken } from "tagline:events";
@@ -65,12 +66,13 @@ function validMapping(mapping) {
     });
 }
 const dashboardAuth = basicAuth({
-    realm: "acme LNS dashboard",
-    verify: async (username, password) => {
-        if (username !== "acme") return false;
+    realm: "LNS payload dashboard",
+    verify: async (username, password, req) => {
+        const { tenant } = req.context;
+        if (username !== tenant) return false;
         const expected = await secrets.require("dashboard-password");
         return timingSafeEqual(utf8Encode(password), utf8Encode(expected))
-            ? { tenant: "acme" }
+            ? { tenant }
             : false;
     },
 });
