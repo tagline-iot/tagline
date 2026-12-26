@@ -58,6 +58,13 @@ TAGLINE_LNS_STATION_CERT_SCRIPT=/opt/tagline/current/scripts/tagline-lns-station
 EOF
 	echo "==> Generated platform admin credentials: admin / $pass"
 fi
+# The migration page downloads online backups of these databases. Installs
+# whose host.env predates the page get the settings here.
+for setting in \
+	TAGLINE_LNS_DB_PATH=/var/lib/tagline/lns/lns.sqlite3 \
+	TAGLINE_LNS_JOIN_DB_PATH=/var/lib/tagline/lns/join.sqlite3; do
+	grep -q "^${setting%%=*}=" /etc/tagline/host.env || echo "$setting" >>/etc/tagline/host.env
+done
 [ -f /etc/tagline/lns.env ] || { umask 022; echo 'TAGLINE_LNS_EXTRA_ARGS=' >/etc/tagline/lns.env; }
 
 if [ ! -f /var/lib/tagline/lns/operator.key ]; then
