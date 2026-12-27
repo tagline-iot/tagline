@@ -1,5 +1,5 @@
 //! The libuv wrapper. This is the only module that imports libuv (`uv_c`) and
-//! the TCP/TLS shim (`lw_uv_c`, src/cshim/lw_uv.h): callers use these types and
+//! the TCP/TLS shim (`lw_uv_c`, cshim/lw_uv.h): callers use these types and
 //! never see a raw handle, a C callback or a libuv constant.
 //!
 //! A handle that lives in its owner takes `Storage` from it (`X.init(&storage,
@@ -905,4 +905,24 @@ fn closeHandle(comptime Handle: type, handle: Handle, comptime on_closed: ?fn (H
     const raw: *c.uv_handle_t = @ptrCast(handle.handle);
     if (c.uv_is_closing(raw) != 0) return;
     c.uv_close(raw, if (on_closed == null) null else Wrapper.callback);
+}
+
+test "a timer fires once and the loop then ends" {
+    const State = struct {
+        var fired: usize = 0;
+        fn onTimer(_: *Timer) void {
+            fired += 1;
+        }
+    };
+    State.fired = 0;
+    var loop_storage: Loop.Storage = undefined;
+    const loop = try Loop.init(&loop_storage);
+    var storage: Timer.Storage = undefined;
+    const timer = try Timer.init(&storage, loop);
+    try timer.start(State.onTimer, 1, 0);
+    try loop.run(.default);
+    try std.testing.expectEqual(@as(usize, 1), State.fired);
+    timer.close(null);
+    try loop.run(.default);
+    try loop.close();
 }

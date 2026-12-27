@@ -11,7 +11,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const uv = @import("../../../../lib/uv.zig");
+const uv = @import("uv");
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const Result = @import("../../../../lib/result.zig").Result;
 const service_mod = @import("../service.zig");

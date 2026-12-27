@@ -34,7 +34,7 @@ const functions = @import("functions");
 
 const db_mod = @import("../../lib/db.zig");
 const sqlite_mod = @import("../../lib/db/sqlite.zig");
-const uv_mod = @import("../../lib/uv.zig");
+const uv_mod = @import("uv");
 const time_mod = @import("../../lib/time.zig");
 const static_assets = @import("../static_assets.zig");
 const assets_repo = @import("../repository/impl/assets_repository.zig");

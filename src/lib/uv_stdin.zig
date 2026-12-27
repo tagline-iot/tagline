@@ -1,7 +1,7 @@
 //! Watch stdin on a libuv loop, for processes whose parent stops them by
 //! closing it.
 
-const uv = @import("uv.zig");
+const uv = @import("uv");
 
 pub const Watcher = struct {
     storage: uv.Stream.Storage = undefined,

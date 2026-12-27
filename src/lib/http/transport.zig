@@ -2,7 +2,7 @@ const std = @import("std");
 
 const app_mod = @import("../../app.zig");
 const logger_mod = @import("../logger.zig");
-const uv_mod = @import("../uv.zig");
+const uv_mod = @import("uv");
 
 const Config = app_mod.Config;
 const max_queued_write_bytes = 8 * 1024 * 1024;

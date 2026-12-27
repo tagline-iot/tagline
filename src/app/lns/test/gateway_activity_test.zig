@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const uv = @import("../../../lib/uv.zig");
+const uv = @import("uv");
 const Session = @import("../../../lib/lorawan/gwmp/udp_session.zig");
 const Gwmp = @import("../../../lib/lorawan/gwmp/gwmp.zig");
 const Store = @import("../store.zig");

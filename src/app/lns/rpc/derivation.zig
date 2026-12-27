@@ -3,7 +3,7 @@
 //! every connection, so the server runs it on libuv's thread pool with a
 //! bounded number in flight. OCaml `lib/lns_rpc/derivation.ml`.
 
-const uv = @import("../../../lib/uv.zig");
+const uv = @import("uv");
 
 /// One CPU-bound job. `work` runs off the loop thread: it must be pure (no
 /// loop, store or shared mutable state). `complete` then runs on the loop

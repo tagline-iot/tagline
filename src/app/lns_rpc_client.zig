@@ -5,7 +5,7 @@
 //! socket or a raw transport handle.
 
 const std = @import("std");
-const uv = @import("../lib/uv.zig");
+const uv = @import("uv");
 const core = @import("../lib/async/async_core.zig");
 const transport = @import("../lib/thrift/transport.zig");
 const wire = @import("../lib/thrift/wire.zig");

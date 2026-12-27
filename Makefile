@@ -195,7 +195,7 @@ tagline-host-ci: tagline-host-check-deps tagline-host-test
 		env \
 			ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \
 			ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" \
-		zig fmt --check build.zig src && \
+		zig fmt --check build.zig src uv && \
 		$(ZIG_BUILD) -Doptimize=Debug && \
 		$(ZIG_BUILD) test -Doptimize=Debug
 

@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const uv_mod = @import("../uv.zig");
+const uv_mod = @import("uv");
 
 pub const BindError = error{ AddressInUse, BindFailed };
 pub const SendStatus = union(enum) { sent, failed: c_int };

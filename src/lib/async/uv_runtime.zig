@@ -6,7 +6,7 @@
 //! (two-phase handle destruction).
 
 const std = @import("std");
-const uv = @import("../uv.zig");
+const uv = @import("uv");
 const core = @import("async_core.zig");
 
 pub const Runtime = struct {

@@ -10,7 +10,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const uv = @import("../../../../lib/uv.zig");
+const uv = @import("uv");
 const Bs = @import("../../../../lib/lorawan/basic_station.zig");
 const G = @import("../../../../lib/lorawan/gateway_core.zig");
 const core = @import("../../../../lib/async/async_core.zig");

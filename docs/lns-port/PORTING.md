@@ -48,7 +48,7 @@ others are proposals the port proceeds on.
 | D3 | **(confirmed 2026-12-17)** The LNS keeps **its own SQLite files**, schema and migrations (ported from `lns_store/schema.ml` and `lns_join`), opened through the `sqlite` package. tagline's `app/migrations.zig` and app DB are not used | Rollback: a database written by the OCaml build must open in the Zig build and vice versa (ADR-0017 cutover). The differential tests check this |
 | D4 | The OCaml code is **authoritative** where it overlaps `src/lib/lorawan/{binary,frame,crypto,cmac,join,eui}.zig`. Those files keep working and become re-exports of the ported modules once their callers move (§3) | The OCaml codec is the tested one (golden spec vectors, tolerant MAC parsing per ADR-0014) |
 | D5 | **(confirmed 2026-12-17)** **ReleaseSafe** for the whole `tagline` binary (it carries the LNS subcommands, D2) and for any LNS helper binary | parsers handle untrusted bytes, and bounds checks must stay on |
-| D6 | **(confirmed 2026-12-17)** Basic Station mutual TLS: extend the `lw_uv` OpenSSL shim (`src/cshim/lw_uv.{h,c}`) with client-certificate verification and a pinned CA, in tier 4 under `src/lib/tcp/`. Never write TLS or WebSocket protocol code by hand | ADR-0012 / 0019 in the source |
+| D6 | **(confirmed 2026-12-17)** Basic Station mutual TLS: extend the `lw_uv` OpenSSL shim (`uv/src/cshim/lw_uv.{h,c}`) with client-certificate verification and a pinned CA, in tier 4 under `src/lib/tcp/`. Never write TLS or WebSocket protocol code by hand | ADR-0012 / 0019 in the source |
 | D7 | Thrift: port `lib/thrift_idl` and `tools/thrift_gen` (emitting **Zig**) by tier 1. The `kind=generated` rows are produced at build time by a `build.zig` run step from `vendor/tagline-idl/` (copied verbatim from the source, with `THRIFT_VERSION` kept) | Never hand-translate generated code |
 | D8 | `ppx_wiretype` (the ppxlib rewriter) is **not ported**. `src/lib/wiretype/derive.zig` implements the same derivation with comptime reflection, and `test/ppx_wiretype` is ported against it | The ppx has no Zig counterpart, so a comptime implementation is the faithful translation |
 
@@ -104,7 +104,7 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 | `src/lib/lorawan/{binary,frame,eui}.zig` | `lorawan_codec` | the port lives in `codec/`. The old files become thin re-exports or adapters once their tests pass against the ported codec. Delete them only when they have no callers |
 | `sqlite` package, `src/lib/db.zig` | `storage` (`Db`: private paths, WAL, migrations, transactions) | port only what the package lacks (private file mode, migration runner semantics) into `src/lib/db/lns_storage/`. Never open SQLite through another binding |
 | `src/lib/logger.zig` | `logs` usage, `observability_logs` | log through `logger`, with scope = the OCaml `Logs.Src` name. Keep "no payload above debug" and "no key bytes ever" |
-| `src/lib/uv.zig`, `src/lib/udp/`, `src/lib/tcp/` | Eio net usage | extend these wrappers (Unix-domain pipes, `uv_udp_open` for inherited fds, `uv_signal_t`) rather than calling `uv_*` from `src/app/lns` |
+| `uv` package, `src/lib/udp/`, `src/lib/tcp/` | Eio net usage | extend these wrappers (Unix-domain pipes, `uv_udp_open` for inherited fds, `uv_signal_t`) rather than calling `uv_*` from `src/app/lns` |
 | `src/lib/http/`, streams WebSocket | `cohttp-eio`, `websocket` (Basic Station server, metrics server, OTLP HTTP) | reuse them. Extend `lib/http` for anything missing (for example an HTTP client for OTLP) |
 | `src/lib/async/` (copied from the zig-rewrite templates) | every Eio primitive | the only Promise/Stream/Condition/Semaphore/Cancel/Clock implementation |
 
@@ -112,7 +112,7 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 
 | OCaml | tagline |
 |---|---|
-| `eio`, `eio_main`, `eio.unix` | `src/lib/async/` + `src/lib/uv.zig` (per `eio-to-libuv.md`) |
+| `eio`, `eio_main`, `eio.unix` | `src/lib/async/` + the `uv` package (per `eio-to-libuv.md`) |
 | `eio.mock` | `async_core.MockClock` + driving the `RunQueue` by hand |
 | `mirage-crypto`, `digestif` | `std.crypto` (`core.aes`, `auth.cmac`, `hash.sha2`, `auth.hmac`) |
 | `eqaf` | `std.crypto.timing_safe.eql` |

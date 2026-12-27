@@ -7,7 +7,7 @@ const Allocator = std.mem.Allocator;
 const Cli = @import("../cli/config.zig");
 const Server = @import("../rpc/server.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
-const uv = @import("../../../lib/uv.zig");
+const uv = @import("uv");
 const storage_db = @import("../../../lib/db/lns_storage/db.zig");
 
 const max_pem_bytes = 1_048_576;

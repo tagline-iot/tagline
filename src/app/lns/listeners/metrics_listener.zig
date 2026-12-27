@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const tcp = @import("../../../lib/tcp.zig");
-const uv = @import("../../../lib/uv.zig");
+const uv = @import("uv");
 const Cli = @import("../cli/config.zig");
 
 const static_metrics = "" ++

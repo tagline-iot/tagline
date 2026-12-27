@@ -14,7 +14,7 @@ const join_support = @import("../../join/test/support.zig");
 const observability = @import("../../../../lib/observability.zig");
 const schema_test = @import("../../store/test/schema_test.zig");
 const store_support = @import("../../store/test/support.zig");
-const uv = @import("../../../../lib/uv.zig");
+const uv = @import("uv");
 const uv_runtime = @import("../../../../lib/async/uv_runtime.zig");
 
 /// A connection whose peer has gone, so that nothing is sent.

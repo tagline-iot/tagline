@@ -31,7 +31,7 @@ const functions = @import("functions");
 
 const logger_mod = @import("../../lib/logger.zig");
 const time_mod = @import("../../lib/time.zig");
-const uv_mod = @import("../../lib/uv.zig");
+const uv_mod = @import("uv");
 const context_mod = @import("../../lib/http/context.zig");
 const stream_mod = @import("../../lib/http/stream.zig");
 const token_mod = @import("token.zig");

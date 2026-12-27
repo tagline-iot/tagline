@@ -1,5 +1,5 @@
 //! Port of lib/thrift_eio: sequential framed Apache Thrift connections over
-//! Unix-domain, TCP and TLS sockets on the libuv loop (`uv.zig`).
+//! Unix-domain, TCP and TLS sockets on the libuv loop (the `uv` package).
 //!
 //! Eio → libuv mapping (PORTING.md §10):
 //! - The blocking `read_frame`/`write_frame` over flows become per-connection
@@ -24,7 +24,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const uv = @import("../uv.zig");
+const uv = @import("uv");
 const core = @import("../async/async_core.zig");
 const wire = @import("wire.zig");
 const Result = @import("../result.zig").Result;

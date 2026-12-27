@@ -2,7 +2,7 @@
 //! `lns-payload-stream` Lambda. Cursors advance only after enqueue succeeds.
 
 const std = @import("std");
-const uv = @import("../../lib/uv.zig");
+const uv = @import("uv");
 const rpc = @import("../lns_rpc_client.zig");
 const FunctionService = @import("../functions/service.zig").Service;
 const logger = @import("../../lib/logger.zig");

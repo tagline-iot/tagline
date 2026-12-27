@@ -2,7 +2,7 @@ const std = @import("std");
 
 const db_mod = @import("../../lib/db.zig");
 const time_mod = @import("../../lib/time.zig");
-const uv_mod = @import("../../lib/uv.zig");
+const uv_mod = @import("uv");
 const outbox = @import("../repository/impl/outbox_repository.zig");
 const transport_mod = @import("transport.zig");
 

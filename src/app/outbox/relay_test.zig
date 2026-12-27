@@ -4,7 +4,7 @@ const app_mod = @import("../../app.zig");
 const db_mod = @import("../../lib/db.zig");
 const outbox = @import("../repository/impl/outbox_repository.zig");
 const relay_mod = @import("relay.zig");
-const uv_mod = @import("../../lib/uv.zig");
+const uv_mod = @import("uv");
 const transport_mod = @import("transport.zig");
 
 const Publisher = struct {

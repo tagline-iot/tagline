@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const Config = @import("../cli/config.zig");
 const Credentials = @import("../station_credentials.zig");
 const Server = @import("../station_server.zig");
-const uv = @import("../../../lib/uv.zig");
+const uv = @import("uv");
 const Bs = @import("../../../lib/lorawan/basic_station.zig");
 
 pub const Error = Allocator.Error || error{

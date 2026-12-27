@@ -28,7 +28,7 @@ pub const Runtime = struct {
     pub fn init(
         self: *Runtime,
         gpa: Allocator,
-        loop: @import("../../../lib/uv.zig").Loop,
+        loop: @import("uv").Loop,
         clock: AsyncCore.Clock,
         config: CliConfig.Join,
         timeout_seconds: f64,

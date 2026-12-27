@@ -4,7 +4,7 @@ const mqtt = @import("mqtt.zig");
 const mock = @import("mock.zig");
 const relay_mod = @import("relay.zig");
 const transport = @import("transport.zig");
-const uv_mod = @import("../../lib/uv.zig");
+const uv_mod = @import("uv");
 
 fn sleepOneMillisecond() void {
     var remaining: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };

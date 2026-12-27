@@ -5419,6 +5419,12 @@ Path: `quickjs/README.md`
 
 Path: `sqlite/README.md`
 
+## uv
+
+### [uv](../uv/README.md)
+
+Path: `uv/README.md`
+
 ## web/functions/platform-admin
 
 ### [Platform admin HTMX pages](../web/functions/platform-admin/README.md)

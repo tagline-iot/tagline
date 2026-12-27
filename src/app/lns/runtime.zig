@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const uv = @import("../../lib/uv.zig");
+const uv = @import("uv");
 const Store = @import("store.zig");
 const Station = @import("station_server.zig");
 const StationRuntime = @import("runtime/station_runtime.zig");

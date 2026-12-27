@@ -2,7 +2,7 @@
 //! The dispatcher owns protocol selection and must complete each request once.
 
 const std = @import("std");
-const uv = @import("../../lib/uv.zig");
+const uv = @import("uv");
 
 const Reply = @import("functions").runtime.RpcSource.Reply;
 

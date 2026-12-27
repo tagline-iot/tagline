@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const uv = @import("../../lib/uv.zig");
+const uv = @import("uv");
 const wire = @import("../../lib/thrift/wire.zig");
 const transport = @import("../../lib/thrift/transport.zig");
 const core = @import("../../lib/async/async_core.zig");

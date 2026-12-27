@@ -111,7 +111,6 @@ test {
     _ = @import("lib/actor/test/system_test.zig");
     _ = @import("lib/logger.zig");
     _ = @import("lib/time.zig");
-    _ = @import("lib/uv.zig");
     _ = @import("lib/async/async_core.zig");
     _ = @import("lib/async/uv_runtime.zig");
     _ = @import("app.zig");
