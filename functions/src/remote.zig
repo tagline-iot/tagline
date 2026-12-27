@@ -44,6 +44,8 @@ pub const usage =
     \\manifest options:
     \\  --manifest <path>        a complete manifest (JSON); excludes the options below
     \\  --handler <name>         exported handler name (default: handler)
+    \\  --description <text>     what it is for, shown in platform admin; for worker deploy,
+    \\                           the worker's description
     \\  --http                   HTTP trigger (POST /fn/<tenant>/<name>, JSON body as the event)
     \\  --request                HTTP trigger whose event is the whole request: any method and
     \\                           sub-path (/fn/<tenant>/<name>/...), query, headers, cookies, body
@@ -160,6 +162,7 @@ pub const WorkerFlags = struct {
     max_wait_ms: ?u32 = null,
     max_bytes: ?u32 = null,
     max_pending_batches: ?u32 = null,
+    description: ?[]const u8 = null,
 
     fn deinit(self: *WorkerFlags, allocator: std.mem.Allocator) void {
         self.topics.deinit(allocator);
@@ -168,7 +171,7 @@ pub const WorkerFlags = struct {
     fn anySource(self: WorkerFlags) bool {
         return self.source != null or self.cron != null or self.topics.items.len != 0 or self.qos != null or self.client_id != null or
             self.keepalive_s != null or self.clean_session or self.max_messages != null or self.max_wait_ms != null or
-            self.max_bytes != null or self.max_pending_batches != null;
+            self.max_bytes != null or self.max_pending_batches != null or self.description != null;
     }
 };
 
@@ -181,6 +184,7 @@ const Server = struct {
 /// Manifest options; `null` and empty mean "not given".
 pub const ManifestFlags = struct {
     handler: ?[]const u8 = null,
+    description: ?[]const u8 = null,
     http: bool = false,
     /// HTTP trigger with `"event": "request"`; implies `http`.
     http_request: bool = false,
@@ -217,7 +221,7 @@ pub const ManifestFlags = struct {
     }
 
     fn any(self: ManifestFlags) bool {
-        return self.handler != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
+        return self.handler != null or self.description != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
             self.secrets.items.len != 0 or self.jwks.items.len != 0 or self.workflows.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null or
@@ -525,6 +529,8 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
             options.manifest_path = value;
         } else if (std.mem.eql(u8, argument, "--handler")) {
             flags.handler = value;
+        } else if (std.mem.eql(u8, argument, "--description")) {
+            flags.description = value;
         } else if (std.mem.eql(u8, argument, "--every")) {
             try flags.every.append(allocator, try positive(value));
         } else if (std.mem.eql(u8, argument, "--on")) {
@@ -613,6 +619,8 @@ fn parseWorkerOption(allocator: std.mem.Allocator, argument: []const u8, value: 
         options.spec_path = value;
     } else if (std.mem.eql(u8, argument, "--function")) {
         worker_flags.function = value;
+    } else if (std.mem.eql(u8, argument, "--description")) {
+        worker_flags.description = value;
     } else if (std.mem.eql(u8, argument, "--source")) {
         worker_flags.source = value;
     } else if (std.mem.eql(u8, argument, "--cron")) {
@@ -710,6 +718,10 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
     if (flags.handler) |handler| {
         try json.objectField("handler");
         try json.write(handler);
+    }
+    if (flags.description) |description| {
+        try json.objectField("description");
+        try json.write(description);
     }
     if (flags.timeout_ms != null or flags.cpu_ms != null or flags.memory_mb != null or flags.concurrency != null) {
         try json.objectField("limits");
@@ -1077,6 +1089,10 @@ fn writeBatch(json: *std.json.Stringify, flags: WorkerFlags) !void {
     if (flags.max_pending_batches) |pending| {
         try json.objectField("max_pending_batches");
         try json.write(pending);
+    }
+    if (flags.description) |description| {
+        try json.objectField("description");
+        try json.write(description);
     }
 }
 
@@ -1802,7 +1818,7 @@ fn fail(comptime format: []const u8, args: anytype) u8 {
 
 test "flags build a manifest the parser accepts" {
     const allocator = std.testing.allocator;
-    var flags = ManifestFlags{ .handler = "main", .http = true, .kv = "rw", .timeout_ms = 2000, .log_level = .debug };
+    var flags = ManifestFlags{ .handler = "main", .description = "Takes orders", .http = true, .kv = "rw", .timeout_ms = 2000, .log_level = .debug };
     defer flags.deinit(allocator);
     try flags.every.append(allocator, 60);
     try flags.on.append(allocator, "orders:create,update");
@@ -1814,7 +1830,7 @@ test "flags build a manifest the parser accepts" {
     const json = try buildManifest(allocator, flags);
     defer allocator.free(json);
     try std.testing.expectEqualStrings(
-        "{\"handler\":\"main\",\"limits\":{\"timeout_ms\":2000},\"log_level\":\"debug\",\"triggers\":[{\"type\":\"http\"},{\"type\":\"schedule\",\"every_seconds\":60}," ++
+        "{\"handler\":\"main\",\"description\":\"Takes orders\",\"limits\":{\"timeout_ms\":2000},\"log_level\":\"debug\",\"triggers\":[{\"type\":\"http\"},{\"type\":\"schedule\",\"every_seconds\":60}," ++
             "{\"type\":\"document\",\"collection\":\"orders\",\"ops\":[\"create\",\"update\"]},{\"type\":\"document\",\"collection\":\"*\"}]," ++
             "\"grants\":{\"kv\":{\"read\":true,\"write\":true},\"documents\":{\"orders\":[\"read\",\"write\"],\"*\":[\"read\"]},\"publish\":[\"function:audit\"],\"workflows\":[\"orders\"]}}",
         json,
@@ -1824,6 +1840,9 @@ test "flags build a manifest the parser accepts" {
     try std.testing.expectEqual(@as(usize, 4), manifest.triggers.len);
     try std.testing.expectEqualStrings("orders", manifest.workflows[0]);
     try std.testing.expect(manifest.kv_write);
+    const canonical = try manifest.canonicalJson(allocator);
+    defer allocator.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "\"description\":\"Takes orders\"") != null);
 
     // No trigger flags: the server's default, an HTTP trigger.
     var empty = ManifestFlags{};
@@ -1938,10 +1957,10 @@ test "worker flags build a spec the parser accepts" {
     defer spec.deinit();
     try std.testing.expectEqual(@as(u16, 1884), spec.source.mqtt.port);
 
-    const cron_flags = WorkerFlags{ .cron = "0 3 * * mon-fri" };
+    const cron_flags = WorkerFlags{ .cron = "0 3 * * mon-fri", .description = "Nightly" };
     const cron_json = try buildSpec(allocator, "report", cron_flags);
     defer allocator.free(cron_json);
-    try std.testing.expectEqualStrings("{\"function\":\"report\",\"source\":{\"type\":\"cron\",\"schedule\":\"0 3 * * mon-fri\"}}", cron_json);
+    try std.testing.expectEqualStrings("{\"function\":\"report\",\"source\":{\"type\":\"cron\",\"schedule\":\"0 3 * * mon-fri\"},\"description\":\"Nightly\"}", cron_json);
     var cron_spec = try functions.worker.parse(allocator, cron_json);
     defer cron_spec.deinit();
 

@@ -171,6 +171,7 @@ All under the admin login.
 | `GET /api/workflows/:tenant` | Lists the tenant's workflows. |
 | `GET /api/workflows/:tenant/:name` | The current definition and the versions. |
 | `GET /api/workflows/:tenant/:name/versions/:version` | An older version. |
+| `POST /api/workflows/:tenant/:name/rollback` | Makes a stored version current: `{"version"?}`, by default the previous one. Runs keep the version they started with. |
 | `DELETE /api/workflows/:tenant/:name` | Deletes it; 409 `workflow_running` while a run has not ended. |
 | `POST /api/workflows/:tenant/:name/runs` | Starts a run with `{"input"?, "runId"?}`: 202 `{runId, created}`. |
 | `GET /api/workflows/:tenant/:name/runs` | Runs, newest first: `?status=`, `?limit=` (1-100, default 50), `?before=<next>`. |

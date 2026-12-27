@@ -6,7 +6,7 @@
 //! refused as unsupported rather than silently ignored.
 //!
 //! ```json
-//! {"handler": "handler",
+//! {"handler": "handler", "description": "Shown to administrators",
 //!  "limits": {"memory_mb": 16, "cpu_ms": 100, "timeout_ms": 5000, "concurrency": 4},
 //!  "triggers": [{"type": "http", "event": "request", "auth": "none"},
 //!               {"type": "schedule", "every_seconds": 60},
@@ -27,6 +27,7 @@ const kvstore = @import("kvstore");
 const runtime = @import("runtime.zig");
 
 pub const max_name_bytes = 64;
+pub const max_description_bytes = 1024;
 pub const max_destination_bytes = 128;
 pub const max_publish_grants = 32;
 pub const max_triggers = 16;
@@ -160,6 +161,8 @@ pub const Limits = struct {
 pub const Manifest = struct {
     arena: std.heap.ArenaAllocator,
     handler: []const u8,
+    /// What the function is for, shown to administrators.
+    description: []const u8 = "",
     limits: Limits,
     triggers: []const Trigger,
     kv_read: bool,
@@ -232,6 +235,10 @@ fn writeCanonical(self: *const Manifest, w: *std.Io.Writer) !void {
         self.limits.memory_mb, self.limits.cpu_ms, self.limits.timeout_ms, self.limits.concurrency,
     });
     // Only when set, so manifests deployed before it keep their form.
+    if (self.description.len != 0) {
+        try w.writeAll(",\"description\":");
+        try std.json.Stringify.value(self.description, .{}, w);
+    }
     if (self.log_level != .info) try w.print(",\"log_level\":\"{s}\"", .{@tagName(self.log_level)});
     if (self.capture_events) try w.writeAll(",\"debug\":{\"capture_events\":true}");
     try w.writeAll(",\"triggers\":[");
@@ -340,6 +347,7 @@ const RawDebug = struct {
 
 const Raw = struct {
     handler: []const u8 = "handler",
+    description: []const u8 = "",
     limits: Limits = .{},
     log_level: runtime.LogLevel = .info,
     debug: RawDebug = .{},
@@ -360,6 +368,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
     };
 
     if (!validIdentifier(raw.handler)) return error.InvalidHandler;
+    if (raw.description.len > max_description_bytes) return error.InvalidManifest;
     const limits = raw.limits;
     if (limits.memory_mb == 0 or limits.memory_mb > Limits.max_memory_mb) return error.InvalidLimits;
     if (limits.cpu_ms == 0 or limits.cpu_ms > Limits.max_cpu_ms) return error.InvalidLimits;
@@ -435,6 +444,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
     return .{
         .arena = arena,
         .handler = raw.handler,
+        .description = raw.description,
         .limits = limits,
         .triggers = triggers,
         .kv_read = raw.grants.kv.read or raw.grants.kv.write,

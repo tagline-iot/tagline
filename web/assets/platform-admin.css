@@ -309,6 +309,50 @@
     justify-content: flex-end;
     padding-top: 6px;
 }
+.deployments-panel + .deployments-panel {
+    margin-top: 16px;
+}
+.table-scroll {
+    overflow-x: auto;
+}
+.deployments-table {
+    width: 100%;
+    border-collapse: collapse;
+    color: #39493f;
+    font-size: 12px;
+}
+.deployments-table th {
+    border-bottom: 1px solid #e2e8f0;
+    padding: 9px 10px;
+    background: #f8fafc;
+    color: #475569;
+    font-size: 11px;
+    text-align: left;
+    white-space: nowrap;
+}
+.deployments-table td {
+    border-bottom: 1px solid #f1f5f9;
+    padding: 10px;
+    vertical-align: top;
+}
+.deployment-name {
+    color: #1c2434;
+    font-weight: 600;
+}
+.deployment-description {
+    min-width: 180px;
+    overflow-wrap: anywhere;
+}
+.deployment-actions {
+    white-space: nowrap;
+}
+.deployment-actions button + button {
+    margin-left: 6px;
+}
+.deployment-actions button:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
 .export-panel h4 {
     margin: 18px 0 9px;
     color: #334155;

@@ -55,6 +55,7 @@ pub const InvocationRecord = invocations_repo.Record;
 pub const InvocationFilter = invocations_repo.Filter;
 const transport_mod = @import("../outbox/transport.zig");
 const workers_repo = @import("../repository/impl/workers_repository.zig");
+const versioned = @import("../repository/versioned.zig");
 const workflows_repo = @import("../repository/impl/workflows_repository.zig");
 const workflow_definition = @import("../workflows/definition.zig");
 const workflow_engine = @import("../workflows/engine.zig");
@@ -183,6 +184,14 @@ pub const WorkflowView = struct {
         self.version.deinit(allocator);
         allocator.free(self.versions);
     }
+};
+
+/// Every tenant's functions, workers and workflows at their current
+/// versions.
+pub const Deployments = struct {
+    functions: []const versioned.Deployed,
+    workers: []const versioned.Deployed,
+    workflows: []const versioned.Deployed,
 };
 
 pub const StartedRun = struct {
@@ -373,12 +382,67 @@ pub const Service = struct {
         }
         try self.ensureTenant(tenant_id);
         const deployed = try functions_repo.Repository.init(self.control).deploy(tenant_id, name, canonical, source, time_mod.milliTimestamp());
+        try self.triggersChanged(tenant_id);
+        logger_mod.info("functions", "deployed", "function version deployed", .{ .tenant_id = tenant_id, .function = name, .version = deployed.version });
+        return .{ .version = deployed.version, .sha256 = deployed.sha256 };
+    }
+
+    /// Load the triggers of the tenant's active versions again.
+    fn triggersChanged(self: *Service, tenant_id: []const u8) !void {
         self.schedules_dirty = true;
         self.trigger_generation += 1;
         // A new document consumer starts at the head of the feed now.
         if (self.loop != null) (try self.tenantRuntime(tenant_id)).pumpChanges();
-        logger_mod.info("functions", "deployed", "function version deployed", .{ .tenant_id = tenant_id, .function = name, .version = deployed.version });
-        return .{ .version = deployed.version, .sha256 = deployed.sha256 };
+    }
+
+    /// Make an earlier (or any stored) version active; null means the
+    /// previous one. Returns the version. Invocations already queued keep
+    /// the version they were queued for.
+    pub fn rollbackFunction(self: *Service, tenant_id: []const u8, name: []const u8, wanted: ?i64) !i64 {
+        const version = try functions_repo.Versions.target(self.control, tenant_id, name, wanted);
+        if (!try functions_repo.Repository.init(self.control).activate(tenant_id, name, version, time_mod.milliTimestamp())) return error.NotDeployed;
+        try self.triggersChanged(tenant_id);
+        logger_mod.info("functions", "rolled_back", "function version activated", .{ .tenant_id = tenant_id, .function = name, .version = version });
+        return version;
+    }
+
+    /// Remove a function and its versions, unless a worker or a workflow's
+    /// current version uses it (`FunctionInUse`, explained in
+    /// `diagnostic`). Invocations still queued for it are rejected.
+    pub fn deleteFunction(self: *Service, tenant_id: []const u8, name: []const u8, diagnostic: *workflow_definition.Diagnostic) !void {
+        var arena_state = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const registry = functions_repo.Repository.init(self.control);
+        if (try registry.activeVersion(tenant_id, name) == null) return error.NotDeployed;
+        for (try workers_repo.Repository.init(self.control).list(arena, tenant_id)) |worker| {
+            const spec = try functions.worker.parse(arena, worker.spec);
+            if (std.mem.eql(u8, spec.function, name)) {
+                diagnostic.set("the job \"{s}\" runs this function; remove the job first", .{worker.name});
+                return error.FunctionInUse;
+            }
+        }
+        const workflows = workflows_repo.Repository.init(self.control);
+        for (try workflows.list(arena, tenant_id)) |workflow| {
+            const stored = (try workflows.loadVersion(arena, tenant_id, workflow.name, null)) orelse continue;
+            const definition = try workflow_definition.parse(arena, stored.definition, .{}, diagnostic);
+            for (definition.tasks) |task| if (std.mem.eql(u8, task.function, name)) {
+                diagnostic.set("the workflow \"{s}\" runs this function; remove the workflow first", .{workflow.name});
+                return error.FunctionInUse;
+            };
+        }
+        if (!try registry.delete(tenant_id, name)) return error.NotDeployed;
+        try self.triggersChanged(tenant_id);
+        logger_mod.info("functions", "deleted", "function deleted", .{ .tenant_id = tenant_id, .function = name });
+    }
+
+    /// Strings are allocated in `arena`.
+    pub fn listDeployments(self: *Service, arena: std.mem.Allocator) !Deployments {
+        return .{
+            .functions = try functions_repo.Versions.deployed(self.control, arena),
+            .workers = try workers_repo.Versions.deployed(self.control, arena),
+            .workflows = try workflows_repo.Versions.deployed(self.control, arena),
+        };
     }
 
     fn ensureTenant(self: *Service, tenant_id: []const u8) !void {
@@ -784,6 +848,23 @@ pub const Service = struct {
         return revision;
     }
 
+    /// Return a worker to a stored revision; null means the previous one.
+    /// A running worker restarts with that revision's spec, whose function
+    /// must be deployed. Returns the revision.
+    pub fn rollbackWorker(self: *Service, tenant_id: []const u8, name: []const u8, wanted: ?i64) !i64 {
+        const repo = workers_repo.Repository.init(self.control);
+        const revision = try workers_repo.Versions.target(self.control, tenant_id, name, wanted);
+        const spec_json = (try repo.loadSpec(self.allocator, tenant_id, name, revision)) orelse return error.VersionNotFound;
+        defer self.allocator.free(spec_json);
+        var spec = try functions.worker.parse(self.allocator, spec_json);
+        defer spec.deinit();
+        if (try functions_repo.Repository.init(self.control).activeVersion(tenant_id, spec.function) == null) return error.FunctionNotFound;
+        if (!try repo.activate(tenant_id, name, revision, time_mod.milliTimestamp())) return error.NotDeployed;
+        logger_mod.info("workers", "rolled_back", "worker revision activated", .{ .tenant_id = tenant_id, .worker = name, .revision = revision });
+        try self.reconcileWorkers();
+        return revision;
+    }
+
     pub fn setWorkerPaused(self: *Service, tenant_id: []const u8, name: []const u8, paused: bool) !void {
         if (!try workers_repo.Repository.init(self.control).setPaused(tenant_id, name, paused, time_mod.milliTimestamp())) return error.WorkerNotFound;
         logger_mod.info("workers", if (paused) "paused" else "resumed", if (paused) "worker paused" else "worker resumed", .{ .tenant_id = tenant_id, .worker = name });
@@ -828,16 +909,36 @@ pub const Service = struct {
         tenant.deinit(self.allocator);
         var definition = try workflow_definition.parse(self.allocator, definition_json, .{}, diagnostic);
         defer definition.deinit();
+        try self.checkTasksDeployed(tenant_id, definition.tasks, diagnostic);
+        const saved = try workflows_repo.Repository.init(self.control).put(tenant_id, name, definition.canonical, time_mod.milliTimestamp());
+        if (saved.created) logger_mod.info("workflows", "saved", "workflow version saved", .{ .tenant_id = tenant_id, .workflow = name, .version = saved.version });
+        return saved;
+    }
+
+    fn checkTasksDeployed(self: *Service, tenant_id: []const u8, tasks: []const workflow_definition.TaskRef, diagnostic: *workflow_definition.Diagnostic) !void {
         const registry = functions_repo.Repository.init(self.control);
-        for (definition.tasks) |task| {
+        for (tasks) |task| {
             if (try registry.activeVersion(tenant_id, task.function) == null) {
                 diagnostic.set("{s}: function \"{s}\" is not deployed", .{ task.location, task.function });
                 return error.FunctionNotFound;
             }
         }
-        const saved = try workflows_repo.Repository.init(self.control).put(tenant_id, name, definition.canonical, time_mod.milliTimestamp());
-        if (saved.created) logger_mod.info("workflows", "saved", "workflow version saved", .{ .tenant_id = tenant_id, .workflow = name, .version = saved.version });
-        return saved;
+    }
+
+    /// Make a stored version of a workflow current; null means the
+    /// previous one. Runs keep the version they started with. Returns the
+    /// version.
+    pub fn rollbackWorkflow(self: *Service, tenant_id: []const u8, name: []const u8, wanted: ?i64, diagnostic: *workflow_definition.Diagnostic) !i64 {
+        const repo = workflows_repo.Repository.init(self.control);
+        const version = try workflows_repo.Versions.target(self.control, tenant_id, name, wanted);
+        var stored = (try repo.loadVersion(self.allocator, tenant_id, name, version)) orelse return error.VersionNotFound;
+        defer stored.deinit(self.allocator);
+        var definition = try workflow_definition.parse(self.allocator, stored.definition, .{}, diagnostic);
+        defer definition.deinit();
+        try self.checkTasksDeployed(tenant_id, definition.tasks, diagnostic);
+        if (!try repo.activate(tenant_id, name, version, time_mod.milliTimestamp())) return error.NotDeployed;
+        logger_mod.info("workflows", "rolled_back", "workflow version activated", .{ .tenant_id = tenant_id, .workflow = name, .version = version });
+        return version;
     }
 
     /// A workflow with a version: the current one when `version` is null.
@@ -1741,13 +1842,7 @@ const TenantRuntime = struct {
         defer stored.deinit(service.allocator);
         var parsed = try workflow_definition.parse(service.allocator, stored.definition, .{}, diagnostic);
         defer parsed.deinit();
-        const registry = functions_repo.Repository.init(service.control);
-        for (parsed.tasks) |task| {
-            if (try registry.activeVersion(self.tenant_id, task.function) == null) {
-                diagnostic.set("{s}: function \"{s}\" is not deployed", .{ task.location, task.function });
-                return error.FunctionNotFound;
-            }
-        }
+        try service.checkTasksDeployed(self.tenant_id, parsed.tasks, diagnostic);
         const now_ms = time_mod.milliTimestamp();
         const started = try workflow_runs.start(self.db, .{
             .tenant_id = self.tenant_id,

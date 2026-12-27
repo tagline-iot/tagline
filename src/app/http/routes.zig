@@ -14,6 +14,7 @@ const frontend_mod = @import("impl/frontend_handler.zig");
 const htmx_assets_mod = @import("impl/htmx_assets_handler.zig");
 const assets_mod = @import("impl/assets_handler.zig");
 const functions_mod = @import("impl/functions_handler.zig");
+const deployments_mod = @import("impl/deployments_handler.zig");
 const platform_admin_mod = @import("impl/platform_admin_handler.zig");
 const auth_handler_mod = @import("impl/auth_handler.zig");
 const data_mod = @import("impl/data_handler.zig");
@@ -69,6 +70,9 @@ const routes = [_]router_mod.Route{
     router_mod.Route.init(.GET, "/fn/_default/", platform_admin_mod.defaultTenant, &.{}),
     api_mod.route(api_mod.function_list, functions_mod.list, &authenticated),
     api_mod.route(api_mod.function_deploy, functions_mod.deploy, &authenticated),
+    api_mod.route(api_mod.deployment_list, deployments_mod.list, &default_tenant_admin),
+    api_mod.route(api_mod.function_rollback, functions_mod.rollback, &authenticated),
+    api_mod.route(api_mod.function_delete, functions_mod.delete, &authenticated),
     // Before the invoke routes, whose sub-path would also match "async".
     api_mod.route(api_mod.function_invoke_async, functions_mod.invokeAsync, &authenticated),
     // The function's trigger decides who may call, so these authenticate in
@@ -100,11 +104,13 @@ const routes = [_]router_mod.Route{
     api_mod.route(api_mod.worker_get, workers_mod.get, &authenticated),
     api_mod.route(api_mod.worker_put, workers_mod.put, &authenticated),
     api_mod.route(api_mod.worker_delete, workers_mod.delete, &authenticated),
+    api_mod.route(api_mod.worker_rollback, workers_mod.rollback, &authenticated),
     api_mod.route(api_mod.worker_pause, workers_mod.pause, &authenticated),
     api_mod.route(api_mod.worker_resume, workers_mod.@"resume", &authenticated),
     api_mod.route(api_mod.workflow_list, workflows_mod.list, &authenticated),
     api_mod.route(api_mod.workflow_get, workflows_mod.get, &authenticated),
     api_mod.route(api_mod.workflow_put, workflows_mod.put, &authenticated),
+    api_mod.route(api_mod.workflow_rollback, workflows_mod.rollback, &authenticated),
     api_mod.route(api_mod.workflow_delete, workflows_mod.delete, &authenticated),
     api_mod.route(api_mod.workflow_version_get, workflows_mod.getVersion, &authenticated),
     api_mod.route(api_mod.workflow_run_start, workflows_mod.startRun, &authenticated),

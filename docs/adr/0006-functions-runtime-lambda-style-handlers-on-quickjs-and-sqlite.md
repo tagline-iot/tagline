@@ -340,6 +340,12 @@ Behavior worth knowing:
   returns, the worker completes, and the loop thread writes the response.
   The HTTP idle timer does not close a connection with a response
   pending. `POST /fn/:tenant/:name/async` returns 202 with the invocation ID.
+- **Rollback and removal.** `POST /api/functions/:tenant/:name/rollback`
+  moves the active pointer to `{"version"?}`, by default the previous
+  version; the next deploy still gets a new number. `DELETE
+  /api/functions/:tenant/:name` removes the function and its versions, and
+  answers 409 while a worker or a workflow's current version runs it. The
+  manifest's optional `description` is shown in platform admin.
 - **Failure mapping.** Invalid input gives 400; timeout and CPU time give 504;
   a full queue or busy tenant or function gives 503 with `Retry-After`;
   everything else gives 500. Every response carries `X-Invocation-Id`.

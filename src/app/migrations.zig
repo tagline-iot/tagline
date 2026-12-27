@@ -190,6 +190,23 @@ pub fn run(db: *Db) !void {
         try stmt.expectDone();
     }
 
+    if (try currentVersion(tx) < 10) {
+        // Worker specs are kept per revision, so a worker can be rolled
+        // back as functions and workflows can. Earlier specs are gone: a
+        // worker's history starts at its current revision.
+        try tx.exec(
+            "CREATE TABLE worker_versions (" ++
+                "tenant_id TEXT NOT NULL REFERENCES tenants(tenant_id), name TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision > 0), " ++
+                "spec TEXT NOT NULL, created_at_ms INTEGER NOT NULL, " ++
+                "PRIMARY KEY (tenant_id, name, revision));" ++
+                "INSERT INTO worker_versions(tenant_id, name, revision, spec, created_at_ms) " ++
+                "SELECT tenant_id, name, revision, spec, updated_at_ms FROM workers;",
+        );
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(10, 'worker_versions');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
     try transaction.commit();
 }
 

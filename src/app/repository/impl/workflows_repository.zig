@@ -5,6 +5,9 @@ const std = @import("std");
 
 const db_mod = @import("../../../lib/db.zig");
 const Db = db_mod.Db;
+const versioned = @import("../versioned.zig");
+
+pub const Versions = versioned.Versioned(.{ .current = "workflows", .pointer = "current_version", .versions = "workflow_versions", .number = "version", .document = "definition" });
 
 pub const Saved = struct {
     version: i64,
@@ -112,6 +115,21 @@ pub const Repository = struct {
         }
         try transaction.commit();
         return .{ .version = version, .created = true };
+    }
+
+    /// Make a stored version current. Returns false when the workflow does
+    /// not exist.
+    pub fn activate(self: Repository, tenant_id: []const u8, name: []const u8, version: i64, now_ms: i64) !bool {
+        self.db.lock();
+        defer self.db.unlock();
+        const stmt = try self.db.prepare("UPDATE workflows SET current_version = ?3, updated_at_ms = ?4 WHERE tenant_id = ?1 AND name = ?2;");
+        defer stmt.deinit();
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindText(2, name);
+        try stmt.bindInt64(3, version);
+        try stmt.bindInt64(4, now_ms);
+        try stmt.expectDone();
+        return self.db.changes() > 0;
     }
 
     pub fn get(self: Repository, allocator: std.mem.Allocator, tenant_id: []const u8, name: []const u8) !?Workflow {
@@ -287,6 +305,12 @@ test "versions are kept, the newest current; an unchanged definition keeps its v
     try testing.expectEqual(@as(usize, 3), all_versions.len);
     try testing.expectEqual(VersionInfo{ .version = 3, .created_at_ms = 30 }, all_versions[0]);
 
+    try testing.expectEqual(2, try Versions.target(db, "acme", "orders", null));
+    try testing.expect(try repo.activate("acme", "orders", 2, 45));
+    var rolled_back = (try repo.loadVersion(testing.allocator, "acme", "orders", null)).?;
+    defer rolled_back.deinit(testing.allocator);
+    try testing.expectEqualStrings("{\"v\":2}", rolled_back.definition);
+
     const all = try repo.list(testing.allocator, "acme");
     defer freeWorkflows(testing.allocator, all);
     try testing.expectEqual(@as(usize, 2), all.len);
@@ -309,7 +333,7 @@ test "the workflows migration upgrades an existing control database" {
     // A control database at version 8, with a tenant and a function.
     try migrations.run(db);
     try db.exec(
-        "DROP TABLE workflows; DROP TABLE workflow_versions; DELETE FROM schema_migrations WHERE version >= 9;" ++
+        "DROP TABLE worker_versions; DROP TABLE workflows; DROP TABLE workflow_versions; DELETE FROM schema_migrations WHERE version >= 9;" ++
             "INSERT INTO tenants VALUES('acme', 'Acme', 'acme.db', 'active', 1, 0, 0);" ++
             "INSERT INTO function_bundles VALUES('aa', 1, X'00', 0);" ++
             "INSERT INTO function_versions VALUES('acme', 'f', 1, 'aa', '{}', 0);" ++

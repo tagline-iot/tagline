@@ -4,6 +4,7 @@
 //!     GET    /api/workflows/:tenant                          list, with current versions
 //!     GET    /api/workflows/:tenant/:name                    the current version and the list of versions
 //!     GET    /api/workflows/:tenant/:name/versions/:version  one version
+//!     POST   /api/workflows/:tenant/:name/rollback           make {"version"?} current, by default the previous one
 //!     DELETE /api/workflows/:tenant/:name                    remove the workflow and its versions
 //!     POST   /api/workflows/:tenant/:name/runs               start a run: {"input"?, "runId"?}
 //!     GET    /api/workflows/:tenant/:name/runs               list runs: ?status=&before=&limit=
@@ -96,6 +97,18 @@ fn describe(ctx: *Context, version: ?i64) !void {
         .versions = versions,
         .definition = definition,
     });
+}
+
+pub fn rollback(ctx: *Context) !void {
+    const Runner = struct {
+        service: *support.Service,
+        pub fn rollback(self: @This(), target: support.Target, version: ?i64) !i64 {
+            var diagnostic: definition_mod.Diagnostic = .{};
+            return self.service.rollbackWorkflow(target.tenant, target.name, version, &diagnostic);
+        }
+    };
+    const deployed = service(ctx) orelse return unavailable(ctx);
+    return support.answerRollback(ctx, params(ctx) orelse return error.BadRequest, Runner{ .service = deployed });
 }
 
 pub fn delete(ctx: *Context) !void {

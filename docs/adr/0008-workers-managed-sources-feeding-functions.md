@@ -117,6 +117,8 @@ intervals.
 - `GET /api/workers/:tenant` and `GET /api/workers/:tenant/:name` return
   specs with live status;
 - `POST /api/workers/:tenant/:name/pause` and `.../resume`;
+- `POST /api/workers/:tenant/:name/rollback` returns to a stored revision
+  (`{"version"?}`, by default the previous one);
 - `DELETE /api/workers/:tenant/:name`.
 
 `tagline-fn worker` wraps them.

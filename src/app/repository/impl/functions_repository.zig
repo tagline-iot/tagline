@@ -5,6 +5,9 @@ const std = @import("std");
 
 const db_mod = @import("../../../lib/db.zig");
 const Db = db_mod.Db;
+const versioned = @import("../versioned.zig");
+
+pub const Versions = versioned.Versioned(.{ .current = "functions", .pointer = "active_version", .versions = "function_versions", .number = "version", .document = "manifest" });
 
 pub const max_bundle_bytes = 1024 * 1024;
 
@@ -99,6 +102,47 @@ pub const Repository = struct {
         }
         try transaction.commit();
         return .{ .version = version, .sha256 = sha256 };
+    }
+
+    /// Make a stored version current. Returns false when the function does
+    /// not exist.
+    pub fn activate(self: Repository, tenant_id: []const u8, name: []const u8, version: i64, now_ms: i64) !bool {
+        self.db.lock();
+        defer self.db.unlock();
+        const stmt = try self.db.prepare("UPDATE functions SET active_version = ?3, updated_at_ms = ?4 WHERE tenant_id = ?1 AND name = ?2;");
+        defer stmt.deinit();
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindText(2, name);
+        try stmt.bindInt64(3, version);
+        try stmt.bindInt64(4, now_ms);
+        try stmt.expectDone();
+        return self.db.changes() > 0;
+    }
+
+    /// Remove a function, its versions, and the bundles no other version
+    /// uses. Returns false when it does not exist.
+    pub fn delete(self: Repository, tenant_id: []const u8, name: []const u8) !bool {
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const existed = blk: {
+            const stmt = try tx.prepare("DELETE FROM functions WHERE tenant_id = ? AND name = ?;");
+            defer stmt.deinit();
+            try stmt.bindText(1, tenant_id);
+            try stmt.bindText(2, name);
+            try stmt.expectDone();
+            break :blk tx.changes() > 0;
+        };
+        {
+            const stmt = try tx.prepare("DELETE FROM function_versions WHERE tenant_id = ? AND name = ?;");
+            defer stmt.deinit();
+            try stmt.bindText(1, tenant_id);
+            try stmt.bindText(2, name);
+            try stmt.expectDone();
+        }
+        try tx.exec("DELETE FROM function_bundles WHERE sha256 NOT IN (SELECT bundle_sha256 FROM function_versions);");
+        try transaction.commit();
+        return existed;
     }
 
     pub fn activeVersion(self: Repository, tenant_id: []const u8, name: []const u8) !?i64 {
@@ -229,6 +273,47 @@ test "deploy versions functions, shares bundles, and moves the active pointer" {
     defer bundles.deinit();
     try bundles.expectRow();
     try testing.expectEqual(@as(i64, 2), bundles.readInt64(0));
+}
+
+test "rollback moves the active pointer; delete keeps bundles that others use" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const db = try openTestDb(&tmp);
+    defer db.destroy();
+    const repo = Repository.init(db);
+    _ = try repo.deploy("acme", "hello", "{\"v\":1}", "one", 10);
+    try testing.expectError(error.NoPreviousVersion, Versions.target(db, "acme", "hello", null));
+    _ = try repo.deploy("acme", "hello", "{\"v\":2}", "two", 20);
+    _ = try repo.deploy("acme", "hello", "{\"v\":3}", "three", 30);
+    _ = try repo.deploy("acme", "other", "{}", "one", 40);
+
+    try testing.expectEqual(2, try Versions.target(db, "acme", "hello", null));
+    try testing.expectEqual(1, try Versions.target(db, "acme", "hello", 1));
+    try testing.expectError(error.VersionNotFound, Versions.target(db, "acme", "hello", 9));
+    try testing.expectError(error.NotDeployed, Versions.target(db, "acme", "missing", null));
+    try testing.expect(try repo.activate("acme", "hello", 2, 50));
+    try testing.expectEqual(@as(?i64, 2), try repo.activeVersion("acme", "hello"));
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const all = try Versions.deployed(db, arena.allocator());
+    try testing.expectEqual(2, all.len);
+    try testing.expectEqualDeep(versioned.Deployed{ .tenant_id = "acme", .name = "hello", .version = 2, .previous = 1, .latest = 3, .created_at_ms = 20, .document = "{\"v\":2}" }, all[0]);
+    try testing.expectEqual(@as(?i64, null), all[1].previous);
+
+    // The next deploy does not reuse a version number.
+    try testing.expectEqual(4, (try repo.deploy("acme", "hello", "{}", "four", 60)).version);
+
+    try testing.expect(try repo.delete("acme", "hello"));
+    try testing.expect(!try repo.delete("acme", "hello"));
+    try testing.expectEqual(@as(?i64, null), try repo.activeVersion("acme", "hello"));
+    var kept = (try repo.loadActive(testing.allocator, "acme", "other")).?;
+    defer kept.deinit(testing.allocator);
+    try testing.expectEqualStrings("one", kept.source);
+    const bundles = try db.prepare("SELECT COUNT(*) FROM function_bundles;");
+    defer bundles.deinit();
+    try bundles.expectRow();
+    try testing.expectEqual(1, bundles.readInt64(0));
 }
 
 test "deploy requires an existing tenant" {

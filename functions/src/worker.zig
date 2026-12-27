@@ -9,7 +9,7 @@
 //!  "source": {"type": "mqtt", "url": "mqtt://broker:1883", "topics": ["sensors/+/telemetry"],
 //!             "qos": 1, "client_id": "ingest-1", "keepalive_s": 30, "clean_session": false},
 //!  "batch": {"max_messages": 100, "max_wait_ms": 500, "max_bytes": 262144},
-//!  "max_pending_batches": 100}
+//!  "max_pending_batches": 100, "description": "Shown to administrators"}
 //! ```
 //!
 //! A cron worker runs its function on a schedule (see `cron.zig`, UTC). Its
@@ -85,6 +85,8 @@ pub const Spec = struct {
     source: Source,
     batch: Batch,
     max_pending_batches: u32,
+    /// What the worker is for, shown to administrators.
+    description: []const u8 = "",
 
     pub const default_max_pending_batches = 100;
     pub const limit_pending_batches = 10_000;
@@ -127,9 +129,15 @@ fn writeCanonical(self: *const Spec, w: *std.Io.Writer) !void {
             try w.writeByte('}');
         },
     }
-    try w.print(",\"batch\":{{\"max_messages\":{d},\"max_wait_ms\":{d},\"max_bytes\":{d}}},\"max_pending_batches\":{d}}}", .{
+    try w.print(",\"batch\":{{\"max_messages\":{d},\"max_wait_ms\":{d},\"max_bytes\":{d}}},\"max_pending_batches\":{d}", .{
         self.batch.max_messages, self.batch.max_wait_ms, self.batch.max_bytes, self.max_pending_batches,
     });
+    // Only when set, so specs stored before it keep their form.
+    if (self.description.len != 0) {
+        try w.writeAll(",\"description\":");
+        try std.json.Stringify.value(self.description, .{}, w);
+    }
+    try w.writeByte('}');
 }
 
 const RawSource = struct {
@@ -153,6 +161,7 @@ const Raw = struct {
     /// Defaults to `Batch{}` for streams and one message for cron.
     batch: ?Batch = null,
     max_pending_batches: u32 = Spec.default_max_pending_batches,
+    description: []const u8 = "",
 };
 
 /// Validate a spec. Errors name the part that is wrong so an API can
@@ -172,6 +181,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Spec {
     if (batch.max_wait_ms > Batch.limit_wait_ms) return error.InvalidBatch;
     if (batch.max_bytes < Batch.min_bytes or batch.max_bytes > Batch.limit_bytes) return error.InvalidBatch;
     if (raw.max_pending_batches == 0 or raw.max_pending_batches > Spec.limit_pending_batches) return error.InvalidBatch;
+    if (raw.description.len > manifest.max_description_bytes) return error.InvalidSpec;
     const source: Source = if (std.mem.eql(u8, raw.source.type, "mqtt"))
         .{ .mqtt = try parseMqtt(raw.source) }
     else if (is_cron)
@@ -184,6 +194,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Spec {
         .source = source,
         .batch = batch,
         .max_pending_batches = raw.max_pending_batches,
+        .description = raw.description,
     };
 }
 
@@ -288,6 +299,18 @@ test "defaults fill in and canonical JSON round-trips" {
     const second = try again.canonicalJson(std.testing.allocator);
     defer std.testing.allocator.free(second);
     try std.testing.expectEqualStrings(canonical, second);
+}
+
+test "a description survives canonical JSON" {
+    const a = std.testing.allocator;
+    var spec = try parse(a, "{\"function\":\"f\",\"description\":\"Nightly \\\"report\\\"\",\"source\":{\"type\":\"cron\",\"schedule\":\"@daily\"}}");
+    defer spec.deinit();
+    const canonical = try spec.canonicalJson(a);
+    defer a.free(canonical);
+    var again = try parse(a, canonical);
+    defer again.deinit();
+    try std.testing.expectEqualStrings("Nightly \"report\"", again.description);
+    try std.testing.expectError(error.InvalidSpec, parse(a, "{\"function\":\"f\",\"description\":\"" ++ @as([1025]u8, @splat('x')) ++ "\",\"source\":{\"type\":\"cron\",\"schedule\":\"@daily\"}}"));
 }
 
 test "invalid specs are rejected with the failing part" {

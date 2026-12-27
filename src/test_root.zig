@@ -134,6 +134,7 @@ test {
     _ = @import("app/repository/impl/assets_repository.zig");
     _ = @import("app/http/routes.zig");
     _ = @import("app/http/impl/workflows_handler.zig");
+    _ = @import("app/http/impl/deployments_handler.zig");
     _ = @import("app/http/frontend_assets.zig");
     _ = @import("lib/http/response.zig");
     _ = @import("lib/http/server.zig");

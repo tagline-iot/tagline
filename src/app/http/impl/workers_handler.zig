@@ -5,6 +5,7 @@
 //!     GET    /api/workers/:tenant/:name          one worker with live status
 //!     POST   /api/workers/:tenant/:name/pause    stop it, keeping it registered
 //!     POST   /api/workers/:tenant/:name/resume
+//!     POST   /api/workers/:tenant/:name/rollback return to {"version"?}, by default the previous revision
 //!     DELETE /api/workers/:tenant/:name
 
 const std = @import("std");
@@ -76,6 +77,17 @@ fn setPaused(ctx: *Context, paused: bool) !void {
     const target = params(ctx) orelse return error.BadRequest;
     workers.setWorkerPaused(target.tenant, target.name, paused) catch |err| return notFound(ctx, err);
     return get(ctx);
+}
+
+pub fn rollback(ctx: *Context) !void {
+    const Runner = struct {
+        service: *support.Service,
+        pub fn rollback(self: @This(), target: support.Target, version: ?i64) !i64 {
+            return self.service.rollbackWorker(target.tenant, target.name, version);
+        }
+    };
+    const deployed = service(ctx) orelse return unavailable(ctx);
+    return support.answerRollback(ctx, params(ctx) orelse return error.BadRequest, Runner{ .service = deployed });
 }
 
 pub fn delete(ctx: *Context) !void {

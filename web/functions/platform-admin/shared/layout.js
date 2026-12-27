@@ -3,6 +3,7 @@ import { render } from "tagline:htmx";
 
 const pages = [
     { id: "tenants", title: "Tenants", href: "/fn/_default/platform-tenants/" },
+    { id: "deployments", title: "Deployments", href: "/fn/_default/platform-deployments/" },
     { id: "migrations", title: "Migrations", href: "/fn/_default/platform-migrations/" },
     {
         id: "station-certificates",
@@ -94,6 +95,7 @@ export function renderPage(req, res, { title, activeId, content }) {
                     scripts: [
                         "/assets/platform-admin/shell.js",
                         "/assets/platform-admin/actions.js",
+                        "/assets/platform-admin/deployments.js",
                         "/assets/platform-admin/station-certificates.js",
                     ],
                     bodyAttributes: { class: "bg-gray-50 font-outfit text-gray-900" },

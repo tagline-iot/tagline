@@ -7,6 +7,9 @@
 //!     GET  /api/functions/:tenant/:name/versions/:version
 //!                                         one version with its source (and entry and
 //!                                         modules, for several files)
+//!     POST /api/functions/:tenant/:name/rollback
+//!                                         activate {"version"?}, by default the previous one
+//!     DELETE /api/functions/:tenant/:name remove it and its versions
 //!     POST /fn/:tenant/:name              invoke synchronously (HTTP trigger)
 //!     POST /fn/:tenant/:name/async        enqueue an asynchronous invocation
 //!     *    /fn/:tenant/:name[/path...]    any method and sub-path, for an HTTP
@@ -23,6 +26,7 @@ const support = @import("../functions_support.zig");
 const http_event = @import("../../functions/http_event.zig");
 const time_mod = @import("../../../lib/time.zig");
 const functions_repo = @import("../../repository/impl/functions_repository.zig");
+const definition_mod = @import("../../workflows/definition.zig");
 const bundle = @import("functions").bundle;
 
 const Context = context_mod.Context;
@@ -110,6 +114,29 @@ pub fn list(ctx: *Context) !void {
         };
     }
     try ctx.res.setJson(.{ .tenant = tenant, .functions = items });
+}
+
+pub fn rollback(ctx: *Context) !void {
+    const Runner = struct {
+        service: *support.Service,
+        pub fn rollback(self: @This(), target: support.Target, version: ?i64) !i64 {
+            return self.service.rollbackFunction(target.tenant, target.name, version);
+        }
+    };
+    const deployed = service(ctx) orelse return unavailable(ctx);
+    return support.answerRollback(ctx, params(ctx) orelse return error.BadRequest, Runner{ .service = deployed });
+}
+
+pub fn delete(ctx: *Context) !void {
+    const functions = service(ctx) orelse return unavailable(ctx);
+    const target = params(ctx) orelse return error.BadRequest;
+    var diagnostic: definition_mod.Diagnostic = .{};
+    functions.deleteFunction(target.tenant, target.name, &diagnostic) catch |err| return switch (err) {
+        error.NotDeployed => fail(ctx, .not_found, "function_not_found", "no such function"),
+        error.FunctionInUse => fail(ctx, .conflict, "function_in_use", diagnostic.message()),
+        else => err,
+    };
+    ctx.res.setText(.no_content, "");
 }
 
 /// `{tenant, name, version, sha256, manifest, source}`: what `tagline-fn
