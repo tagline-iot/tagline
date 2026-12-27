@@ -621,6 +621,83 @@ fn isParked(h: *const AsyncEcho) bool {
     return h.parked != null;
 }
 
+/// Keeps every call past its handler, as a handler waiting for another
+/// thread does.
+const Keeper = struct {
+    call: ?*transport.Call = null,
+
+    var live: usize = 0;
+
+    fn start(ctx: *const anyopaque, call: *transport.Call) void {
+        const self: *Keeper = @ptrCast(@alignCast(@constCast(ctx)));
+        call.retain();
+        self.call = call;
+    }
+
+    fn create(allocator: std.mem.Allocator, _: []const u8) anyerror!*anyopaque {
+        const context = try allocator.create(u64);
+        context.* = 7;
+        live += 1;
+        return context;
+    }
+
+    fn destroy(allocator: std.mem.Allocator, context: *anyopaque) void {
+        allocator.destroy(@as(*u64, @ptrCast(@alignCast(context))));
+        live -= 1;
+    }
+
+    fn hasCall(self: *const Keeper) bool {
+        return self.call != null;
+    }
+
+    fn abandoned(self: *const Keeper) bool {
+        return self.call.?.done;
+    }
+};
+
+test "thrift_eio a retained call outlives its peer and holds the server" {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const paths = try Paths.init(a, "thrift-eio-retain");
+    defer paths.remove();
+    var env: Env = .{};
+    try env.init();
+    servers_done = 0;
+    listener_closed = false;
+    Keeper.live = 0;
+
+    var keeper: Keeper = .{};
+    const listener = try transport.listenUnix(gpa, env.loop, paths.socket, 8);
+    const server = try transport.Server.start(gpa, env.loop, env.clock(), .{
+        .limits = lim,
+        .connection_context = .{ .create = Keeper.create, .destroy = Keeper.destroy },
+    }, listener, .{ .ctx = &keeper, .start = Keeper.start });
+
+    var peer = try Raw.connect(&env, paths.socket);
+    try peer.sendFrame(try echo(a, 1, 1));
+    try env.spin(&keeper, Keeper.hasCall);
+    peer.close();
+    try env.spin(&keeper, Keeper.abandoned);
+    server.cancel(onServerDone);
+    for (0..20) |_| env.turn();
+    try testing.expectEqual(0, servers_done);
+
+    const call = keeper.call.?;
+    try testing.expect(call.done and call.cancel.canceled);
+    try testing.expectEqual(7, @as(*u64, @ptrCast(@alignCast(call.connection_context.?))).*);
+    try testing.expectEqualStrings("Echo:ping", call.name);
+    call.reply("too late");
+    try testing.expectEqual(1, Keeper.live);
+    call.release();
+    try testing.expectEqual(0, Keeper.live);
+    try env.spin(@as(usize, 1), serversDone);
+
+    listener.close(onListenerClosed);
+    try env.spin(&listener_closed, isTrue);
+    try env.deinit();
+}
+
 test "thrift_eio async dispatcher" {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();

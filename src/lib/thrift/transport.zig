@@ -120,6 +120,21 @@ pub const Call = struct {
     conn: *Connection,
     done: bool = false,
 
+    /// Keep this memory, `arena` and `connection_context` valid until a
+    /// matching `release`, even after the peer has gone. A handler that
+    /// looks at the call from a later callback needs this. The connection
+    /// counts as open until then, so the server does not finish first.
+    pub fn retain(call: *Call) void {
+        call.conn.retained += 1;
+    }
+
+    /// The call may be gone when this returns.
+    pub fn release(call: *Call) void {
+        const conn = call.conn;
+        conn.retained -= 1;
+        if (conn.closed and conn.retained == 0) conn.finish();
+    }
+
     /// Answer with an unframed reply.
     pub fn reply(call: *Call, bytes: []const u8) void {
         if (call.done) return;
@@ -542,6 +557,10 @@ const Connection = struct {
     socket: Socket = undefined,
     storage: uv.Stream.Storage = undefined,
     connection_context: ?*anyopaque = null,
+    /// Calls kept by handlers; see `Call.retain`.
+    retained: usize = 0,
+    /// The socket is closed; only retained calls keep the connection.
+    closed: bool = false,
     inbox: Inbox = .{},
     read_buf: [read_chunk]u8 = undefined,
     reading: bool = false,
@@ -773,6 +792,11 @@ const Connection = struct {
     }
 
     fn finishClose(self: *Connection) void {
+        self.closed = true;
+        if (self.retained == 0) self.finish();
+    }
+
+    fn finish(self: *Connection) void {
         const server = self.server;
         self.inbox.deinit(server.gpa);
         self.arena.deinit();

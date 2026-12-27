@@ -25,6 +25,8 @@ pub const Call = struct {
     connection_context: ?*anyopaque = null,
     arena: std.mem.Allocator = testing.allocator,
 
+    pub fn retain(_: *Call) void {}
+    pub fn release(_: *Call) void {}
     pub fn replyFor(_: *Call, _: u64, _: []const u8) void {}
     pub fn failFor(_: *Call, _: u64, _: anyerror) void {}
 };

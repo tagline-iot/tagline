@@ -16,9 +16,12 @@ const StoreCallModule = @import("store_call.zig");
 const StoreCall = StoreCallModule.StoreCall;
 const Result = @import("../../../lib/result.zig").Result;
 
+/// Create the state of a call. It keeps the call until `maybeDestroy`.
 pub fn allocate(comptime State: type, service: anytype, responder: anytype, method: anytype) Allocator.Error!*State {
     const state = try service.allocator.create(State);
     state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
+    // Authentication and storage call back after the peer may have gone.
+    responder.call.retain();
     return state;
 }
 
@@ -201,8 +204,10 @@ pub fn Lifecycle(comptime Self: type, comptime spec: Spec, comptime rpc_names: a
             inline for (pending_flags) |flag| {
                 if (@hasField(Self, flag) and @field(self, flag)) return;
             }
+            const call = self.responder.call;
             self.arena_state.deinit();
             self.service.allocator.destroy(self);
+            call.release();
         }
     };
 }
@@ -230,7 +235,18 @@ test "finishing the storage job frees the call state exactly once" {
         const Dispatcher = struct {
             const run_reply = Reply;
         };
-        const Call = struct { generation: u32 = 1, cancel: struct { canceled: bool = false } = .{}, done: bool = false };
+        const Call = struct {
+            generation: u32 = 1,
+            cancel: struct { canceled: bool = false } = .{},
+            done: bool = false,
+            retained: usize = 0,
+            fn retain(self: *@This()) void {
+                self.retained += 1;
+            }
+            fn release(self: *@This()) void {
+                self.retained -= 1;
+            }
+        };
         const Responder = struct {
             call: *Call,
             generation: u32 = 1,
@@ -281,6 +297,7 @@ test "finishing the storage job frees the call state exactly once" {
         _ = try Fake.State.Support.arena(state).dupe(u8, "request");
         Fake.State.Support.finishStore(state, result);
         try testing.expect(!service.freed_early);
+        try testing.expectEqual(0, call.retained);
         try testing.expectEqual(tracker.allocations, tracker.deallocations);
     }
 }
