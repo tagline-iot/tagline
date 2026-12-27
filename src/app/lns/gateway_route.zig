@@ -38,11 +38,15 @@ pub fn pushData(arena: Allocator, gateway: Gwmp.GatewayEui, json: []const u8) Al
     return .{ .ok = .{ .uplinks = try uplinks.toOwnedSlice(arena), .rejected = rejected } };
 }
 
-pub fn txpk(arena: Allocator, downlink: Core.Downlink, coding_rate: ?Json.CodingRate, power_dbm: i64) Allocator.Error!Result(Json.Txpk, UdpUplink.Error) {
+/// LoRaWAN downlinks always use coding rate 4/5; FSK has none.
+pub fn txpk(arena: Allocator, downlink: Core.Downlink, power_dbm: i64) Allocator.Error!Result(Json.Txpk, UdpUplink.Error) {
     return UdpUplink.toTxpk(arena, .{
         .powe = power_dbm,
         .ipol = true,
-        .coding_rate = coding_rate,
+        .coding_rate = switch (downlink.data_rate) {
+            .lora => .cr4_5,
+            .fsk => null,
+        },
         .fdev = switch (downlink.data_rate) {
             .fsk => 25_000,
             .lora => null,

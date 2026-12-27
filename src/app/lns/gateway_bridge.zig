@@ -221,35 +221,35 @@ pub const Bridge = struct {
         }
     }
 
-    pub fn sendData(self: *Bridge, now_ns: i64, deadline_mono_ms: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
+    pub fn sendData(self: *Bridge, now_ns: i64, deadline_mono_ms: i64, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
         switch (downlink.timing) {
             .concentrator => |counter| if (counter != .tmst) return error.wrong_timing,
             .immediate => return error.wrong_timing,
             .gps => {},
         }
         if (@divTrunc(now_ns, 1_000_000) >= deadline_mono_ms) return error.late;
-        return self.send(now_ns, coding_rate, power_dbm, downlink, target);
+        return self.send(now_ns, power_dbm, downlink, target);
     }
 
     /// Send an immediate Class C data downlink through the normal data
     /// acknowledgment route. The monotonic deadline limits how long the
     /// gateway may wait before handoff; the gateway transmits as soon as it
     /// can after accepting the packet.
-    pub fn sendImmediateData(self: *Bridge, now_ns: i64, deadline_mono_ms: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
+    pub fn sendImmediateData(self: *Bridge, now_ns: i64, deadline_mono_ms: i64, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
         switch (downlink.timing) {
             .immediate => {},
             .concentrator, .gps => return error.wrong_timing,
         }
         if (@divTrunc(now_ns, 1_000_000) >= deadline_mono_ms) return error.late;
-        return self.send(now_ns, coding_rate, power_dbm, downlink, target);
+        return self.send(now_ns, power_dbm, downlink, target);
     }
 
-    pub fn sendJoin(self: *Bridge, now_ns: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink) Error!void {
+    pub fn sendJoin(self: *Bridge, now_ns: i64, power_dbm: i64, downlink: GatewayCore.Downlink) Error!void {
         switch (downlink.timing) {
             .concentrator => |counter| if (counter == .xtime) return error.wrong_timing,
             .immediate, .gps => {},
         }
-        return self.send(now_ns, coding_rate, power_dbm, downlink, .join);
+        return self.send(now_ns, power_dbm, downlink, .join);
     }
 
     /// Whether a gateway has sent a recent PULL_DATA and can receive a
@@ -259,12 +259,15 @@ pub const Bridge = struct {
         return self.listener.session.gatewayAddress(now_ns, Route.gatewayEui(@bitCast(gateway))) != null;
     }
 
-    fn send(self: *Bridge, now_ns: i64, coding_rate: ?Json.CodingRate, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
+    fn send(self: *Bridge, now_ns: i64, power_dbm: i64, downlink: GatewayCore.Downlink, target: Route.Target) Error!void {
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
-        const txpk = switch (Route.txpk(arena_state.allocator(), downlink, coding_rate, power_dbm) catch return error.invalid) {
+        const txpk = switch (Route.txpk(arena_state.allocator(), downlink, power_dbm) catch return error.invalid) {
             .ok => |value| value,
-            .err => return error.invalid,
+            .err => |err| {
+                logger.err("lns.gateway", "downlink_invalid", "a downlink could not be encoded for the gateway", .{ .reason = @tagName(err) });
+                return error.invalid;
+            },
         };
         const json = Json.encodePullResp(arena_state.allocator(), txpk) catch return error.invalid;
         const token = self.listener.session.next_token;
@@ -274,6 +277,7 @@ pub const Bridge = struct {
             .err => |err| {
                 _ = self.pending.take(now_ns, downlink.gateway, token);
                 self.counters.downlinks_refused += 1;
+                logger.warn("lns.gateway", "downlink_refused", "a downlink could not be sent to the gateway", .{ .reason = @tagName(err) });
                 return switch (err) {
                     .downlink => error.no_path,
                     .send_failed => error.send_failed,
@@ -355,7 +359,9 @@ pub const Bridge = struct {
     }
 
     fn runAck(request: *AckRequest, db: *Store.T) anyerror!@import("../../lib/result.zig").Result(bool, void) {
-        return switch (Store.DownlinkTx.recordOutcome(db, request.gpa, request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome)) {
+        var arena_state = std.heap.ArenaAllocator.init(request.gpa);
+        defer arena_state.deinit();
+        return switch (Store.DownlinkTx.recordOutcome(db, arena_state.allocator(), request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome)) {
             .ok => |value| .{ .ok = value },
             .err => .{ .err = {} },
         };

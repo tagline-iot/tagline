@@ -108,7 +108,7 @@ const Dispatch = struct {
                 };
                 const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
                 self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-                self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, null, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = attempt } }) catch {
+                self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = attempt } }) catch {
                     self.enqueueMiss(attempt);
                     return;
                 };

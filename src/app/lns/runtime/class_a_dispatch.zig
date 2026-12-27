@@ -210,7 +210,7 @@ const Dispatch = struct {
                 switch (self.radio.timing) {
                     .tmst => {
                         const bridge = self.bridge orelse return self.enqueueMiss();
-                        bridge.sendData(self.now_ns, self.handoff_deadline_ms, null, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } }) catch return self.enqueueMiss();
+                        bridge.sendData(self.now_ns, self.handoff_deadline_ms, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } }) catch return self.enqueueMiss();
                     },
                     .xtime => |x| {
                         const sender = self.station_sender orelse return self.enqueueMiss();

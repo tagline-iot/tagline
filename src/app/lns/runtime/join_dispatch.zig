@@ -7,7 +7,6 @@ const Store = @import("../store.zig");
 const Station = @import("../station_server.zig");
 const GatewayBridge = @import("../gateway_bridge.zig").Bridge;
 const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
-const GwmpJson = @import("../../../lib/lorawan/gwmp/gwmp_json.zig");
 const Handoff = @import("station_join_handoff.zig");
 const JC = @import("../join_client.zig");
 const Join = JC.Join;
@@ -251,9 +250,8 @@ const Flight = struct {
                 .tmst => |tmst| {
                     const bridge = self.owner.gateway orelse break :blk false;
                     const downlink: GatewayCore.Downlink = .{ .gateway = selected.reception.uplink.gateway, .phy_payload = self.reply.?.phy_payload, .frequency_hz = selected.plan.frequency_hz, .data_rate = selected.plan.data_rate, .timing = .{ .concentrator = .{ .tmst = .{ .counter_us = tmst, .rx_rf_chain = null } } } };
-                    const coding_rate: ?GwmpJson.CodingRate = if (selected.plan.data_rate == .lora) .cr4_5 else null;
                     if (!bridge.hasGatewayPath(@intCast(self.owner.clock.now()), selected.reception.uplink.gateway)) break :blk false;
-                    bridge.sendJoin(@intCast(self.owner.clock.now()), coding_rate, 16, downlink) catch break :blk false;
+                    bridge.sendJoin(@intCast(self.owner.clock.now()), 16, downlink) catch break :blk false;
                 },
             }
             break :blk true;
@@ -435,9 +433,8 @@ const Recovery = struct {
             };
         } else if (self.owner.gateway) |bridge| {
             const downlink: GatewayCore.Downlink = .{ .gateway = self.gateway.?.bits, .phy_payload = self.handoff.phy_payload, .frequency_hz = plan.frequency_hz, .data_rate = plan.data_rate, .timing = .{ .concentrator = .{ .tmst = .{ .counter_us = plan.timing.tmst, .rx_rf_chain = null } } } };
-            const coding_rate: ?GwmpJson.CodingRate = if (plan.data_rate == .lora) .cr4_5 else null;
             sent = blk: {
-                bridge.sendJoin(@intCast(self.owner.clock.now()), coding_rate, self.handoff.rx1_plan.power_dbm, downlink) catch |err| {
+                bridge.sendJoin(@intCast(self.owner.clock.now()), self.handoff.rx1_plan.power_dbm, downlink) catch |err| {
                     if (err == error.no_path) return self.finish();
                     break :blk false;
                 };

@@ -280,7 +280,7 @@ const Dispatch = struct {
             self.keepReservation();
             return self.destroy();
         };
-        if (self.bridge.sendData(now_ns, slot.handoff_ms, null, 16, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } })) |_| {
+        if (self.bridge.sendData(now_ns, slot.handoff_ms, 16, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } })) |_| {
             self.keepReservation();
             return self.destroy();
         } else |_| {
