@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Bs = @import("../../../lib/lorawan/basic_station.zig");
+const Bs = @import("lorawan").basic_station;
 
 pub const Phase = enum { await_version, active };
 pub const Decision = enum { configure, deliver, unexpected_message, unsupported_version };

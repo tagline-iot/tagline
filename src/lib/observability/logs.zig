@@ -10,7 +10,7 @@
 
 const std = @import("std");
 const O = @import("../observability.zig");
-const yojson = @import("../compat/yojson.zig");
+const yojson = @import("compat").yojson;
 const time = @import("../time.zig");
 
 /// `Logs.Src` of the LNS.

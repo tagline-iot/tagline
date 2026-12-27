@@ -5,11 +5,11 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const W = @import("../../wiretype.zig");
 const V = @import("vectors.zig");
-const Buffer = @import("../../compat/buffer.zig");
+const Buffer = @import("compat").buffer;
 const Reader = W.Reader;
 const Writer = W.Writer;
 const Decimal = W.Decimal;
-const eql = @import("../../compat/equal.zig").eql;
+const eql = @import("compat").equal.eql;
 
 fn pos(byte: usize, bit: ?usize) Reader.Position {
     return .{ .byte_offset = byte, .bit_offset = bit };

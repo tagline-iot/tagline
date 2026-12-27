@@ -1,7 +1,7 @@
 //! Runtime handoff for a deduplicated uplink on the Store writer worker.
 
 const Allocator = @import("std").mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Auth = @import("uplink_auth.zig");

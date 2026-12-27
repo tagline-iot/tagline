@@ -6,7 +6,7 @@
 //! `Eio.Switch.run` waits for. A child scope is cancelled with its parent.
 
 const std = @import("std");
-const core = @import("../async/async_core.zig");
+const core = @import("uv").async_core;
 
 const Scope = @This();
 

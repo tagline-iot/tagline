@@ -6,10 +6,10 @@
 
 const std = @import("std");
 const uv = @import("uv");
-const core = @import("../lib/async/async_core.zig");
+const core = @import("uv").async_core;
 const transport = @import("../lib/thrift/transport.zig");
 const wire = @import("../lib/thrift/wire.zig");
-const Result = @import("../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const rpc_modules = @import("lns/rpc.zig");
 
 const GeneratedTransport = union(enum) { captured, exchange: transport.Error };

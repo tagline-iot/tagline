@@ -3,12 +3,12 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Dedup = Domain.Dedup;
 const Frame = @import("data_frame.zig").Frame;
-const Crypto = @import("../../../lib/lorawan/crypto.zig");
+const Crypto = @import("lorawan").crypto;
 
 pub const GatewayEvidence = struct {
     gateway: Domain.Eui64,

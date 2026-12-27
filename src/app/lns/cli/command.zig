@@ -5,8 +5,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const argv = @import("../lns_cli/argv.zig");
 const Config = @import("config.zig");
-const ipaddr = @import("../../../lib/compat/ipaddr.zig");
-const ocaml = @import("../../../lib/compat/ocaml_parse.zig");
+const ipaddr = @import("compat").ipaddr;
+const ocaml = @import("compat").ocaml_parse;
 
 const options = struct {
     const init_db = 0;

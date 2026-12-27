@@ -25,9 +25,9 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
-const core = @import("../async/async_core.zig");
+const core = @import("uv").async_core;
 const wire = @import("wire.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 const List = std.DoublyLinkedList;
 

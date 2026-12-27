@@ -7,10 +7,10 @@ const Domain = @import("../domain.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const Station = @import("../station_server.zig").Service;
-const Clock = @import("../../../lib/async/async_core.zig").Clock;
+const Clock = @import("uv").async_core.Clock;
 const Bridge = @import("../gateway_bridge.zig").Bridge;
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
-const Mac = @import("../../../lib/lorawan/codec/mac_command.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const Mac = @import("lorawan").codec.MacCommand;
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool, Store.Error);
 const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);
@@ -76,7 +76,7 @@ const Dispatch = struct {
         return self.arena.allocator().dupe(u8, buffer[0..used]);
     }
 
-    fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(bool, Store.Error) {
+    fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(bool, Store.Error) {
         const now_ns: i64 = @intCast(self.clock.now());
         self.now_ns = now_ns;
         self.now_ms = @intFromFloat(self.wall_now() * 1000.0);
@@ -164,7 +164,7 @@ const Dispatch = struct {
         }
     }
 
-    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         const claim = self.claim orelse return .{ .err = .invalid_frame };
         const phy = self.phy_payload orelse return .{ .err = .invalid_frame };
         const tx_plan: Store.DownlinkTx.Plan = .{
@@ -229,21 +229,21 @@ const Dispatch = struct {
         }
     }
 
-    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         return switch (Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(self.now_ns, std.time.ns_per_ms))) {
             .ok => .{ .ok = {} },
             .err => |err| .{ .err = err },
         };
     }
 
-    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         return switch (Store.DownlinkTx.missRx1(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms)) {
             .ok => .{ .ok = {} },
             .err => |err| .{ .err = err },
         };
     }
 
-    fn runRelease(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runRelease(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         if (self.claim) |claim| return switch (Store.DownlinkTx.releaseClaim(db, self.arena.allocator(), self.candidate.tenant_id, claim.id)) {
             .ok => .{ .ok = {} },
             .err => |err| .{ .err = err },

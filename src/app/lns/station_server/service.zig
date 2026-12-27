@@ -16,9 +16,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Bs = @import("../../../lib/lorawan/basic_station.zig");
-const G = @import("../../../lib/lorawan/gateway_core.zig");
-const core = @import("../../../lib/async/async_core.zig");
+const Bs = @import("lorawan").basic_station;
+const G = @import("lorawan").gateway_core;
+const core = @import("uv").async_core;
 const uv = @import("uv");
 const logger = @import("../../../lib/logger.zig");
 const root = @import("../station_server.zig");

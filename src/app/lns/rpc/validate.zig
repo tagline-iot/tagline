@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const domain = @import("../domain.zig");
 const store = @import("../store.zig");
 const ApiError = @import("api_error.zig").ApiError;

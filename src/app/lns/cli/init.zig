@@ -4,7 +4,7 @@ const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const api_key = @import("../rpc/api_key.zig");
 const SecretHash = @import("../rpc/secret_hash.zig");
-const filename = @import("../../../lib/compat/filename.zig");
+const filename = @import("compat").filename;
 const storage_db = @import("../../../lib/db/lns_storage/db.zig");
 const Allocator = std.mem.Allocator;
 extern "c" fn flock(fd: c_int, operation: c_int) c_int;

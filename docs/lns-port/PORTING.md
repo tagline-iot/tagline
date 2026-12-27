@@ -43,10 +43,10 @@ others are proposals the port proceeds on.
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | `lib/eio_actor` → **new** `src/lib/actor/`, single-threaded on the libuv loop, built on `src/lib/async/`. It replaced an earlier ZeroMQ actor, one thread per actor, at the same path | The OCaml semantics are single-domain fibers, bounded mailboxes, `ask` with mono-clock timeouts and a supervisor tested under `Eio_mock.Clock`. Thread-per-actor would change ordering and make the tests nondeterministic |
+| D1 | `lib/eio_actor` → **new** `src/lib/actor/`, single-threaded on the libuv loop, built on `uv.async_core`. It replaced an earlier ZeroMQ actor, one thread per actor, at the same path | The OCaml semantics are single-domain fibers, bounded mailboxes, `ask` with mono-clock timeouts and a supervisor tested under `Eio_mock.Clock`. Thread-per-actor would change ordering and make the tests nondeterministic |
 | D2 | **(confirmed 2026-12-17)** One CLI: `tagline lns <cmd>` and `tagline lorawan <cmd>`, dispatched in `src/main.zig` on `argv[1]` before the existing server start. `bin/lns_join` → executable `tagline-lns-join`, `bin/lns_launcher` → `tagline-lns-launcher` | The oracles take the CLI path as argv, so `CLI=zig-out/bin/tagline` works unchanged. AppKey isolation requires the join service to be a separate process |
 | D3 | **(confirmed 2026-12-17)** The LNS keeps **its own SQLite files**, schema and migrations (ported from `lns_store/schema.ml` and `lns_join`), opened through the `sqlite` package. tagline's `app/migrations.zig` and app DB are not used | Rollback: a database written by the OCaml build must open in the Zig build and vice versa (ADR-0017 cutover). The differential tests check this |
-| D4 | The OCaml code is **authoritative** where it overlaps `src/lib/lorawan/{binary,frame,crypto,cmac,join,eui}.zig`. Those files keep working and become re-exports of the ported modules once their callers move (§3) | The OCaml codec is the tested one (golden spec vectors, tolerant MAC parsing per ADR-0014) |
+| D4 | The OCaml code is **authoritative** where it overlaps `lorawan/src/{binary,frame,crypto,cmac,join,eui}.zig`. Those files keep working and become re-exports of the ported modules once their callers move (§3) | The OCaml codec is the tested one (golden spec vectors, tolerant MAC parsing per ADR-0014) |
 | D5 | **(confirmed 2026-12-17)** **ReleaseSafe** for the whole `tagline` binary (it carries the LNS subcommands, D2) and for any LNS helper binary | parsers handle untrusted bytes, and bounds checks must stay on |
 | D6 | **(confirmed 2026-12-17)** Basic Station mutual TLS: extend the `lw_uv` OpenSSL shim (`uv/src/cshim/lw_uv.{h,c}`) with client-certificate verification and a pinned CA, in tier 4 under `src/lib/tcp/`. Never write TLS or WebSocket protocol code by hand | ADR-0012 / 0019 in the source |
 | D7 | Thrift: port `lib/thrift_idl` and `tools/thrift_gen` (emitting **Zig**) by tier 1. The `kind=generated` rows are produced at build time by a `build.zig` run step from `vendor/tagline-idl/` (copied verbatim from the source, with `THRIFT_VERSION` kept) | Never hand-translate generated code |
@@ -58,12 +58,12 @@ others are proposals the port proceeds on.
 
 | OCaml library | Zig root (import this) | Zig dir |
 |---|---|---|
-| `lorawan_codec` | `src/lib/lorawan/codec.zig` | `src/lib/lorawan/codec/` |
-| `lorawan_crypto` | `src/lib/lorawan/crypto.zig` (**merge**: exists, §3) | `src/lib/lorawan/crypto/` |
-| `lorawan_region` | `src/lib/lorawan/region.zig` | `…/region/` |
-| `gateway_core` | `src/lib/lorawan/gateway_core.zig` | `…/gateway_core/` |
-| `basic_station` | `src/lib/lorawan/basic_station.zig` | `…/basic_station/` |
-| `lorawan` (GWMP, UDP session and listener) | `src/lib/lorawan/gwmp/*.zig` (no root file; import modules directly) | `…/gwmp/` |
+| `lorawan_codec` | `lorawan/src/codec.zig` | `lorawan/src/codec/` |
+| `lorawan_crypto` | `lorawan/src/crypto.zig` (**merge**: exists, §3) | `lorawan/src/crypto/` |
+| `lorawan_region` | `lorawan/src/region.zig` | `…/region/` |
+| `gateway_core` | `lorawan/src/gateway_core.zig` | `…/gateway_core/` |
+| `basic_station` | `lorawan/src/basic_station.zig` | `…/basic_station/` |
+| `lorawan` (GWMP, UDP session and listener) | `lorawan/src/gwmp/*.zig`; the listener is `src/lib/gwmp/udp_listener.zig`, because it does I/O | `…/gwmp/` |
 | `thrift_wire` / `thrift_idl` / `thrift_eio` | `src/lib/thrift/{wire,idl,transport}.zig` | `src/lib/thrift/…` |
 | `wiretype` / `ppx_wiretype_runtime` | `src/lib/wiretype.zig` / `src/lib/wiretype/derive.zig` | `src/lib/wiretype/` |
 | `observability` (+ `export`, `logs`) | `src/lib/observability.zig` | `src/lib/observability/` |
@@ -92,7 +92,7 @@ others are proposals the port proceeds on.
 | `lorawan` `Udp_listener` | libuv: `create`/`ofSocket` take the loop, `RunQueue` and `Clock`; `run` starts receiving, cancelling it is `stop`; `Cancel.protect` is implicit (a receive callback runs to completion); `ofSocket` adopts a `dup` of the fd (`uv_udp_open` closes what it adopts) and takes over `session` only on success; queued uplinks own their JSON; replies use `uv_udp_try_send`, queueing on `EAGAIN`. `src/lib/uv.zig`/`src/lib/udp/` gained `bind`, `open` and `trySend` | no Eio | `udp listener *` (one backend; handover with 6000 datagrams) |
 | tests `test/<x>/…` | `<dir of x>/test/…`, registered in `src/test_root.zig` | |
 
-Cross-module references import the **root** (`@import("../../lib/lorawan/codec.zig").PhyPayload`), never a sibling library's internal file. An OCaml reference `Lns_domain.Dev_eui.t` becomes `domain.DevEui` (the type `t` of module `Dev_eui` takes the module's name in TitleCase).
+Cross-module references import the **root** (`@import("lorawan").codec.PhyPayload`), never a sibling library's internal file. An OCaml reference `Lns_domain.Dev_eui.t` becomes `domain.DevEui` (the type `t` of module `Dev_eui` takes the module's name in TitleCase).
 
 The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codecs and infrastructure with no LNS policy, and `src/app/lns` holds policy. A `src/lib` file never imports `src/app`.
 
@@ -100,25 +100,25 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 
 | existing | absorbs | rule |
 |---|---|---|
-| `src/lib/lorawan/crypto.zig` (+ `cmac.zig`, `join.zig`) | `lorawan_crypto` (`cmac`, `join`, `key`, `mic`, `payload`, `ping_slot`) | `crypto.zig` becomes the library root: it keeps its current `pub` functions (callers: `src/lib/lorawan/test/codec_crypto_test.zig`), which delegate to the ported modules, and it re-exports the OCaml surface. No second AES-CMAC |
-| `src/lib/lorawan/{binary,frame,eui}.zig` | `lorawan_codec` | the port lives in `codec/`. The old files become thin re-exports or adapters once their tests pass against the ported codec. Delete them only when they have no callers |
+| `lorawan/src/crypto.zig` (+ `cmac.zig`, `join.zig`) | `lorawan_crypto` (`cmac`, `join`, `key`, `mic`, `payload`, `ping_slot`) | `crypto.zig` becomes the library root: it keeps its current `pub` functions (callers: `lorawan/src/test/codec_crypto_test.zig`), which delegate to the ported modules, and it re-exports the OCaml surface. No second AES-CMAC |
+| `lorawan/src/{binary,frame,eui}.zig` | `lorawan_codec` | the port lives in `codec/`. The old files become thin re-exports or adapters once their tests pass against the ported codec. Delete them only when they have no callers |
 | `sqlite` package, `src/lib/db.zig` | `storage` (`Db`: private paths, WAL, migrations, transactions) | port only what the package lacks (private file mode, migration runner semantics) into `src/lib/db/lns_storage/`. Never open SQLite through another binding |
 | `src/lib/logger.zig` | `logs` usage, `observability_logs` | log through `logger`, with scope = the OCaml `Logs.Src` name. Keep "no payload above debug" and "no key bytes ever" |
 | `uv` package, `src/lib/udp/`, `src/lib/tcp/` | Eio net usage | extend these wrappers (Unix-domain pipes, `uv_udp_open` for inherited fds, `uv_signal_t`) rather than calling `uv_*` from `src/app/lns` |
 | `src/lib/http/`, streams WebSocket | `cohttp-eio`, `websocket` (Basic Station server, metrics server, OTLP HTTP) | reuse them. Extend `lib/http` for anything missing (for example an HTTP client for OTLP) |
-| `src/lib/async/` (copied from the zig-rewrite templates) | every Eio primitive | the only Promise/Stream/Condition/Semaphore/Cancel/Clock implementation |
+| `uv/src/async_core.zig` (copied from the zig-rewrite templates) | every Eio primitive | the only Promise/Stream/Condition/Semaphore/Cancel/Clock implementation |
 
 ## 4 · Library replacements (concrete)
 
 | OCaml | tagline |
 |---|---|
-| `eio`, `eio_main`, `eio.unix` | `src/lib/async/` + the `uv` package (per `eio-to-libuv.md`) |
+| `eio`, `eio_main`, `eio.unix` | the `uv` package, with `async_core` (per `eio-to-libuv.md`) |
 | `eio.mock` | `async_core.MockClock` + driving the `RunQueue` by hand |
 | `mirage-crypto`, `digestif` | `std.crypto` (`core.aes`, `auth.cmac`, `hash.sha2`, `auth.hmac`) |
 | `eqaf` | `std.crypto.timing_safe.eql` |
 | `kdf.pbkdf` | `std.crypto.pwhash.pbkdf2`, run via `uv_queue_work` with `Semaphore(max_parallel)` (`lns_rpc/derivation.ml`) |
 | `mirage-crypto-rng` | `std.crypto.random` |
-| `yojson` | `std.json` to parse, plus `src/lib/compat/yojson.zig` to write wherever text is compared |
+| `yojson` | `std.json` to parse, plus `compat/src/yojson.zig` to write wherever text is compared |
 | `angstrom` | hand-written parsers, ported test for test |
 | `base64` | `std.base64` (check `~pad` per call site) |
 | `cmdliner` | `src/app/lns/lns_cli/argv.zig`: one argv parser, exit codes 0 / 1 / **124 (usage)** / 125 (internal), help and error wording identical |
@@ -130,7 +130,7 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 
 ## 5 · Concurrency model
 
-- **One libuv loop thread** per process runs every ported fiber (`uv_runtime.Runtime`). Every Eio switch and fiber of the OCaml main domain lives there.
+- **One libuv loop thread** per process runs every ported fiber (`uv.runtime.Runtime`). Every Eio switch and fiber of the OCaml main domain lives there.
 - **Storage domain** (`lns_store/service.ml`: `Domain_manager.run` with deadline and normal queues) → one `std.Thread` that owns the store's SQLite connection, with a `uv_mutex_t`-protected job queue of the **same capacities and priority order**. Completions go back through `uv_async_send` → RunQueue.
 - **PBKDF2 derivation** (`lns_rpc/derivation.ml`) → `uv_queue_work`, bounded by `Semaphore(max_parallel)`.
 - **Join service** stays a separate process, reached over the Unix-socket Thrift transport (`thrift/transport.zig` on `uv.Stream`).
@@ -147,7 +147,7 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 
 ## 7 · Errors and logging
 
-- Each library declares its error set at its root. OCaml `result` types whose `Error` carries data that callers, RPC replies or tests read → `Result(T, E)` (`src/lib/result.zig`, `union(enum) { ok, err }`). Otherwise use a Zig error union.
+- Each library declares its error set at its root. OCaml `result` types whose `Error` carries data that callers, RPC replies or tests read → `Result(T, E)` (`compat/src/result.zig`, `union(enum) { ok, err }`). Otherwise use a Zig error union.
 - Out of memory is always a Zig error next to the domain result: `Allocator.Error!Result(T, E)`.
 - Recursive or cursor-style decoders (`let*` chains over one reader) use the **diagnostic pattern**: `error.Decode` plus the typed error stored on the cursor (`thrift/wire.zig` `Reader.failure`). The rule is one failure per cursor, then discard it.
 - A documented `Invalid_argument` on configuration input → `error.InvalidArgument`. On a range a Zig type can express (`u3` periodicity, `i8` byte, `u16` DevNonce) → the type. On a caller bug that cannot be typed (an out-of-bounds offset) → `@panic` with the OCaml message.
@@ -161,7 +161,7 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 
 ## 8 · Byte-exact output helpers (one place each)
 
-`src/lib/compat/`:
+`compat/src/`:
 
 - `yojson.zig`: compact writer matching `Yojson.Safe.to_string` (key order as inserted, escaping, float format)
 - `ocaml_fmt.zig`: `string_of_float`, `%F`, `%g`, `%S` escaping, `Int64` unsigned printing
@@ -218,7 +218,7 @@ Each intentional difference from the OCaml gets a row, a reason and a test.
 | `src/main.zig` dispatch | the CLI runs when `argv[1]` is `lns`, `lorawan` or a `--help` form; anything else starts the existing server as before | one binary (D2) | `udp_cli.py` |
 | `lorawan_cli` `command` | Eio fibers → a libuv state machine: SIGINT/SIGTERM are `uv_signal_t` handles; the standby lock poll (10 ms) and drain poll (1 ms) are runtime `Clock` timers; the consumer is a `Stream` taker task; the bound socket is created with `socket`/`bind` and served with `Listener.ofSocket` (so bind and inherited sockets share one path); logs are `logger` JSON records whose `message` is the OCaml text; a bind failure prints `lorawan: Unix_error (…, "bind", "")` (no `Eio.Io` prefix); help says `$(mname) lns serve` instead of the literal `cli lns serve` | no fibers; one binary | `udp_cli.py`, `green_blue_cli.py` (unchanged, against `zig-out/bin/tagline`) |
 | `lorawan_cli` `handover`, `systemd` | libc calls (`unix.zig`: errno as `Unix_error` text); `stat`/`fstat` through `statx` (Zig 0.17 has no Linux `struct stat`); messages in fixed 512-byte buffers; `open_lock` returns its failure instead of raising; `SO_TYPE` compared with `SOCK_DGRAM` directly | no exceptions | `systemd_test`, `green_blue_cli.py` |
-| `test/lorawan/{listen,systemd}_test` | placed under `src/app/lns/lorawan_cli/test/` (not `src/lib/lorawan/gwmp/test/`): they test app code, and lib never imports app | layering rule | — |
+| `test/lorawan/{listen,systemd}_test` | placed under `src/app/lns/lorawan_cli/test/` (not in the `lorawan` package): they test app code, and lib never imports app | layering rule | — |
 | `lorawan/gwmp/udp_listener.zig` logs | warning texts (allowlist rejection, table full, queue full, reply failure) now carry the OCaml wording in `message`; the structured fields stay | operators and `udp_cli.py` match on the text | `udp_cli.py` |
 | `thrift_wire` `Rpc` async / generated `AsyncDispatcher` | OCaml handlers suspend inside `dispatch` (fibers). Zig adds `wire.Rpc.AsyncDispatch(Call)`, `Responder(Call)`, `beginCall` and `AsyncRouter(Call)`, generic over the transport's in-flight `Call` (`transport.Dispatch` is `AsyncDispatch(transport.Call)`). `thrift_gen` also emits `AsyncDispatcher(H, Call)`: the envelope and arguments are decoded at once, as in `dispatch`, then `H.<m>(reply: *<m>_reply, args)` completes `reply.ok`/`declared`/`fail` now or later; `reply.call().cancel` is the Eio cancellation. Generated responders capture the call generation; a completion after cancellation or request-slot reuse is ignored. Replies are byte-identical to `Dispatcher(H)` | no fibers; lns_rpc long-polls and awaits the store | `thrift_gen async service matches the synchronous dispatcher`, `thrift_gen async router`, `thrift_eio async dispatcher` |
 | `lns_store` layout | `lns_store.ml`'s nested `Join_tx`/`Uplink_tx`/`Downlink_tx` are `store/{join_tx,uplink_tx,downlink_tx}.zig`, sharing `store/common.zig` (error type, sessions, `protect_result`/`tx` plumbing, event and ACK writers); `store.zig` re-exports them. The test-only dune copies `migration_fixture.ml`/`payload_refs_fixture.ml` are not ported: the tests import `schema.zig` (open with `schema.migrations[0..n]`) and `payload_refs.zig` | one file per module is easier to review than a 2,000-line root | `lns_store *` |

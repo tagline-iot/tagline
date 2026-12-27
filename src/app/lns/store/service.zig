@@ -17,7 +17,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const schema = @import("schema.zig");
 
 pub const Priority = enum { deadline, normal };

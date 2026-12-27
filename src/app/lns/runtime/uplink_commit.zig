@@ -2,12 +2,12 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Auth = @import("uplink_auth.zig");
 const Frame = @import("data_frame.zig").Frame;
-const Crypto = @import("../../../lib/lorawan/crypto.zig");
+const Crypto = @import("lorawan").crypto;
 
 pub const Rejection = union(enum) {
     counter: enum { replay, retransmission, conflict, gap_too_large, exhausted, mismatch },
@@ -80,7 +80,7 @@ pub fn accept(
         break :blk .{ .confirmed = .{ .expires_at_ms = expiry } };
     } else .unconfirmed;
 
-    const receptions = try arena.alloc(@import("../../../lib/lorawan/gateway_core.zig").Uplink, 1 + authenticated.other_receptions.len);
+    const receptions = try arena.alloc(@import("lorawan").gateway_core.Uplink, 1 + authenticated.other_receptions.len);
     receptions[0] = authenticated.best.uplink;
     for (authenticated.other_receptions, 1..) |reception, index| receptions[index] = reception.uplink;
 

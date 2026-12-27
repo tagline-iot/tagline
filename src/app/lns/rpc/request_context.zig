@@ -4,7 +4,7 @@
 
 const domain = @import("../domain.zig");
 const observability = @import("../../../lib/observability.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const ApiError = @import("api_error.zig").ApiError;
 const Common = @import("common.zig").Common;
 const Principal = @import("principal.zig").Principal;

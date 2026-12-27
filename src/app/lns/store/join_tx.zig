@@ -15,7 +15,7 @@ const ActivationId = domain.ActivationId;
 const CorrelationId = domain.CorrelationId;
 const Eui64 = domain.Eui64;
 const DevAddr = domain.DevAddr;
-const ocaml_parse = @import("../../../lib/compat/ocaml_parse.zig");
+const ocaml_parse = @import("compat").ocaml_parse;
 const yojson = common.yojson;
 
 pub const Allocation = struct {

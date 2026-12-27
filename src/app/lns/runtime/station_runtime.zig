@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../../../lib/async/async_core.zig");
+const core = @import("uv").async_core;
 const Store = @import("../store.zig");
 const Server = @import("../station_server.zig");
 const IngressMod = @import("uplink_ingress.zig");
@@ -108,7 +108,7 @@ pub const Runtime = struct {
 
     /// UDP and Station share the deduplication timer. Every observation must
     /// keep the timer armed even when no further packets arrive.
-    pub fn ingest(self: *Runtime, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64) IngressMod.Ingested {
+    pub fn ingest(self: *Runtime, uplink: @import("lorawan").gateway_core.Uplink, received_mono_ns: i64) IngressMod.Ingested {
         const result = self.ingress.ingest(uplink, received_mono_ns, self.adapter.completion);
         self.armTimer();
         return result;
@@ -165,7 +165,7 @@ pub const Runtime = struct {
         self.armTimer();
     }
 
-    fn onMessage(context: *anyopaque, router: u64, message: @import("../../../lib/lorawan/basic_station.zig").Incoming) void {
+    fn onMessage(context: *anyopaque, router: u64, message: @import("lorawan").basic_station.Incoming) void {
         const self = fromContext(context);
         self.forwarded.on_message(self.forwarded.message_context orelse self.forwarded.context, router, message);
     }

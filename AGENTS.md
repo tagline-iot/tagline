@@ -11,6 +11,20 @@ src/          App entry point
 Keep protocol and business decisions out of `src/lib`. Lib owns resources
 and callbacks; application modules decide what a message means.
 
+Code that needs neither layer lives in packages at the repository root, each
+with its own `zig build test`: `lorawan`, `compat`, `uv`, `sqlite`, `kvstore`,
+`quickjs` and `functions`. Import them by name, such as `@import("lorawan")`.
+
+### LoRaWAN
+
+The `lorawan` package holds the protocol: frames, cryptography, regional
+parameters, and the Semtech UDP and Basic Station messages. It is pure code.
+Keep sockets, the event loop, storage and logging out of it: the UDP listener
+is in `src/lib/gwmp`, and network server policy in `src/app/lns`.
+
+`compat` holds what `lorawan` and the app share: `Result`, for errors that
+carry data, and the formatting and parsing of the OCaml original.
+
 ## Database and migrations
 
 Use `lib/db.zig` from repositories and migrations. Application code must not
@@ -136,6 +150,10 @@ only code that can call libuv; its C headers are private. Everything else uses
 `@import("uv")`, takes a `uv.Loop` and uses its types: `Tcp`/`TcpListener` (`listenTcp`, TLS included), `Stream`
 (Unix sockets, stdin), `Udp`, `Timer`, `Async`, `Signal`, `Idle`. If an
 operation is missing, add it there.
+
+The package also has `uv.async_core` (task queue, promises, streams, clocks)
+and `uv.runtime`, which runs them on a loop. The actors and the LNS build on
+both.
 
 `Timer.create`/`Async.create` own their handle memory and release it with
 `destroy`, also after their owner is gone. `X.init(&storage, loop)` uses the

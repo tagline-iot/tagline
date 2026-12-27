@@ -8,7 +8,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const TenantId = @import("tenant_id.zig").TenantId;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const Tag = struct {
     tenant: TenantId,

@@ -90,11 +90,11 @@ const Radio = struct {
         return ok("outcome", DownlinkTx.recordOutcome(self.db, self.arena, s.alpha, attempt_id, now_ms, now_mono_ms, result));
     }
 
-    fn commitWith(self: Radio, plan: DownlinkTx.Plan, version: i64, claimed: DownlinkTx.Claimed, counter: i64) @import("../../../../lib/result.zig").Result(DownlinkTx.Committed, store.Error) {
+    fn commitWith(self: Radio, plan: DownlinkTx.Plan, version: i64, claimed: DownlinkTx.Claimed, counter: i64) @import("compat").Result(DownlinkTx.Committed, store.Error) {
         return DownlinkTx.commitAttempt(self.db, self.arena, s.alpha, claimed.id, .{ .id = s.activation, .expected_version = s.revision(version) }, counter, "downlink radio bytes", plan, now_ms, 20);
     }
 
-    fn commit(self: Radio, version: i64, claimed: DownlinkTx.Claimed, counter: i64) @import("../../../../lib/result.zig").Result(DownlinkTx.Committed, store.Error) {
+    fn commit(self: Radio, version: i64, claimed: DownlinkTx.Claimed, counter: i64) @import("compat").Result(DownlinkTx.Committed, store.Error) {
         return self.commitWith(self.plan, version, claimed, counter);
     }
 

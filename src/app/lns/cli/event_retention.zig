@@ -64,7 +64,7 @@ pub const Worker = struct {
         }
     }
 
-    fn run(request: *Request, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(i64, Store.Error) {
+    fn run(request: *Request, db: *Store.T) anyerror!@import("compat").Result(i64, Store.Error) {
         return Store.pruneApplicationEvents(db, request.arena.allocator(), request.cutoff, batch_size) catch .{ .err = .unavailable };
     }
 

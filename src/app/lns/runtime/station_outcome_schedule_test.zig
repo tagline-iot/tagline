@@ -3,7 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const core = @import("../../../lib/async/async_core.zig");
+const core = @import("uv").async_core;
 const Actors = @import("../../../lib/actor.zig");
 const Harness = @import("../../../lib/actor/test/harness.zig");
 const Domain = @import("../domain.zig");
@@ -19,7 +19,7 @@ const Schema = @import("../store/test/schema_test.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const StationHarness = @import("../station_server/test/station_tls_fixture.zig");
 const StationServer = @import("../station_server.zig");
-const Bs = @import("../../../lib/lorawan/basic_station.zig");
+const Bs = @import("lorawan").basic_station;
 
 const gpa = testing.allocator;
 const async_gpa = std.heap.page_allocator;
@@ -110,7 +110,7 @@ const AsyncOutcome = struct {
     result: ?OutcomeOp.Outcome = null,
     completed: std.atomic.Value(bool) = .init(false),
 
-    fn run(self: *@This(), db: *Db) anyerror!@import("../../../lib/result.zig").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
+    fn run(self: *@This(), db: *Db) anyerror!@import("compat").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
         return Store.DownlinkTx.recordOutcomeFromGateway(db, self.arena.allocator(), self.gateway, self.attempt_id, 10, 60, self.outcome);
     }
 

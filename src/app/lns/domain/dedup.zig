@@ -7,7 +7,7 @@
 //! bytes from the caller.
 
 const std = @import("std");
-const Uplink = @import("../../../lib/lorawan/gateway_core.zig").Uplink;
+const Uplink = @import("lorawan").gateway_core.Uplink;
 
 pub const Reception = struct { uplink: Uplink, received_mono_ns: i64 };
 

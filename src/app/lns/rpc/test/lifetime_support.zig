@@ -7,7 +7,7 @@ const ApiError = @import("../api_error.zig").ApiError;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const JoinClient = @import("../../join_client.zig");
 const RequestContext = @import("../request_context.zig");
-const Result = @import("../../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const ServiceEnv = @import("../service_env.zig").ServiceEnv;
 const Store = @import("../../store.zig");
 const join_support = @import("../../join/test/support.zig");
@@ -15,7 +15,7 @@ const observability = @import("../../../../lib/observability.zig");
 const schema_test = @import("../../store/test/schema_test.zig");
 const store_support = @import("../../store/test/support.zig");
 const uv = @import("uv");
-const uv_runtime = @import("../../../../lib/async/uv_runtime.zig");
+const uv_runtime = @import("uv").runtime;
 
 /// A connection whose peer has gone, so that nothing is sent.
 pub const Call = struct {

@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
+const GatewayCore = @import("lorawan").gateway_core;
 const Station = @import("../station_server.zig");
 const Domain = @import("../domain.zig");
 

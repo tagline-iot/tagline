@@ -15,13 +15,13 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../async/async_core.zig");
+const core = @import("uv").async_core;
 const actor_mod = @import("actor.zig");
 const context_mod = @import("context.zig");
 const mailbox_mod = @import("mailbox.zig");
 const Scope = @import("scope.zig");
 const log = @import("log.zig");
-const result_mod = @import("../result.zig");
+const result_mod = @import("compat");
 const List = std.DoublyLinkedList;
 
 const ExitReason = actor_mod.ExitReason;
@@ -142,7 +142,7 @@ pub const Decision = union(enum) {
             .resume_child => try w.writeAll("resume"),
             .restart_child => |r| {
                 try w.print("restart (attempt {d}, after ", .{r.attempt});
-                try @import("../compat/ocaml_fmt.zig").writeG(w, r.delay, 6);
+                try @import("compat").ocaml_fmt.writeG(w, r.delay, 6);
                 try w.writeAll("s)");
             },
             .stop_child => try w.writeAll("stop"),

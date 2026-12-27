@@ -17,7 +17,7 @@ const StoreCall = StoreCallModule.StoreCall;
 const Network = @import("network.zig").Network;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 pub const Write = struct { name: []const u8, net_id: []const u8, region: Common.Region, rx1_delay: i64, rx2_delay: i64, rx2_frequency_hz: i64, rx2_data_rate: i64, enabled: bool };

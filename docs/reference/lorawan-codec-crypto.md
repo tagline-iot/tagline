@@ -4,7 +4,7 @@
 [Docs](../README.md) · [All contents](../CONTENTS.md) · [Section index](README.md)
 <!-- docs-nav:end -->
 
-The pure protocol boundary is implemented in `src/lib/lorawan`. Codec parsers
+The pure protocol boundary is implemented in the `lorawan` package (`lorawan/src`). Codec parsers
 borrow their input for the duration of the returned value; builders write only
 to caller-provided output after validating the complete request. Crypto
 functions copy no key or input pointer into persistent state.

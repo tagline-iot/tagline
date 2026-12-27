@@ -3,11 +3,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../lib/result.zig").Result;
-const Gwmp = @import("../../lib/lorawan/gwmp/gwmp.zig");
-const Json = @import("../../lib/lorawan/gwmp/gwmp_json.zig");
-const UdpUplink = @import("../../lib/lorawan/gwmp/udp_uplink.zig");
-const Core = @import("../../lib/lorawan/gateway_core.zig");
+const Result = @import("compat").Result;
+const Gwmp = @import("lorawan").gwmp;
+const Json = @import("lorawan").gwmp_json;
+const UdpUplink = @import("lorawan").udp_uplink;
+const Core = @import("lorawan").gateway_core;
 const Domain = @import("domain.zig");
 
 pub fn gatewayId(eui: Gwmp.GatewayEui) i64 {

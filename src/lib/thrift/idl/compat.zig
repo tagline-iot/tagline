@@ -4,7 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ast = @import("ast.zig");
 const Resolver = @import("validate.zig").Resolver;
-const filename = @import("../../compat/filename.zig");
+const filename = @import("compat").filename;
 
 pub const Entry = struct { key: []const u8, document: *const ast.Document };
 

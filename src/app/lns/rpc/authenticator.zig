@@ -21,7 +21,7 @@ const StoreCall = @import("store_call.zig").StoreCall;
 const StringListJson = @import("string_list_json.zig");
 const Timestamp = @import("timestamp.zig");
 const Rows = store.Rows;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const observability = @import("../../../lib/observability.zig");
 
 pub const Time = struct {

@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("../../../lib/async/async_core.zig");
+const AsyncCore = @import("uv").async_core;
 const Db = @import("../../../lib/db/lns_storage/db.zig");
 const DbQuery = @import("../../../lib/db/lns_storage/query.zig");
 const domain = @import("../domain.zig");
@@ -22,7 +22,7 @@ const Traffic = @import("traffic.zig").Traffic;
 const TrafficRead = @import("traffic_read.zig");
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 const poll_stream = "application-events";

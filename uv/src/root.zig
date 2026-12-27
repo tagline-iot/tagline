@@ -11,6 +11,14 @@ const std = @import("std");
 const c = @import("uv_c");
 const lw = @import("lw_uv_c");
 
+/// Task queue, promises, streams, semaphores and clocks for callback code on
+/// one thread. Independent of libuv; `runtime` drives them from a loop.
+pub const async_core = @import("async_core.zig");
+/// Runs an `async_core` task queue and clock on a `Loop`.
+pub const runtime = @import("runtime.zig");
+/// Tells a process when its parent closes its stdin.
+pub const stdin = @import("stdin.zig");
+
 pub const Error = error{
     AddressInUse,
     ConnectionClosed,
@@ -905,6 +913,12 @@ fn closeHandle(comptime Handle: type, handle: Handle, comptime on_closed: ?fn (H
     const raw: *c.uv_handle_t = @ptrCast(handle.handle);
     if (c.uv_is_closing(raw) != 0) return;
     c.uv_close(raw, if (on_closed == null) null else Wrapper.callback);
+}
+
+test {
+    std.testing.refAllDecls(async_core);
+    std.testing.refAllDecls(runtime);
+    std.testing.refAllDecls(stdin);
 }
 
 test "a timer fires once and the loop then ends" {

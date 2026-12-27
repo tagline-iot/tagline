@@ -9,10 +9,10 @@
 //! actor, or the supervisor — has been destroyed.
 
 const std = @import("std");
-const core = @import("../async/async_core.zig");
+const core = @import("uv").async_core;
 const mailbox_mod = @import("mailbox.zig");
 const DeadLetters = @import("dead_letters.zig");
-const result_mod = @import("../result.zig");
+const result_mod = @import("compat");
 const List = std.DoublyLinkedList;
 
 pub const SendError = enum {

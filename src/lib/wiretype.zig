@@ -11,4 +11,4 @@ pub const DescriptorError = @import("wiretype/descriptor_error.zig");
 pub const Interp = @import("wiretype/interp.zig");
 pub const Schema = @import("wiretype/schema.zig");
 pub const derive = @import("wiretype/derive.zig");
-pub const Result = @import("result.zig").Result;
+pub const Result = @import("compat").Result;

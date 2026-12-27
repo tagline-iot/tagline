@@ -5,9 +5,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const json = @import("../compat/yojson.zig");
+const json = @import("compat").yojson;
 const DescriptorError = @import("descriptor_error.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 const Frame = union(enum) {
     array: std.ArrayList(json.Value),

@@ -7,8 +7,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../lib/result.zig").Result;
-const Session = @import("../../lib/lorawan/gwmp/udp_session.zig");
+const Result = @import("compat").Result;
+const Session = @import("lorawan").udp_session;
 const logger = @import("../../lib/logger.zig");
 const Eui64 = @import("domain.zig").Eui64;
 const Store = @import("store.zig");

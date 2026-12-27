@@ -26,14 +26,14 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
-const yojson = @import("../compat/yojson.zig");
+const yojson = @import("compat").yojson;
 const Schema = @import("schema.zig");
 const Value = @import("value.zig").Value;
 const Interp = @import("interp.zig");
 const DecodeError = @import("decode_error.zig");
 const EncodeError = @import("encode_error.zig");
 const DescriptorError = @import("descriptor_error.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const Endian = enum { big, little };
 pub const Order = enum { msb_first, lsb_first };

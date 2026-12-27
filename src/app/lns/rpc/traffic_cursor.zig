@@ -7,7 +7,7 @@ const HmacSha256 = std.crypto.auth.hmac.sha2.HmacSha256;
 const ApiError = @import("api_error.zig").ApiError;
 const Common = @import("common.zig").Common;
 const Validate = @import("validate.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const TrafficCursor = struct {
     /// Borrowed stable server key. It is never logged or returned.

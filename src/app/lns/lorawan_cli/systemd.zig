@@ -10,9 +10,9 @@
 
 const std = @import("std");
 const unix = @import("unix.zig");
-const sd = @import("../../../lib/lorawan/gwmp/sd_daemon.zig");
+const sd = @import("../../../lib/sd_daemon.zig");
 const logger = @import("../../../lib/logger.zig");
-const ocaml_parse = @import("../../../lib/compat/ocaml_parse.zig");
+const ocaml_parse = @import("compat").ocaml_parse;
 
 pub const log_source = "lorawan.systemd";
 

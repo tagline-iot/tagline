@@ -5,7 +5,7 @@
 
 const Schema = @import("schema.zig");
 const bits_ = @import("cursor_bits.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 const Reader = @This();
 

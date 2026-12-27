@@ -17,7 +17,7 @@ const StoreCall = StoreCallModule.StoreCall;
 const Apps = @import("applications.zig").Applications;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 pub const Write = struct { name: []const u8, description: ?[]const u8, enabled: bool };

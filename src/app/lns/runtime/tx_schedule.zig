@@ -3,11 +3,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../../../lib/async/async_core.zig");
+const core = @import("uv").async_core;
 const Actors = @import("../../../lib/actor.zig");
 const Domain = @import("../domain.zig");
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
-const Airtime = @import("../../../lib/lorawan/region/airtime.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const Airtime = @import("lorawan").region.Airtime;
 
 pub const Decision = enum { reserved, busy, unavailable };
 pub const Interval = Domain.TxReservation.Interval;

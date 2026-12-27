@@ -4,7 +4,7 @@
 //!
 //! Port of lib/lns_domain/class_c.ml.
 
-const Eu868 = @import("../../../lib/lorawan/region.zig").Eu868;
+const Eu868 = @import("lorawan").region.Eu868;
 const TxReservation = @import("tx_reservation.zig");
 const JoinPolicy = @import("join_policy.zig");
 

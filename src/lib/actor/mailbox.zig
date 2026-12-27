@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../async/async_core.zig");
+const core = @import("uv").async_core;
 
 pub const Overflow = enum {
     /// A send at capacity fails with `mailbox_full`. The default.

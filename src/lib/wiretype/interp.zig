@@ -11,7 +11,7 @@ const Value = @import("value.zig").Value;
 const DecodeError = @import("decode_error.zig");
 const EncodeError = @import("encode_error.zig");
 const encode_ = @import("encode.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 /// The raw value tree, scalar leaves in traversal order, and the length of
 /// the decoded prefix.

@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const core = @import("../../async/async_core.zig");
+const core = @import("uv").async_core;
 const M = @import("../mailbox.zig");
 const MB = M.Mailbox(i64);
 const R = MB.Result;

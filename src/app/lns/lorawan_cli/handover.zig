@@ -18,14 +18,14 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const unix = @import("unix.zig");
-const gateway_snapshot = @import("../../../lib/lorawan/gwmp/gateway_snapshot.zig");
+const gateway_snapshot = @import("lorawan").gateway_snapshot;
 
 pub const max_bytes = gateway_snapshot.max_snapshot_bytes;
 pub const snapshot_name = "gateways.snapshot";
 pub const lock_name = "active.lock";
 
 /// A failure message, or nothing.
-pub const Message = @import("../../../lib/compat/message.zig").Message(512);
+pub const Message = @import("compat").message.Message(512);
 
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;

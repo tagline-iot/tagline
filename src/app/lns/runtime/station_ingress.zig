@@ -5,7 +5,7 @@ const Server = @import("../station_server.zig");
 const Ingress = @import("uplink_ingress.zig").Ingress;
 const Ingested = @import("uplink_ingress.zig").Ingested;
 const Completion = @import("uplink_ingress.zig").Completion;
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
+const GatewayCore = @import("lorawan").gateway_core;
 
 pub const MonotonicNow = struct {
     context: *anyopaque,

@@ -8,8 +8,8 @@ const Allocator = std.mem.Allocator;
 const Schema = @import("schema.zig");
 const Reader = @import("reader.zig");
 const bits_ = @import("cursor_bits.zig");
-const Buffer = @import("../compat/buffer.zig");
-const Result = @import("../result.zig").Result;
+const Buffer = @import("compat").buffer;
+const Result = @import("compat").Result;
 
 const Writer = @This();
 

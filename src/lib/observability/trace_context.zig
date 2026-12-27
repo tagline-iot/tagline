@@ -10,7 +10,7 @@
 //! decoder's input.
 
 const std = @import("std");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 const TraceContext = @This();
 

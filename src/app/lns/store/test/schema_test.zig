@@ -8,7 +8,7 @@ const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
-const gateway_core = @import("../../../../lib/lorawan/gateway_core.zig");
+const gateway_core = @import("lorawan").gateway_core;
 const store = @import("../../store.zig");
 const schema = @import("../schema.zig");
 const rows = @import("../rows.zig");
@@ -18,7 +18,7 @@ const check = support.check;
 const ok = support.ok;
 const UplinkTx = store.UplinkTx;
 const Revision = domain.Revision;
-const Result = @import("../../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const fixture =
     \\INSERT INTO tenants (tenant_id,name) VALUES ('alpha','Alpha'), ('beta','Beta');

@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const Decimal = []const u8;
 

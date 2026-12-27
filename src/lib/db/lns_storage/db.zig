@@ -22,8 +22,8 @@
 const std = @import("std");
 const sqlite = @import("sqlite");
 const c = sqlite.c;
-const Result = @import("../../result.zig").Result;
-const filename = @import("../../compat/filename.zig");
+const Result = @import("compat").Result;
+const filename = @import("compat").filename;
 
 /// An inline, truncated message so errors never borrow freed memory.
 pub const Message = struct {

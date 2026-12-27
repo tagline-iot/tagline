@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../result.zig").Result;
+const Result = @import("compat").Result;
 const ast = @import("ast.zig");
 const Diagnostic = @import("diagnostic.zig");
 const Lexer = @import("lexer.zig");

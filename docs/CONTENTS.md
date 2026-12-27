@@ -5388,6 +5388,12 @@ Path: `docs/reference/workflows.md`
 
 </details>
 
+## compat
+
+### [compat](../compat/README.md)
+
+Path: `compat/README.md`
+
 ## kvstore
 
 ### [zig-kvstore](../kvstore/README.md)
@@ -5404,6 +5410,12 @@ Path: `kvstore/README.md`
 - [Recovery and performance validation](../kvstore/README.md#recovery-and-performance-validation)
 
 </details>
+
+## lorawan
+
+### [lorawan](../lorawan/README.md)
+
+Path: `lorawan/README.md`
 
 ## quickjs
 

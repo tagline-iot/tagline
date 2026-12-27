@@ -11,10 +11,10 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
-const Bs = @import("../../../../lib/lorawan/basic_station.zig");
-const G = @import("../../../../lib/lorawan/gateway_core.zig");
-const core = @import("../../../../lib/async/async_core.zig");
-const Runtime = @import("../../../../lib/async/uv_runtime.zig").Runtime;
+const Bs = @import("lorawan").basic_station;
+const G = @import("lorawan").gateway_core;
+const core = @import("uv").async_core;
+const Runtime = @import("uv").runtime.Runtime;
 const Server = @import("../../station_server.zig");
 const Service = Server.Service;
 

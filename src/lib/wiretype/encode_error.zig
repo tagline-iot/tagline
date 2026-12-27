@@ -4,7 +4,7 @@
 //! Port of lib/wiretype/encode_error.ml.
 
 const std = @import("std");
-const ocaml_fmt = @import("../compat/ocaml_fmt.zig");
+const ocaml_fmt = @import("compat").ocaml_fmt;
 
 pub const Kind = enum {
     unknown_path,

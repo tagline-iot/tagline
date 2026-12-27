@@ -9,12 +9,12 @@
 //! are expired at startup and every second.
 
 const std = @import("std");
-const StdinWatcher = @import("../../../lib/uv_stdin.zig").Watcher;
+const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const wire = @import("../../../lib/thrift/wire.zig");
 const transport = @import("../../../lib/thrift/transport.zig");
-const uv_runtime = @import("../../../lib/async/uv_runtime.zig");
+const uv_runtime = @import("uv").runtime;
 const O = @import("../../../lib/observability.zig");
 const logs = @import("../../../lib/observability/logs.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;

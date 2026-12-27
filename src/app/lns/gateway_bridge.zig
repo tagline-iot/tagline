@@ -3,13 +3,13 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../../lib/async/async_core.zig");
+const core = @import("uv").async_core;
 const uv = @import("uv");
-const GatewayCore = @import("../../lib/lorawan/gateway_core.zig");
-const Gwmp = @import("../../lib/lorawan/gwmp/gwmp.zig");
-const Json = @import("../../lib/lorawan/gwmp/gwmp_json.zig");
-const ListenerMod = @import("../../lib/lorawan/gwmp/udp_listener.zig");
-const Session = @import("../../lib/lorawan/gwmp/udp_session.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const Gwmp = @import("lorawan").gwmp;
+const Json = @import("lorawan").gwmp_json;
+const ListenerMod = @import("../../lib/gwmp/udp_listener.zig");
+const Session = @import("lorawan").udp_session;
 const Route = @import("gateway_route.zig");
 const Domain = @import("domain.zig");
 const logger = @import("../../lib/logger.zig");
@@ -358,7 +358,7 @@ pub const Bridge = struct {
         }
     }
 
-    fn runAck(request: *AckRequest, db: *Store.T) anyerror!@import("../../lib/result.zig").Result(bool, void) {
+    fn runAck(request: *AckRequest, db: *Store.T) anyerror!@import("compat").Result(bool, void) {
         var arena_state = std.heap.ArenaAllocator.init(request.gpa);
         defer arena_state.deinit();
         return switch (Store.DownlinkTx.recordOutcome(db, arena_state.allocator(), request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome)) {

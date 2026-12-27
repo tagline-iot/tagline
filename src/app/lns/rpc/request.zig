@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("../../../lib/async/async_core.zig");
+const AsyncCore = @import("uv").async_core;
 const ApiError = @import("api_error.zig");
 const AuthLimit = @import("auth_limit.zig");
 const Authenticator = @import("authenticator.zig").Authenticator;
@@ -12,7 +12,7 @@ const Common = @import("common.zig").Common;
 const Principal = @import("principal.zig").Principal;
 const RequestContext = @import("request_context.zig");
 const Scope = @import("scope.zig").Scope;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const observability = @import("../../../lib/observability.zig");
 const RpcLog = @import("log.zig");
 

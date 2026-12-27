@@ -2,7 +2,7 @@
 //!
 //! Port of lib/lns_domain/join_policy.ml.
 
-const Eu868 = @import("../../../lib/lorawan/region.zig").Eu868;
+const Eu868 = @import("lorawan").region.Eu868;
 
 pub const Error = error{
     DevNonceOutOfRange,

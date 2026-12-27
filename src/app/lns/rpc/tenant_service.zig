@@ -17,7 +17,7 @@ const StoreCall = StoreCallModule.StoreCall;
 const Timestamp = @import("timestamp.zig");
 const Tenancy = @import("tenancy.zig").Tenancy;
 const Validate = @import("validate.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 const Method = enum { list, get, update, delete, bootstrap };

@@ -3,8 +3,8 @@
 const std = @import("std");
 const testing = std.testing;
 const gpa = testing.allocator;
-const Bs = @import("../../../../lib/lorawan/basic_station.zig");
-const Eu868 = @import("../../../../lib/lorawan/region.zig").Eu868;
+const Bs = @import("lorawan").basic_station;
+const Eu868 = @import("lorawan").region.Eu868;
 const Builder = @import("../../station_server.zig").RouterConfig;
 
 fn encoded(beacon_enabled: bool) ![]u8 {

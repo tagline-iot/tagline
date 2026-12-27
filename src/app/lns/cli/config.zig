@@ -3,10 +3,10 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Domain = @import("../domain.zig");
 const Station = @import("../station_server.zig");
-const Ipaddr = @import("../../../lib/compat/ipaddr.zig");
+const Ipaddr = @import("compat").ipaddr;
 
 pub const IpAddress = Ipaddr.Ip;
 pub const Endpoint = struct { host: IpAddress, port: u16 };

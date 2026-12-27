@@ -54,7 +54,7 @@ const Submitted = struct {
     operation: *WorkerOp,
     owned_payload: []u8,
 
-    fn run(self: *Submitted, db: *Store.T) Allocator.Error!@import("../../../lib/result.zig").Result(Pipeline.Outcome, void) {
+    fn run(self: *Submitted, db: *Store.T) Allocator.Error!@import("compat").Result(Pipeline.Outcome, void) {
         return .{ .ok = try Pipeline.process(
             self.request.arena,
             db,
@@ -96,7 +96,7 @@ const Submitted = struct {
         arena: std.heap.ArenaAllocator,
         operation: *DiscoveryOp,
 
-        fn run(self: *Discovery, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(?ClassC.Work, Store.Error) {
+        fn run(self: *Discovery, db: *Store.T) anyerror!@import("compat").Result(?ClassC.Work, Store.Error) {
             return ClassC.queued(self.arena.allocator(), db, self.accepted.candidate.tenant_id, self.accepted.candidate.dev_eui, self.accepted.candidate.activation_id, self.submitted.now_ms);
         }
 
@@ -226,7 +226,7 @@ pub const Ingress = struct {
 
     /// Add one validated radio observation, first emitting windows already
     /// due at its monotonic receive time.
-    pub fn ingest(self: *Ingress, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64, completion: Completion) Ingested {
+    pub fn ingest(self: *Ingress, uplink: @import("lorawan").gateway_core.Uplink, received_mono_ns: i64, completion: Completion) Ingested {
         const payload = self.gpa.dupe(u8, uplink.phy_payload) catch return .dropped_allocation_failure;
         return self.ingestOwned(uplink, payload, received_mono_ns, completion);
     }
@@ -236,7 +236,7 @@ pub const Ingress = struct {
     /// by an aggregate regardless of the result.
     pub fn ingestOwned(
         self: *Ingress,
-        uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink,
+        uplink: @import("lorawan").gateway_core.Uplink,
         owned_payload: []u8,
         received_mono_ns: i64,
         completion: Completion,
@@ -298,7 +298,7 @@ pub const Ingress = struct {
             completion.call(completion.context, .{ .worker_failed = err });
             return;
         };
-        const phy = @import("../../../lib/lorawan/codec/phy_payload.zig").decode(null, logical.phy_payload);
+        const phy = @import("lorawan").codec.PhyPayload.decode(null, logical.phy_payload);
         if (phy == .ok and phy.ok.payload == .join_request) {
             completion.call(completion.context, .{ .join_requested = .{ .logical = logical, .correlation_id = metadata.correlation_id } });
             return;

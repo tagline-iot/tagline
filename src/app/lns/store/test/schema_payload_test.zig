@@ -241,7 +241,7 @@ const Uplinks = struct {
     arena: Allocator,
     db: *Db,
 
-    fn accept(self: Uplinks, phy_payload: []const u8, fcnt: i64, correlation: i64, payload: ?UplinkTx.ApplicationPayload) !@import("../../../../lib/result.zig").Result(UplinkTx.Accepted, store.Error) {
+    fn accept(self: Uplinks, phy_payload: []const u8, fcnt: i64, correlation: i64, payload: ?UplinkTx.ApplicationPayload) !@import("compat").Result(UplinkTx.Accepted, store.Error) {
         var fr = try s.frame(self.arena, fcnt, correlation);
         fr.phy_payload = phy_payload;
         fr.application_payload = payload;

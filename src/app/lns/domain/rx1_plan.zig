@@ -3,8 +3,8 @@
 //!
 //! Port of lib/lns_domain/rx1_plan.ml.
 
-const gateway_core = @import("../../../lib/lorawan/gateway_core.zig");
-const Eu868 = @import("../../../lib/lorawan/region.zig").Eu868;
+const gateway_core = @import("lorawan").gateway_core;
+const Eu868 = @import("lorawan").region.Eu868;
 
 pub const Kind = enum { data, join_accept };
 

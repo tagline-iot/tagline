@@ -7,7 +7,7 @@ const Config = @import("../cli/config.zig");
 const Credentials = @import("../station_credentials.zig");
 const Server = @import("../station_server.zig");
 const uv = @import("uv");
-const Bs = @import("../../../lib/lorawan/basic_station.zig");
+const Bs = @import("lorawan").basic_station;
 
 pub const Error = Allocator.Error || error{
     InvalidConfiguration,

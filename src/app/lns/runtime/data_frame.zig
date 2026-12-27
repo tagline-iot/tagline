@@ -3,10 +3,10 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
-const Phy = @import("../../../lib/lorawan/codec.zig").PhyPayload;
-const Mac = @import("../../../lib/lorawan/codec/mac_command.zig");
-const Crypto = @import("../../../lib/lorawan/crypto.zig");
+const Result = @import("compat").Result;
+const Phy = @import("lorawan").codec.PhyPayload;
+const Mac = @import("lorawan").codec.MacCommand;
+const Crypto = @import("lorawan").crypto;
 const FcntUp = @import("../domain/fcnt_up.zig");
 const DevAddr = @import("../domain/dev_addr.zig");
 

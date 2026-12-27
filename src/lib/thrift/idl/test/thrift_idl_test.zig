@@ -8,7 +8,7 @@ const idl = @import("../../idl.zig");
 const Ast = idl.Ast;
 const Parser = idl.Parser;
 const Validate = idl.Validate;
-const Result = @import("../../../result.zig").Result;
+const Result = @import("compat").Result;
 
 const fixture_names = [_][]const u8{
     "annotation",          "common",                "const",                "cpp_include",

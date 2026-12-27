@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-pub const json = @import("../../compat/yojson.zig");
+pub const json = @import("compat").yojson;
 
 pub const files = [_]struct { name: []const u8, bytes: []const u8 }{
     .{ .name = "descriptors.json", .bytes = @embedFile("vectors/descriptors.json") },

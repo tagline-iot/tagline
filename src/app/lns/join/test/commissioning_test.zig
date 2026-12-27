@@ -22,19 +22,19 @@ const Ops = struct {
     arena: Allocator,
     db: *Db,
 
-    fn prepare(self: Ops, request_id: []const u8) @import("../../../../lib/result.zig").Result(C.Credential, C.Error) {
+    fn prepare(self: Ops, request_id: []const u8) @import("compat").Result(C.Credential, C.Error) {
         return C.prepareCredential(self.db, self.arena, request_id, tenant_id, dev_eui, join_eui, &app_key);
     }
 
-    fn activate(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("../../../../lib/result.zig").Result(C.Credential, C.Error) {
+    fn activate(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("compat").Result(C.Credential, C.Error) {
         return C.activateCredential(self.db, self.arena, request_id, tenant_id, dev_eui, credential_ref);
     }
 
-    fn delete(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("../../../../lib/result.zig").Result(void, C.Error) {
+    fn delete(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("compat").Result(void, C.Error) {
         return C.deleteCredential(self.db, self.arena, false, request_id, tenant_id, dev_eui, credential_ref);
     }
 
-    fn requireActive(self: Ops, credential_ref: []const u8) @import("../../../../lib/result.zig").Result(void, C.Error) {
+    fn requireActive(self: Ops, credential_ref: []const u8) @import("compat").Result(void, C.Error) {
         return C.requireActive(self.db, self.arena, tenant_id, dev_eui, join_eui, credential_ref);
     }
 };

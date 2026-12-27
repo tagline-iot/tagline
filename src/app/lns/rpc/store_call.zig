@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const store = @import("../store.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const observability = @import("../../../lib/observability.zig");
 const ApiError = @import("api_error.zig").ApiError;
 const domain = @import("../domain.zig");

@@ -6,7 +6,7 @@ const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const domain = @import("../../domain.zig");
 const management = @import("../management.zig");
 const support = @import("support.zig");
-const Result = @import("../../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 const Error = management.Error;
 const Tenant = management.Tenant;

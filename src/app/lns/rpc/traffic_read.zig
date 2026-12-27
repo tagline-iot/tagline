@@ -5,7 +5,7 @@ const Db = @import("../../../lib/db/lns_storage/db.zig");
 const StorageQuery = @import("../../../lib/db/lns_storage/query.zig");
 const ApiError = @import("api_error.zig").ApiError;
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 /// Map any protected storage error to the traffic API's unavailable error.
 pub fn query(db: *Db, comptime T: type, result: anyerror!T) Result(T, ApiError) {

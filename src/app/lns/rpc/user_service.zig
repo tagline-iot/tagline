@@ -21,9 +21,9 @@ const Validate = @import("validate.zig");
 const StringListJson = @import("string_list_json.zig");
 const Timestamp = @import("timestamp.zig");
 const Scope = @import("scope.zig").Scope;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
-const Yojson = @import("../../../lib/compat/yojson.zig");
+const Yojson = @import("compat").yojson;
 
 const Method = enum { list, get, create, update, delete };
 const rpc_names = .{ .list = "listUsers", .get = "getUser", .create = "createUser", .update = "updateUser", .delete = "deleteUser" };

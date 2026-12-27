@@ -6,14 +6,14 @@ const Domain = @import("../domain.zig");
 const Store = @import("../store.zig");
 const Station = @import("../station_server.zig");
 const GatewayBridge = @import("../gateway_bridge.zig").Bridge;
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
+const GatewayCore = @import("lorawan").gateway_core;
 const Handoff = @import("station_join_handoff.zig");
 const JC = @import("../join_client.zig");
 const Join = JC.Join;
 const TxSchedule = @import("tx_schedule.zig");
-const Clock = @import("../../../lib/async/async_core.zig").Clock;
-const Result = @import("../../../lib/result.zig").Result;
-const Phy = @import("../../../lib/lorawan/codec/phy_payload.zig");
+const Clock = @import("uv").async_core.Clock;
+const Result = @import("compat").Result;
+const Phy = @import("lorawan").codec.PhyPayload;
 
 pub const Coordinator = struct {
     gpa: Allocator,

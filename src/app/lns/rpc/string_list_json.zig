@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const yojson = @import("../../../lib/compat/yojson.zig");
+const yojson = @import("compat").yojson;
 
 pub fn encode(arena: Allocator, values: []const []const u8) Allocator.Error![]const u8 {
     const items = try arena.alloc(yojson.Value, values.len);

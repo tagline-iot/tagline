@@ -20,7 +20,7 @@ const StoreCall = StoreCallModule.StoreCall;
 const Network = @import("network.zig").Network;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 pub const Write = Store.Management.Gateways.Write;

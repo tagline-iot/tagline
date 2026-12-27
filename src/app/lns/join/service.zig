@@ -13,7 +13,7 @@ const Allocator = std.mem.Allocator;
 const wire = @import("../../../lib/thrift/wire.zig");
 const observability = @import("../../../lib/observability.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const domain = @import("../domain.zig");
 const C = @import("commissioning.zig");
 

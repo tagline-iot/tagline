@@ -4,6 +4,12 @@
     .fingerprint = 0x9da1370e0f1cabde,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
+        .lorawan = .{
+            .path = "lorawan",
+        },
+        .compat = .{
+            .path = "compat",
+        },
         .uv = .{
             .path = "uv",
         },

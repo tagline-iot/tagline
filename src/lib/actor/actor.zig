@@ -32,7 +32,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../async/async_core.zig");
+const core = @import("uv").async_core;
 const mailbox_mod = @import("mailbox.zig");
 const behavior = @import("behavior.zig");
 const actor_ref = @import("actor_ref.zig");

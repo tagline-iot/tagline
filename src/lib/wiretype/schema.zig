@@ -6,11 +6,11 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const json = @import("../compat/yojson.zig");
+const json = @import("compat").yojson;
 const Decimal = @import("decimal.zig");
 const DescriptorError = @import("descriptor_error.zig");
 const descriptor_json = @import("descriptor_json.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const ByteOrder = enum { big, little };
 pub const BitOrder = enum { msb_first, lsb_first };

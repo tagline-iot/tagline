@@ -11,7 +11,7 @@ const s = @import("schema_test.zig");
 const check = support.check;
 const ok = support.ok;
 const JoinTx = store.JoinTx;
-const Result = @import("../../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 fn response(arena: Allocator, activation_id: i64, address: i64) !JoinTx.Accepted {
     const fingerprint = try arena.alloc(u8, 32);

@@ -122,7 +122,7 @@ fn vector(a: Allocator, name: []const u8, schema: *const W.Schema, case: J) !voi
     else blk: {
         var buf: std.Io.Writer.Allocating = .init(a);
         try buf.writer.print("{s} at ", .{V.str(err, "code")});
-        try @import("../../compat/ocaml_fmt.zig").writeEscapedString(&buf.writer, V.str(err, "path"));
+        try @import("compat").ocaml_fmt.writeEscapedString(&buf.writer, V.str(err, "path"));
         break :blk buf.written();
     };
     const leaves = try inputs(a, case);

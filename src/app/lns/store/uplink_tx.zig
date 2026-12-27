@@ -18,7 +18,7 @@ const Revision = domain.Revision;
 const Eui64 = domain.Eui64;
 const DevAddr = domain.DevAddr;
 const PayloadSchemaRef = domain.PayloadSchemaRef;
-const gateway_core = @import("../../../lib/lorawan/gateway_core.zig");
+const gateway_core = @import("lorawan").gateway_core;
 const Uplink = gateway_core.Uplink;
 
 pub const ActivationRef = struct { id: ActivationId, expected_version: Revision };

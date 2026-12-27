@@ -5,7 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Domain = @import("domain.zig");
 const unix = @import("lorawan_cli/unix.zig");
-const Result = @import("../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const max_entries = 4096;
 pub const max_bytes = max_entries * 82;

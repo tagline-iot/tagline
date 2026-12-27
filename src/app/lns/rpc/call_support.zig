@@ -14,7 +14,7 @@ const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const StoreCallModule = @import("store_call.zig");
 const StoreCall = StoreCallModule.StoreCall;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 /// Create the state of a call. It keeps the call until `maybeDestroy`.
 pub fn allocate(comptime State: type, service: anytype, responder: anytype, method: anytype) Allocator.Error!*State {

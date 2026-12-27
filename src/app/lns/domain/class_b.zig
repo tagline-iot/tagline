@@ -3,7 +3,7 @@
 //! Port of lib/lns_domain/class_b.ml.
 
 const std = @import("std");
-const MacCommand = @import("../../../lib/lorawan/codec.zig").MacCommand;
+const MacCommand = @import("lorawan").codec.MacCommand;
 
 const us_per_second: i64 = 1_000_000;
 

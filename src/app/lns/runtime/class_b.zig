@@ -3,14 +3,14 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const Fault = @import("../../../lib/db/lns_storage.zig").Query.Fault;
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
-const Eu868 = @import("../../../lib/lorawan/region/eu868.zig");
-const PingSlot = @import("../../../lib/lorawan/crypto/ping_slot.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const Eu868 = @import("lorawan").region.Eu868;
+const PingSlot = @import("lorawan").crypto.PingSlot;
 const TxSchedule = @import("tx_schedule.zig");
 
 const GpsTime = Domain.ClassB.GpsTime;

@@ -15,8 +15,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-pub const Result = @import("../result.zig").Result;
-pub const Buffer = @import("../compat/buffer.zig");
+pub const Result = @import("compat").Result;
+pub const Buffer = @import("compat").buffer;
 
 pub const WireType = enum {
     bool,

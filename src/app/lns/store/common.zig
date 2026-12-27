@@ -7,7 +7,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 pub const Db = @import("../../../lib/db/lns_storage.zig").Db;
 pub const Data = Db.Data;
-pub const Result = @import("../../../lib/result.zig").Result;
+pub const Result = @import("compat").Result;
 pub const domain = @import("../domain.zig");
 const TenantId = domain.TenantId;
 const ActivationId = domain.ActivationId;
@@ -100,7 +100,7 @@ pub fn jsonString(db: *Db, arena: Allocator, value: yojson.Value) Fault![]const 
     };
 }
 
-pub const yojson = @import("../../../lib/compat/yojson.zig");
+pub const yojson = @import("compat").yojson;
 
 pub const session_source = " FROM device_sessions s JOIN device_activations a USING (tenant_id, " ++
     "activation_id) JOIN devices d ON d.tenant_id = s.tenant_id AND d.dev_eui = " ++
@@ -204,7 +204,7 @@ pub fn markAck(db: *Db, arena: Allocator, tenant_id: []const u8, activation: Act
 }
 
 /// OCaml `data_rate`: "SF<sf>BW<kHz>" or the FSK bit rate.
-pub fn dataRateText(arena: Allocator, rate: @import("../../../lib/lorawan/gateway_core.zig").DataRate) Allocator.Error![]const u8 {
+pub fn dataRateText(arena: Allocator, rate: @import("lorawan").gateway_core.DataRate) Allocator.Error![]const u8 {
     return switch (rate) {
         .lora => |l| std.fmt.allocPrint(arena, "SF{d}BW{d}", .{ l.spreading_factor, @divTrunc(l.bandwidth_hz, 1000) }),
         .fsk => |f| decimal(arena, f.bitrate),

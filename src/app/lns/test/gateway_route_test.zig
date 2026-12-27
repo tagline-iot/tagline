@@ -2,8 +2,8 @@
 
 const std = @import("std");
 const testing = std.testing;
-const Json = @import("../../../lib/lorawan/gwmp/gwmp_json.zig");
-const Core = @import("../../../lib/lorawan/gateway_core.zig");
+const Json = @import("lorawan").gwmp_json;
+const Core = @import("lorawan").gateway_core;
 const Route = @import("../gateway_route.zig");
 
 fn expectEncoded(downlink: Core.Downlink, expected: []const []const u8) !void {

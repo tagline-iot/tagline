@@ -1,18 +1,18 @@
 //! Foreground `lns serve` coordinator for the currently ported runtime layers.
 
 const std = @import("std");
-const StdinWatcher = @import("../../../lib/uv_stdin.zig").Watcher;
+const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
-const UvRuntime = @import("../../../lib/async/uv_runtime.zig");
-const core = @import("../../../lib/async/async_core.zig");
+const UvRuntime = @import("uv").runtime;
+const core = @import("uv").async_core;
 const Actors = @import("../../../lib/actor.zig");
 const time = @import("../../../lib/time.zig");
 const logger = @import("../../../lib/logger.zig");
 const observability = @import("../../../lib/observability.zig");
-const GwmpUdp = @import("../../../lib/lorawan/gwmp/udp_listener.zig");
+const GwmpUdp = @import("../../../lib/gwmp/udp_listener.zig");
 const Systemd = @import("../lorawan_cli/systemd.zig");
-const SdDaemon = @import("../../../lib/lorawan/gwmp/sd_daemon.zig");
+const SdDaemon = @import("../../../lib/sd_daemon.zig");
 const CliConfig = @import("config.zig");
 const Station = @import("../station_server.zig");
 const StationListener = @import("../listeners/station_listener.zig");
@@ -27,10 +27,10 @@ const ClassB = @import("../runtime/class_b.zig");
 const AttemptExpiry = @import("../runtime/attempt_expiry.zig");
 const EventRetention = @import("event_retention.zig");
 const GatewayActivity = @import("../gateway_activity.zig");
-const GwmpSession = @import("../../../lib/lorawan/gwmp/udp_session.zig");
+const GwmpSession = @import("lorawan").udp_session;
 const MetricsListener = @import("../listeners/metrics_listener.zig").Listener;
 const StationCredentials = @import("../station_credentials.zig");
-const BasicStation = @import("../../../lib/lorawan/basic_station.zig");
+const BasicStation = @import("lorawan").basic_station;
 
 fn validateStationCredentials(gpa: Allocator, path: []const u8) anyerror!void {
     const contents = switch (try StationCredentials.readFile(gpa, path, true, StationCredentials.max_bytes)) {
@@ -206,7 +206,7 @@ const Serve = struct {
         return self.gps_anchor;
     }
 
-    fn observeUplink(context: *anyopaque, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64) void {
+    fn observeUplink(context: *anyopaque, uplink: @import("lorawan").gateway_core.Uplink, received_mono_ns: i64) void {
         const self: *Serve = @ptrCast(@alignCast(context));
         self.gateway_activity.received(@bitCast(uplink.gateway), time.milliTimestamp());
         const gateway_gps_us = uplink.gps_time_us orelse return;
@@ -642,7 +642,7 @@ const Serve = struct {
         if (!ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending -= 1;
     }
 
-    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
+    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!@import("compat").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
         return Store.DownlinkTx.recordOutcomeFromGateway(db, request.arena.allocator(), request.gateway, request.attempt_id, time.milliTimestamp(), @divTrunc(@as(i64, @intCast(request.serve.uv_runtime.clock().now())), std.time.ns_per_ms), request.outcome);
     }
 

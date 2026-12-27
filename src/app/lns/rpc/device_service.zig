@@ -18,7 +18,7 @@ const JoinClient = @import("../join_client.zig");
 const Devices = @import("devices.zig").Devices;
 const Timestamp = @import("timestamp.zig");
 const Validate = @import("validate.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 pub const Create = struct {

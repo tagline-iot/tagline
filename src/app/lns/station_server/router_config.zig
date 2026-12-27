@@ -5,8 +5,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Bs = @import("../../../lib/lorawan/basic_station.zig");
-const Eu868 = @import("../../../lib/lorawan/region.zig").Eu868;
+const Bs = @import("lorawan").basic_station;
+const Eu868 = @import("lorawan").region.Eu868;
 
 pub const Error = error{ InvalidNetId, UnsupportedRegion, UnsupportedChannelPlan };
 

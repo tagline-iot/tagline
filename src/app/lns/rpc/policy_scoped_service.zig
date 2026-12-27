@@ -20,7 +20,7 @@ const StoreCallModule = @import("store_call.zig");
 const StoreCall = StoreCallModule.StoreCall;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 pub const Spec = struct {

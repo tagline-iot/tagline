@@ -9,8 +9,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("../async/async_core.zig");
-const result_mod = @import("../result.zig");
+const core = @import("uv").async_core;
+const result_mod = @import("compat");
 const actor_mod = @import("actor.zig");
 const S = @import("supervisor.zig");
 const Scope = @import("scope.zig");

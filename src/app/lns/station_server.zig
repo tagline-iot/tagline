@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Bs = @import("../../lib/lorawan/basic_station.zig");
+const Bs = @import("lorawan").basic_station;
 
 pub const Policy = @import("station_server/policy.zig");
 pub const RouterConfig = @import("station_server/router_config.zig");

@@ -3,16 +3,16 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
-const Crypto = @import("../../../lib/lorawan/crypto.zig");
-const Phy = @import("../../../lib/lorawan/codec.zig").PhyPayload;
-const Eu868 = @import("../../../lib/lorawan/region/eu868.zig");
+const Crypto = @import("lorawan").crypto;
+const Phy = @import("lorawan").codec.PhyPayload;
+const Eu868 = @import("lorawan").region.Eu868;
 const Storage = @import("../../../lib/db/lns_storage.zig");
 
 /// EU868 regional payload-limit check for a downlink frame.
-pub fn fits(data_rate: @import("../../../lib/lorawan/gateway_core.zig").DataRate, has_port: bool, payload_length: i64, fopts_length: i64) bool {
+pub fn fits(data_rate: @import("lorawan").gateway_core.DataRate, has_port: bool, payload_length: i64, fopts_length: i64) bool {
     if (fopts_length > 15) return false;
     const dr = Eu868.drOfDataRate(data_rate) orelse return false;
     return if (has_port)
@@ -26,7 +26,7 @@ pub fn fits(data_rate: @import("../../../lib/lorawan/gateway_core.zig").DataRate
 pub fn frame(
     arena: Allocator,
     claim: Store.DownlinkTx.Claimed,
-    data_rate: @import("../../../lib/lorawan/gateway_core.zig").DataRate,
+    data_rate: @import("lorawan").gateway_core.DataRate,
     fopts: []const u8,
     dev_addr: Domain.DevAddr,
     counter: i64,

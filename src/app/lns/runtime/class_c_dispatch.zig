@@ -8,7 +8,7 @@ const ClassC = @import("class_c.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
+const GatewayCore = @import("lorawan").gateway_core;
 
 const DispatchOp = Store.Service.Op(*Dispatch, void, Store.Error);
 const HandoffOp = Store.Service.Op(*Dispatch, void, Store.Error);
@@ -40,7 +40,7 @@ const Dispatch = struct {
     plan: ClassC.Plan,
     downlink: ?GatewayCore.Downlink = null,
 
-    fn run(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn run(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
         const elapsed_ms = @divTrunc(now_ns -% self.now_ns, std.time.ns_per_ms);
         const expires_in_ms = self.expires_in_ms -| elapsed_ms;
@@ -136,7 +136,7 @@ const Dispatch = struct {
         if (op.write(self.service, .deadline) != null) self.destroy();
     }
 
-    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
         return switch (Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(now_ns, std.time.ns_per_ms))) {
             .ok => .{ .ok = {} },
@@ -144,7 +144,7 @@ const Dispatch = struct {
         };
     }
 
-    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         return switch (Store.DownlinkTx.missImmediate(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms)) {
             .ok => .{ .ok = {} },
             .err => |err| .{ .err = err },

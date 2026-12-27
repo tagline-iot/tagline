@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ocaml_fmt = @import("../compat/ocaml_fmt.zig");
+const ocaml_fmt = @import("compat").ocaml_fmt;
 
 const Metrics = @This();
 

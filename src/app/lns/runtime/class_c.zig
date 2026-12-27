@@ -3,13 +3,13 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const Query = @import("../../../lib/db/lns_storage.zig").Query;
 const Fault = Query.Fault;
-const Eu868 = @import("../../../lib/lorawan/region/eu868.zig");
+const Eu868 = @import("lorawan").region.Eu868;
 
 const TenantId = Domain.TenantId;
 const Eui64 = Domain.Eui64;

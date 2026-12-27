@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("../../../lib/async/async_core.zig");
+const AsyncCore = @import("uv").async_core;
 const uv = @import("uv");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const Wire = @import("../../../lib/thrift/wire.zig");

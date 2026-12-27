@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("../../../lib/async/async_core.zig");
+const AsyncCore = @import("uv").async_core;
 const Observability = @import("../../../lib/observability.zig");
 const CliConfig = @import("../cli/config.zig");
 const Join = @import("../join.zig");

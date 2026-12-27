@@ -3,7 +3,7 @@
 //! Port of lib/wiretype/descriptor_error.ml.
 
 const std = @import("std");
-const ocaml_fmt = @import("../compat/ocaml_fmt.zig");
+const ocaml_fmt = @import("compat").ocaml_fmt;
 
 pub const Kind = enum {
     invalid_json,

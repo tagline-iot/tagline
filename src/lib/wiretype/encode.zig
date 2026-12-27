@@ -13,8 +13,8 @@ const Writer = @import("writer.zig");
 const bits_ = @import("cursor_bits.zig");
 const Value = @import("value.zig").Value;
 const EncodeError = @import("encode_error.zig");
-const Buffer = @import("../compat/buffer.zig");
-const Result = @import("../result.zig").Result;
+const Buffer = @import("compat").buffer;
+const Result = @import("compat").Result;
 
 const Fail = error{Invalid} || Allocator.Error;
 

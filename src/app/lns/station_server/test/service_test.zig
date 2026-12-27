@@ -6,8 +6,8 @@
 const std = @import("std");
 const testing = std.testing;
 const gpa = testing.allocator;
-const Bs = @import("../../../../lib/lorawan/basic_station.zig");
-const GatewayCore = @import("../../../../lib/lorawan/gateway_core.zig");
+const Bs = @import("lorawan").basic_station;
+const GatewayCore = @import("lorawan").gateway_core;
 const Server = @import("../../station_server.zig");
 const ClassBDispatch = @import("../../runtime/class_b_dispatch.zig");
 const StationTxOutcome = @import("../../runtime/station_tx_outcome.zig");
@@ -730,7 +730,7 @@ test "service Class C immediate downlink and confirmation" {
     try client.closeNormally();
 }
 
-fn expectUplink(actual: @import("../../../../lib/lorawan/gateway_core.zig").Uplink, data_rate: @import("../../../../lib/lorawan/gateway_core.zig").DataRate, payload: []const u8) !void {
+fn expectUplink(actual: @import("lorawan").gateway_core.Uplink, data_rate: @import("lorawan").gateway_core.DataRate, payload: []const u8) !void {
     try testing.expectEqual(H.router, actual.gateway);
     try testing.expectEqualSlices(u8, payload, actual.phy_payload);
     try testing.expectEqual(@as(i64, 868_100_000), actual.frequency_hz);

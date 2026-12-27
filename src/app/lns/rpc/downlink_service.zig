@@ -21,7 +21,7 @@ const Traffic = @import("traffic.zig").Traffic;
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const Notifier = @import("notifier.zig").Notifier;
 const Timestamp = @import("timestamp.zig");
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 fn mapPriority(value: []const u8) Traffic.DownlinkPriority {

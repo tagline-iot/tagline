@@ -3,7 +3,7 @@
 //! Port of lib/wiretype/decode_error.ml.
 
 const std = @import("std");
-const ocaml_fmt = @import("../compat/ocaml_fmt.zig");
+const ocaml_fmt = @import("compat").ocaml_fmt;
 
 /// Offsets identify the operation's start. The empty path is the root. A
 /// bit offset counts from the container's most significant bit after

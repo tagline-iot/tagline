@@ -13,7 +13,7 @@ const Error = common.Error;
 const Fault = common.Fault;
 const domain = common.domain;
 const yojson = common.yojson;
-const ocaml_parse = @import("../../../lib/compat/ocaml_parse.zig");
+const ocaml_parse = @import("compat").ocaml_parse;
 const TenantId = domain.TenantId;
 const ActivationId = domain.ActivationId;
 const CorrelationId = domain.CorrelationId;
@@ -24,7 +24,7 @@ const DownlinkQueue = domain.DownlinkQueue;
 const Attempt = domain.Attempt;
 const Rx1Plan = domain.Rx1Plan;
 const GpsTime = domain.ClassB.GpsTime;
-const DataRate = @import("../../../lib/lorawan/gateway_core.zig").DataRate;
+const DataRate = @import("lorawan").gateway_core.DataRate;
 
 pub const Priority = enum {
     normal,

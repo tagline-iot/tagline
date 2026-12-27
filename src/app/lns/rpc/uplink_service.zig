@@ -19,7 +19,7 @@ const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
 const ServiceEnv = @import("service_env.zig").ServiceEnv;
 const StoreCall = @import("store_call.zig").StoreCall;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 const Thrift = @import("../../../lib/thrift/wire.zig");
 
 const stream = "uplinks";

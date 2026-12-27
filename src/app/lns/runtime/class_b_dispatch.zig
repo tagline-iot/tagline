@@ -9,15 +9,15 @@ const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const StationService = @import("../station_server/service.zig");
-const GatewayCore = @import("../../../lib/lorawan/gateway_core.zig");
-const core = @import("../../../lib/async/async_core.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const core = @import("uv").async_core;
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool, Store.Error);
 const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);
 const HandoffOp = Store.Service.Op(*Dispatch, void, Store.Error);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
-pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("../../../lib/result.zig").Result(@import("../../../lib/lorawan/basic_station.zig").Dnmsg, GatewayCore.Station.Error) {
+pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("compat").Result(@import("lorawan").basic_station.Dnmsg, GatewayCore.Station.Error) {
     return GatewayCore.Station.toDnmsg(arena, .{ .fsk_bitrate = 50_000, .data_rates = sender.dataRates(), .dev_eui = dev_eui.bits, .diid = diid, .priority = 0 }, downlink);
 }
 
@@ -64,7 +64,7 @@ const Dispatch = struct {
         return null;
     }
 
-    fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(bool, Store.Error) {
+    fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(bool, Store.Error) {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
         const readiness = switch (ClassB.queued(self.arena.allocator(), db, self.candidate.tenant_id, self.candidate.dev_eui, self.candidate.activation_id, self.now_ms)) {
             .ok => |value| value,
@@ -165,7 +165,7 @@ const Dispatch = struct {
         if (op.write(self.service, .normal) != null) self.destroy();
     }
 
-    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         const work = self.work orelse return .{ .err = .invalid_frame };
         const session = self.session orelse return .{ .err = .stale_activation };
         const slot = self.slot orelse return .{ .err = .invalid_frame };
@@ -212,7 +212,7 @@ const Dispatch = struct {
         if (op.write(self.service, .deadline) != null) self.destroy();
     }
 
-    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
         const mode = ClassB.currentMode(db, self.candidate.tenant_id, self.candidate.dev_eui, self.attempt_id.?, self.now_ms);
         const eligible = switch (mode) {
@@ -235,7 +235,7 @@ const Dispatch = struct {
         };
     }
 
-    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
         return switch (Store.DownlinkTx.missGps(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms)) {
             .ok => .{ .ok = {} },
@@ -243,7 +243,7 @@ const Dispatch = struct {
         };
     }
 
-    fn runSendFailure(self: *Dispatch, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result(void, Store.Error) {
+    fn runSendFailure(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
         return switch (Store.DownlinkTx.recordOutcome(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms), .{ .rejected = .{ .unknown = "SEND_FAILED" } })) {
             .ok => .{ .ok = {} },

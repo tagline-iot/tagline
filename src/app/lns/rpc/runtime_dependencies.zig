@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("../../../lib/async/async_core.zig");
+const AsyncCore = @import("uv").async_core;
 const uv = @import("uv");
 const time = @import("../../../lib/time.zig");
 const observability = @import("../../../lib/observability.zig");

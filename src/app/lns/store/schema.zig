@@ -5,7 +5,7 @@
 const std = @import("std");
 const lns_storage = @import("../../../lib/db/lns_storage.zig");
 const Db = lns_storage.Db;
-const Result = @import("../../../lib/result.zig").Result;
+const Result = @import("compat").Result;
 
 /// Initial tenancy and configuration migration.
 pub const v1 =

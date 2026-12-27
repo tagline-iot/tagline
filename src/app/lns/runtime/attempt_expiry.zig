@@ -57,7 +57,7 @@ pub const Sweep = struct {
         }
     }
 
-    fn run(request: *Request, db: *Store.T) anyerror!@import("../../../lib/result.zig").Result([]const ExpiredSchedule, Store.Error) {
+    fn run(request: *Request, db: *Store.T) anyerror!@import("compat").Result([]const ExpiredSchedule, Store.Error) {
         var tenants = db.query(
             "SELECT tenant_id FROM downlink_queue WHERE status IN ('queued','claimed','scheduled') AND expires_at_ms<=?1 " ++
                 "UNION SELECT tenant_id FROM downlink_queue WHERE status IN ('queued','claimed','scheduled') AND ack_expires_at_ms<=?1 " ++

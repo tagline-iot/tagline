@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const command = @import("../command.zig");
-const ipaddr = @import("../../../../lib/compat/ipaddr.zig");
+const ipaddr = @import("compat").ipaddr;
 
 fn expect(s: []const u8, ip: []const u8, port: u16) !void {
     errdefer std.debug.print("{s} -> {s}:{d}\n", .{ s, ip, port });

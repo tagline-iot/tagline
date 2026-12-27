@@ -9,7 +9,7 @@ const Decimal = @import("decimal.zig");
 const Value = @import("value.zig").Value;
 const EncodeError = @import("encode_error.zig");
 const encode = @import("encode.zig");
-const Result = @import("../result.zig").Result;
+const Result = @import("compat").Result;
 
 pub const Raw = union(enum) { int: i64, bool: bool, bytes: []const u8 };
 

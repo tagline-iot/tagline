@@ -1,0 +1,16 @@
+.{
+    .name = .tagline_lorawan,
+    .version = "0.1.0",
+    .fingerprint = 0x58d246bc8dec35c8,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .compat = .{
+            .path = "../compat",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

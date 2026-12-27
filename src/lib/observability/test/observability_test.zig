@@ -5,10 +5,10 @@ const std = @import("std");
 const testing = std.testing;
 const O = @import("../../observability.zig");
 const Context = O.Context;
-const Result = @import("../../result.zig").Result;
+const Result = @import("compat").Result;
 const Logs = @import("../logs.zig");
-const core = @import("../../async/async_core.zig");
-const yojson = @import("../../compat/yojson.zig");
+const core = @import("uv").async_core;
+const yojson = @import("compat").yojson;
 
 /// `random_bytes ()`: the n-th call fills with byte n.
 const Counting = struct {
