@@ -884,7 +884,8 @@ pub const Service = struct {
         return .{ .worker = worker, .status = self.workerStatus(worker) };
     }
 
-    pub fn listWorkers(self: *Service, allocator: std.mem.Allocator, tenant_id: []const u8) ![]WorkerView {
+    /// One tenant's workers, or every tenant's.
+    pub fn listWorkers(self: *Service, allocator: std.mem.Allocator, tenant_id: ?[]const u8) ![]WorkerView {
         const workers = try workers_repo.Repository.init(self.control).list(allocator, tenant_id);
         var moved: usize = 0;
         defer {

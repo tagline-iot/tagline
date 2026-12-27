@@ -4,6 +4,7 @@ import { render } from "tagline:htmx";
 const pages = [
     { id: "tenants", title: "Tenants", href: "/fn/_default/platform-tenants/" },
     { id: "deployments", title: "Deployments", href: "/fn/_default/platform-deployments/" },
+    { id: "cron-jobs", title: "Cron jobs", href: "/fn/_default/platform-cron-jobs/" },
     { id: "migrations", title: "Migrations", href: "/fn/_default/platform-migrations/" },
     {
         id: "station-certificates",

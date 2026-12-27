@@ -22,7 +22,7 @@ app.get("/", (req, res) => {
             </div>
         </div>
         <div id="deployments-notice" class="notice" role="status" hidden></div>
-        <div id="deployments">
+        <div data-deployments>
             ${sections.map(
                 (section) =>
                     html`<section class="panel deployments-panel">

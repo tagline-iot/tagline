@@ -48,7 +48,7 @@ TAGLINE_URL="http://127.0.0.1:$port" \
 
 echo "==> Verifying pages"
 failed=0
-for page in platform-tenants platform-deployments platform-migrations platform-station-certificates; do
+for page in platform-tenants platform-deployments platform-cron-jobs platform-migrations platform-station-certificates; do
 	code="$(curl -sS -m 15 -o /dev/null -w '%{http_code}' -u "${admin_user:-admin}:$pass" \
 		"http://127.0.0.1:$port/fn/_default/$page/" || true)"
 	echo "    $page: $code"

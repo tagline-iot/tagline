@@ -105,7 +105,7 @@ fn notFound(ctx: *Context, err: anyerror) !void {
     };
 }
 
-const Status = struct {
+pub const Status = struct {
     state: []const u8,
     sinceMs: i64,
     lastError: ?[]const u8,
@@ -119,7 +119,7 @@ const Status = struct {
     nextRunAtMs: ?i64,
 };
 
-const Item = struct {
+pub const Item = struct {
     name: []const u8,
     revision: i64,
     paused: bool,
@@ -130,7 +130,7 @@ const Item = struct {
     status: ?Status,
 };
 
-fn describe(arena: std.mem.Allocator, view: *const service_mod.WorkerView) !Item {
+pub fn describe(arena: std.mem.Allocator, view: *const service_mod.WorkerView) !Item {
     const worker = view.worker;
     return .{
         .name = worker.name,

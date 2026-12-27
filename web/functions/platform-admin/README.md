@@ -12,6 +12,9 @@ The pages are separate QuickJS HTTP functions in the reserved `_default` tenant:
   them. The browser calls the native `/api/deployments` route and the rollback
   and delete routes of `/api/functions`, `/api/workers` and `/api/workflows`.
   A function that a job or workflow runs cannot be removed first.
+- `platform-cron-jobs` adds, edits, pauses, rolls back and removes the jobs
+  with a cron schedule, and shows when each runs next. It uses the same
+  routes as `platform-deployments`, and shares its browser script.
 - `platform-migrations` presents the LNS / Join / AppKey upload flow. Upload and
   migration actions still go to the native `/api/lns/migrations` routes, where
   platform authentication and secure staging are enforced.

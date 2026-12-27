@@ -11,6 +11,8 @@ export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
 	--description "Platform admin: tenants, gateways and devices"
 "$fn" deploy _default platform-deployments "$here/deployments.js" --request \
 	--description "Platform admin: deployed functions, jobs and workflows"
+"$fn" deploy _default platform-cron-jobs "$here/cron-jobs.js" --request \
+	--description "Platform admin: jobs that run on a cron schedule"
 "$fn" deploy _default platform-migrations "$here/migrations.js" --request \
 	--description "Platform admin: LNS migration downloads and imports"
 "$fn" deploy _default platform-station-certificates "$here/station-certificates.js" --request \
@@ -20,6 +22,7 @@ cat <<'MSG'
 Platform admin pages deployed:
   /fn/_default/platform-tenants/
   /fn/_default/platform-deployments/
+  /fn/_default/platform-cron-jobs/
   /fn/_default/platform-migrations/
   /fn/_default/platform-station-certificates/
 

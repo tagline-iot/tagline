@@ -5,6 +5,7 @@ const std = @import("std");
 
 const context_mod = @import("../../../lib/http/context.zig");
 const support = @import("../functions_support.zig");
+const workers_mod = @import("workers_handler.zig");
 const versioned = @import("../../repository/versioned.zig");
 
 const Value = std.json.Value;
@@ -23,6 +24,9 @@ const Item = struct {
     /// Jobs: the function they run, and the source that starts it.
     function: Value = .null,
     source: Value = .null,
+    paused: bool = false,
+    /// Null while the job is paused.
+    status: ?workers_mod.Status = null,
 };
 
 pub fn list(ctx: *context_mod.Context) !void {
@@ -31,9 +35,16 @@ pub fn list(ctx: *context_mod.Context) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const deployed = try service.listDeployments(arena);
+    const jobs = try items(arena, deployed.workers, "description");
+    // Both lists come from the same rows, by tenant and name.
+    for (jobs, try service.listWorkers(arena, null)) |*job, *view| {
+        const live = try workers_mod.describe(arena, view);
+        job.paused = live.paused;
+        job.status = live.status;
+    }
     try ctx.res.setJson(.{
         .functions = try items(arena, deployed.functions, "description"),
-        .jobs = try items(arena, deployed.workers, "description"),
+        .jobs = jobs,
         .workflows = try items(arena, deployed.workflows, "comment"),
     });
 }
@@ -68,7 +79,6 @@ fn field(document: Value, name: []const u8) Value {
 
 const testing = std.testing;
 const functions_mod = @import("functions_handler.zig");
-const workers_mod = @import("workers_handler.zig");
 const workflows_mod = @import("workflows_handler.zig");
 const Services = @import("../../../lib/http/services.zig").Services;
 const Request = @import("../../../lib/http/request.zig").Request;
@@ -140,6 +150,10 @@ test "deployments are listed, rolled back and removed; a function in use stays" 
     try expectReply(after, 200, "\"description\":\"One step\",\"version\":1,\"previousVersion\":null,\"latestVersion\":2");
     var worker = try service.getWorker(testing.allocator, "acme", "nightly");
     defer worker.deinit(testing.allocator);
+    try expectReply(after, 200, "\"paused\":false,\"status\":{\"state\":");
+    try expectReply(after, 200, "\"nextRunAtMs\":1");
+    try expectReply(try call(arena, services, workers_mod.pause, "nightly", ""), 200, "\"paused\":true");
+    try expectReply(try call(arena, services, list, "", ""), 200, "\"paused\":true,\"status\":null");
     try testing.expect(worker.status != null); // the runner restarted at this revision
 
     // The newer versions run "extra" and "report"; without them, there is
