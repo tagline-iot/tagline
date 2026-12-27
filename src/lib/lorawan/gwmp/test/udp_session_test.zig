@@ -102,6 +102,7 @@ test "udp session push ack" {
     try testing.expect(Gwmp.decode(&r.datagram).ok.eql(.{ .push_ack = .{ .token = 0xBEEF } }));
     const u = step.uplink.?.push_data;
     try testing.expect(u.gateway.eql(gw1) and u.source.eql(source) and u.received_at == sec(1));
+    try testing.expect(step.observed.?.kind == .push_data and step.observed.?.gateway.eql(gw1));
     try testing.expectEqualStrings(rxpk, u.json);
     // PUSH_DATA does not open a downlink path.
     try testing.expectEqual(0, s.gatewayCount());
@@ -117,6 +118,7 @@ test "udp session pull ack" {
     try testing.expectEqualSlices(u8, "\x02\x00\x01\x04", &step.reply.?.datagram);
     try testing.expect(step.uplink == null);
     try expectAddress(source, s.gatewayAddress(sec(1), gw1));
+    try testing.expect(step.observed.?.kind == .pull_data and step.observed.?.source.eql(source));
     try testing.expectEqual(1, s.counters.pull_data);
 }
 
@@ -128,6 +130,7 @@ test "udp session tx ack" {
     const u = step.uplink.?.tx_ack;
     try testing.expectEqual(@as(Gwmp.Token, 7), u.token);
     try testing.expectEqualStrings("", u.json);
+    try testing.expect(step.observed.?.kind == .tx_ack);
     try testing.expectEqual(1, s.counters.tx_ack);
 }
 

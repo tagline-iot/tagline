@@ -22,6 +22,10 @@ pub const Callbacks = struct {
     tx_ack: ?*const fn (*anyopaque, Domain.TenantId, attempt_id: i64, Domain.Attempt.Outcome) void = null,
     transmit_ready: ?*const fn (*anyopaque, u64) void = null,
     observe_uplink: ?*const fn (*anyopaque, GatewayCore.Uplink, received_mono_ns: i64) void = null,
+    /// Every packet accepted from a gateway, keepalives included.
+    observe_packet: ?*const fn (*anyopaque, Session.Observed) void = null,
+    /// A gateway's answer to a downlink this bridge sent.
+    observe_transmit: ?*const fn (*anyopaque, gateway: u64, accepted: bool) void = null,
 };
 
 pub const Error = error{ wrong_timing, late, no_listener, no_path, invalid, send_failed };
@@ -65,6 +69,7 @@ pub const Bridge = struct {
             .queue = queue,
             .clock = clock,
             .on_transmit_ready = .{ .ctx = self, .call = onTransmitReady },
+            .on_packet = .{ .ctx = self, .call = onPacket },
         }, address);
         errdefer listener.destroy();
         self.* = .{ .gpa = gpa, .listener = listener, .runtime = runtime, .callbacks = callbacks };
@@ -91,6 +96,7 @@ pub const Bridge = struct {
             .queue = queue,
             .clock = clock,
             .on_transmit_ready = .{ .ctx = self, .call = onTransmitReady },
+            .on_packet = .{ .ctx = self, .call = onPacket },
         }, null, fd);
         errdefer listener.destroy();
         self.* = .{ .gpa = gpa, .listener = listener, .runtime = runtime, .callbacks = callbacks };
@@ -192,25 +198,26 @@ pub const Bridge = struct {
             self.counters.tx_acks_ignored += 1;
             return;
         };
+        var arena_state = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena_state.deinit();
+        const decoded = Route.txAckOutcome(arena_state.allocator(), json) catch {
+            self.counters.tx_acks_ignored += 1;
+            return;
+        };
+        const outcome = switch (decoded) {
+            .ok => |value| value,
+            .err => {
+                self.counters.tx_acks_ignored += 1;
+                return;
+            },
+        };
+        if (self.callbacks.observe_transmit) |observe| observe(self.callbacks.context, gateway.toU64(), outcome == .accepted);
         switch (target) {
             .join => self.counters.tx_acks_ignored += 1,
-            .data => |data| {
-                var arena_state = std.heap.ArenaAllocator.init(self.gpa);
-                defer arena_state.deinit();
-                const outcome = Route.txAckOutcome(arena_state.allocator(), json) catch {
-                    self.counters.tx_acks_ignored += 1;
-                    return;
-                };
-                switch (outcome) {
-                    .err => self.counters.tx_acks_ignored += 1,
-                    .ok => |value| {
-                        if (self.callbacks.tx_ack) |callback| {
-                            callback(self.callbacks.context, data.tenant, data.attempt_id, value);
-                            self.counters.tx_acks_applied += 1;
-                        } else self.recordOutcome(data.tenant, data.attempt_id, value, now_ns);
-                    },
-                }
-            },
+            .data => |data| if (self.callbacks.tx_ack) |callback| {
+                callback(self.callbacks.context, data.tenant, data.attempt_id, outcome);
+                self.counters.tx_acks_applied += 1;
+            } else self.recordOutcome(data.tenant, data.attempt_id, outcome, now_ns),
         }
     }
 
@@ -278,6 +285,11 @@ pub const Bridge = struct {
     fn onTransmitReady(context: ?*anyopaque, gateway: Gwmp.GatewayEui) void {
         const self: *Bridge = @ptrCast(@alignCast(context.?));
         if (self.callbacks.transmit_ready) |callback| callback(self.callbacks.context, gateway.toU64());
+    }
+
+    fn onPacket(context: ?*anyopaque, observed: Session.Observed) void {
+        const self: *Bridge = @ptrCast(@alignCast(context.?));
+        if (self.callbacks.observe_packet) |observe| observe(self.callbacks.context, observed);
     }
 
     const AckRequest = struct {

@@ -26,6 +26,8 @@ const TxSchedule = @import("../runtime/tx_schedule.zig");
 const ClassB = @import("../runtime/class_b.zig");
 const AttemptExpiry = @import("../runtime/attempt_expiry.zig");
 const EventRetention = @import("event_retention.zig");
+const GatewayActivity = @import("../gateway_activity.zig");
+const GwmpSession = @import("../../../lib/lorawan/gwmp/udp_session.zig");
 const MetricsListener = @import("../listeners/metrics_listener.zig").Listener;
 const StationCredentials = @import("../station_credentials.zig");
 const BasicStation = @import("../../../lib/lorawan/basic_station.zig");
@@ -96,6 +98,7 @@ const Serve = struct {
     tx_schedule_initialized: bool = false,
     attempt_expiry: AttemptExpiry.Sweep = .{},
     event_retention: EventRetention.Worker = .{},
+    gateway_activity: GatewayActivity.Recorder = .{},
     reservation_snapshot: []CachedReservation = &.{},
     signal_storage: [2]uv.Signal.Storage = undefined,
     signals: [2]uv.Signal = undefined,
@@ -205,6 +208,7 @@ const Serve = struct {
 
     fn observeUplink(context: *anyopaque, uplink: @import("../../../lib/lorawan/gateway_core.zig").Uplink, received_mono_ns: i64) void {
         const self: *Serve = @ptrCast(@alignCast(context));
+        self.gateway_activity.received(@bitCast(uplink.gateway), time.milliTimestamp());
         const gateway_gps_us = uplink.gps_time_us orelse return;
         const anchor = self.currentGpsAnchor(received_mono_ns) orelse return;
         const expected = anchor.gps_us.toUs() +% @divTrunc(received_mono_ns -% anchor.mono_ns, std.time.ns_per_us);
@@ -214,6 +218,16 @@ const Serve = struct {
             self.gps_anchor_skew_warned = true;
             logger.warn("lns.gps", "anchor_skew", "gateway GPS time differs from host GPS anchor", .{});
         }
+    }
+
+    fn observePacket(context: *anyopaque, observed: GwmpSession.Observed) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        self.gateway_activity.seen(observed, time.milliTimestamp());
+    }
+
+    fn observeTransmit(context: *anyopaque, gateway: u64, accepted: bool) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        self.gateway_activity.transmitted(gateway, accepted, time.milliTimestamp());
     }
 
     fn startServices(self: *Serve) anyerror!void {
@@ -264,6 +278,7 @@ const Serve = struct {
         self.lns = LnsRuntime.Runtime.create(self.gpa, self.loop, lns_config, station_callbacks) catch return error.LnsRuntimeCreate;
         self.announce("storage service started");
         self.event_retention.init(self.gpa, self.lns.?.storeService(), self.config.event_retention) catch return error.EventRetentionInit;
+        self.gateway_activity.init(self.gpa, self.lns.?.storeService()) catch return error.GatewayActivityInit;
 
         self.join_runtime.init(
             self.gpa,
@@ -447,7 +462,7 @@ const Serve = struct {
     fn attachUdp(self: *Serve) !void {
         const udp_config = self.config.udp orelse return;
         const listener_config = GwmpUdp.default_config;
-        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self, .observe_uplink = observeUplink, .transmit_ready = onGatewayTransmitReady };
+        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self, .observe_uplink = observeUplink, .observe_packet = observePacket, .observe_transmit = observeTransmit, .transmit_ready = onGatewayTransmitReady };
         switch (udp_config) {
             .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
             .fd => |name| {
@@ -478,6 +493,7 @@ const Serve = struct {
         self.announce("draining the storage service");
         if (self.station_joins) |*joins| joins.stopping = true;
         if (self.lns) |lns| lns.stop();
+        self.gateway_activity.flush();
     }
 
     fn poll(self: *Serve) void {
@@ -485,6 +501,7 @@ const Serve = struct {
             const now_ns: i64 = @intCast(self.uv_runtime.clock().now());
             _ = self.currentGpsAnchor(now_ns);
             if (self.tx_schedule_initialized) self.attempt_expiry.poll(now_ns, time.milliTimestamp());
+            self.gateway_activity.poll(now_ns);
             self.event_retention.poll(now_ns, @as(f64, @floatFromInt(time.milliTimestamp())) / 1000.0);
             return;
         }
@@ -499,7 +516,7 @@ const Serve = struct {
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
         const attempts_pending = self.tx_schedule_initialized and self.attempt_expiry.pending;
         if (self.station_joins) |*joins| if (joins.pending != 0) return;
-        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or attempts_pending or self.event_retention.pending) return;
+        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or attempts_pending or self.event_retention.pending or self.gateway_activity.pending) return;
         if (self.join_ready) {
             self.join_runtime.deinit();
             self.join_ready = false;
@@ -543,6 +560,7 @@ const Serve = struct {
             lns.destroy();
             self.lns = null;
         }
+        self.gateway_activity.deinit();
         if (self.station_loaded) |*loaded| loaded.deinit();
         self.gpa.free(self.reservation_snapshot);
         self.reservation_snapshot = &.{};

@@ -110,12 +110,20 @@ pub const TransmitReady = struct {
     call: *const fn (?*anyopaque, GatewayEui) void,
 };
 
+/// Called for every packet accepted from a gateway, keepalives included.
+/// Runs synchronously in the receive callback.
+pub const PacketObserver = struct {
+    ctx: ?*anyopaque = null,
+    call: *const fn (?*anyopaque, S.Observed) void,
+};
+
 pub const Options = struct {
     /// Task queue for the uplink stream's waiters.
     queue: *core.RunQueue,
     /// Monotonic clock: timestamps for the session.
     clock: core.Clock,
     on_transmit_ready: ?TransmitReady = null,
+    on_packet: ?PacketObserver = null,
 };
 
 pub const Listener = struct {
@@ -126,6 +134,7 @@ pub const Listener = struct {
     queue_capacity: u32,
     uplinks: core.Stream(QueuedUplink),
     on_transmit_ready: ?TransmitReady,
+    on_packet: ?PacketObserver,
     session: S.Session,
     running: bool = false,
 
@@ -137,7 +146,7 @@ pub const Listener = struct {
         var uplinks = try core.Stream(QueuedUplink).init(gpa, o.queue, config.queue_capacity);
         errdefer uplinks.deinit(gpa);
         const socket = try udp.Socket.create(gpa, loop);
-        self.* = .{ .gpa = gpa, .socket = socket, .clock = o.clock, .buffer = buffer, .queue_capacity = config.queue_capacity, .uplinks = uplinks, .on_transmit_ready = o.on_transmit_ready, .session = session };
+        self.* = .{ .gpa = gpa, .socket = socket, .clock = o.clock, .buffer = buffer, .queue_capacity = config.queue_capacity, .uplinks = uplinks, .on_transmit_ready = o.on_transmit_ready, .on_packet = o.on_packet, .session = session };
         socket.setData(self);
         return self;
     }
@@ -296,6 +305,7 @@ pub const Listener = struct {
         const after = self.session.counters;
         if (newly_ready) |g| if (after.pull_data > before.pull_data and after.gateway_table_full == before.gateway_table_full)
             self.on_transmit_ready.?.call(self.on_transmit_ready.?.ctx, g);
+        if (step.observed) |observed| if (self.on_packet) |observer| observer.call(observer.ctx, observed);
 
         var from_buf: [64]u8 = undefined;
         const from = std.fmt.bufPrint(&from_buf, "{f}", .{source}) catch "?";

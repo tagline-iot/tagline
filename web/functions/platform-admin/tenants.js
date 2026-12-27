@@ -128,6 +128,28 @@ function createTenantForm(req) {
     </section>`;
 }
 
+// Gateways send a keepalive every 5 to 30 seconds and the LNS stores what it
+// saw every 10 seconds.
+const gatewayOnlineMs = 60_000;
+
+function elapsed(ms) {
+    const seconds = Math.max(0, Math.round(ms / 1000));
+    if (seconds < 60) return `${seconds} s ago`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+    return `${Math.floor(seconds / 86400)} d ago`;
+}
+
+function gatewayConnection(gateway) {
+    if (gateway.transport === "BASIC_STATION")
+        return "Connection status is not recorded for Basic Station";
+    const lastSeen = gateway.status?.last_seen_at;
+    if (lastSeen == null) return "Not seen yet";
+    const age = Date.now() - lastSeen;
+    const utc = `${new Date(lastSeen).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+    return `${age <= gatewayOnlineMs ? "Online" : "Offline"} · last seen ${elapsed(age)} (${utc})`;
+}
+
 function gatewayBox(req, tenantId, gateways) {
     return html`<section class="inventory-box">
         <h3>Gateways · ${gateways.length}</h3>
@@ -142,7 +164,8 @@ function gatewayBox(req, tenantId, gateways) {
                                   >
                                   <small
                                       >${gateway.latitude == null ? "Location not set" : `${gateway.latitude}, ${gateway.longitude}${gateway.altitude_m == null ? "" : ` · ${gateway.altitude_m} m`}`}</small
-                                  >
+                                  ><br />
+                                  <small>${gatewayConnection(gateway)}</small>
                               </div>
                               <form
                                   class="gateway-location-form"

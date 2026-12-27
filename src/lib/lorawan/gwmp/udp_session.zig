@@ -115,6 +115,13 @@ pub const Rejection = struct {
     first: bool,
 };
 
+/// A PUSH_DATA, PULL_DATA or TX_ACK accepted from a gateway.
+pub const Observed = struct {
+    gateway: GatewayEui,
+    source: Address,
+    kind: enum { push_data, pull_data, tx_ack },
+};
+
 /// A 4-byte acknowledgement to send back.
 pub const Reply = struct { destination: Address, datagram: [4]u8 };
 
@@ -122,6 +129,8 @@ pub const Step = struct {
     /// The datagram to send (OCaml's `replies` list holds at most one).
     reply: ?Reply = null,
     uplink: ?Uplink = null,
+    /// Set for every packet accepted from a gateway.
+    observed: ?Observed = null,
     /// Set when the datagram was ignored because of the allowlist.
     rejected: ?Rejection = null,
 };
@@ -395,16 +404,23 @@ pub const Session = struct {
                 return .{
                     .reply = ack(source, .{ .push_ack = .{ .token = p.token } }),
                     .uplink = .{ .push_data = .{ .gateway = p.gateway, .source = source, .received_at = now, .json = p.json } },
+                    .observed = .{ .gateway = p.gateway, .source = source, .kind = .push_data },
                 };
             },
             .pull_data => |p| {
                 self.counters.pull_data += 1;
                 self.recordPull(now, source, p.gateway);
-                return .{ .reply = ack(source, .{ .pull_ack = .{ .token = p.token } }) };
+                return .{
+                    .reply = ack(source, .{ .pull_ack = .{ .token = p.token } }),
+                    .observed = .{ .gateway = p.gateway, .source = source, .kind = .pull_data },
+                };
             },
             .tx_ack => |p| {
                 self.counters.tx_ack += 1;
-                return .{ .uplink = .{ .tx_ack = .{ .gateway = p.gateway, .token = p.token, .source = source, .received_at = now, .json = p.json } } };
+                return .{
+                    .uplink = .{ .tx_ack = .{ .gateway = p.gateway, .token = p.token, .source = source, .received_at = now, .json = p.json } },
+                    .observed = .{ .gateway = p.gateway, .source = source, .kind = .tx_ack },
+                };
             },
             .push_ack, .pull_ack, .pull_resp => {
                 self.counters.unexpected_packets += 1;

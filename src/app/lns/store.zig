@@ -23,6 +23,7 @@ pub const Tenant = Management.Tenant;
 pub const ApiKeys = Management.ApiKeys;
 pub const Schema = @import("store/schema.zig");
 pub const Service = @import("store/service.zig");
+pub const GatewayStatus = @import("store/gateway_status.zig");
 pub const JoinTx = @import("store/join_tx.zig");
 pub const UplinkTx = @import("store/uplink_tx.zig");
 pub const DownlinkTx = @import("store/downlink_tx.zig");

@@ -45,6 +45,7 @@ test {
     _ = @import("app/lns/store/test/management_test.zig");
     _ = @import("app/lns/store.zig");
     _ = @import("app/lns/store/test/service_test.zig");
+    _ = @import("app/lns/test/gateway_activity_test.zig");
     _ = @import("app/lns/store/test/schema_test.zig");
     _ = @import("app/lns/store/test/schema_downlink_test.zig");
     _ = @import("app/lns/runtime/station_tx_outcome.zig");
