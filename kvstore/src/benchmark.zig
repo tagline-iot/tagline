@@ -11,10 +11,9 @@ const binary_payload = [_]u8{ 0, 0xff, 1, 2, 0x80 };
 const Config = struct { iterations: usize = default_iterations, warmup: usize = default_warmup };
 const Workload = struct { name: []const u8, payload: []const u8, transactional: bool };
 
-fn nowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+/// Monotonic nanoseconds (the clock does not jump with the wall time).
+fn nowNs(io: std.Io) u64 {
+    return @intCast(std.Io.Clock.awake.now(io).nanoseconds);
 }
 
 fn percentile(samples: []u64, fraction: f64) u64 {
@@ -60,7 +59,7 @@ fn parseArgs(args_value: std.process.Args) !Config {
     return config;
 }
 
-fn runWorkload(store: *kvstore.Store, workload: Workload, config: Config, samples: []u64) !u64 {
+fn runWorkload(io: std.Io, store: *kvstore.Store, workload: Workload, config: Config, samples: []u64) !u64 {
     for (0..config.warmup) |i| {
         var key: [32]u8 = undefined;
         const key_slice = try std.fmt.bufPrint(&key, "warmup-{s}-{d:0>8}", .{ workload.name, i });
@@ -76,11 +75,11 @@ fn runWorkload(store: *kvstore.Store, workload: Workload, config: Config, sample
         }
     }
 
-    const started = nowNs();
+    const started = nowNs(io);
     for (0..config.iterations) |i| {
         var key: [32]u8 = undefined;
         const key_slice = try std.fmt.bufPrint(&key, "key-{s}-{d:0>8}", .{ workload.name, i });
-        const op_started = nowNs();
+        const op_started = nowNs(io);
         if (workload.transactional) {
             try store.applyBatch(&.{
                 .{ .put = .{ .key = key_slice, .value = workload.payload } },
@@ -91,9 +90,9 @@ fn runWorkload(store: *kvstore.Store, workload: Workload, config: Config, sample
             const value = (try store.getRaw(allocator, key_slice)) orelse return error.TestUnexpectedResult;
             allocator.free(value);
         }
-        samples[i] = nowNs() - op_started;
+        samples[i] = nowNs(io) - op_started;
     }
-    return nowNs() - started;
+    return nowNs(io) - started;
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -104,11 +103,16 @@ pub fn main(init: std.process.Init) !void {
         .{ .name = "representative", .payload = representative_payload, .transactional = false },
         .{ .name = "transactional", .payload = representative_payload, .transactional = true },
     };
-    const path = try std.fmt.allocPrint(allocator, "/tmp/zig-kvstore-benchmark-{d}.db", .{std.c.getpid()});
+    const io = init.io;
+    // A fresh directory for the database and its sidecars, removed at exit.
+    var random: [8]u8 = undefined;
+    io.random(&random);
+    const dir = try std.fmt.allocPrint(allocator, "/tmp/zig-kvstore-benchmark-{x}", .{random});
+    defer allocator.free(dir);
+    try std.Io.Dir.cwd().createDir(io, dir, .fromMode(0o700));
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    const path = try std.fmt.allocPrint(allocator, "{s}/benchmark.db", .{dir});
     defer allocator.free(path);
-    const path_z = try allocator.dupeSentinel(u8, path, 0);
-    defer allocator.free(path_z);
-    defer _ = std.c.unlink(path_z.ptr);
 
     var store = try kvstore.Store.open(allocator, path, &.{});
     defer store.close();
@@ -119,7 +123,7 @@ pub fn main(init: std.process.Init) !void {
         builtin.zig_version_string, @tagName(builtin.os.tag), @tagName(builtin.cpu.arch), @tagName(builtin.mode), config.iterations, config.warmup,
     });
     for (workloads) |workload| {
-        const elapsed = try runWorkload(&store, workload, config, samples);
+        const elapsed = try runWorkload(io, &store, workload, config, samples);
         const p50 = percentile(samples, 0.50);
         const p95 = percentile(samples, 0.95);
         const p99 = percentile(samples, 0.99);
