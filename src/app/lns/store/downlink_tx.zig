@@ -13,7 +13,7 @@ const Error = common.Error;
 const Fault = common.Fault;
 const domain = common.domain;
 const yojson = common.yojson;
-const ocaml_parse = @import("compat").ocaml_parse;
+const parse = @import("compat").parse;
 const TenantId = domain.TenantId;
 const ActivationId = domain.ActivationId;
 const CorrelationId = domain.CorrelationId;
@@ -187,7 +187,7 @@ fn publishTerminal(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms:
         // The queue accepts printable client correlations, while the event
         // stream uses positive integer trace IDs. Use the durable downlink
         // ID for a client label that has no integer form.
-        const correlation_id = if (ocaml_parse.int64OfString(t.correlation_id)) |c| (if (c > 0) c else id) else id;
+        const correlation_id = if (parse.int64OfString(t.correlation_id)) |c| (if (c > 0) c else id) else id;
         const id_text = try common.decimal(arena, id);
         var members: std.ArrayList(yojson.Value.Member) = .empty;
         try members.appendSlice(arena, &.{

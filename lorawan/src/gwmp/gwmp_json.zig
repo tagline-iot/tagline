@@ -22,7 +22,7 @@ const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const Result = @import("compat").Result;
 const yojson = @import("compat").yojson;
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 const Gwmp = @import("gwmp.zig");
 const Value = yojson.Value;
 const Member = Value.Member;
@@ -302,14 +302,14 @@ const D = struct {
         return d.fail(.{ .wrong_type = .{ .field = try d.path(f), .expected = expected } });
     }
 
-    fn invalid(d: *D, f: Field, comptime fmt: []const u8, args: anytype) Fail {
-        return d.fail(.{ .invalid_value = .{ .field = try d.path(f), .reason = try std.fmt.allocPrint(d.arena, fmt, args) } });
+    fn invalid(d: *D, f: Field, comptime format: []const u8, args: anytype) Fail {
+        return d.fail(.{ .invalid_value = .{ .field = try d.path(f), .reason = try std.fmt.allocPrint(d.arena, format, args) } });
     }
 
     /// `Printf "%S"` of `s`, for reasons.
     fn quoted(d: *D, s: []const u8) Allocator.Error![]const u8 {
         var out: Writer.Allocating = .init(d.arena);
-        ocaml_fmt.writeEscapedString(&out.writer, s) catch return error.OutOfMemory;
+        fmt.writeEscapedString(&out.writer, s) catch return error.OutOfMemory;
         return out.toOwnedSlice();
     }
 

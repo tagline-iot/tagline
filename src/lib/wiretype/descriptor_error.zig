@@ -3,7 +3,7 @@
 //! Port of lib/wiretype/descriptor_error.ml.
 
 const std = @import("std");
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 
 pub const Kind = enum {
     invalid_json,
@@ -41,7 +41,7 @@ pub fn code(self: DescriptorError) []const u8 {
 /// Formats the code and pointer for diagnostics.
 pub fn format(self: DescriptorError, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("{s} at ", .{self.code()});
-    try ocaml_fmt.writeEscapedString(w, self.pointer);
+    try fmt.writeEscapedString(w, self.pointer);
 }
 
 // PORT STATUS

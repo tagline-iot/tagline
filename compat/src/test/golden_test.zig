@@ -1,11 +1,11 @@
 //! Goldens captured from the OCaml libraries (tagline-lns opam switch):
 //! `ipaddr_golden.tsv` from `Ipaddr.with_port_of_string ~default:1700` and
-//! `to_string`; `ocaml_parse_golden.tsv` from `int_of_string_opt` and
+//! `to_string`; `parse_golden.tsv` from `int_of_string_opt` and
 //! `float_of_string_opt` (printed with `%h`). Inputs are `%S`-quoted.
 
 const std = @import("std");
 const ipaddr = @import("../ipaddr.zig");
-const ocaml_parse = @import("../ocaml_parse.zig");
+const parse = @import("../parse.zig");
 
 /// Reads an OCaml `%S` literal.
 fn unquote(buf: []u8, s: []const u8) []const u8 {
@@ -79,7 +79,7 @@ fn parseHexFloat(s: []const u8) !f64 {
 }
 
 test "int_of_string_opt and float_of_string_opt match OCaml" {
-    var lines = std.mem.splitScalar(u8, @embedFile("ocaml_parse_golden.tsv"), '\n');
+    var lines = std.mem.splitScalar(u8, @embedFile("parse_golden.tsv"), '\n');
     var checked: usize = 0;
     while (lines.next()) |line| {
         if (line.len == 0) continue;
@@ -89,13 +89,13 @@ test "int_of_string_opt and float_of_string_opt match OCaml" {
         const input = unquote(&in_buf, cols.next().?);
         const want_int = cols.next().?;
         const want_float = cols.next().?;
-        const got_int = ocaml_parse.intOfString(input);
+        const got_int = parse.intOfString(input);
         if (std.mem.eql(u8, want_int, "none")) {
             try std.testing.expectEqual(@as(?i64, null), got_int);
         } else {
             try std.testing.expectEqual(@as(?i64, try std.fmt.parseInt(i64, want_int, 10)), got_int);
         }
-        const got_float = ocaml_parse.floatOfString(input);
+        const got_float = parse.floatOfString(input);
         if (std.mem.eql(u8, want_float, "none")) {
             try std.testing.expectEqual(@as(?f64, null), got_float);
         } else {
@@ -114,5 +114,5 @@ test "int_of_string_opt and float_of_string_opt match OCaml" {
 
 test "%S quoting" {
     var buf: [64]u8 = undefined;
-    try std.testing.expectEqualStrings("\"a\\\"b\\\\c\\n\\001\\255\"", try std.fmt.bufPrint(&buf, "{f}", .{ocaml_parse.quoted("a\"b\\c\n\x01\xff")}));
+    try std.testing.expectEqualStrings("\"a\\\"b\\\\c\\n\\001\\255\"", try std.fmt.bufPrint(&buf, "{f}", .{parse.quoted("a\"b\\c\n\x01\xff")}));
 }

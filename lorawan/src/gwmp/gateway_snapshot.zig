@@ -35,7 +35,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
 const Result = @import("compat").Result;
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 const Gwmp = @import("gwmp.zig");
 const Session = @import("udp_session.zig");
 const GatewayEui = Gwmp.GatewayEui;
@@ -104,7 +104,7 @@ pub const Error = union(enum) {
             .not_a_snapshot => try w.writeAll("not a gateway snapshot"),
             .unknown_version => |v| {
                 try w.writeAll("unknown snapshot version ");
-                try ocaml_fmt.writeEscapedString(w, v);
+                try fmt.writeEscapedString(w, v);
             },
             .missing_boot_id => try w.writeAll("missing or malformed boot_id"),
             .malformed_line => |e| try w.print("line {d}: malformed", .{e.line}),

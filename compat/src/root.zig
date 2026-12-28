@@ -9,8 +9,8 @@ pub const equal = @import("equal.zig");
 pub const filename = @import("filename.zig");
 pub const ipaddr = @import("ipaddr.zig");
 pub const message = @import("message.zig");
-pub const ocaml_fmt = @import("ocaml_fmt.zig");
-pub const ocaml_parse = @import("ocaml_parse.zig");
+pub const fmt = @import("fmt.zig");
+pub const parse = @import("parse.zig");
 pub const yojson = @import("yojson.zig");
 
 test {

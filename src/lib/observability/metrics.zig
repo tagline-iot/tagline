@@ -5,7 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 
 const Metrics = @This();
 
@@ -217,7 +217,7 @@ fn writeTo(self: *const Metrics, gpa: Allocator, w: *std.Io.Writer) (Allocator.E
                     const h = self.histograms.get(label_set).?;
                     for (h.buckets, 0..) |count, index| {
                         var le_buf: [32]u8 = undefined;
-                        const le = if (index == duration_buckets.len) "+Inf" else ocaml_fmt.formatG(&le_buf, duration_buckets[index], 6);
+                        const le = if (index == duration_buckets.len) "+Inf" else fmt.formatG(&le_buf, duration_buckets[index], 6);
                         try w.print("{s}_bucket", .{name});
                         if (label_set.len == 0) {
                             try w.print("{{le=\"{s}\"}}", .{le});
@@ -228,7 +228,7 @@ fn writeTo(self: *const Metrics, gpa: Allocator, w: *std.Io.Writer) (Allocator.E
                     }
                     try w.print("{s}_count{s} {d}\n", .{ name, label_set, h.count });
                     try w.print("{s}_sum{s} ", .{ name, label_set });
-                    try ocaml_fmt.writeG(w, h.sum, 17);
+                    try fmt.writeG(w, h.sum, 17);
                     try w.writeByte('\n');
                 }
             },

@@ -12,7 +12,7 @@ const std = @import("std");
 const unix = @import("unix.zig");
 const sd = @import("../../../lib/sd_daemon.zig");
 const logger = @import("../../../lib/logger.zig");
-const ocaml_parse = @import("compat").ocaml_parse;
+const parse = @import("compat").parse;
 
 pub const log_source = "lorawan.systemd";
 
@@ -70,17 +70,17 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
         if (std.mem.eql(u8, f.name, name)) break f;
     } else {
         var w: std.Io.Writer = .fixed(&msg.buf);
-        w.print("socket activation: no inherited socket named {f} (LISTEN_FDNAMES has ", .{ocaml_parse.quoted(name)}) catch {};
+        w.print("socket activation: no inherited socket named {f} (LISTEN_FDNAMES has ", .{parse.quoted(name)}) catch {};
         for (fds, 0..) |f, i| {
             if (i > 0) w.writeAll(", ") catch {};
-            w.print("{f}", .{ocaml_parse.quoted(f.name)}) catch {};
+            w.print("{f}", .{parse.quoted(f.name)}) catch {};
         }
         w.writeAll(")") catch {};
         msg.len = w.end;
         return .{ .err = msg };
     };
     const n = found.fd;
-    const q = ocaml_parse.quoted(name);
+    const q = parse.quoted(name);
     var so_type: c_int = 0;
     var len: std.c.socklen_t = @sizeOf(c_int);
     if (std.c.getsockopt(n, std.c.SOL.SOCKET, std.c.SO.TYPE, &so_type, &len) != 0) {
@@ -172,17 +172,17 @@ pub const Notifier = struct {
         var text: [1200]u8 = undefined;
         const s = self.openSocket() orelse {
             const e = unix.Error.last("socket", "");
-            logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: socket: {s}", .{ ocaml_parse.quoted(payload), e.message() }) catch "notify failed", .{});
+            logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: socket: {s}", .{ parse.quoted(payload), e.message() }) catch "notify failed", .{});
             return;
         };
         const sent = std.c.sendto(s, payload.ptr, payload.len, 0, @ptrCast(&dst), self.target_len);
         if (sent < 0) {
             const e = unix.Error.last("sendto", "");
-            logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: sendto: {s}", .{ ocaml_parse.quoted(payload), e.message() }) catch "notify failed", .{});
+            logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: sendto: {s}", .{ parse.quoted(payload), e.message() }) catch "notify failed", .{});
         } else if (@as(usize, @intCast(sent)) != payload.len) {
             logger.warn(log_source, "notify_short", std.fmt.bufPrint(&text, "notify: short send ({d} bytes)", .{sent}) catch "notify: short send", .{});
         } else {
-            logger.debug(log_source, "notify", std.fmt.bufPrint(&text, "notify: {f}", .{ocaml_parse.quoted(payload)}) catch "notify", .{});
+            logger.debug(log_source, "notify", std.fmt.bufPrint(&text, "notify: {f}", .{parse.quoted(payload)}) catch "notify", .{});
         }
     }
 

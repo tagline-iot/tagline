@@ -142,7 +142,7 @@ pub const Decision = union(enum) {
             .resume_child => try w.writeAll("resume"),
             .restart_child => |r| {
                 try w.print("restart (attempt {d}, after ", .{r.attempt});
-                try @import("compat").ocaml_fmt.writeG(w, r.delay, 6);
+                try @import("compat").fmt.writeG(w, r.delay, 6);
                 try w.writeAll("s)");
             },
             .stop_child => try w.writeAll("stop"),

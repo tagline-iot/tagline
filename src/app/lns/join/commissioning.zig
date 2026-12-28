@@ -1074,7 +1074,7 @@ fn listBody(db: *Db, arena: Allocator, boot_id: []const u8, now_monotonic_ms: i6
         if (count != 4) return invalid_cursor;
         const position = try std.mem.concat(arena, u8, &.{ parts[0], ":", parts[1], ":", parts[2] });
         if (!crypto.ctEqual(parts[3], try sign(arena, &key, boot_id, position))) return invalid_cursor;
-        const deadline = @import("compat").ocaml_parse.int64OfString(parts[0]) orelse return invalid_cursor;
+        const deadline = @import("compat").parse.int64OfString(parts[0]) orelse return invalid_cursor;
         break :blk .{ .deadline = deadline, .id = parts[1], .tenant_id = parts[2] };
     } else .{ .deadline = 0, .id = "", .tenant_id = "" };
     const rows = try query.collect(PendingHandoff, arena, db,

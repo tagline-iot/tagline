@@ -22,7 +22,7 @@ const handover = @import("handover.zig");
 const systemd = @import("systemd.zig");
 const unix = @import("unix.zig");
 const ipaddr = @import("compat").ipaddr;
-const ocaml_parse = @import("compat").ocaml_parse;
+const parse = @import("compat").parse;
 const logger = @import("../../../lib/logger.zig");
 const core = @import("uv").async_core;
 const uv_runtime = @import("uv").runtime;
@@ -103,7 +103,7 @@ const Converted = argv.Matches.Converted;
 fn listenConv(_: void, arena: Allocator, s: []const u8) Allocator.Error!Converted(Listen) {
     return switch (parseListen(s)) {
         .ok => |l| .{ .ok = l },
-        .err => |m| .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: {s}", .{ ocaml_parse.quoted(s), m.text() }) },
+        .err => |m| .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: {s}", .{ parse.quoted(s), m.text() }) },
     };
 }
 
@@ -113,19 +113,19 @@ fn stringConv(_: void, _: Allocator, s: []const u8) Allocator.Error!Converted([]
 
 fn gatewayConv(_: void, arena: Allocator, s: []const u8) Allocator.Error!Converted(Gwmp.GatewayEui) {
     if (Gwmp.GatewayEui.ofHex(s)) |eui| return .{ .ok = eui };
-    return .{ .err = try std.fmt.allocPrint(arena, "invalid gateway EUI {f}: expected 16 hex digits", .{ocaml_parse.quoted(s)}) };
+    return .{ .err = try std.fmt.allocPrint(arena, "invalid gateway EUI {f}: expected 16 hex digits", .{parse.quoted(s)}) };
 }
 
 /// `positive_int ?max`.
 fn positiveInt(max: ?i64, arena: Allocator, s: []const u8) Allocator.Error!Converted(i64) {
-    const n = ocaml_parse.intOfString(s) orelse return .{ .err = "must be a positive integer" };
+    const n = parse.intOfString(s) orelse return .{ .err = "must be a positive integer" };
     if (n <= 0) return .{ .err = "must be a positive integer" };
     if (max) |m| if (n > m) return .{ .err = try std.fmt.allocPrint(arena, "must be at most {d}", .{m}) };
     return .{ .ok = n };
 }
 
 fn positiveSeconds(_: void, _: Allocator, s: []const u8) Allocator.Error!Converted(f64) {
-    const f = ocaml_parse.floatOfString(s) orelse return .{ .err = "must be a positive number of seconds" };
+    const f = parse.floatOfString(s) orelse return .{ .err = "must be a positive number of seconds" };
     if (!std.math.isFinite(f) or !(f > 0)) return .{ .err = "must be a positive number of seconds" };
     return .{ .ok = f };
 }

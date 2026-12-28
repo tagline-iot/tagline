@@ -23,7 +23,6 @@ const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const Data = Db.Data;
 const Result = @import("compat").Result;
 const yojson = @import("compat").yojson;
-const ocaml_parse = @import("compat").ocaml_parse;
 const wiretype = @import("../../../lib/wiretype.zig");
 const domain = @import("../domain.zig");
 const TenantId = domain.TenantId;
@@ -1603,7 +1602,8 @@ pub const Downlinks = struct {
 };
 
 /// OCaml `Int64.of_string`; null where OCaml raises `Failure`.
-const int64OfString = ocaml_parse.int64OfString;
+const intOfString = @import("compat").parse.intOfString;
+const int64OfString = @import("compat").parse.int64OfString;
 
 pub const PayloadSchema = struct {
     pub const Conflict = enum { immutable_version };
@@ -1780,7 +1780,7 @@ pub const PayloadSchema = struct {
         const schema_id = value[0..slash];
         const encoded_version = value[slash + 1 ..];
         if (std.mem.indexOfScalar(u8, encoded_version, '/') != null) return null;
-        const version = ocaml_parse.intOfString(encoded_version) orelse return null;
+        const version = intOfString(encoded_version) orelse return null;
         if (version <= 0 or version > 2147483647) return null;
         var buf: [20]u8 = undefined;
         if (!std.mem.eql(u8, encoded_version, std.fmt.bufPrint(&buf, "{d}", .{version}) catch return null)) return null;

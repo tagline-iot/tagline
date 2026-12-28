@@ -10,7 +10,7 @@
 const std = @import("std");
 const Writer = std.Io.Writer;
 const Result = @import("compat").Result;
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 
 pub const Error = union(enum) {
     /// Only one of `LISTEN_PID` and `LISTEN_FDS` is set; carries the name of
@@ -59,7 +59,7 @@ pub const Error = union(enum) {
             .missing_variable => |v| try w.print("{s} is not set", .{v}),
             .invalid_number => |e| {
                 try w.print("{s}=", .{e.variable});
-                try ocaml_fmt.writeEscapedString(w, e.value);
+                try fmt.writeEscapedString(w, e.value);
                 try w.writeAll(" is not a valid number");
             },
             .pid_mismatch => |e| try w.print("LISTEN_PID={d} does not match this process ({d})", .{ e.listen_pid, e.pid }),
@@ -68,16 +68,16 @@ pub const Error = union(enum) {
             .empty_name => |e| try w.print("LISTEN_FDNAMES: descriptor {d} has an empty name", .{e.index}),
             .duplicate_name => |n| {
                 try w.writeAll("LISTEN_FDNAMES: duplicate name ");
-                try ocaml_fmt.writeEscapedString(w, n);
+                try fmt.writeEscapedString(w, n);
             },
             .invalid_notify_address => |s| {
                 try w.writeAll("NOTIFY_SOCKET=");
-                try ocaml_fmt.writeEscapedString(w, s);
+                try fmt.writeEscapedString(w, s);
                 try w.writeAll(" is not an absolute path or @name");
             },
             .invalid_status => |s| {
                 try w.writeAll("invalid STATUS text ");
-                try ocaml_fmt.writeEscapedString(w, s);
+                try fmt.writeEscapedString(w, s);
             },
         }
     }

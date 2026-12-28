@@ -15,7 +15,7 @@ const ActivationId = domain.ActivationId;
 const CorrelationId = domain.CorrelationId;
 const Eui64 = domain.Eui64;
 const DevAddr = domain.DevAddr;
-const ocaml_parse = @import("compat").ocaml_parse;
+const parse = @import("compat").parse;
 const yojson = common.yojson;
 
 pub const Allocation = struct {
@@ -86,7 +86,7 @@ fn loadAllocationInner(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui
     if (rows.len == 0) return .{ .err = .not_found };
     // OCaml `int_of_string ("0x" ^ net_id)`; a failure raised.
     const hex = try std.mem.concat(arena, u8, &.{ "0x", rows[0].net_id });
-    const net_id = ocaml_parse.intOfString(hex) orelse return common.storageFail(db, "Failure(\"int_of_string\")");
+    const net_id = parse.intOfString(hex) orelse return common.storageFail(db, "Failure(\"int_of_string\")");
     var addrs: std.ArrayList(DevAddr) = .empty;
     for (rows) |r| if (r.dev_addr) |a| try addrs.append(arena, a);
     return .{ .ok = .{ .net_id = net_id, .next_nwk_addr = rows[0].next_addr, .active_dev_addrs = addrs.items } };

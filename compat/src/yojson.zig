@@ -12,7 +12,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Writer = std.Io.Writer;
-const ocaml_fmt = @import("ocaml_fmt.zig");
+const fmt = @import("fmt.zig");
 
 /// OCaml `int` bounds (63-bit).
 pub const max_int: i64 = (1 << 62) - 1;
@@ -83,9 +83,9 @@ pub const WriteError = Writer.Error || error{NonStandardFloat};
 pub fn writeFloat(w: *Writer, x: f64) WriteError!void {
     if (!std.math.isFinite(x)) return error.NonStandardFloat;
     var buf: [64]u8 = undefined;
-    var s = ocaml_fmt.formatG(&buf, x, 16);
+    var s = fmt.formatG(&buf, x, 16);
     const back = std.fmt.parseFloat(f64, s) catch unreachable;
-    if (back != x) s = ocaml_fmt.formatG(&buf, x, 17);
+    if (back != x) s = fmt.formatG(&buf, x, 17);
     try w.writeAll(s);
     for (s) |c| if (!((c >= '0' and c <= '9') or c == '-')) return;
     try w.writeAll(".0");

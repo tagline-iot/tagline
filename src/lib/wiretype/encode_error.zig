@@ -4,7 +4,7 @@
 //! Port of lib/wiretype/encode_error.ml.
 
 const std = @import("std");
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 
 pub const Kind = enum {
     unknown_path,
@@ -30,7 +30,7 @@ pub fn code(self: EncodeError) []const u8 {
 /// Prints the code and path.
 pub fn format(self: EncodeError, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("{s} at ", .{self.code()});
-    try ocaml_fmt.writeEscapedString(w, self.path);
+    try fmt.writeEscapedString(w, self.path);
 }
 
 // PORT STATUS

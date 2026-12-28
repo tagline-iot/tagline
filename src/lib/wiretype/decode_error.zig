@@ -3,7 +3,7 @@
 //! Port of lib/wiretype/decode_error.ml.
 
 const std = @import("std");
-const ocaml_fmt = @import("compat").ocaml_fmt;
+const fmt = @import("compat").fmt;
 
 /// Offsets identify the operation's start. The empty path is the root. A
 /// bit offset counts from the container's most significant bit after
@@ -36,7 +36,7 @@ pub fn code(self: DecodeError) []const u8 {
 /// Formats the code, path and offsets.
 pub fn format(self: DecodeError, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("{s} at ", .{self.code()});
-    try ocaml_fmt.writeEscapedString(w, self.location.path);
+    try fmt.writeEscapedString(w, self.location.path);
     try w.print(" (byte {d}", .{self.location.byte_offset});
     if (self.location.bit_offset) |bit| try w.print(", bit {d}", .{bit});
     try w.writeByte(')');

@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 const argv = @import("../lns_cli/argv.zig");
 const Config = @import("config.zig");
 const ipaddr = @import("compat").ipaddr;
-const ocaml = @import("compat").ocaml_parse;
+const parse = @import("compat").parse;
 
 const options = struct {
     const init_db = 0;
@@ -126,32 +126,32 @@ fn endpointConv(_: void, arena: Allocator, value: []const u8) Allocator.Error!Co
     const parsed = try Config.parseRpcListen(arena, value);
     return switch (parsed) {
         .ok => |endpoint| .{ .ok = endpoint },
-        .err => |message| .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: {s}", .{ ocaml.quoted(value), message }) },
+        .err => |message| .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: {s}", .{ parse.quoted(value), message }) },
     };
 }
 
 fn udpConv(_: void, arena: Allocator, value: []const u8) Allocator.Error!Conv(Config.Endpoint) {
     switch (ipaddr.withPortOfString(1700, value)) {
-        .err => |message| return .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: {s}", .{ ocaml.quoted(value), message.text() }) },
+        .err => |message| return .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: {s}", .{ parse.quoted(value), message.text() }) },
         .ok => |parsed| {
-            if (parsed.port < 1 or parsed.port > 65535) return .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: port {d} is not in 1..65535", .{ ocaml.quoted(value), parsed.port }) };
+            if (parsed.port < 1 or parsed.port > 65535) return .{ .err = try std.fmt.allocPrint(arena, "invalid address {f}: port {d} is not in 1..65535", .{ parse.quoted(value), parsed.port }) };
             return .{ .ok = .{ .host = parsed.ip, .port = @intCast(parsed.port) } };
         },
     }
 }
 
 fn intConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(i64) {
-    return .{ .ok = ocaml.intOfString(value) orelse return .{ .err = "expected an integer" } };
+    return .{ .ok = parse.intOfString(value) orelse return .{ .err = "expected an integer" } };
 }
 
 fn positiveIntConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(i64) {
-    const number = ocaml.intOfString(value) orelse return .{ .err = "must be a positive integer" };
+    const number = parse.intOfString(value) orelse return .{ .err = "must be a positive integer" };
     if (number <= 0 or number > 1_000_000) return .{ .err = "must be a positive integer" };
     return .{ .ok = number };
 }
 
 fn secondsConv(_: void, _: Allocator, value: []const u8) Allocator.Error!Conv(f64) {
-    const number = ocaml.floatOfString(value) orelse return .{ .err = "must be a positive number of seconds" };
+    const number = parse.floatOfString(value) orelse return .{ .err = "must be a positive number of seconds" };
     if (!std.math.isFinite(number) or number <= 0) return .{ .err = "must be a positive number of seconds" };
     return .{ .ok = number };
 }
