@@ -11,6 +11,7 @@ const core = @import("uv").async_core;
 const uv_runtime = @import("uv").runtime;
 const wire = @import("../../wire.zig");
 const transport = @import("../../transport.zig");
+const fs = @import("../../../fs.zig");
 const Fixture = @import("thrift_eio_fixture").Define(wire, .{});
 const Echo = Fixture.Echo;
 const Other = Fixture.Other;
@@ -376,32 +377,27 @@ fn serversDone(n: usize) bool {
     return servers_done >= n;
 }
 
-fn statMode(path: [:0]const u8) !u32 {
-    const linux = std.os.linux;
-    var buf: linux.Statx = undefined;
-    if (std.c.statx(linux.AT.FDCWD, path, 0, .{ .MODE = true }, &buf) != 0) return error.Stat;
-    return buf.mode & 0o7777;
+fn statMode(path: []const u8) !u32 {
+    return (try fs.stat(path, .{})).permissions();
 }
 
+/// A fresh directory from `std.testing.tmpDir`; `listenUnix` creates
+/// `private` in it. The paths are relative, so the socket path stays short.
 const Paths = struct {
-    root: [:0]u8,
+    tmp: testing.TmpDir,
     dir: [:0]u8,
     socket: [:0]u8,
 
-    fn init(a: Allocator, name: []const u8) !Paths {
-        var ts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.REALTIME, &ts);
-        const root = try std.fmt.allocPrintSentinel(a, "/tmp/{s}-{d}-{d}", .{ name, std.c.getpid(), ts.nsec }, 0);
-        if (std.c.mkdir(root, 0o700) != 0) return error.Mkdir;
-        const dir = try std.fmt.allocPrintSentinel(a, "{s}/private", .{root}, 0);
+    fn init(a: Allocator) !Paths {
+        var tmp = testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        const dir = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/private", .{tmp.sub_path}, 0);
         const socket = try std.fmt.allocPrintSentinel(a, "{s}/fixture.sock", .{dir}, 0);
-        return .{ .root = root, .dir = dir, .socket = socket };
+        return .{ .tmp = tmp, .dir = dir, .socket = socket };
     }
 
-    fn remove(self: Paths) void {
-        _ = std.c.unlink(self.socket);
-        _ = std.c.rmdir(self.dir);
-        _ = std.c.rmdir(self.root);
+    fn remove(self: *Paths) void {
+        self.tmp.cleanup();
     }
 };
 
@@ -409,7 +405,7 @@ test "thrift_eio unix" {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const paths = try Paths.init(a, "thrift-eio");
+    var paths = try Paths.init(a);
     defer paths.remove();
     var env: Env = .{};
     try env.init();
@@ -538,7 +534,7 @@ fn acceptedAtLeast(n: usize) fn (*const transport.Server) bool {
 test "thrift_eio connection bound" {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
-    const paths = try Paths.init(arena.allocator(), "thrift-eio-bound");
+    var paths = try Paths.init(arena.allocator());
     defer paths.remove();
     var env: Env = .{};
     try env.init();
@@ -659,7 +655,7 @@ test "thrift_eio a retained call outlives its peer and holds the server" {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const paths = try Paths.init(a, "thrift-eio-retain");
+    var paths = try Paths.init(a);
     defer paths.remove();
     var env: Env = .{};
     try env.init();
@@ -702,7 +698,7 @@ test "thrift_eio async dispatcher" {
     var arena = std.heap.ArenaAllocator.init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const paths = try Paths.init(a, "thrift-eio-async");
+    var paths = try Paths.init(a);
     defer paths.remove();
     var env: Env = .{};
     try env.init();

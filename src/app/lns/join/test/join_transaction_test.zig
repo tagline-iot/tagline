@@ -140,7 +140,7 @@ fn checkHandoff(arena: Allocator, path: []const u8, r: C.JoinRequest, response: 
 
 test "lns_join transaction: lifecycle" {
     var tmp: support.TempPath = .{};
-    try tmp.init("transaction");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -208,7 +208,7 @@ test "lns_join transaction: lifecycle" {
 
 test "lns_join transaction: exhaustion, deadline and rollback" {
     var tmp: support.TempPath = .{};
-    try tmp.init("transaction");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -252,7 +252,7 @@ test "lns_join transaction: exhaustion, deadline and rollback" {
 
 test "lns_join transaction: v7 handoff migration" {
     var tmp: support.TempPath = .{};
-    try tmp.init("transaction");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

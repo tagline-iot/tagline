@@ -197,7 +197,7 @@ test "runtime expiry sweep rejects a missed planned handoff and releases recover
     defer station.deinit();
     const loop = &station.loop;
     var tmp: Support.TempPath = .{};
-    try tmp.init("planned-expiry-runtime");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -269,7 +269,7 @@ test "runtime event retention prunes in batches and waits after a short batch" {
     defer station.deinit();
     const loop = &station.loop;
     var tmp: Support.TempPath = .{};
-    try tmp.init("event-retention-runtime");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -368,7 +368,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     defer station.deinit();
     const loop = &station.loop;
     var tmp: Support.TempPath = .{};
-    try tmp.init("station-outcome-runtime");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();

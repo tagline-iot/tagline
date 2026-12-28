@@ -2100,9 +2100,9 @@ const Fixture = struct {
     tmp: support.TempPath = .{},
     arena_state: std.heap.ArenaAllocator,
 
-    fn init(self: *Fixture, label: []const u8) !void {
+    fn init(self: *Fixture) !void {
         self.arena_state = .init(testing.allocator);
-        try self.tmp.init(label);
+        try self.tmp.init();
     }
 
     fn deinit(self: *Fixture) void {
@@ -2121,7 +2121,7 @@ fn application(name: []const u8) Applications.Write {
 
 test "lns_store management bootstrap" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     {
@@ -2160,7 +2160,7 @@ test "lns_store management bootstrap" {
 
 test "lns_store management crud" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     const original = blk: {
@@ -2219,7 +2219,7 @@ fn expectNames(label: []const u8, actual: []const []const u8, expected: []const 
 
 test "lns_store management pages" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
@@ -2244,7 +2244,7 @@ test "lns_store management pages" {
 
 test "lns_store management keys" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
@@ -2284,7 +2284,7 @@ test "lns_store management keys" {
 
 test "lns_store management operator pages" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
@@ -2312,7 +2312,7 @@ test "lns_store management operator pages" {
 
 test "lns_store management delete cleanup" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
@@ -2360,7 +2360,7 @@ test "lns_store management delete cleanup" {
 
 test "lns_store management tenant dependents" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
@@ -2393,7 +2393,7 @@ test "lns_store management tenant dependents" {
 
 test "lns_store management tenant dependents cover the schema" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     var db = try support.openDb(f.tmp.path);
     defer db.close();
@@ -2419,7 +2419,7 @@ test "lns_store management tenant dependents cover the schema" {
 
 test "lns_store management legacy receipt" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
@@ -2438,7 +2438,7 @@ test "lns_store management legacy receipt" {
 
 test "lns_store management snapshot redaction" {
     var f: Fixture = undefined;
-    try f.init("management");
+    try f.init();
     defer f.deinit();
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);

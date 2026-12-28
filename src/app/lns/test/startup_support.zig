@@ -6,6 +6,7 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
 const paths = @import("lns_test_paths");
+const fs = @import("../../../lib/fs.zig");
 
 pub const tagline_exe: []const u8 = paths.tagline_exe;
 pub const lns_join_exe: []const u8 = paths.lns_join_exe;
@@ -18,16 +19,19 @@ fn sleepMs(ms: u32) void {
     _ = std.c.nanosleep(&.{ .sec = 0, .nsec = @as(c_long, ms) * std.time.ns_per_ms }, null);
 }
 
-/// A private directory under /tmp: Unix socket paths must stay short.
+/// A fresh directory with mode 0700 from `std.testing.tmpDir`. Its path is
+/// relative to the working directory, which the children inherit, so Unix
+/// socket paths in it stay short.
 pub const TempDir = struct {
-    buf: [128]u8 = undefined,
+    tmp: testing.TmpDir = undefined,
+    buf: [64]u8 = undefined,
     path: [:0]const u8 = "",
 
-    pub fn init(self: *TempDir, label: []const u8) !void {
-        var ts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.REALTIME, &ts);
-        self.path = try std.fmt.bufPrintSentinel(&self.buf, "/tmp/lns-{s}-{d}-{d}", .{ label, std.c.getpid(), ts.nsec }, 0);
-        if (std.c.mkdir(self.path.ptr, 0o700) != 0) return error.MkdirFailed;
+    pub fn init(self: *TempDir) !void {
+        self.tmp = testing.tmpDir(.{});
+        errdefer self.tmp.cleanup();
+        self.path = try std.fmt.bufPrintSentinel(&self.buf, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}, 0);
+        try fs.chmod(self.path, 0o700);
     }
 
     pub fn file(self: *const TempDir, arena: Allocator, name: []const u8) ![:0]const u8 {
@@ -35,7 +39,7 @@ pub const TempDir = struct {
     }
 
     pub fn deinit(self: *TempDir) void {
-        std.Io.Dir.cwd().deleteTree(testing.io, self.path) catch {};
+        self.tmp.cleanup();
     }
 };
 
@@ -88,13 +92,14 @@ pub const Process = struct {
         const pid = std.c.fork();
         if (pid < 0) return error.ForkFailed;
         if (pid == 0) {
-            const log_fd = std.c.open(log_path.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o600));
-            if (log_fd >= 0) _ = std.c.dup2(log_fd, std.posix.STDERR_FILENO);
-            const null_fd = std.c.open("/dev/null", .{ .ACCMODE = .RDWR });
-            if (null_fd >= 0) {
-                _ = std.c.dup2(null_fd, std.posix.STDIN_FILENO);
-                _ = std.c.dup2(null_fd, std.posix.STDOUT_FILENO);
-            }
+            // `dup2` clears close-on-exec on the copies.
+            if (fs.open(log_path, .{ .access = .write_only, .create = true, .truncate = true, .mode = 0o600 })) |log_file| {
+                _ = std.c.dup2(log_file.fd, std.posix.STDERR_FILENO);
+            } else |_| {}
+            if (fs.open("/dev/null", .{ .access = .read_write })) |null_file| {
+                _ = std.c.dup2(null_file.fd, std.posix.STDIN_FILENO);
+                _ = std.c.dup2(null_file.fd, std.posix.STDOUT_FILENO);
+            } else |_| {}
             _ = std.c.execve(args[0].?, args.ptr, std.c.environ);
             std.c._exit(127);
         }
@@ -146,15 +151,14 @@ pub const Process = struct {
 
     /// The log written so far.
     pub fn log(self: *const Process, arena: Allocator) ![]const u8 {
-        const fd = std.c.open(self.log_path.ptr, .{ .ACCMODE = .RDONLY });
-        if (fd < 0) return "";
-        defer _ = std.c.close(fd);
+        const file = fs.open(self.log_path, .{}) catch return "";
+        defer file.close();
         var bytes: std.ArrayList(u8) = .empty;
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = std.c.read(fd, &buf, buf.len);
-            if (n <= 0) break;
-            try bytes.appendSlice(arena, buf[0..@intCast(n)]);
+            const n = file.read(&buf) catch break;
+            if (n == 0) break;
+            try bytes.appendSlice(arena, buf[0..n]);
         }
         return bytes.items;
     }

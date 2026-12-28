@@ -14,29 +14,7 @@ const schema = @import("../schema.zig");
 
 /// A fresh private directory holding `join.db`, removed with its SQLite
 /// sidecars by `deinit`.
-pub const TempPath = struct {
-    dir_buf: [128]u8 = undefined,
-    path_buf: [160]u8 = undefined,
-    dir: [:0]const u8 = "",
-    path: [:0]const u8 = "",
-
-    pub fn init(self: *TempPath, label: []const u8) !void {
-        var ts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.REALTIME, &ts);
-        self.dir = try std.fmt.bufPrintSentinel(&self.dir_buf, "/tmp/join-{s}-{d}-{d}", .{ label, std.c.getpid(), ts.nsec }, 0);
-        if (std.c.mkdir(self.dir.ptr, 0o700) != 0) return error.MkdirFailed;
-        self.path = try std.fmt.bufPrintSentinel(&self.path_buf, "{s}/join.db", .{self.dir}, 0);
-    }
-
-    pub fn deinit(self: *TempPath) void {
-        var buf: [192]u8 = undefined;
-        for ([_][]const u8{ "", "-wal", "-shm", "-journal" }) |suffix| {
-            const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ self.path, suffix }, 0) catch unreachable;
-            _ = std.c.unlink(p.ptr);
-        }
-        _ = std.c.rmdir(self.dir.ptr);
-    }
-};
+pub const TempPath = store_support.TempFile("join.db");
 
 /// OCaml `with_db`: the commissioning connection.
 pub fn openDb(path: []const u8) !Db {

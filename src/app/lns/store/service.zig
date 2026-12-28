@@ -538,7 +538,7 @@ fn op(probe: *Probe, operation: *const fn (*Probe, *Db) anyerror!Result(i64, []c
 
 test "lns_store service: write priority, admission and drain" {
     var tmp: support.TempPath = .{};
-    try tmp.init("service");
+    try tmp.init();
     defer tmp.deinit();
     var loop: Loop = .{};
     try loop.init();
@@ -616,7 +616,7 @@ fn answer(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
 
 test "lns_store service: query-only readers on distinct threads" {
     var tmp: support.TempPath = .{};
-    try tmp.init("service");
+    try tmp.init();
     defer tmp.deinit();
     var loop: Loop = .{};
     try loop.init();
@@ -677,7 +677,7 @@ fn gatedDrain(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
 
 test "lns_store service: job errors reach the caller and destroy drains accepted work" {
     var tmp: support.TempPath = .{};
-    try tmp.init("service");
+    try tmp.init();
     defer tmp.deinit();
     var loop: Loop = .{};
     try loop.init();
@@ -713,7 +713,7 @@ test "lns_store service: job errors reach the caller and destroy drains accepted
 
 test "lns_store service: an invalid database path fails startup" {
     var tmp: support.TempPath = .{};
-    try tmp.init("service");
+    try tmp.init();
     defer tmp.deinit();
     var loop: Loop = .{};
     try loop.init();

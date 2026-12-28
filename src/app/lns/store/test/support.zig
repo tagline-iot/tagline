@@ -6,6 +6,7 @@ const testing = std.testing;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const schema = @import("../schema.zig");
 const domain = @import("../../domain.zig");
+const fs = @import("../../../../lib/fs.zig");
 
 /// OCaml `parse`: a fixture that must be valid.
 pub fn parse(result: anytype) @typeInfo(@TypeOf(result)).error_union.payload {
@@ -30,29 +31,34 @@ pub fn revision(value: i64) domain.Revision {
 
 /// OCaml `with_path`: a fresh private directory holding `lns.sqlite`,
 /// removed with its SQLite sidecars by `deinit`.
-pub const TempPath = struct {
-    dir_buf: [128]u8 = undefined,
-    path_buf: [160]u8 = undefined,
-    dir: [:0]const u8 = "",
-    path: [:0]const u8 = "",
+pub const TempPath = TempFile("lns.sqlite");
 
-    pub fn init(self: *TempPath, label: []const u8) !void {
-        var ts: std.c.timespec = undefined;
-        _ = std.c.clock_gettime(.REALTIME, &ts);
-        self.dir = try std.fmt.bufPrintSentinel(&self.dir_buf, "/tmp/lns-{s}-{d}-{d}", .{ label, std.c.getpid(), ts.nsec }, 0);
-        if (std.c.mkdir(self.dir.ptr, 0o700) != 0) return error.MkdirFailed;
-        self.path = try std.fmt.bufPrintSentinel(&self.path_buf, "{s}/lns.sqlite", .{self.dir}, 0);
-    }
+/// A fresh directory with mode 0700 from `std.testing.tmpDir`, and the
+/// path of `name` in it. `deinit` removes the directory and everything in
+/// it. The paths are relative to the working directory, which child
+/// processes inherit; that keeps Unix socket paths in it short. Do not move
+/// it after `init`: the paths point into it.
+pub fn TempFile(comptime name: []const u8) type {
+    return struct {
+        tmp: testing.TmpDir = undefined,
+        dir_buf: [64]u8 = undefined,
+        path_buf: [64 + name.len + 1]u8 = undefined,
+        dir: [:0]const u8 = "",
+        path: [:0]const u8 = "",
 
-    pub fn deinit(self: *TempPath) void {
-        var buf: [192]u8 = undefined;
-        for ([_][]const u8{ "", "-wal", "-shm", "-journal" }) |suffix| {
-            const p = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ self.path, suffix }, 0) catch unreachable;
-            _ = std.c.unlink(p.ptr);
+        pub fn init(self: *@This()) !void {
+            self.tmp = testing.tmpDir(.{});
+            errdefer self.tmp.cleanup();
+            self.dir = try std.fmt.bufPrintSentinel(&self.dir_buf, ".zig-cache/tmp/{s}", .{self.tmp.sub_path}, 0);
+            try fs.chmod(self.dir, 0o700);
+            self.path = try std.fmt.bufPrintSentinel(&self.path_buf, "{s}/" ++ name, .{self.dir}, 0);
         }
-        _ = std.c.rmdir(self.dir.ptr);
-    }
-};
+
+        pub fn deinit(self: *@This()) void {
+            self.tmp.cleanup();
+        }
+    };
+}
 
 /// OCaml `with_db`: open with every migration; close with `db.close()`.
 pub fn openDb(path: []const u8) !Db {

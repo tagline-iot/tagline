@@ -49,7 +49,7 @@ pub const Backend = struct {
     pub fn init(self: *Backend) !void {
         self.loop = try uv.Loop.init(&self.loop_storage);
         try self.runtime.init(self.loop);
-        try self.store_path.init("rpc-store");
+        try self.store_path.init();
         var db = try store_support.openDb(self.store_path.path);
         {
             defer db.close();
@@ -62,7 +62,7 @@ pub const Backend = struct {
             .read_capacity = 1,
             .reader_count = 1,
         });
-        try self.join_path.init("rpc-join");
+        try self.join_path.init();
         self.join_db = try join_support.openDb(self.join_path.path);
         self.join_client = try JoinClient.Client.inProcessForDevelopment(testing.allocator, self.runtime.clock(), std.time.ns_per_s, observability.noop, "rpc-test", .{ .context = null, .now_ms = nowMs }, &self.join_db);
         self.services = .{

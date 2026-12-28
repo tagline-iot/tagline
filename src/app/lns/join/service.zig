@@ -629,6 +629,7 @@ pub fn dispatcher(limits: wire.Limits, handler: *Handler) Dispatcher {
 const testing = std.testing;
 const uv = @import("uv");
 const transport = @import("../../../lib/thrift/transport.zig");
+const fs = @import("../../../lib/fs.zig");
 const uv_runtime = @import("uv").runtime;
 const crypto = @import("lorawan").crypto;
 const join_mod = @import("../join.zig");
@@ -837,8 +838,10 @@ const Process = struct {
         if (pid < 0) return error.Fork;
         if (pid == 0) {
             if (quiet) {
-                const fd = std.c.open("/dev/null", .{ .ACCMODE = .WRONLY });
-                if (fd >= 0) _ = std.c.dup2(fd, std.posix.STDERR_FILENO);
+                // `dup2` clears close-on-exec on the copy.
+                if (fs.open("/dev/null", .{ .access = .write_only })) |null_file| {
+                    _ = std.c.dup2(null_file.fd, std.posix.STDERR_FILENO);
+                } else |_| {}
             }
             _ = std.c.execve(argv[0].?, argv, std.c.environ);
             std.c._exit(127);
@@ -864,11 +867,10 @@ const Process = struct {
     }
 };
 
-fn permissions(path: [*:0]const u8) ?u32 {
-    const linux = std.os.linux;
-    var buf: linux.Statx = undefined;
-    if (std.c.statx(linux.AT.FDCWD, path, linux.AT.SYMLINK_NOFOLLOW, .{ .MODE = true }, &buf) != 0) return null;
-    return buf.mode & 0o777;
+/// The `rwx` bits of `path` itself (not following a symlink), or null.
+fn permissions(path: []const u8) ?u32 {
+    const st = fs.stat(path, .{ .follow_symlinks = false }) catch return null;
+    return st.mode & 0o777;
 }
 
 const Paths = struct {
@@ -877,14 +879,13 @@ const Paths = struct {
     argv: [6:null]?[*:0]const u8 = @splat(null),
 
     fn init(self: *Paths, arena: Allocator) !void {
-        try self.tmp.init("service");
+        try self.tmp.init();
         self.socket = try std.fmt.allocPrintSentinel(arena, "{s}/join.sock", .{self.tmp.dir}, 0);
         const exe = try arena.dupeSentinel(u8, executable, 0);
         self.argv = .{ exe, "--socket", self.socket, "--db", self.tmp.path, null };
     }
 
     fn deinit(self: *Paths) void {
-        _ = std.c.unlink(self.socket);
         self.tmp.deinit();
     }
 };
@@ -1027,12 +1028,12 @@ test "lns_join service: tagline-lns-join process" {
     try env.init();
     defer env.deinit();
 
-    _ = std.c.chmod(paths.tmp.dir.ptr, 0o750);
+    try fs.chmod(paths.tmp.dir, 0o750);
     const refused = try Process.spawn(&paths.argv, true);
     const code = refused.wait();
     try check("refuse a non-private directory", code != null and code.? != 0);
-    try check("database open did not change socket directory mode", permissions(paths.tmp.dir.ptr) == 0o750);
-    _ = std.c.chmod(paths.tmp.dir.ptr, 0o700);
+    try check("database open did not change socket directory mode", permissions(paths.tmp.dir) == 0o750);
+    try fs.chmod(paths.tmp.dir, 0o700);
 
     var state: First = .{ .db_path = paths.tmp.path };
     try withServer(arena, &env, &paths, &state, First.run);

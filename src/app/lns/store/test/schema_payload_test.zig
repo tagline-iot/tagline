@@ -27,7 +27,7 @@ const Fixture = struct {
     arena_state: std.heap.ArenaAllocator = .init(testing.allocator),
 
     fn init(self: *Fixture) !void {
-        try self.tmp.init("payload");
+        try self.tmp.init();
     }
 
     fn arena(self: *Fixture) Allocator {

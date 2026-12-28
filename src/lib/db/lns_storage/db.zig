@@ -452,28 +452,17 @@ fn insertThenFail(db: *Db) !void {
 
 test "storage db" {
     // with_root: a fresh private temporary directory, removed afterwards.
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
     var root_buf: [128]u8 = undefined;
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.REALTIME, &ts);
-    const root = try printZ(&root_buf, "/tmp/storage-db-test-{d}-{d}", .{ std.c.getpid(), ts.nsec });
-    try testing.expectEqual(@as(c_int, 0), std.c.mkdir(root, 0o700));
+    const root = try printZ(&root_buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    try fs.chmod(root, 0o700);
     var bufs: [6][256]u8 = undefined;
     const dir = try printZ(&bufs[0], "{s}/state", .{root});
     const path = try printZ(&bufs[1], "{s}/db.sqlite", .{dir});
     const link = try printZ(&bufs[2], "{s}/link.sqlite", .{dir});
     const linked_dir = try printZ(&bufs[3], "{s}/linked", .{root});
     const linked_db = try printZ(&bufs[4], "{s}/db.sqlite", .{linked_dir});
-    defer {
-        var side: [256]u8 = undefined;
-        for ([_][]const u8{ "", "-wal", "-shm", "-journal" }) |suffix| {
-            const p = printZ(&side, "{s}{s}", .{ path, suffix }) catch unreachable;
-            _ = std.c.unlink(p);
-        }
-        _ = std.c.unlink(link);
-        _ = std.c.unlink(linked_dir);
-        _ = std.c.rmdir(dir);
-        _ = std.c.rmdir(root);
-    }
 
     // Fresh database: private directory and file, WAL, first migration.
     var db = try ok(Db.open(testing.allocator, path, &.{v1}));
@@ -512,9 +501,9 @@ test "storage db" {
     // Durable paths only; symlinks are rejected.
     try testing.expect(isStorageError(Db.open(testing.allocator, ":memory:", &.{})));
     try testing.expect(isStorageError(Db.open(testing.allocator, "", &.{})));
-    try testing.expectEqual(@as(c_int, 0), std.c.symlink(path, link));
+    try tmp.dir.symLink(testing.io, "db.sqlite", "state/link.sqlite", .{});
     try testing.expect(isStorageError(Db.open(testing.allocator, link, &.{ v1, v2 })));
-    try testing.expectEqual(@as(c_int, 0), std.c.symlink(dir, linked_dir));
+    try tmp.dir.symLink(testing.io, "state", "linked", .{});
     try testing.expect(isStorageError(Db.open(testing.allocator, linked_db, &.{ v1, v2 })));
 }
 

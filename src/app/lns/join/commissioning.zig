@@ -1151,7 +1151,7 @@ const Ops = struct {
 
 test "lns_join commissioning: credential lifecycle" {
     var tmp: support.TempPath = .{};
-    try tmp.init("commissioning");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -1209,7 +1209,7 @@ test "lns_join commissioning: credential lifecycle" {
 
 test "lns_join commissioning: deletion guard" {
     var tmp: support.TempPath = .{};
-    try tmp.init("commissioning");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();

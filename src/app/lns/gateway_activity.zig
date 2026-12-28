@@ -186,7 +186,7 @@ const Fixture = struct {
     recorder: Recorder = .{},
 
     fn init(self: *Fixture) !void {
-        try self.tmp.init("gateway-activity");
+        try self.tmp.init();
         self.db = try support.openDb(self.tmp.path);
         try self.db.exec("INSERT INTO tenants (tenant_id,name) VALUES ('alpha','Alpha');" ++
             "INSERT INTO gateways (gateway_eui,tenant_id,name) VALUES ('" ++ registered ++ "','alpha','Gateway')");

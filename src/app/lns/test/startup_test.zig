@@ -9,15 +9,16 @@ const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const H = @import("startup_support.zig");
+const fs = @import("../../../lib/fs.zig");
 
 const Fixture = struct {
     arena_state: std.heap.ArenaAllocator,
     dir: H.TempDir = .{},
 
-    fn init(self: *Fixture, label: []const u8) !void {
+    fn init(self: *Fixture) !void {
         self.* = .{ .arena_state = .init(testing.allocator) };
         errdefer self.arena_state.deinit();
-        try self.dir.init(label);
+        try self.dir.init();
     }
 
     fn deinit(self: *Fixture) void {
@@ -61,7 +62,7 @@ fn expectPort(record: H.Record, expected: u16) !void {
 
 test "lns startup: lorawan serve logs listener_started" {
     var f: Fixture = undefined;
-    try f.init("lorawan-up");
+    try f.init();
     defer f.deinit();
     const port = try H.freePort(.udp);
 
@@ -77,7 +78,7 @@ test "lns startup: lorawan serve logs listener_started" {
 
 test "lns startup: lorawan serve logs listener_failed when the port is taken" {
     var f: Fixture = undefined;
-    try f.init("lorawan-taken");
+    try f.init();
     defer f.deinit();
     const taken = try H.Bound.loopback(.udp);
     defer taken.close();
@@ -97,7 +98,7 @@ test "lns startup: lorawan serve logs listener_failed when the port is taken" {
 
 test "lns startup: lns serve logs each listener" {
     var f: Fixture = undefined;
-    try f.init("serve-up");
+    try f.init();
     defer f.deinit();
     try f.initLnsDb();
     const udp_port = try H.freePort(.udp);
@@ -132,7 +133,7 @@ test "lns startup: lns serve logs each listener" {
 
 test "lns startup: lns serve logs listener_failed when the udp port is taken" {
     var f: Fixture = undefined;
-    try f.init("serve-taken");
+    try f.init();
     defer f.deinit();
     try f.initLnsDb();
     const taken = try H.Bound.loopback(.udp);
@@ -156,7 +157,7 @@ test "lns startup: lns serve logs listener_failed when the udp port is taken" {
 
 test "lns startup: lns serve logs when the join service is not reachable" {
     var f: Fixture = undefined;
-    try f.init("serve-nojoin");
+    try f.init();
     defer f.deinit();
     try f.initLnsDb();
     const join_socket = try f.path("join.sock");
@@ -180,7 +181,7 @@ test "lns startup: lns serve logs when the join service is not reachable" {
 
 test "lns startup: tagline-lns-join logs listener_started" {
     var f: Fixture = undefined;
-    try f.init("join-up");
+    try f.init();
     defer f.deinit();
     const socket = try f.path("join.sock");
 
@@ -194,13 +195,11 @@ test "lns startup: tagline-lns-join logs listener_started" {
 
 test "lns startup: tagline-lns-join logs listener_failed for an unusable socket path" {
     var f: Fixture = undefined;
-    try f.init("join-unsafe");
+    try f.init();
     defer f.deinit();
     // A regular file where the socket directory should be.
     const blocker = try f.path("blocker");
-    const fd = std.c.open(blocker.ptr, .{ .ACCMODE = .WRONLY, .CREAT = true }, @as(c_uint, 0o600));
-    if (fd < 0) return error.CreateFailed;
-    _ = std.c.close(fd);
+    (try fs.open(blocker, .{ .access = .write_only, .create = true })).close();
     const socket = try f.path("blocker/join.sock");
 
     var server = try f.spawn(&.{ H.lns_join_exe, "--socket", socket, "--db", try f.path("join.db") }, "join.log");

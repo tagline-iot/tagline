@@ -214,17 +214,19 @@ fn keyPath(tmp: *support.TempPath, buf: *[192]u8) [:0]const u8 {
 }
 
 fn readFile(path: [:0]const u8, out: []u8) !usize {
-    const fd = std.c.open(path.ptr, .{ .ACCMODE = .RDONLY }, @as(std.c.mode_t, 0));
-    if (fd < 0) return error.OpenFailed;
-    defer _ = std.c.close(fd);
-    const n = std.c.read(fd, out.ptr, out.len);
-    if (n < 0) return error.ReadFailed;
-    return @intCast(n);
+    return (try fs.readFile(path, out, .{})).len;
+}
+
+/// Creates `path` with mode 0600 holding `contents`.
+fn writeNew(path: []const u8, contents: []const u8) !void {
+    const file = try fs.open(path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 });
+    defer file.close();
+    try file.writeAll(contents);
 }
 
 test "lns init creates private operator key and verifies idempotent rerun" {
     var tmp: support.TempPath = undefined;
-    try tmp.init("cli-init");
+    try tmp.init();
     defer tmp.deinit();
     var path_buf: [192]u8 = undefined;
     const path = keyPath(&tmp, &path_buf);
@@ -243,31 +245,25 @@ test "lns init creates private operator key and verifies idempotent rerun" {
 
 test "lns init rejects missing and mismatched operator key files" {
     var tmp: support.TempPath = undefined;
-    try tmp.init("cli-init-mismatch");
+    try tmp.init();
     defer tmp.deinit();
     var path_buf: [192]u8 = undefined;
     const path = keyPath(&tmp, &path_buf);
     try run(std.testing.allocator, tmp.path, path);
-    try std.testing.expectEqual(@as(c_int, 0), std.c.unlink(path.ptr));
+    try fs.unlink(path);
     try std.testing.expectError(error.OperatorKeyFileMissing, run(std.testing.allocator, tmp.path, path));
-    const fd = std.c.open(path.ptr, .{ .CREAT = true, .EXCL = true, .ACCMODE = .WRONLY }, @as(std.c.mode_t, 0o600));
-    try std.testing.expect(fd >= 0);
-    defer _ = std.c.close(fd);
-    try std.testing.expectEqual(@as(isize, 9), std.c.write(fd, "tampered\n", 9));
+    try writeNew(path, "tampered\n");
     try std.testing.expectError(error.OperatorKeyFileMismatch, run(std.testing.allocator, tmp.path, path));
 }
 
 test "lns init rejects symlinked key directory" {
     var tmp: support.TempPath = undefined;
-    try tmp.init("cli-init-symlink");
+    try tmp.init();
     defer tmp.deinit();
-    var real_buf: [192]u8 = undefined;
-    const real_dir = std.fmt.bufPrintSentinel(&real_buf, "{s}/real", .{tmp.dir}, 0) catch unreachable;
-    try std.testing.expectEqual(@as(c_int, 0), std.c.mkdir(real_dir.ptr, 0o700));
+    try tmp.tmp.dir.createDir(std.testing.io, "real", .fromMode(0o700));
+    try tmp.tmp.dir.symLink(std.testing.io, "real", "linked", .{});
     var link_buf: [192]u8 = undefined;
-    const link_path = std.fmt.bufPrintSentinel(&link_buf, "{s}/linked", .{tmp.dir}, 0) catch unreachable;
-    try std.testing.expectEqual(@as(c_int, 0), std.c.symlink(real_dir.ptr, link_path.ptr));
-    defer _ = std.c.unlink(link_path.ptr);
+    const link_path = std.fmt.bufPrint(&link_buf, "{s}/linked", .{tmp.dir}) catch unreachable;
     var key_buf: [192]u8 = undefined;
     const key_path = std.fmt.bufPrintSentinel(&key_buf, "{s}/operator.key", .{link_path}, 0) catch unreachable;
     try std.testing.expectError(error.UnsafeKeyDirectory, run(std.testing.allocator, tmp.path, key_path));
@@ -275,23 +271,20 @@ test "lns init rejects symlinked key directory" {
 
 test "lns init rejects a private key file with no database row" {
     var tmp: support.TempPath = undefined;
-    try tmp.init("cli-init-orphan");
+    try tmp.init();
     defer tmp.deinit();
     var dir_buf: [192]u8 = undefined;
     const dir = std.fmt.bufPrintSentinel(&dir_buf, "{s}/operator-key", .{tmp.dir}, 0) catch unreachable;
-    try std.testing.expectEqual(@as(c_int, 0), std.c.mkdir(dir.ptr, 0o700));
+    try fs.mkdir(dir, 0o700);
     var path_buf: [192]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "{s}/key", .{dir}, 0) catch unreachable;
-    const fd = std.c.open(path.ptr, .{ .CREAT = true, .EXCL = true, .ACCMODE = .WRONLY }, @as(std.c.mode_t, 0o600));
-    try std.testing.expect(fd >= 0);
-    defer _ = std.c.close(fd);
-    try std.testing.expectEqual(@as(isize, 10), std.c.write(fd, "orphan-key\n", 10));
+    try writeNew(path, "orphan-key");
     try std.testing.expectError(error.OperatorKeyFileWithoutDatabaseKey, run(std.testing.allocator, tmp.path, path));
 }
 
 test "concurrent lns init calls converge on one operator key" {
     var tmp: support.TempPath = undefined;
-    try tmp.init("cli-init-concurrent");
+    try tmp.init();
     defer tmp.deinit();
     var path_buf: [192]u8 = undefined;
     const path = keyPath(&tmp, &path_buf);

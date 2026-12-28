@@ -331,17 +331,11 @@ test "lns_join client: Unix socket and in-process development" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var root: support.TempPath = .{};
-    try root.init("client");
+    try root.init();
     defer root.deinit();
     const path = try std.fmt.allocPrint(arena, "{s}/join.sock", .{root.dir});
     const db_path = try std.fmt.allocPrint(arena, "{s}/socket.db", .{root.dir});
     const dev_path = try std.fmt.allocPrint(arena, "{s}/development.db", .{root.dir});
-    defer for ([_][]const u8{ db_path, dev_path }) |p| {
-        for ([_][]const u8{ "", "-wal", "-shm" }) |suffix| {
-            const z = std.fmt.allocPrintSentinel(arena, "{s}{s}", .{ p, suffix }, 0) catch continue;
-            _ = std.c.unlink(z);
-        }
-    };
     var env: Env = .{};
     try env.init();
     defer env.deinit();
@@ -405,7 +399,7 @@ fn testTimeout(during_exchange: bool) !void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var root: support.TempPath = .{};
-    try root.init("client-timeout");
+    try root.init();
     defer root.deinit();
     const path = try std.fmt.allocPrint(arena, "{s}/join.sock", .{root.dir});
     var env: Env = .{};
@@ -451,7 +445,7 @@ test "lns_join client: Station handoff survives restart" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     var tmp: support.TempPath = .{};
-    try tmp.init("client-station");
+    try tmp.init();
     defer tmp.deinit();
     var env: Env = .{};
     try env.init();

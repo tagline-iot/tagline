@@ -61,7 +61,7 @@ fn isErr(result: anytype, comptime tag: std.meta.Tag(store.Error)) bool {
 
 test "lns_store schema: join storage" {
     var tmp: support.TempPath = .{};
-    try tmp.init("join");
+    try tmp.init();
     defer tmp.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
