@@ -19,6 +19,7 @@
 
 const std = @import("std");
 const dbstore = @import("dbstore");
+const nowMs = @import("clock.zig").nowMs;
 const root = @import("root.zig");
 
 const Store = root.Store;
@@ -1902,12 +1903,6 @@ pub fn optimize(store: *Store) Error!void {
     var locked = try store.lockConnection();
     defer locked.release();
     try locked.conn.exec("PRAGMA optimize;");
-}
-
-fn nowMs() i64 {
-    var timestamp: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.REALTIME, &timestamp) != 0) return 0;
-    return @as(i64, @intCast(timestamp.sec)) * std.time.ms_per_s + @divFloor(@as(i64, @intCast(timestamp.nsec)), std.time.ns_per_ms);
 }
 
 const docs = root.documents;

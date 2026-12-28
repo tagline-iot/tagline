@@ -1,5 +1,6 @@
 const std = @import("std");
 const dbstore = @import("dbstore");
+const nowMs = @import("clock.zig").nowMs;
 
 pub const package_name = "zig-kvstore";
 pub const package_version = "0.1.0";
@@ -1215,13 +1216,6 @@ fn copyRecord(allocator: std.mem.Allocator, statement: dbstore.Statement) Error!
     };
 }
 
-fn nowMs() i64 {
-    var timestamp: std.c.timespec = undefined;
-    if (std.c.clock_gettime(.REALTIME, &timestamp) != 0) return 0;
-    const nanos = @as(i128, @intCast(timestamp.sec)) * std.time.ns_per_s + @as(i128, @intCast(timestamp.nsec));
-    return @intCast(@divFloor(nanos, std.time.ns_per_ms));
-}
-
 fn encodeCounter(value: i64) [8]u8 {
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(i64, &bytes, value, .big);
@@ -1268,6 +1262,7 @@ fn prepareMigrations(allocator: std.mem.Allocator, migrations: []const Migration
 
 test {
     _ = documents;
+    _ = @import("clock.zig");
 }
 
 test "SQLite pragmas and close/reopen lifecycle" {
