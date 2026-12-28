@@ -2241,9 +2241,9 @@ test "tagline:http routes a request event" {
         "404,\"{\\\"error\\\":\\\"no such thing\\\"}\",405,\"POST\"]");
 }
 
-const test_jwks = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"k1\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"xIjTGwvsWF1gJI8WFTCHWOj8aldVHNhopjQU2KYNkzbJU_pyPdDbunZRT8l5JXdR4LM0GlVKP9PKsNH1sc5y6nbbbPxqZej8pjLYJI0Yc30h1WFTRm8yMIG11gh87uPN7Crmv8D-etqbFPNQpVjp07Msqxf7IFkqkD0mZWsHsk79kx7mbCb1q0CBdcf8YuAB57tfxJRosAiic86YG6urbE87TXpWq1GDAp3-LZcUyP4lTIH4njc5HmeHb8RUcbFULjlQnEFEOWZdMXuA-lEDMY7UOCyojl1qaAo7_Gnp7Gm8TLGqydFoLqjsbF9wfEJcozfppoHLmUVPWVBaGPFw5w\",\"e\":\"AQAB\"}]}";
-/// Signed by openssl with the RSA key of `test_jwks`; expires in 2100.
-const test_rs256_token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImsxIn0.eyJpc3MiOiJodHRwczovL2lkcC50ZXN0LyIsImF1ZCI6ImFwaSIsInN1YiI6InVzZXItMSIsInNjb3BlIjoicmVhZDpub3RlcyB3cml0ZTpub3RlcyIsInJvbGVzIjpbImVkaXRvciJdLCJpYXQiOjE3NjUwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.EaGaKz4bQIIG9cvg6qOsUUdF76pG74vQ7re5aD76NgkQrtEzlVP0eQvG2B_19aow_Y7MZKZgqkWuSysStXpUQm8IQzI9KpoJDTzKrsxKSfYsFKsj7IpNvAxg9wmp_Jq5IeaaCL-W-hYYwJfvZ1uLYdQogHyEwz_GEZSFX_Xp-uW1DXkTbC0lgxODB38Y3JfGOHgwKH6BWjtxpE9r06O2xjN01xZsPznqgPSGCRPdhw6tns-fYEr6xAdohDnzN32aOrZde_x9Gbj5QaeGHYcR7_yfgXIv3F7Du5iv0bHloL1Xt_O6_uPw5z0AKy4QHE57OVhJ01WRWsHkPF34eWStfQ";
+const sample_jwks = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"k1\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"xIjTGwvsWF1gJI8WFTCHWOj8aldVHNhopjQU2KYNkzbJU_pyPdDbunZRT8l5JXdR4LM0GlVKP9PKsNH1sc5y6nbbbPxqZej8pjLYJI0Yc30h1WFTRm8yMIG11gh87uPN7Crmv8D-etqbFPNQpVjp07Msqxf7IFkqkD0mZWsHsk79kx7mbCb1q0CBdcf8YuAB57tfxJRosAiic86YG6urbE87TXpWq1GDAp3-LZcUyP4lTIH4njc5HmeHb8RUcbFULjlQnEFEOWZdMXuA-lEDMY7UOCyojl1qaAo7_Gnp7Gm8TLGqydFoLqjsbF9wfEJcozfppoHLmUVPWVBaGPFw5w\",\"e\":\"AQAB\"}]}";
+/// Signed by openssl with the RSA key of `sample_jwks`; expires in 2100.
+const sample_rs256_token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImsxIn0.eyJpc3MiOiJodHRwczovL2lkcC50ZXN0LyIsImF1ZCI6ImFwaSIsInN1YiI6InVzZXItMSIsInNjb3BlIjoicmVhZDpub3RlcyB3cml0ZTpub3RlcyIsInJvbGVzIjpbImVkaXRvciJdLCJpYXQiOjE3NjUwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.EaGaKz4bQIIG9cvg6qOsUUdF76pG74vQ7re5aD76NgkQrtEzlVP0eQvG2B_19aow_Y7MZKZgqkWuSysStXpUQm8IQzI9KpoJDTzKrsxKSfYsFKsj7IpNvAxg9wmp_Jq5IeaaCL-W-hYYwJfvZ1uLYdQogHyEwz_GEZSFX_Xp-uW1DXkTbC0lgxODB38Y3JfGOHgwKH6BWjtxpE9r06O2xjN01xZsPznqgPSGCRPdhw6tns-fYEr6xAdohDnzN32aOrZde_x9Gbj5QaeGHYcR7_yfgXIv3F7Du5iv0bHloL1Xt_O6_uPw5z0AKy4QHE57OVhJ01WRWsHkPF34eWStfQ";
 
 const TestKeySets = struct {
     fetches: usize = 0,
@@ -2255,7 +2255,7 @@ const TestKeySets = struct {
         self.fetches += 1;
         if (!refresh) return allocator.dupe(u8, "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"retired\",\"n\":\"AQAB\",\"e\":\"AQAB\"}]}");
         self.refreshes += 1;
-        return allocator.dupe(u8, test_jwks);
+        return allocator.dupe(u8, sample_jwks);
     }
 };
 
@@ -2327,7 +2327,7 @@ test "tagline:crypto verifies RS256 tokens with a granted JWKS, refreshing for a
         \\  return [first.sub, second.scope, denied];
         \\}
     );
-    request.event_json = "{\"token\":\"" ++ test_rs256_token ++ "\"}";
+    request.event_json = "{\"token\":\"" ++ sample_rs256_token ++ "\"}";
     request.grants = .{ .key_sets = &.{"https://idp.test/jwks"} };
     request.key_sets = .{ .context = &key_sets, .fetch = TestKeySets.fetch };
     request.limits.cpu_time_ns = 500 * std.time.ns_per_ms;
@@ -2443,7 +2443,7 @@ test "tagline:http authenticates and authorizes requests" {
         \\  ];
         \\}
     );
-    request.event_json = "{\"token\":\"" ++ test_rs256_token ++ "\"}";
+    request.event_json = "{\"token\":\"" ++ sample_rs256_token ++ "\"}";
     request.grants = .{ .key_sets = &.{"https://idp.test/jwks"}, .secrets = &.{"jwt-key"} };
     request.key_sets = .{ .context = &key_sets, .fetch = TestKeySets.fetch };
     request.secrets = .{ .get = testSecret };

@@ -81,17 +81,17 @@ fn sleepMs(ms: u32) void {
     _ = std.c.nanosleep(&request, null);
 }
 
-var test_now: i64 = 0;
+var fake_now: i64 = 0;
 
 fn testClock() i64 {
-    return test_now;
+    return fake_now;
 }
 
 test "ticks fire at scheduled times and skip missed ones" {
     var spec = try functions.worker.parse(std.testing.allocator, "{\"function\":\"f\",\"source\":{\"type\":\"cron\",\"schedule\":\"*/5 * * * *\"}}");
     defer spec.deinit();
     const minute = std.time.ms_per_min;
-    test_now = 1_000 * minute + 1_000;
+    fake_now = 1_000 * minute + 1_000;
     const cron = try CronSource.create(std.testing.allocator, spec.source.cron, testClock);
     const source = cron.source();
     defer source.destroy();
@@ -101,14 +101,14 @@ test "ticks fire at scheduled times and skip missed ones" {
     // Not due: waits at most the timeout, then reports nothing.
     try std.testing.expectEqual(@as(?source_mod.Message, null), try source.next(1));
 
-    test_now = 1_005 * minute;
+    fake_now = 1_005 * minute;
     const tick = (try source.next(1)).?;
     try std.testing.expectEqual(@as(?i64, 1_005 * minute), tick.scheduled_at_ms);
     try std.testing.expectEqualStrings("*/5 * * * *", tick.topic);
     try std.testing.expectEqual(@as(?u64, null), tick.ack_token);
 
     // Twelve minutes late: one tick for the latest missed time (1015).
-    test_now = 1_017 * minute;
+    fake_now = 1_017 * minute;
     try std.testing.expectEqual(@as(?i64, 1_015 * minute), (try source.next(1)).?.scheduled_at_ms);
     try std.testing.expectEqual(@as(?i64, 1_020 * minute), cron.due_ms);
     try std.testing.expectEqual(@as(?source_mod.Message, null), try source.next(1));
