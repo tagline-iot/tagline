@@ -505,6 +505,10 @@ fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool)
             // dup2 onto itself keeps close-on-exec set.
             if (linux.errno(linux.fcntl(child_end, linux.F.SETFD, 0)) != .SUCCESS) linux.exit_group(127);
         } else if (linux.errno(linux.dup2(child_end, child_mod.socket_fd)) != .SUCCESS) linux.exit_group(127);
+        // The parent may ignore SIGPIPE, and an ignored signal stays
+        // ignored across execve: give the sandbox the default.
+        const default_pipe: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
+        _ = linux.sigaction(.PIPE, &default_pipe, null);
         _ = linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.KILL), 0, 0, 0);
         if (linux.getppid() != parent) linux.exit_group(127);
         _ = linux.close_range(child_mod.socket_fd + 1, std.math.maxInt(linux.fd_t), .{ .UNSHARE = false, .CLOEXEC = false });

@@ -2,6 +2,7 @@
 //! src/ so it can import src/lib/thrift.
 
 pub fn main(init: std.process.Init) !u8 {
+    @import("uv").ignoreBrokenPipe();
     return interop_server.main(init);
 }
 

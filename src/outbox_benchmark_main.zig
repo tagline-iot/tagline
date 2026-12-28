@@ -1,6 +1,7 @@
 const benchmark = @import("app/outbox/benchmark.zig");
 
 pub fn main(init: std.process.Init) !void {
+    @import("uv").ignoreBrokenPipe();
     return benchmark.main(init);
 }
 

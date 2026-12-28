@@ -1,6 +1,7 @@
 const std = @import("std");
 const argv = @import("argv");
 const functions = @import("functions");
+const uv = @import("uv");
 
 const cli = @import("app/cli.zig");
 const config_mod = @import("app/config.zig");
@@ -11,6 +12,9 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     // A function sandbox process (ADR-0007) is this binary re-executed:
     // it must not load configuration, open databases, or start threads.
     if (functions.sandbox.main(init.args.vector)) |status| return status;
+    // libuv writes with plain `write`: a closed connection must fail the
+    // write, not end the process.
+    uv.ignoreBrokenPipe();
     defer _ = gpa.detectLeaks();
     const allocator = gpa.allocator();
 

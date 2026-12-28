@@ -18,6 +18,8 @@ pub const async_core = @import("async_core.zig");
 pub const runtime = @import("runtime.zig");
 /// Tells a process when its parent closes its stdin.
 pub const stdin = @import("stdin.zig");
+/// A TCP client for a thread that waits for each call.
+pub const BlockingTcp = @import("blocking_tcp.zig").BlockingTcp;
 
 pub const Error = error{
     AddressInUse,
@@ -41,6 +43,58 @@ pub const RunMode = enum(c.uv_run_mode) {
 pub const eof: c_int = c.UV_EOF;
 pub const eproto: c_int = c.UV_EPROTO;
 pub const enomem: c_int = c.UV_ENOMEM;
+/// Connect statuses.
+pub const econnrefused: c_int = c.UV_ECONNREFUSED;
+pub const etimedout: c_int = c.UV_ETIMEDOUT;
+
+/// Ignores SIGPIPE in this process, so that writing to a connection the
+/// peer closed fails with `EPIPE` instead of ending the process: libuv
+/// writes with plain `write` on Linux. Call it once at startup. Ignored
+/// signals stay ignored across `execve`: a child that wants the default
+/// resets it (`restoreBrokenPipe`) between `fork` and `execve`.
+pub fn ignoreBrokenPipe() void {
+    setBrokenPipe(std.posix.SIG.IGN);
+}
+
+/// SIGPIPE's default action again; async-signal-safe.
+pub fn restoreBrokenPipe() void {
+    setBrokenPipe(std.posix.SIG.DFL);
+}
+
+fn setBrokenPipe(handler: ?std.posix.Sigaction.handler_fn) void {
+    const action: std.posix.Sigaction = .{ .handler = .{ .handler = handler }, .mask = std.posix.sigemptyset(), .flags = 0 };
+    std.posix.sigaction(.PIPE, &action, null);
+}
+
+/// An IPv4 or IPv6 socket address, as `resolveTcp` returns it.
+pub const Address = struct {
+    storage: c.sockaddr_storage,
+};
+
+/// The addresses of `host` for a TCP connection to `port`, at most
+/// `out.len`. It resolves on the calling thread (blocking `getaddrinfo`),
+/// so only a thread that may wait calls it.
+pub fn resolveTcp(loop: Loop, host: [:0]const u8, port: u16, out: []Address) error{UnknownHostName}![]Address {
+    var service_buffer: [6]u8 = undefined;
+    const service = std.fmt.bufPrintSentinel(&service_buffer, "{d}", .{port}, 0) catch unreachable;
+    var hints: c.struct_addrinfo = .{ .ai_family = c.AF_UNSPEC, .ai_socktype = c.SOCK_STREAM };
+    var request: c.uv_getaddrinfo_t = undefined;
+    // Without a callback, uv_getaddrinfo answers before it returns.
+    if (c.uv_getaddrinfo(loop.handle, &request, null, host.ptr, service.ptr, &hints) != 0) return error.UnknownHostName;
+    defer c.uv_freeaddrinfo(request.addrinfo);
+    var count: usize = 0;
+    var item = request.addrinfo;
+    while (item != null and count < out.len) : (item = item.*.ai_next) {
+        const address = item.*.ai_addr;
+        const len: usize = @intCast(item.*.ai_addrlen);
+        if (address == null or len > @sizeOf(c.sockaddr_storage)) continue;
+        out[count] = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
+        @memcpy(std.mem.asBytes(&out[count].storage)[0..len], @as([*]const u8, @ptrCast(address))[0..len]);
+        count += 1;
+    }
+    if (count == 0) return error.UnknownHostName;
+    return out[0..count];
+}
 
 pub const SocketAddress = c.sockaddr;
 
@@ -475,6 +529,19 @@ pub const Stream = struct {
             }
         };
         c.uv_pipe_connect(request, @ptrCast(self.handle), path.ptr, Wrapper.callback);
+    }
+
+    /// Connects a `.tcp` stream to `address`; the outcome reaches
+    /// `on_connected(stream, status)`: 0, `econnrefused`, `etimedout`, or
+    /// another failure (also when the stream is closed first).
+    pub fn connectTcp(self: Stream, request: *ConnectRequest, address: *const Address, comptime on_connected: fn (*Stream, c_int) void) !void {
+        const Wrapper = struct {
+            fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
+                var stream = Stream{ .handle = @ptrCast(raw.?.handle) };
+                on_connected(&stream, status);
+            }
+        };
+        try check(c.uv_tcp_connect(request, @ptrCast(self.handle), @ptrCast(&address.storage), Wrapper.callback));
     }
 
     /// Reads into the buffer `alloc_cb` returns. `read_cb(stream, status,
@@ -919,6 +986,7 @@ test {
     std.testing.refAllDecls(async_core);
     std.testing.refAllDecls(runtime);
     std.testing.refAllDecls(stdin);
+    _ = @import("blocking_tcp.zig");
 }
 
 test "a timer fires once and the loop then ends" {

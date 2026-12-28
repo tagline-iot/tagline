@@ -11,8 +11,8 @@
 
 const std = @import("std");
 const time_mod = @import("../../lib/time.zig");
-const builtin = @import("builtin");
 const functions = @import("functions");
+const uv = @import("uv");
 const source_mod = @import("source.zig");
 
 const Mqtt = functions.worker.Mqtt;
@@ -40,10 +40,6 @@ pub const Error = error{
     OutOfMemory,
 };
 
-extern "c" fn socket(domain: c_uint, sock_type: c_uint, protocol: c_uint) c_int;
-
-const send_flags: u32 = if (builtin.os.tag == .linux) std.c.MSG.NOSIGNAL else 0;
-
 pub const MqttSource = struct {
     allocator: std.mem.Allocator,
     host: [:0]u8,
@@ -53,7 +49,7 @@ pub const MqttSource = struct {
     client_id: []u8,
     keepalive_ms: i64,
     clean_session: bool,
-    fd: ?std.c.fd_t = null,
+    tcp: ?*uv.BlockingTcp = null,
     rx: std.ArrayList(u8) = .empty,
     /// Start of unparsed bytes in `rx`.
     rx_start: usize = 0,
@@ -126,9 +122,9 @@ pub const MqttSource = struct {
     }
 
     pub fn destroy(self: *MqttSource) void {
-        if (self.fd) |fd| {
+        if (self.tcp) |tcp| {
             self.sendAll(&.{ 0xe0, 0x00 }) catch {};
-            _ = std.c.close(fd);
+            tcp.close();
         }
         self.rx.deinit(self.allocator);
         self.allocator.free(self.host);
@@ -140,7 +136,7 @@ pub const MqttSource = struct {
     /// by `next`: with a persistent session the broker may send queued
     /// messages before it.
     pub fn connect(self: *MqttSource) Error!void {
-        self.fd = try connectTcp(self.host, self.port, connect_timeout_ms);
+        self.tcp = try uv.BlockingTcp.connect(self.allocator, self.host, self.port, connect_timeout_ms);
         var packet: std.Io.Writer.Allocating = .init(self.allocator);
         defer packet.deinit();
         encodeConnect(&packet.writer, self.client_id, @intCast(@divExact(self.keepalive_ms, std.time.ms_per_s)), self.clean_session) catch return error.OutOfMemory;
@@ -229,47 +225,30 @@ pub const MqttSource = struct {
                 continue;
             }
             if (now >= deadline) return null;
-            const wait = @min(deadline, ping_due) - now;
-            if (!try waitFor(self.fd.?, std.c.POLL.IN, @intCast(wait))) continue;
-            try self.fill();
+            try self.fill(@intCast(@min(deadline, ping_due) - now));
         }
     }
 
-    fn fill(self: *MqttSource) Error!void {
+    /// Reads what arrives within `timeout_ms`; nothing on a timeout.
+    fn fill(self: *MqttSource, timeout_ms: u64) Error!void {
         if (self.rx_start > 0 and self.rx_start >= self.rx.items.len / 2) {
             const live = self.rx.items[self.rx_start..];
             std.mem.copyForwards(u8, self.rx.items[0..live.len], live);
             self.rx.shrinkRetainingCapacity(live.len);
             self.rx_start = 0;
         }
+        const tcp = self.tcp orelse return error.ConnectionClosed;
         const chunk = self.rx.addManyAsSlice(self.allocator, 64 * 1024) catch return error.OutOfMemory;
-        const received = std.c.recv(self.fd.?, chunk.ptr, chunk.len, 0);
-        if (received < 0) {
+        const received = tcp.receive(chunk, timeout_ms) catch |err| {
             self.rx.shrinkRetainingCapacity(self.rx.items.len - chunk.len);
-            return switch (std.c.errno(received)) {
-                .AGAIN, .INTR => {},
-                else => error.ConnectionClosed,
-            };
-        }
-        self.rx.shrinkRetainingCapacity(self.rx.items.len - chunk.len + @as(usize, @intCast(received)));
-        if (received == 0) return error.ConnectionClosed;
+            return err;
+        } orelse 0;
+        self.rx.shrinkRetainingCapacity(self.rx.items.len - chunk.len + received);
     }
 
     fn sendAll(self: *MqttSource, bytes: []const u8) Error!void {
-        const fd = self.fd orelse return error.ConnectionClosed;
-        var sent: usize = 0;
-        while (sent < bytes.len) {
-            const rc = std.c.send(fd, bytes[sent..].ptr, bytes.len - sent, send_flags);
-            if (rc >= 0) {
-                sent += @intCast(rc);
-                continue;
-            }
-            switch (std.c.errno(rc)) {
-                .INTR => {},
-                .AGAIN => if (!try waitFor(fd, std.c.POLL.OUT, connect_timeout_ms)) return error.ConnectionClosed,
-                else => return error.ConnectionClosed,
-            }
-        }
+        const tcp = self.tcp orelse return error.ConnectionClosed;
+        try tcp.send(bytes, connect_timeout_ms);
         self.last_sent_ms = time_mod.monotonicMs();
     }
 };
@@ -359,78 +338,6 @@ fn encodeSubscribe(w: *std.Io.Writer, packet_id: u16, topics: []const []const u8
     }
 }
 
-/// Wait until `fd` is ready for `events`; false on timeout.
-fn waitFor(fd: std.c.fd_t, events: i16, timeout_ms: i32) Error!bool {
-    var fds = [1]std.c.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
-    const rc = std.c.poll(&fds, 1, timeout_ms);
-    if (rc < 0) return switch (std.c.errno(rc)) {
-        .INTR => false,
-        else => error.SocketFailed,
-    };
-    if (rc == 0) return false;
-    // Readable with an error or hang-up: let recv/send report it.
-    return true;
-}
-
-/// Resolve `host` and connect to the first address that answers within
-/// the timeout. The socket is left non-blocking.
-fn connectTcp(host: [:0]const u8, port: u16, timeout_ms: i32) Error!std.c.fd_t {
-    var port_buffer: [6]u8 = undefined;
-    const port_text = std.fmt.bufPrintSentinel(&port_buffer, "{d}", .{port}, 0) catch unreachable;
-    var hints = std.mem.zeroes(std.c.addrinfo);
-    hints.family = std.c.AF.UNSPEC;
-    hints.socktype = std.c.SOCK.STREAM;
-    var result: ?*std.c.addrinfo = null;
-    if (@backingInt(std.c.getaddrinfo(host.ptr, port_text.ptr, &hints, &result)) != 0) return error.UnknownHostName;
-    const list = result orelse return error.UnknownHostName;
-    defer std.c.freeaddrinfo(list);
-
-    var failure: Error = error.ConnectionRefused;
-    var item: ?*std.c.addrinfo = list;
-    while (item) |info| : (item = info.next) {
-        const address = info.addr orelse continue;
-        const fd = socket(@intCast(info.family), @intCast(info.socktype), @intCast(info.protocol));
-        if (fd < 0) {
-            failure = error.SocketFailed;
-            continue;
-        }
-        if (attempt(fd, address, info.addrlen, timeout_ms)) |_| return fd else |err| {
-            _ = std.c.close(fd);
-            failure = err;
-        }
-    }
-    return failure;
-}
-
-fn attempt(fd: std.c.fd_t, address: *const std.c.sockaddr, length: std.c.socklen_t, timeout_ms: i32) Error!void {
-    const flags = std.c.fcntl(fd, std.c.F.GETFL);
-    if (flags < 0) return error.SocketFailed;
-    const nonblock: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
-    if (std.c.fcntl(fd, std.c.F.SETFL, flags | nonblock) < 0) return error.SocketFailed;
-    if (builtin.os.tag.isDarwin()) {
-        const one: c_int = 1;
-        _ = std.c.setsockopt(fd, std.c.SOL.SOCKET, std.c.SO.NOSIGPIPE, &one, @sizeOf(c_int));
-    }
-    const rc = std.c.connect(fd, address, length);
-    if (rc == 0) return;
-    switch (std.c.errno(rc)) {
-        .INPROGRESS, .INTR => {},
-        .CONNREFUSED => return error.ConnectionRefused,
-        else => return error.SocketFailed,
-    }
-    if (!try waitFor(fd, std.c.POLL.OUT, timeout_ms)) return error.ConnectTimeout;
-    var code: c_int = 0;
-    var code_len: std.c.socklen_t = @sizeOf(c_int);
-    if (std.c.getsockopt(fd, std.c.SOL.SOCKET, std.c.SO.ERROR, &code, &code_len) != 0) return error.SocketFailed;
-    if (code == 0) return;
-    const errno_value: std.c.E = @fromBackingInt(@as(u16, @intCast(code)));
-    return switch (errno_value) {
-        .CONNREFUSED => error.ConnectionRefused,
-        .TIMEDOUT => error.ConnectTimeout,
-        else => error.SocketFailed,
-    };
-}
-
 test "packets encode and parse as MQTT 3.1.1" {
     var out: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer out.deinit();
@@ -454,4 +361,88 @@ test "packets encode and parse as MQTT 3.1.1" {
     try std.testing.expectEqualStrings("x", retained.payload);
     try std.testing.expectError(error.PacketTooLarge, parsePacket("\x30\xff\xff\xff\x7f"));
     try std.testing.expectError(error.ProtocolViolation, parsePublish((try parsePacket("\x34\x03\x00\x01t")).?));
+}
+
+/// A broker for one session: CONNACK, then SUBACK and one QoS 1 PUBLISH,
+/// then it expects the PUBACK and the DISCONNECT.
+const FakeBroker = struct {
+    server: std.Io.net.Server,
+    failure: ?anyerror = null,
+    acked: bool = false,
+    disconnected: bool = false,
+
+    fn run(self: *FakeBroker) void {
+        self.serve() catch |err| {
+            self.failure = err;
+        };
+    }
+
+    fn serve(self: *FakeBroker) !void {
+        const io = std.testing.io;
+        const peer = try self.server.accept(io);
+        defer peer.close(io);
+        var read_buffer: [256]u8 = undefined;
+        var write_buffer: [256]u8 = undefined;
+        var reader = peer.reader(io, &read_buffer);
+        var writer = peer.writer(io, &write_buffer);
+        const in = &reader.interface;
+        const out = &writer.interface;
+
+        if ((try readKind(in)) != 1) return error.ExpectedConnect;
+        try out.writeAll("\x20\x02\x00\x00");
+        try out.flush();
+        if ((try readKind(in)) != 8) return error.ExpectedSubscribe;
+        try out.writeAll("\x90\x03\x00\x01\x01" ++ "\x32\x08\x00\x01t\x00\x07hi!");
+        try out.flush();
+        var puback: [4]u8 = undefined;
+        try in.readSliceAll(&puback);
+        self.acked = std.mem.eql(u8, &puback, "\x40\x02\x00\x07");
+        var disconnect: [2]u8 = undefined;
+        try in.readSliceAll(&disconnect);
+        self.disconnected = std.mem.eql(u8, &disconnect, "\xe0\x00");
+    }
+
+    /// Reads one small packet (remaining length < 128); its type.
+    fn readKind(in: *std.Io.Reader) !u4 {
+        var header: [2]u8 = undefined;
+        try in.readSliceAll(&header);
+        if (header[1] >= 0x80) return error.PacketTooLarge;
+        try in.discardAll(header[1]);
+        return @intCast(header[0] >> 4);
+    }
+};
+
+test "a session over a socket: subscribe, receive, ack, time out, disconnect" {
+    const address = try std.Io.net.IpAddress.parse("127.0.0.1", 0);
+    var broker: FakeBroker = .{ .server = try address.listen(std.testing.io, .{ .reuse_address = true }) };
+    defer broker.server.deinit(std.testing.io);
+    const thread = try std.Thread.spawn(.{}, FakeBroker.run, .{&broker});
+    var joined = false;
+    defer if (!joined) thread.join();
+
+    const spec: functions.worker.Spec = undefined;
+    const source = try MqttSource.create(std.testing.allocator, .{ .tenant_id = "t1", .worker = "w1", .spec = &spec }, .{
+        .host = "127.0.0.1",
+        .port = broker.server.socket.address.getPort(),
+        .topics = &.{"t"},
+    });
+    var destroyed = false;
+    defer if (!destroyed) source.destroy();
+    try source.connect();
+
+    const message = (try source.next(1_000)) orelse return error.TestExpectedMessage;
+    try std.testing.expectEqualStrings("t", message.topic);
+    try std.testing.expectEqualStrings("hi!", message.payload);
+    try std.testing.expectEqual(@as(?u64, 7), message.ack_token);
+    try std.testing.expect(source.subscribed);
+    try source.ack(7);
+    try std.testing.expectEqual(@as(?source_mod.Message, null), try source.next(20));
+
+    source.destroy();
+    destroyed = true;
+    thread.join();
+    joined = true;
+    if (broker.failure) |err| return err;
+    try std.testing.expect(broker.acked);
+    try std.testing.expect(broker.disconnected);
 }
