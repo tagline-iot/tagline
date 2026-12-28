@@ -490,11 +490,11 @@ fn downOk(commands: []const M.Downlink) DownResult {
     return .{ .ok = M.CommandList(M.Downlink).fromSlice(commands) };
 }
 
-fn test_complete(commands: []const M.Uplink) UpResult {
+fn completeResult(commands: []const M.Uplink) UpResult {
     return .{ .ok = .{ .commands = M.CommandList(M.Uplink).fromSlice(commands), .status = .complete } };
 }
 
-fn test_stopped(commands: []const M.Uplink, offset: usize, reason: M.StopReason) UpResult {
+fn stoppedResult(commands: []const M.Uplink, offset: usize, reason: M.StopReason) UpResult {
     return .{ .ok = .{ .commands = M.CommandList(M.Uplink).fromSlice(commands), .status = .{ .stopped = .{ .reason = reason, .offset = offset } } } };
 }
 
@@ -555,27 +555,27 @@ test "test_uplink" {
     var commands: [uplinks.len]M.Uplink = undefined;
     var out: [600]u8 = undefined;
     for (uplinks, 0..) |v, n| {
-        try check(v.label, equal(M.decodeUplink(v.bytes), test_complete(&.{v.command})));
+        try check(v.label, equal(M.decodeUplink(v.bytes), completeResult(&.{v.command})));
         try check(v.label, std.mem.eql(u8, M.encodeUplink(&.{v.command}, &out), v.bytes));
         const offset = before.len;
         const needed = v.bytes.len;
         const cid = v.bytes[0];
-        try check(v.label, equal(M.decodeUplink(before.slice()), test_complete(commands[0..n])));
+        try check(v.label, equal(M.decodeUplink(before.slice()), completeResult(commands[0..n])));
         for (1..needed) |available| {
             var cut = before;
             cut.add(v.bytes[0..available]);
-            try check(v.label, equal(M.decodeUplink(cut.slice()), test_stopped(commands[0..n], offset, .{ .truncated_command = .{ .cid = cid, .needed = needed, .available = available } })));
+            try check(v.label, equal(M.decodeUplink(cut.slice()), stoppedResult(commands[0..n], offset, .{ .truncated_command = .{ .cid = cid, .needed = needed, .available = available } })));
         }
         before.add(v.bytes);
         commands[n] = v.command;
     }
-    try check("test_complete sequence", equal(M.decodeUplink(before.slice()), test_complete(&commands)));
-    try check("known, unknown, known", equal(M.decodeUplink("\x02\x42\x0d"), test_stopped(&.{.link_check_req}, 1, .{ .unknown_cid = 0x42 })));
-    try check("unknown, known", equal(M.decodeUplink("\x42\x0d"), test_stopped(&.{}, 0, .{ .unknown_cid = 0x42 })));
-    try check("known, known", equal(M.decodeUplink("\x0d\x10\xff"), test_complete(&.{ .device_time_req, .{ .ping_slot_info_req = .{ .periodicity = 7 } } })));
-    try check("known, proprietary", equal(M.decodeUplink("\x02\x80\x0d"), test_stopped(&.{.link_check_req}, 1, .{ .proprietary_cid = 0x80 })));
-    try check("known, truncated", equal(M.decodeUplink("\x02\x10"), test_stopped(&.{.link_check_req}, 1, .{ .truncated_command = .{ .cid = 0x10, .needed = 2, .available = 1 } })));
-    try check("§12.4 deprecated BeaconTimingReq", equal(M.decodeUplink("\x12\x0d"), test_complete(&.{ .beacon_timing_req, .device_time_req })));
+    try check("complete sequence", equal(M.decodeUplink(before.slice()), completeResult(&commands)));
+    try check("known, unknown, known", equal(M.decodeUplink("\x02\x42\x0d"), stoppedResult(&.{.link_check_req}, 1, .{ .unknown_cid = 0x42 })));
+    try check("unknown, known", equal(M.decodeUplink("\x42\x0d"), stoppedResult(&.{}, 0, .{ .unknown_cid = 0x42 })));
+    try check("known, known", equal(M.decodeUplink("\x0d\x10\xff"), completeResult(&.{ .device_time_req, .{ .ping_slot_info_req = .{ .periodicity = 7 } } })));
+    try check("known, proprietary", equal(M.decodeUplink("\x02\x80\x0d"), stoppedResult(&.{.link_check_req}, 1, .{ .proprietary_cid = 0x80 })));
+    try check("known, truncated", equal(M.decodeUplink("\x02\x10"), stoppedResult(&.{.link_check_req}, 1, .{ .truncated_command = .{ .cid = 0x10, .needed = 2, .available = 1 } })));
+    try check("§12.4 deprecated BeaconTimingReq", equal(M.decodeUplink("\x12\x0d"), completeResult(&.{ .beacon_timing_req, .device_time_req })));
     try check("deprecated command omitted on encode", M.encodeUplink(&.{.beacon_timing_req}, &out).len == 0);
     try check("deprecated downlink unsupported", equal(M.decodeDownlink("\x12"), .{ .err = .{ .unknown_cid = .{ .offset = 0, .cid = 0x12 } } }));
     const ff: [256]u8 = @splat(0xff);
@@ -607,7 +607,7 @@ test "test_bounds" {
     try bounds(M.Snr, -32, 31);
     const max: [M.max_input_bytes]u8 = @splat(0x02);
     const all: [M.max_input_bytes]M.Uplink = @splat(.link_check_req);
-    try std.testing.expect(equal(M.decodeUplink(&max), test_complete(&all)));
+    try std.testing.expect(equal(M.decodeUplink(&max), completeResult(&all)));
     _ = of;
 }
 
@@ -653,13 +653,13 @@ test "test_random" {
             }
             start = end;
         }
-        try check("valid sequence preserves every command", equal(M.decodeUplink(valid.slice()), test_complete(each.items())));
+        try check("valid sequence preserves every command", equal(M.decodeUplink(valid.slice()), completeResult(each.items())));
         const up_commands = M.decodeUplink(valid.slice()).ok;
-        try check("generated uplink round trip", equal(M.decodeUplink(M.encodeUplink(up_commands.commands.items(), &out)), test_complete(up_commands.commands.items())));
+        try check("generated uplink round trip", equal(M.decodeUplink(M.encodeUplink(up_commands.commands.items(), &out)), completeResult(up_commands.commands.items())));
         var with_unknown = valid;
         with_unknown.add("\x42");
         with_unknown.add(bytes[0..@min(50, length)]);
-        try check("unknown stops at generated prefix", equal(M.decodeUplink(with_unknown.slice()), test_stopped(up_commands.commands.items(), valid.len, .{ .unknown_cid = 0x42 })));
+        try check("unknown stops at generated prefix", equal(M.decodeUplink(with_unknown.slice()), stoppedResult(up_commands.commands.items(), valid.len, .{ .unknown_cid = 0x42 })));
 
         switch (M.decodeUplink(bytes[0..length])) {
             .err => |e| try check("oversize length", e.length == length),
@@ -667,9 +667,9 @@ test "test_random" {
                 .complete => {
                     var deprecated: usize = 0;
                     for (d.commands.items()) |c| deprecated += @intFromBool(c == .beacon_timing_req);
-                    try check("test_complete wire width", M.encodeUplink(d.commands.items(), &out).len == length - deprecated);
+                    try check("complete wire width", M.encodeUplink(d.commands.items(), &out).len == length - deprecated);
                 },
-                .stopped => |s| try check("prefix decodes completely", equal(M.decodeUplink(bytes[0..s.offset]), test_complete(d.commands.items()))),
+                .stopped => |s| try check("prefix decodes completely", equal(M.decodeUplink(bytes[0..s.offset]), completeResult(d.commands.items()))),
             },
         }
     }

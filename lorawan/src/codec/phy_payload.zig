@@ -375,9 +375,9 @@ pub fn encode(packet: PhyPayload, out: *[max_phy_payload_bytes]u8) []u8 {
 // Port of test/lorawan_codec/phy_payload_test.ml.
 const equal = @import("compat").equal.eql;
 const P = @import("../codec.zig").PhyPayload;
-const test_mic = hex("DE AD BE EF");
+const sample_mic = hex("DE AD BE EF");
 const Vector = struct { label: []const u8, mtype: i64, built: @import("compat").Result(P.PhyPayload, P.Error), raw: []const u8 };
-const test_ciphertext = "abcdefghijklmnop";
+const sample_ciphertext = "abcdefghijklmnop";
 
 fn hex(comptime literal: []const u8) *const [hexLen(literal)]u8 {
     const out = comptime blk: {
@@ -402,20 +402,20 @@ fn hexLen(comptime literal: []const u8) usize {
     return n / 2;
 }
 
-const test_join_eui: u64 = 0x0102030405060708;
-const test_dev_eui: u64 = 0x8899aabbccddeeff;
-const test_dev_addr: u32 = 0x89abcdef;
+const sample_join_eui: u64 = 0x0102030405060708;
+const sample_dev_eui: u64 = 0x8899aabbccddeeff;
+const sample_dev_addr: u32 = 0x89abcdef;
 
 const up: P.UplinkFlags = .{ .adr = true, .adr_ack_req = true, .ack = false, .class_b = true };
 const down: P.DownlinkFlags = .{ .adr = false, .ack = true, .f_pending = true };
 
 fn buildData(comptime Flags: type, flags: Flags, fopts: []const u8, fport: ?i64, frm_payload: []const u8) @import("compat").Result(P.Data(Flags), P.Error) {
-    return P.data(Flags, flags, test_dev_addr, 0xabcd, fopts, fport, frm_payload);
+    return P.data(Flags, flags, sample_dev_addr, 0xabcd, fopts, fport, frm_payload);
 }
 
-const test_join: P.Payload = .{ .join_request = .{ .join_eui = test_join_eui, .dev_eui = test_dev_eui, .dev_nonce = 0x1234 } };
-const rejoin_net: P.RejoinNet = .{ .net_id = 0x123456, .dev_eui = test_dev_eui, .rj_count0 = 0xfedc };
-const rejoin_join: P.RejoinJoin = .{ .join_eui = test_join_eui, .dev_eui = test_dev_eui, .rj_count1 = 0x1234 };
+const sample_join_request: P.Payload = .{ .join_request = .{ .join_eui = sample_join_eui, .dev_eui = sample_dev_eui, .dev_nonce = 0x1234 } };
+const rejoin_net: P.RejoinNet = .{ .net_id = 0x123456, .dev_eui = sample_dev_eui, .rj_count0 = 0xfedc };
+const rejoin_join: P.RejoinJoin = .{ .join_eui = sample_join_eui, .dev_eui = sample_dev_eui, .rj_count1 = 0x1234 };
 
 fn vectors() [11]Vector {
     const up_data = buildData(P.UplinkFlags, up, hex("02 03"), 1, hex("AB CD")).ok;
@@ -425,20 +425,20 @@ fn vectors() [11]Vector {
     // Golden wire bytes assembled from LoRa Alliance TS001-1.0.4 section 2,
     // tables 3–8 and 53–54. Ciphertext and MIC octets are arbitrary fixtures.
     return .{
-        .{ .label = "JoinRequest", .mtype = 0, .built = P.make(test_mic, test_join), .raw = hex("00 0807060504030201 FFEEDDCCBBAA9988 3412 DEADBEEF") },
-        .{ .label = "short JoinAccept", .mtype = 1, .built = P.make(null, .{ .join_accept = test_ciphertext }), .raw = "\x20" ++ test_ciphertext },
-        .{ .label = "long JoinAccept", .mtype = 1, .built = P.make(null, .{ .join_accept = test_ciphertext ++ test_ciphertext }), .raw = "\x20" ++ test_ciphertext ++ test_ciphertext },
-        .{ .label = "unconfirmed uplink", .mtype = 2, .built = P.make(test_mic, .{ .unconfirmed_data_up = up_data }), .raw = hex("40 EFCDAB89 D2 CDAB 0203 01 ABCD DEADBEEF") },
-        .{ .label = "unconfirmed downlink", .mtype = 3, .built = P.make(test_mic, .{ .unconfirmed_data_down = down_data }), .raw = hex("60 EFCDAB89 31 CDAB 06 DEADBEEF") },
-        .{ .label = "confirmed uplink", .mtype = 4, .built = P.make(test_mic, .{ .confirmed_data_up = empty }), .raw = hex("80 EFCDAB89 D0 CDAB DEADBEEF") },
-        .{ .label = "confirmed downlink", .mtype = 5, .built = P.make(test_mic, .{ .confirmed_data_down = port_zero }), .raw = hex("A0 EFCDAB89 30 CDAB 00 AB DEADBEEF") },
+        .{ .label = "JoinRequest", .mtype = 0, .built = P.make(sample_mic, sample_join_request), .raw = hex("00 0807060504030201 FFEEDDCCBBAA9988 3412 DEADBEEF") },
+        .{ .label = "short JoinAccept", .mtype = 1, .built = P.make(null, .{ .join_accept = sample_ciphertext }), .raw = "\x20" ++ sample_ciphertext },
+        .{ .label = "long JoinAccept", .mtype = 1, .built = P.make(null, .{ .join_accept = sample_ciphertext ++ sample_ciphertext }), .raw = "\x20" ++ sample_ciphertext ++ sample_ciphertext },
+        .{ .label = "unconfirmed uplink", .mtype = 2, .built = P.make(sample_mic, .{ .unconfirmed_data_up = up_data }), .raw = hex("40 EFCDAB89 D2 CDAB 0203 01 ABCD DEADBEEF") },
+        .{ .label = "unconfirmed downlink", .mtype = 3, .built = P.make(sample_mic, .{ .unconfirmed_data_down = down_data }), .raw = hex("60 EFCDAB89 31 CDAB 06 DEADBEEF") },
+        .{ .label = "confirmed uplink", .mtype = 4, .built = P.make(sample_mic, .{ .confirmed_data_up = empty }), .raw = hex("80 EFCDAB89 D0 CDAB DEADBEEF") },
+        .{ .label = "confirmed downlink", .mtype = 5, .built = P.make(sample_mic, .{ .confirmed_data_down = port_zero }), .raw = hex("A0 EFCDAB89 30 CDAB 00 AB DEADBEEF") },
         // LoRa Alliance LoRaWAN 1.1 section 4.2.1 and figures 46–47.
-        .{ .label = "RejoinRequest type 0", .mtype = 6, .built = P.make(test_mic, .{ .rejoin_request = .{ .type0 = rejoin_net } }), .raw = hex("C0 00 563412 FFEEDDCCBBAA9988 DCFE DEADBEEF") },
-        .{ .label = "RejoinRequest type 1", .mtype = 6, .built = P.make(test_mic, .{ .rejoin_request = .{ .type1 = rejoin_join } }), .raw = hex("C0 01 0807060504030201 FFEEDDCCBBAA9988 3412 DEADBEEF") },
-        .{ .label = "RejoinRequest type 2", .mtype = 6, .built = P.make(test_mic, .{ .rejoin_request = .{ .type2 = rejoin_net } }), .raw = hex("C0 02 563412 FFEEDDCCBBAA9988 DCFE DEADBEEF") },
+        .{ .label = "RejoinRequest type 0", .mtype = 6, .built = P.make(sample_mic, .{ .rejoin_request = .{ .type0 = rejoin_net } }), .raw = hex("C0 00 563412 FFEEDDCCBBAA9988 DCFE DEADBEEF") },
+        .{ .label = "RejoinRequest type 1", .mtype = 6, .built = P.make(sample_mic, .{ .rejoin_request = .{ .type1 = rejoin_join } }), .raw = hex("C0 01 0807060504030201 FFEEDDCCBBAA9988 3412 DEADBEEF") },
+        .{ .label = "RejoinRequest type 2", .mtype = 6, .built = P.make(sample_mic, .{ .rejoin_request = .{ .type2 = rejoin_net } }), .raw = hex("C0 02 563412 FFEEDDCCBBAA9988 DCFE DEADBEEF") },
         // Proprietary envelope follows TS001-1.0.4 section 4, table 1 and
         // section 4.2.1. The body is uninterpreted fixture data.
-        .{ .label = "Proprietary", .mtype = 7, .built = P.make(test_mic, .{ .proprietary = hex("11 22") }), .raw = hex("E0 1122 DEADBEEF") },
+        .{ .label = "Proprietary", .mtype = 7, .built = P.make(sample_mic, .{ .proprietary = hex("11 22") }), .raw = hex("E0 1122 DEADBEEF") },
     };
 }
 
@@ -500,7 +500,7 @@ fn expectErr(expected: P.Error, result: @import("compat").Result(P.PhyPayload, P
 
 test "test_validation" {
     var join_buf: [P.max_phy_payload_bytes]u8 = undefined;
-    const join_wire = P.encode(P.make(test_mic, test_join).ok, &join_buf);
+    const join_wire = P.encode(P.make(sample_mic, sample_join_request).ok, &join_buf);
     var scratch: [64]u8 = undefined;
     @memcpy(scratch[0..23], join_wire);
     scratch[23] = 'x';
@@ -519,18 +519,18 @@ test "test_validation" {
     const zeros: [256]u8 = @splat(0);
     try expectErr(.{ .too_large = .{ .length = 256, .max = 255 } }, P.decode(null, &zeros));
     try expectErr(.{ .too_large = .{ .length = 23, .max = 22 } }, P.decode(22, join_wire));
-    try std.testing.expect(equal(P.decode(23, join_wire), P.make(test_mic, test_join)));
+    try std.testing.expect(equal(P.decode(23, join_wire), P.make(sample_mic, sample_join_request)));
     try std.testing.expect(isMalformed(buildData(P.UplinkFlags, up, "", null, "x")));
     try std.testing.expect(isMalformed(buildData(P.UplinkFlags, up, rep(16), null, "")));
     try std.testing.expect(isMalformed(buildData(P.UplinkFlags, up, "x", 0, "")));
     try std.testing.expect(isMalformed(buildData(P.UplinkFlags, up, "", 256, "")));
-    try std.testing.expect(isMalformed(P.data(P.DownlinkFlags, down, test_dev_addr, 65536, "", null, "")));
-    try std.testing.expect(isMalformed(P.make("abc", test_join)));
-    try std.testing.expect(isMalformed(P.make(null, test_join)));
-    try std.testing.expect(isMalformed(P.make(test_mic, .{ .join_accept = rep(16) })));
+    try std.testing.expect(isMalformed(P.data(P.DownlinkFlags, down, sample_dev_addr, 65536, "", null, "")));
+    try std.testing.expect(isMalformed(P.make("abc", sample_join_request)));
+    try std.testing.expect(isMalformed(P.make(null, sample_join_request)));
+    try std.testing.expect(isMalformed(P.make(sample_mic, .{ .join_accept = rep(16) })));
     const max_data = buildData(P.UplinkFlags, up, rep(15), 255, rep(227)).ok;
     try std.testing.expectEqual(@as(u4, 15), max_data.fhdr.fctrl.fopts_len);
-    const max_packet = P.make(test_mic, .{ .confirmed_data_up = max_data }).ok;
+    const max_packet = P.make(sample_mic, .{ .confirmed_data_up = max_data }).ok;
     var wire_buf: [P.max_phy_payload_bytes]u8 = undefined;
     const wire = P.encode(max_packet, &wire_buf);
     try std.testing.expectEqual(@as(usize, 255), wire.len);

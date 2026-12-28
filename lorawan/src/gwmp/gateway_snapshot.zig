@@ -270,31 +270,31 @@ fn fail(entries: *std.ArrayList(Entry), gpa: Allocator, e: Error) Allocator.Erro
 
 // Port of test/lorawan/gateway_snapshot_test.ml.
 const testing = std.testing;
-const test_A = @import("udp_session.zig").Address;
-const v4 = test_A.v("\x7f\x00\x00\x01", 40000).?;
-const v6 = test_A.v(&(@as([15]u8, @splat(0)) ++ [_]u8{1}), 1700).?;
-const test_boot = "0d6a1a3c-4bd3-4a5e-9f0e-1c2d3e4f5a6b";
-const test_header = "lorawan-gateway-snapshot 1\nboot_id " ++ test_boot ++ "\n";
+const Address = @import("udp_session.zig").Address;
+const v4 = Address.v("\x7f\x00\x00\x01", 40000).?;
+const v6 = Address.v(&(@as([15]u8, @splat(0)) ++ [_]u8{1}), 1700).?;
+const sample_boot_id = "0d6a1a3c-4bd3-4a5e-9f0e-1c2d3e4f5a6b";
+const sample_header = "lorawan-gateway-snapshot 1\nboot_id " ++ sample_boot_id ++ "\n";
 const gw_line = "gateway aa555a0000000101 7f000001 40000 42\n";
 
-fn test_eui(hex: []const u8) Gwmp.GatewayEui {
+fn gatewayEui(hex: []const u8) Gwmp.GatewayEui {
     return Gwmp.GatewayEui.ofHex(hex).?;
 }
 
-fn test_entry(hex: []const u8, a: test_A, t: i64) Entry {
-    return .{ .gateway = test_eui(hex), .address = a, .last_pull = t };
+fn snapshotEntry(hex: []const u8, a: Address, t: i64) Entry {
+    return .{ .gateway = gatewayEui(hex), .address = a, .last_pull = t };
 }
 
-const test_entries = [_]Entry{
-    test_entry("aa555a0000000101", v4, 1234567890123),
-    test_entry("aa555a0000000202", v6, 0),
-    test_entry("ffffffffffffffff", v4, std.math.maxInt(i64)),
+const sample_entries = [_]Entry{
+    snapshotEntry("aa555a0000000101", v4, 1234567890123),
+    snapshotEntry("aa555a0000000202", v6, 0),
+    snapshotEntry("ffffffffffffffff", v4, std.math.maxInt(i64)),
 };
 
 fn decodesTo(s: []const u8, expected: []const Entry) !void {
     const snap = (try decode(testing.allocator, s)).ok;
     defer snap.deinit(testing.allocator);
-    try testing.expectEqualStrings(test_boot, snap.boot_id);
+    try testing.expectEqualStrings(sample_boot_id, snap.boot_id);
     try testing.expectEqual(expected.len, snap.entries.len);
     for (expected, snap.entries) |e, g| try testing.expect(e.gateway.eql(g.gateway) and e.address.eql(g.address) and e.last_pull == g.last_pull);
 }
@@ -319,22 +319,22 @@ fn expectErr(expected: Error, s: []const u8) !void {
 
 test "gateway snapshot round trip" {
     const gpa = testing.allocator;
-    const s = try encode(gpa, test_boot, &test_entries);
+    const s = try encode(gpa, sample_boot_id, &sample_entries);
     defer gpa.free(s);
-    try decodesTo(s, &test_entries);
-    const empty = try encode(gpa, test_boot, &.{});
+    try decodesTo(s, &sample_entries);
+    const empty = try encode(gpa, sample_boot_id, &.{});
     defer gpa.free(empty);
     try decodesTo(empty, &.{});
-    const one = try encode(gpa, test_boot, &.{test_entry("aa555a0000000101", v4, 42)});
+    const one = try encode(gpa, sample_boot_id, &.{snapshotEntry("aa555a0000000101", v4, 42)});
     defer gpa.free(one);
-    try testing.expectEqualStrings("lorawan-gateway-snapshot 1\nboot_id " ++ test_boot ++ "\ngateway aa555a0000000101 7f000001 40000 42\nend 1\n", one);
+    try testing.expectEqualStrings("lorawan-gateway-snapshot 1\nboot_id " ++ sample_boot_id ++ "\ngateway aa555a0000000101 7f000001 40000 42\nend 1\n", one);
     try testing.expect(std.mem.indexOf(u8, s, "00000000000000000000000000000001 1700 0\n") != null);
     // Upper-case hex is accepted on input.
-    try decodesTo("lorawan-gateway-snapshot 1\nboot_id " ++ test_boot ++ "\ngateway AA555A0000000101 7F000001 40000 42\nend 1\n", &.{test_entry("aa555a0000000101", v4, 42)});
+    try decodesTo("lorawan-gateway-snapshot 1\nboot_id " ++ sample_boot_id ++ "\ngateway AA555A0000000101 7F000001 40000 42\nend 1\n", &.{snapshotEntry("aa555a0000000101", v4, 42)});
     // test_A full table of max_entries fits under max_snapshot_bytes.
     const many = try gpa.alloc(Entry, max_entries);
     defer gpa.free(many);
-    const ff = test_A.v(&@as([16]u8, @splat(0xff)), 65535).?;
+    const ff = Address.v(&@as([16]u8, @splat(0xff)), 65535).?;
     for (many, 0..) |*e, i| {
         var g: Gwmp.GatewayEui = undefined;
         std.mem.writeInt(u64, &g.bytes, i, .big);
@@ -368,34 +368,34 @@ test "gateway snapshot errors" {
     try expectErr(.missing_boot_id, "lorawan-gateway-snapshot 1\nend 0\n");
     // encode writes an invalid test_boot ID as empty: never restorable.
     for ([_][]const u8{ "", "a\nend 0" }) |id| {
-        const s = try encode(gpa, id, &test_entries);
+        const s = try encode(gpa, id, &sample_entries);
         defer gpa.free(s);
         try expectErr(.missing_boot_id, s);
     }
-    try expectErr(line3(.bad_eui), test_header ++ "gateway aa555a00000001 7f000001 40000 42\nend 1\n");
-    try expectErr(line3(.bad_ip), test_header ++ "gateway aa555a0000000101 7f0000 40000 42\nend 1\n");
-    try expectErr(line3(.bad_ip), test_header ++ "gateway aa555a0000000101 7f00000g 40000 42\nend 1\n");
+    try expectErr(line3(.bad_eui), sample_header ++ "gateway aa555a00000001 7f000001 40000 42\nend 1\n");
+    try expectErr(line3(.bad_ip), sample_header ++ "gateway aa555a0000000101 7f0000 40000 42\nend 1\n");
+    try expectErr(line3(.bad_ip), sample_header ++ "gateway aa555a0000000101 7f00000g 40000 42\nend 1\n");
     inline for ([_][]const u8{ "0", "65536", "-1", "+1", "x", "0x10", "999999999999" }) |p|
-        try expectErr(line3(.bad_port), test_header ++ "gateway aa555a0000000101 7f000001 " ++ p ++ " 42\nend 1\n");
-    try expectErr(line3(.negative_time), test_header ++ "gateway aa555a0000000101 7f000001 40000 -5\nend 1\n");
-    const neg = try encode(gpa, test_boot, &.{test_entry("aa555a0000000101", v4, -1)});
+        try expectErr(line3(.bad_port), sample_header ++ "gateway aa555a0000000101 7f000001 " ++ p ++ " 42\nend 1\n");
+    try expectErr(line3(.negative_time), sample_header ++ "gateway aa555a0000000101 7f000001 40000 -5\nend 1\n");
+    const neg = try encode(gpa, sample_boot_id, &.{snapshotEntry("aa555a0000000101", v4, -1)});
     defer gpa.free(neg);
     try expectErr(line3(.negative_time), neg);
     inline for ([_][]const u8{ "x", "1.5", "9223372036854775808", "99999999999999999999", "-", "-x" }) |t|
-        try expectErr(line3(.bad_time), test_header ++ "gateway aa555a0000000101 7f000001 40000 " ++ t ++ "\nend 1\n");
-    try expectErr(.{ .duplicate_eui = .{ .line = 4, .eui = "aa555a0000000101".* } }, test_header ++ gw_line ++ gw_line ++ "end 2\n");
-    try expectErr(line3(.malformed_line), test_header ++ "gateway aa555a0000000101 7f000001 40000 42 x\nend 1\n");
-    try expectErr(line3(.malformed_line), test_header ++ "other 1\nend 0\n");
-    try expectErr(line3(.malformed_line), test_header ++ "gateway  aa555a0000000101 7f000001 40000 42\nend 1\n");
+        try expectErr(line3(.bad_time), sample_header ++ "gateway aa555a0000000101 7f000001 40000 " ++ t ++ "\nend 1\n");
+    try expectErr(.{ .duplicate_eui = .{ .line = 4, .eui = "aa555a0000000101".* } }, sample_header ++ gw_line ++ gw_line ++ "end 2\n");
+    try expectErr(line3(.malformed_line), sample_header ++ "gateway aa555a0000000101 7f000001 40000 42 x\nend 1\n");
+    try expectErr(line3(.malformed_line), sample_header ++ "other 1\nend 0\n");
+    try expectErr(line3(.malformed_line), sample_header ++ "gateway  aa555a0000000101 7f000001 40000 42\nend 1\n");
     _ = try decodeErr("a\r\nb");
-    try expectErr(.truncated, test_header ++ gw_line);
-    try expectErr(.truncated, test_header ++ gw_line ++ "end 2\n");
-    try expectErr(.truncated, test_header ++ gw_line ++ "end 1");
-    try expectErr(.truncated, test_header ++ "end 0\n" ++ gw_line);
-    try expectErr(.truncated, test_header ++ "end 0\n\n");
+    try expectErr(.truncated, sample_header ++ gw_line);
+    try expectErr(.truncated, sample_header ++ gw_line ++ "end 2\n");
+    try expectErr(.truncated, sample_header ++ gw_line ++ "end 1");
+    try expectErr(.truncated, sample_header ++ "end 0\n" ++ gw_line);
+    try expectErr(.truncated, sample_header ++ "end 0\n\n");
     var many: std.Io.Writer.Allocating = .init(gpa);
     defer many.deinit();
-    try many.writer.writeAll(test_header);
+    try many.writer.writeAll(sample_header);
     for (0..max_entries + 1) |i| try many.writer.print("gateway {x:0>16} 7f000001 1 1\n", .{i});
     try many.writer.print("end {d}\n", .{max_entries + 1});
     try expectErr(.{ .too_many_entries = .{ .max = max_entries } }, many.written());
@@ -421,7 +421,7 @@ fn neverRaises(s: []const u8) !void {
 
 test "gateway snapshot never raises" {
     const gpa = testing.allocator;
-    const s = try encode(gpa, test_boot, &test_entries);
+    const s = try encode(gpa, sample_boot_id, &sample_entries);
     defer gpa.free(s);
     // Every proper prefix is rejected.
     for (0..s.len) |i| _ = try decodeErr(s[0..i]);

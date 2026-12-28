@@ -71,22 +71,22 @@ pub const decrypt = encrypt;
 const crypto = @import("../crypto.zig");
 const hex = @import("test/hex.zig").hex;
 const Payload = crypto.Payload;
-const test_app_s_key = test_key(0x01);
-const test_nwk_s_key = test_key(0x02);
+const sample_app_s_key = filledKey(0x01);
+const sample_nwk_s_key = filledKey(0x02);
 
-fn test_key(byte: u8) Key {
+fn filledKey(byte: u8) Key {
     const bytes: [16]u8 = @splat(byte);
     return Key.ofString(&bytes).ok;
 }
 
-const test_dev_addr: u32 = 0x01020304;
+const sample_dev_addr: u32 = 0x01020304;
 
 fn vector(direction: Payload.Direction, fcnt: u32, fport: i64, plaintext: []const u8, ciphertext: []const u8) !void {
     var buffer: [64]u8 = undefined;
     const out = buffer[0..plaintext.len];
-    try std.testing.expect(Payload.encrypt(out, direction, &test_app_s_key, &test_nwk_s_key, test_dev_addr, fcnt, fport, plaintext).isOk());
+    try std.testing.expect(Payload.encrypt(out, direction, &sample_app_s_key, &sample_nwk_s_key, sample_dev_addr, fcnt, fport, plaintext).isOk());
     try std.testing.expectEqualSlices(u8, ciphertext, out);
-    try std.testing.expect(Payload.decrypt(out, direction, &test_app_s_key, &test_nwk_s_key, test_dev_addr, fcnt, fport, ciphertext).isOk());
+    try std.testing.expect(Payload.decrypt(out, direction, &sample_app_s_key, &sample_nwk_s_key, sample_dev_addr, fcnt, fport, ciphertext).isOk());
     try std.testing.expectEqualSlices(u8, plaintext, out);
 }
 
@@ -116,8 +116,8 @@ test "test_round_trips" {
         const fcnt = rng.int(u32);
         for ([_]Payload.Direction{ .uplink, .downlink }) |direction| {
             for ([_]i64{ 0, 1 }) |fport| {
-                try std.testing.expect(Payload.encrypt(ciphertext[0..length], direction, &test_app_s_key, &test_nwk_s_key, addr, fcnt, fport, payload[0..length]).isOk());
-                try std.testing.expect(Payload.decrypt(plain[0..length], direction, &test_app_s_key, &test_nwk_s_key, addr, fcnt, fport, ciphertext[0..length]).isOk());
+                try std.testing.expect(Payload.encrypt(ciphertext[0..length], direction, &sample_app_s_key, &sample_nwk_s_key, addr, fcnt, fport, payload[0..length]).isOk());
+                try std.testing.expect(Payload.decrypt(plain[0..length], direction, &sample_app_s_key, &sample_nwk_s_key, addr, fcnt, fport, ciphertext[0..length]).isOk());
                 try std.testing.expectEqualSlices(u8, payload[0..length], plain[0..length]);
             }
         }
@@ -127,15 +127,15 @@ test "test_round_trips" {
 test "test_limits" {
     var empty: [0]u8 = .{};
     for ([_]i64{ -1, 256 }) |fport| {
-        const r = Payload.encrypt(&empty, .uplink, &test_app_s_key, &test_nwk_s_key, test_dev_addr, 0, fport, "");
+        const r = Payload.encrypt(&empty, .uplink, &sample_app_s_key, &sample_nwk_s_key, sample_dev_addr, 0, fport, "");
         try std.testing.expectEqual(fport, r.err.invalid_fport.fport);
     }
     const zeros: [4081]u8 = @splat(0);
     var out: [4081]u8 = undefined;
     var back: [4080]u8 = undefined;
-    try std.testing.expect(Payload.encrypt(out[0..4080], .uplink, &test_app_s_key, &test_nwk_s_key, test_dev_addr, 0, 1, zeros[0..4080]).isOk());
-    try std.testing.expect(Payload.decrypt(&back, .uplink, &test_app_s_key, &test_nwk_s_key, test_dev_addr, 0, 1, out[0..4080]).isOk());
+    try std.testing.expect(Payload.encrypt(out[0..4080], .uplink, &sample_app_s_key, &sample_nwk_s_key, sample_dev_addr, 0, 1, zeros[0..4080]).isOk());
+    try std.testing.expect(Payload.decrypt(&back, .uplink, &sample_app_s_key, &sample_nwk_s_key, sample_dev_addr, 0, 1, out[0..4080]).isOk());
     try std.testing.expectEqualSlices(u8, zeros[0..4080], &back);
-    const r = Payload.encrypt(&out, .uplink, &test_app_s_key, &test_nwk_s_key, test_dev_addr, 0, 1, &zeros);
+    const r = Payload.encrypt(&out, .uplink, &sample_app_s_key, &sample_nwk_s_key, sample_dev_addr, 0, 1, &zeros);
     try std.testing.expectEqual(@as(usize, 4081), r.err.payload_too_long.length);
 }

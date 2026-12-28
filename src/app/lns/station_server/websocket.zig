@@ -195,22 +195,21 @@ pub fn acceptKey(key: []const u8) [28]u8 {
 // `Frame.close`, `b64_encoded_sha1sum`, and Cohttp's `Response.write_header`
 // as `upgrade`/`http_reject` call it), and the request parser's quirks.
 const testing = std.testing;
-const test_gpa = testing.allocator;
 const Server = @import("../station_server.zig");
 const Ws = Server.WebSocket;
 const Http = Server.UpgradeRequest;
 
 test "websocket server frames match ocaml-websocket" {
     var out: std.ArrayList(u8) = .empty;
-    defer out.deinit(test_gpa);
-    try Ws.appendFrame(&out, test_gpa, .close, &Ws.closePayload(1000));
+    defer out.deinit(testing.allocator);
+    try Ws.appendFrame(&out, testing.allocator, .close, &Ws.closePayload(1000));
     try testing.expectEqualSlices(u8, "\x88\x02\x03\xe8", out.items);
     out.clearRetainingCapacity();
-    try Ws.appendFrame(&out, test_gpa, .close, "");
+    try Ws.appendFrame(&out, testing.allocator, .close, "");
     try testing.expectEqualSlices(u8, "\x88\x00", out.items);
     out.clearRetainingCapacity();
     const a200: [200]u8 = @splat('a');
-    try Ws.appendFrame(&out, test_gpa, .text, &a200);
+    try Ws.appendFrame(&out, testing.allocator, .text, &a200);
     try testing.expectEqualSlices(u8, "\x81\x7e\x00\xc8", out.items[0..4]);
     try testing.expectEqualSlices(u8, &a200, out.items[4..]);
     try testing.expectEqualStrings("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", &Ws.acceptKey("dGhlIHNhbXBsZSBub25jZQ=="));
@@ -255,7 +254,7 @@ test "websocket valid close payloads" {
 }
 
 test "upgrade request parsing follows the http parser" {
-    var arena = std.heap.ArenaAllocator.init(test_gpa);
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const ok = (try Http.parse(a, "GET /x HTTP/1.1\r\nHost:   h  \r\nConnection: keep-alive, Upgrade\r\nUpgrade: websocket\r\n\r\nrest")).ok;

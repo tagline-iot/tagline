@@ -169,7 +169,6 @@ pub fn isDiscovery(self: WssBase, resource: []const u8) bool {
 // `Uri.path`/`Uri.to_string` of the endpoint for router
 // 0x0102030405060708).
 const testing = std.testing;
-const test_gpa = testing.allocator;
 const Accepted = struct { router_info: []const u8, data_path: []const u8, endpoint: []const u8 };
 
 const Row = struct {
@@ -235,21 +234,21 @@ test "wss base matches the OCaml uri library" {
         switch (row.ocaml) {
             .rejected, .lenient => {
                 try testing.expect(!valid(row.input));
-                try testing.expectError(error.InvalidArgument, parse(test_gpa, row.input));
+                try testing.expectError(error.InvalidArgument, parse(testing.allocator, row.input));
             },
             .accepted => |expected| {
                 try testing.expect(valid(row.input));
-                const base = try parse(test_gpa, row.input);
-                defer base.deinit(test_gpa);
-                const router_info = try std.mem.concat(test_gpa, u8, &.{ base.path, "/router-info" });
-                defer test_gpa.free(router_info);
+                const base = try parse(testing.allocator, row.input);
+                defer base.deinit(testing.allocator);
+                const router_info = try std.mem.concat(testing.allocator, u8, &.{ base.path, "/router-info" });
+                defer testing.allocator.free(router_info);
                 try testing.expectEqualStrings(expected.router_info, router_info);
                 try testing.expect(base.isDiscovery(router_info) and base.isDiscovery("/router-info"));
-                const path = try base.endpointPath(test_gpa, router);
-                defer test_gpa.free(path);
+                const path = try base.endpointPath(testing.allocator, router);
+                defer testing.allocator.free(path);
                 try testing.expectEqualStrings(expected.data_path, path);
-                const uri = try base.endpoint(test_gpa, router);
-                defer test_gpa.free(uri);
+                const uri = try base.endpoint(testing.allocator, router);
+                defer testing.allocator.free(uri);
                 try testing.expectEqualStrings(expected.endpoint, uri);
             },
         }

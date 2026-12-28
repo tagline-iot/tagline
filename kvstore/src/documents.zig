@@ -1912,7 +1912,7 @@ fn nowMs() i64 {
 
 const docs = root.documents;
 const testing = std.testing;
-const test_limits = docs.Limits{};
+const default_limits = docs.Limits{};
 
 const Fixture = struct {
     tmp: std.testing.TmpDir,
@@ -1937,11 +1937,11 @@ const Fixture = struct {
     }
 
     fn write(self: *Fixture, op: docs.WriteOp) !?docs.Write {
-        return docs.write(&self.store, op, test_limits);
+        return docs.write(&self.store, op, default_limits);
     }
 
     fn expectData(self: *Fixture, collection: []const u8, id: []const u8, expected_json: []const u8, expected_version: i64) !void {
-        var document = (try docs.get(&self.store, testing.allocator, collection, id, test_limits)) orelse return error.TestExpectedDocument;
+        var document = (try docs.get(&self.store, testing.allocator, collection, id, default_limits)) orelse return error.TestExpectedDocument;
         defer document.deinit();
         try expectJsonEqual(expected_json, document.data);
         try testing.expectEqual(expected_version, document.version);
@@ -1988,7 +1988,7 @@ test "documents: create, set, merge-patch update and delete keep versions and co
     try testing.expectError(error.Conflict, f.write(.{ .delete = .{ .collection = "devices", .id = "d1", .expected_version = 1 } }));
     const deleted = (try f.write(.{ .delete = .{ .collection = "devices", .id = "d1", .expected_version = 3 } })).?;
     try testing.expectEqual(@as(i64, 4), deleted.version);
-    try testing.expect((try docs.get(&f.store, testing.allocator, "devices", "d1", test_limits)) == null);
+    try testing.expect((try docs.get(&f.store, testing.allocator, "devices", "d1", default_limits)) == null);
     try testing.expect((try f.write(.{ .delete = .{ .collection = "devices", .id = "d1" } })) == null);
     try testing.expectError(error.NotFound, f.write(.{ .delete = .{ .collection = "devices", .id = "d1", .expected_version = 4 } }));
 }
@@ -2045,20 +2045,20 @@ test "transactions: documents, KV and outbox commit or roll back together" {
     defer f.deinit();
     {
         var tx = try f.store.beginTransaction();
-        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "c", .id = "a", .data = "{}" } }, test_limits);
+        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "c", .id = "a", .data = "{}" } }, default_limits);
         try tx.putRaw("k", "v");
         try tx.enqueue(.{ .tenant_id = "t", .event_id = "e1", .destination = "d", .event_type = "x", .aggregate_id = "a", .payload = "p" });
         // A conflict leaves the transaction usable.
-        try testing.expectError(error.Conflict, docs.writeIn(&tx, .{ .update = .{ .collection = "c", .id = "a", .patch = "{}", .expected_version = 7 } }, test_limits));
+        try testing.expectError(error.Conflict, docs.writeIn(&tx, .{ .update = .{ .collection = "c", .id = "a", .patch = "{}", .expected_version = 7 } }, default_limits));
         try testing.expect(tx.isActive());
         try tx.rollback();
     }
-    try testing.expect((try docs.get(&f.store, testing.allocator, "c", "a", test_limits)) == null);
+    try testing.expect((try docs.get(&f.store, testing.allocator, "c", "a", default_limits)) == null);
     try testing.expect((try f.store.getRaw(testing.allocator, "k")) == null);
     try testing.expectEqual(@as(i64, 0), try docs.headSeq(&f.store));
     {
         var tx = try f.store.beginTransaction();
-        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "c", .id = "a", .data = "{}" } }, test_limits);
+        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "c", .id = "a", .data = "{}" } }, default_limits);
         try docs.setCursor(&tx, "consumer", 1);
         try tx.putRaw("k", "v");
         try tx.commit();
@@ -2098,7 +2098,7 @@ fn queryIds(f: *Fixture, json: []const u8, query_limits: docs.Limits) ![]const u
 }
 
 fn expectIds(f: *Fixture, json: []const u8, expected: []const u8) !void {
-    const ids = try queryIds(f, json, test_limits);
+    const ids = try queryIds(f, json, default_limits);
     defer testing.allocator.free(ids);
     try testing.expectEqualStrings(expected, ids);
 }
@@ -2120,11 +2120,11 @@ test "queries: filters, nested fields, ordering and null handling" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    try testing.expectError(error.InvalidQuery, docs.parseQuery(a, "{\"where\":[[\"n\",\"~\",1]]}", test_limits));
-    try testing.expectError(error.InvalidQuery, docs.parseQuery(a, "{\"select\":1}", test_limits));
-    try testing.expectError(error.InvalidField, docs.query(&f.store, testing.allocator, "nums", try docs.parseQuery(a, "{\"where\":[[\"a'b\",\"==\",1]]}", test_limits), test_limits));
-    try testing.expectError(error.InvalidQuery, docs.query(&f.store, testing.allocator, "nums", try docs.parseQuery(a, "{\"where\":[[\"n\",\">\",null]]}", test_limits), test_limits));
-    try testing.expectError(error.InvalidLimit, docs.query(&f.store, testing.allocator, "nums", .{ .limit = 0 }, test_limits));
+    try testing.expectError(error.InvalidQuery, docs.parseQuery(a, "{\"where\":[[\"n\",\"~\",1]]}", default_limits));
+    try testing.expectError(error.InvalidQuery, docs.parseQuery(a, "{\"select\":1}", default_limits));
+    try testing.expectError(error.InvalidField, docs.query(&f.store, testing.allocator, "nums", try docs.parseQuery(a, "{\"where\":[[\"a'b\",\"==\",1]]}", default_limits), default_limits));
+    try testing.expectError(error.InvalidQuery, docs.query(&f.store, testing.allocator, "nums", try docs.parseQuery(a, "{\"where\":[[\"n\",\">\",null]]}", default_limits), default_limits));
+    try testing.expectError(error.InvalidLimit, docs.query(&f.store, testing.allocator, "nums", .{ .limit = 0 }, default_limits));
 }
 
 fn collectAllPages(f: *Fixture, base_json: []const u8, page_size: usize) ![]u8 {
@@ -2137,10 +2137,10 @@ fn collectAllPages(f: *Fixture, base_json: []const u8, page_size: usize) ![]u8 {
     var pages: usize = 0;
     while (true) : (pages += 1) {
         if (pages > 50) return error.TestTooManyPages;
-        var spec = try docs.parseQuery(arena.allocator(), base_json, test_limits);
+        var spec = try docs.parseQuery(arena.allocator(), base_json, default_limits);
         spec.limit = page_size;
         spec.cursor = cursor;
-        var page = try docs.query(&f.store, testing.allocator, "nums", spec, test_limits);
+        var page = try docs.query(&f.store, testing.allocator, "nums", spec, default_limits);
         defer page.deinit();
         for (page.documents) |document| {
             if (out.items.len != 0) try out.append(testing.allocator, ',');
@@ -2163,7 +2163,7 @@ test "getMany: one statement reads a batch by id, in the order asked" {
     _ = try f.write(.{ .update = .{ .collection = "users", .id = "u2", .patch = "{\"age\":3}" } });
     _ = try f.write(.{ .create = .{ .collection = "other", .id = "u3", .data = "{}" } });
 
-    const many = try docs.getMany(&f.store, testing.allocator, "users", &.{ "u2", "missing", "u1", "u2", "u3" }, test_limits);
+    const many = try docs.getMany(&f.store, testing.allocator, "users", &.{ "u2", "missing", "u1", "u2", "u3" }, default_limits);
     defer docs.freeMany(testing.allocator, many);
     try testing.expectEqual(@as(usize, 5), many.len);
     try testing.expectEqualStrings("u2", many[0].?.id);
@@ -2177,12 +2177,12 @@ test "getMany: one statement reads a batch by id, in the order asked" {
     // Another collection's document is not read.
     try testing.expect(many[4] == null);
 
-    const none = try docs.getMany(&f.store, testing.allocator, "users", &.{}, test_limits);
+    const none = try docs.getMany(&f.store, testing.allocator, "users", &.{}, default_limits);
     defer docs.freeMany(testing.allocator, none);
     try testing.expectEqual(@as(usize, 0), none.len);
 
-    try testing.expectError(error.InvalidCollection, docs.getMany(&f.store, testing.allocator, "bad name", &.{"u1"}, test_limits));
-    try testing.expectError(error.InvalidDocumentId, docs.getMany(&f.store, testing.allocator, "users", &.{ "u1", "a/b" }, test_limits));
+    try testing.expectError(error.InvalidCollection, docs.getMany(&f.store, testing.allocator, "bad name", &.{"u1"}, default_limits));
+    try testing.expectError(error.InvalidDocumentId, docs.getMany(&f.store, testing.allocator, "users", &.{ "u1", "a/b" }, default_limits));
     const small = docs.Limits{ .max_batch_ids = 2 };
     try testing.expectError(error.TooManyIds, docs.getMany(&f.store, testing.allocator, "users", &.{ "u1", "u2", "u3" }, small));
 
@@ -2230,8 +2230,8 @@ test "include: referenced documents beside the page, each once, dangling ids abs
     defer arena.deinit();
     const spec = try docs.parseQuery(arena.allocator(),
         \\{"orderBy":"n","include":[{"field":"authorId","from":"users"},{"field":"tagIds","from":"tags"},{"field":"meta.editorId","from":"users"}]}
-    , test_limits);
-    var page = try docs.query(&f.store, testing.allocator, "posts", spec, test_limits);
+    , default_limits);
+    var page = try docs.query(&f.store, testing.allocator, "posts", spec, default_limits);
     defer page.deinit();
     try testing.expectEqual(@as(usize, 4), page.documents.len);
     // The page is as stored: nothing merged into it.
@@ -2246,21 +2246,21 @@ test "include: referenced documents beside the page, each once, dangling ids abs
     try testing.expectEqualStrings("t1,t2", tags);
 
     // A page without includes has none.
-    var plain = try docs.query(&f.store, testing.allocator, "posts", .{ .limit = 1 }, test_limits);
+    var plain = try docs.query(&f.store, testing.allocator, "posts", .{ .limit = 1 }, default_limits);
     defer plain.deinit();
     try testing.expectEqual(@as(usize, 0), plain.included.len);
 
     // get with includes.
-    var resolved = (try docs.getIncluding(&f.store, testing.allocator, "posts", "p1", &.{.{ .field = "tagIds", .from = "tags" }}, test_limits)).?;
+    var resolved = (try docs.getIncluding(&f.store, testing.allocator, "posts", "p1", &.{.{ .field = "tagIds", .from = "tags" }}, default_limits)).?;
     defer resolved.deinit();
     try testing.expectEqualStrings("p1", resolved.document.id);
     const one = try includedIds(resolved.included, "tags");
     defer testing.allocator.free(one);
     try testing.expectEqualStrings("t1,t2", one);
-    try testing.expect(try docs.getIncluding(&f.store, testing.allocator, "posts", "nope", &.{.{ .field = "tagIds", .from = "tags" }}, test_limits) == null);
+    try testing.expect(try docs.getIncluding(&f.store, testing.allocator, "posts", "nope", &.{.{ .field = "tagIds", .from = "tags" }}, default_limits) == null);
 
     // A batch with includes.
-    var many = try docs.getManyIncluding(&f.store, testing.allocator, "posts", &.{ "p3", "nope", "p2" }, &.{.{ .field = "tagIds", .from = "tags" }}, test_limits);
+    var many = try docs.getManyIncluding(&f.store, testing.allocator, "posts", &.{ "p3", "nope", "p2" }, &.{.{ .field = "tagIds", .from = "tags" }}, default_limits);
     defer many.deinit();
     try testing.expectEqualStrings("p3", many.documents[0].?.id);
     try testing.expect(many.documents[1] == null);
@@ -2275,8 +2275,8 @@ test "include: referenced documents beside the page, each once, dangling ids abs
     {
         var tx = try f.store.beginTransaction();
         defer tx.rollback() catch {};
-        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "users", .id = "missing", .data = "{}" } }, test_limits);
-        var in_tx = try docs.query(&f.store, testing.allocator, "posts", .{ .filters = &.{.{ .field = "n", .op = .eq, .value = .{ .integer = 3 } }}, .include = &.{.{ .field = "authorId", .from = "users" }} }, test_limits);
+        _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "users", .id = "missing", .data = "{}" } }, default_limits);
+        var in_tx = try docs.query(&f.store, testing.allocator, "posts", .{ .filters = &.{.{ .field = "n", .op = .eq, .value = .{ .integer = 3 } }}, .include = &.{.{ .field = "authorId", .from = "users" }} }, default_limits);
         defer in_tx.deinit();
         const seen = try includedIds(in_tx.included, "users");
         defer testing.allocator.free(seen);
@@ -2295,22 +2295,22 @@ test "include: bounds and validation" {
         "{\"include\":{}}",
         "{\"include\":[{\"field\":\"authorId\",\"from\":\"users\",\"as\":\"x\"}]}",
         "{\"include\":[1,2,3,4,5]}",
-    }) |json| try testing.expectError(error.InvalidQuery, docs.parseQuery(a, json, test_limits));
-    try testing.expectError(error.InvalidField, docs.parseQuery(a, "{\"include\":[{\"field\":\"a b\",\"from\":\"users\"}]}", test_limits));
-    try testing.expectError(error.InvalidCollection, docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\",\"from\":\"bad name\"}]}", test_limits));
+    }) |json| try testing.expectError(error.InvalidQuery, docs.parseQuery(a, json, default_limits));
+    try testing.expectError(error.InvalidField, docs.parseQuery(a, "{\"include\":[{\"field\":\"a b\",\"from\":\"users\"}]}", default_limits));
+    try testing.expectError(error.InvalidCollection, docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\",\"from\":\"bad name\"}]}", default_limits));
 
-    const param = try docs.parseIncludeParam(a, "authorId:users,tagIds:tags", test_limits);
+    const param = try docs.parseIncludeParam(a, "authorId:users,tagIds:tags", default_limits);
     try testing.expectEqual(@as(usize, 2), param.len);
     try testing.expectEqualStrings("tags", param[1].from);
     // Without a collection: the declared link's target, filled in later.
-    const bare = try docs.parseIncludeParam(a, "authorId", test_limits);
+    const bare = try docs.parseIncludeParam(a, "authorId", default_limits);
     try testing.expectEqualStrings("", bare[0].from);
-    try testing.expectError(error.InvalidCollection, docs.parseIncludeParam(a, "authorId:", test_limits));
-    const no_from = try docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\"}]}", test_limits);
+    try testing.expectError(error.InvalidCollection, docs.parseIncludeParam(a, "authorId:", default_limits));
+    const no_from = try docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\"}]}", default_limits);
     try testing.expectEqualStrings("", no_from.include[0].from);
-    try testing.expectError(error.InvalidCollection, docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\",\"from\":\"\"}]}", test_limits));
+    try testing.expectError(error.InvalidCollection, docs.parseQuery(a, "{\"include\":[{\"field\":\"authorId\",\"from\":\"\"}]}", default_limits));
     // An unresolved include is not read.
-    try testing.expectError(error.InvalidCollection, docs.query(&f.store, testing.allocator, "posts", no_from, test_limits));
+    try testing.expectError(error.InvalidCollection, docs.query(&f.store, testing.allocator, "posts", no_from, default_limits));
 
     // More distinct ids than allowed fail; ids read in several batches when
     // there are more than one batch holds.
@@ -2330,9 +2330,9 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     try seedPosts(&f);
     {
         var tx = try f.store.beginTransaction();
-        try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, test_limits);
-        try docs.ensureLink(&tx, "posts", "tagIds", "tags", .restrict, test_limits);
-        try docs.ensureLink(&tx, "posts", "meta.editorId", "users", .ignore, test_limits);
+        try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, default_limits);
+        try docs.ensureLink(&tx, "posts", "tagIds", "tags", .restrict, default_limits);
+        try docs.ensureLink(&tx, "posts", "meta.editorId", "users", .ignore, default_limits);
         try tx.commit();
     }
     const links = try docs.listLinks(&f.store, testing.allocator, "posts");
@@ -2349,7 +2349,7 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     // u1 is the author of p1 and p2; t2 is in the tagIds arrays of p1 and
     // p2.
     try testing.expectError(error.Referenced, f.write(.{ .delete = .{ .collection = "users", .id = "u1" } }));
-    var reference = (try docs.referencedBy(&f.store, testing.allocator, "users", "u1", test_limits)).?;
+    var reference = (try docs.referencedBy(&f.store, testing.allocator, "users", "u1", default_limits)).?;
     defer reference.deinit(testing.allocator);
     try testing.expectEqualStrings("posts", reference.collection);
     try testing.expectEqualStrings("authorId", reference.field);
@@ -2362,18 +2362,18 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     // that remove the reference let the delete through.
     {
         var tx = try f.store.beginTransaction();
-        try testing.expectError(error.Referenced, docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, test_limits));
-        _ = try docs.writeIn(&tx, .{ .update = .{ .collection = "posts", .id = "p1", .patch = "{\"tagIds\":[\"t1\"]}" } }, test_limits);
-        _ = try docs.writeIn(&tx, .{ .update = .{ .collection = "posts", .id = "p2", .patch = "{\"tagIds\":[]}" } }, test_limits);
-        _ = (try docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, test_limits)).?;
+        try testing.expectError(error.Referenced, docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, default_limits));
+        _ = try docs.writeIn(&tx, .{ .update = .{ .collection = "posts", .id = "p1", .patch = "{\"tagIds\":[\"t1\"]}" } }, default_limits);
+        _ = try docs.writeIn(&tx, .{ .update = .{ .collection = "posts", .id = "p2", .patch = "{\"tagIds\":[]}" } }, default_limits);
+        _ = (try docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, default_limits)).?;
         try tx.commit();
     }
-    try testing.expect(try docs.get(&f.store, testing.allocator, "tags", "t2", test_limits) == null);
+    try testing.expect(try docs.get(&f.store, testing.allocator, "tags", "t2", default_limits) == null);
 
     // A document that refers to itself can be deleted.
     {
         var tx = try f.store.beginTransaction();
-        try docs.ensureLink(&tx, "posts", "parentId", "posts", .restrict, test_limits);
+        try docs.ensureLink(&tx, "posts", "parentId", "posts", .restrict, default_limits);
         try tx.commit();
     }
     _ = try f.write(.{ .create = .{ .collection = "posts", .id = "p9", .data = "{\"parentId\":\"p9\"}" } });
@@ -2390,8 +2390,8 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     // Dropping the link lifts the rule; the index stays.
     {
         var tx = try f.store.beginTransaction();
-        try testing.expect(try docs.dropLink(&tx, "posts", "authorId", test_limits));
-        try testing.expect(!try docs.dropLink(&tx, "posts", "authorId", test_limits));
+        try testing.expect(try docs.dropLink(&tx, "posts", "authorId", default_limits));
+        try testing.expect(!try docs.dropLink(&tx, "posts", "authorId", default_limits));
         try tx.commit();
     }
     _ = (try f.write(.{ .delete = .{ .collection = "users", .id = "u1" } })).?;
@@ -2399,7 +2399,7 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     // Changing the rule replaces it.
     {
         var tx = try f.store.beginTransaction();
-        try docs.ensureLink(&tx, "posts", "tagIds", "tags", .ignore, test_limits);
+        try docs.ensureLink(&tx, "posts", "tagIds", "tags", .ignore, default_limits);
         try tx.commit();
     }
     _ = (try f.write(.{ .delete = .{ .collection = "tags", .id = "t1" } })).?;
@@ -2409,7 +2409,7 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     try testing.expectError(error.InvalidCollection, blk: {
         var tx = try f.store.beginTransaction();
         defer tx.rollback() catch {};
-        break :blk docs.ensureLink(&tx, "posts", "x", "bad name", .restrict, test_limits);
+        break :blk docs.ensureLink(&tx, "posts", "x", "bad name", .restrict, default_limits);
     });
 }
 
@@ -2419,7 +2419,7 @@ test "links: an include without from uses the declared link's target" {
     try seedPosts(&f);
     {
         var tx = try f.store.beginTransaction();
-        try docs.ensureLink(&tx, "posts", "authorId", "users", .ignore, test_limits);
+        try docs.ensureLink(&tx, "posts", "authorId", "users", .ignore, default_limits);
         try tx.commit();
     }
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -2429,7 +2429,7 @@ test "links: an include without from uses the declared link's target" {
     try testing.expectEqualStrings("users", filled[0].from);
     try testing.expectEqualStrings("tags", filled[1].from);
     try testing.expectError(error.UnknownLink, docs.linkedIncludes(&f.store, a, "posts", &.{.{ .field = "tagIds", .from = "" }}));
-    var page = try docs.query(&f.store, testing.allocator, "posts", .{ .include = filled[0..1] }, test_limits);
+    var page = try docs.query(&f.store, testing.allocator, "posts", .{ .include = filled[0..1] }, default_limits);
     defer page.deinit();
     const users = try includedIds(page.included, "users");
     defer testing.allocator.free(users);
@@ -2448,8 +2448,8 @@ test "links: a database from before links is migrated" {
     f.store.close();
     f.store = try root.Store.open(testing.allocator, f.path, &.{});
     var tx = try f.store.beginTransaction();
-    try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, test_limits);
-    try docs.ensureLink(&tx, "posts", "tagIds", "tags", .nullify, test_limits);
+    try docs.ensureLink(&tx, "posts", "authorId", "users", .restrict, default_limits);
+    try docs.ensureLink(&tx, "posts", "tagIds", "tags", .nullify, default_limits);
     try tx.commit();
     const links = try docs.listLinks(&f.store, testing.allocator, "posts");
     defer docs.freeLinks(testing.allocator, links);
@@ -2475,14 +2475,14 @@ test "links: schema version 4 keeps the links declared under version 3" {
     try testing.expectEqual(@as(usize, 1), links.len);
     try testing.expectEqual(docs.OnDelete.restrict, links[0].on_delete);
     var tx = try f.store.beginTransaction();
-    try docs.ensureLink(&tx, "comments", "postId", "posts", .cascade, test_limits);
+    try docs.ensureLink(&tx, "comments", "postId", "posts", .cascade, default_limits);
     try tx.commit();
 }
 
 fn declare(f: *Fixture, collection: []const u8, field: []const u8, target: []const u8, on_delete: docs.OnDelete) !void {
     var tx = try f.store.beginTransaction();
     errdefer tx.rollback() catch {};
-    try docs.ensureLink(&tx, collection, field, target, on_delete, test_limits);
+    try docs.ensureLink(&tx, collection, field, target, on_delete, default_limits);
     try tx.commit();
 }
 
@@ -2512,7 +2512,7 @@ fn outboxEvent(f: *Fixture, arena: std.mem.Allocator, event_id: []const u8) !doc
 }
 
 fn exists(f: *Fixture, collection: []const u8, id: []const u8) !bool {
-    var document = (try docs.get(&f.store, testing.allocator, collection, id, test_limits)) orelse return false;
+    var document = (try docs.get(&f.store, testing.allocator, collection, id, default_limits)) orelse return false;
     document.deinit();
     return true;
 }
@@ -2520,7 +2520,7 @@ fn exists(f: *Fixture, collection: []const u8, id: []const u8) !bool {
 fn runBatch(f: *Fixture, event: docs.LinkEvent, max_writes: usize) !docs.LinkBatch {
     var tx = try f.store.beginTransaction();
     errdefer tx.rollback() catch {};
-    const batch = try docs.applyLinkActions(&tx, event, max_writes, test_limits);
+    const batch = try docs.applyLinkActions(&tx, event, max_writes, default_limits);
     try tx.commit();
     return batch;
 }
@@ -2578,7 +2578,7 @@ test "link actions: a delete enqueues its event; batches nullify and cascade, bo
     // links gets none.
     {
         var tx = try f.store.beginTransaction();
-        _ = try docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, test_limits);
+        _ = try docs.writeIn(&tx, .{ .delete = .{ .collection = "tags", .id = "t2" } }, default_limits);
         try tx.rollback();
     }
     _ = try f.write(.{ .delete = .{ .collection = "replies", .id = "nothing" } });
@@ -2678,10 +2678,10 @@ test "queries: keyset pagination returns every row once in order" {
     // A cursor continues only the query that produced it.
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    var page = try docs.query(&f.store, testing.allocator, "nums", .{ .order = .{ .field = "n" }, .limit = 2 }, test_limits);
+    var page = try docs.query(&f.store, testing.allocator, "nums", .{ .order = .{ .field = "n" }, .limit = 2 }, default_limits);
     defer page.deinit();
-    try testing.expectError(error.InvalidCursor, docs.query(&f.store, testing.allocator, "nums", .{ .order = .{ .field = "n", .direction = .desc }, .cursor = page.cursor.? }, test_limits));
-    try testing.expectError(error.InvalidCursor, docs.query(&f.store, testing.allocator, "nums", .{ .cursor = "!!!" }, test_limits));
+    try testing.expectError(error.InvalidCursor, docs.query(&f.store, testing.allocator, "nums", .{ .order = .{ .field = "n", .direction = .desc }, .cursor = page.cursor.? }, default_limits));
+    try testing.expectError(error.InvalidCursor, docs.query(&f.store, testing.allocator, "nums", .{ .cursor = "!!!" }, default_limits));
 }
 
 fn queryPlan(f: *Fixture, sql: []const u8) ![]u8 {
@@ -2705,8 +2705,8 @@ test "indexes: the query builder's expression matches the index definition" {
     try seedNumbers(&f);
     {
         var tx = try f.store.beginTransaction();
-        try docs.ensureIndex(&tx, "nums", "meta.rank", test_limits);
-        try docs.ensureIndex(&tx, "nums", "meta.rank", test_limits);
+        try docs.ensureIndex(&tx, "nums", "meta.rank", default_limits);
+        try docs.ensureIndex(&tx, "nums", "meta.rank", default_limits);
         try tx.commit();
     }
     const fields = try docs.listIndexes(&f.store, testing.allocator, "nums");
@@ -2736,8 +2736,8 @@ test "indexes: the query builder's expression matches the index definition" {
     try testing.expectError(error.IndexRequired, queryIds(&f, "{\"where\":[[\"n\",\">\",1]]}", strict));
     {
         var tx = try f.store.beginTransaction();
-        try testing.expect(try docs.dropIndex(&tx, "nums", "meta.rank", test_limits));
-        try testing.expect(!try docs.dropIndex(&tx, "nums", "meta.rank", test_limits));
+        try testing.expect(try docs.dropIndex(&tx, "nums", "meta.rank", default_limits));
+        try testing.expect(!try docs.dropIndex(&tx, "nums", "meta.rank", default_limits));
         try tx.commit();
     }
     try testing.expectError(error.IndexRequired, queryIds(&f, "{\"where\":[[\"meta.rank\",\">\",8]]}", strict));
@@ -2751,7 +2751,7 @@ test "queries: the step budget stops a scan instead of letting it run long" {
         var tx = try f.store.beginTransaction();
         for (0..400) |i| {
             var id_buffer: [16]u8 = undefined;
-            _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "nums", .id = try std.fmt.bufPrint(&id_buffer, "bulk{d}", .{i}), .data = "{\"n\":-1}" } }, test_limits);
+            _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "nums", .id = try std.fmt.bufPrint(&id_buffer, "bulk{d}", .{i}), .data = "{\"n\":-1}" } }, default_limits);
         }
         try tx.commit();
     }

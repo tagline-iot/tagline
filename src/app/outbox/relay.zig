@@ -337,7 +337,6 @@ fn defaultJitter(_: ?*anyopaque, max_jitter_ms: i64) !i64 {
 }
 
 test "relay wakeup claims and acknowledges on a worker while loop remains responsive" {
-    const app_mod = @import("../../app.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
@@ -392,7 +391,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     relay.stop();
 }
 
-const test_app_mod = @import("../../app.zig");
+const app_mod = @import("../../app.zig");
 
 const Publisher = struct {
     attempts: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
@@ -456,7 +455,7 @@ const CommitFault = struct {
     }
 };
 
-fn insertEvent(app: *test_app_mod.App, id: []const u8) !void {
+fn insertEvent(app: *app_mod.App, id: []const u8) !void {
     const stmt = try app.db().prepare(
         "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) " ++
             "VALUES('tenant-a', ?, 'topic', 'updated', 'aggregate', X'01', 0, 0);",
@@ -466,7 +465,7 @@ fn insertEvent(app: *test_app_mod.App, id: []const u8) !void {
     try stmt.expectDone();
 }
 
-fn insertBinaryEvent(app: *test_app_mod.App, id: []const u8, payload: []const u8) !void {
+fn insertBinaryEvent(app: *app_mod.App, id: []const u8, payload: []const u8) !void {
     const digits = "0123456789ABCDEF";
     const hex = try std.testing.allocator.alloc(u8, payload.len * 2);
     defer std.testing.allocator.free(hex);
@@ -495,11 +494,6 @@ fn waitFor(loop: uv_mod.Loop, publisher: *Publisher, expected: usize) !void {
     return error.TestTimeout;
 }
 
-fn test_sleepNs(duration: u64) void {
-    var remaining: std.c.timespec = .{ .sec = @intCast(duration / std.time.ns_per_s), .nsec = @intCast(duration % std.time.ns_per_s) };
-    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
-}
-
 test "relay coalesces lifecycle wakeups and drains bounded batches" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -507,7 +501,7 @@ test "relay coalesces lifecycle wakeups and drains bounded batches" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
 
     try insertEvent(&app, "one");
@@ -552,7 +546,7 @@ test "relay rejects invalid scheduling bounds before allocating handles" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     const loop = try uv_mod.Loop.default();
     var publisher = Publisher{};
@@ -587,7 +581,7 @@ test "relay initialization validates retry policy without sampling jitter" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     const loop = try uv_mod.Loop.default();
     var publisher = Publisher{};
@@ -616,7 +610,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     try insertEvent(&app, "retry-event");
 
@@ -650,7 +644,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     for (0..200) |_| {
         if (relay.metrics().acknowledgements >= 1) break;
         try loop.run(.nowait);
-        test_sleepNs(std.time.ns_per_ms);
+        sleepNs(std.time.ns_per_ms);
     }
 
     const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'retry-event';");
@@ -671,7 +665,7 @@ test "relay schedules the first retry from the persisted attempt count" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     try insertEvent(&app, "first-retry");
 
@@ -705,7 +699,7 @@ test "relay schedules the first retry from the persisted attempt count" {
     for (0..100) |_| {
         try loop.run(.nowait);
         if (relay.metrics().retryable_failures == 1) break;
-        test_sleepNs(std.time.ns_per_ms);
+        sleepNs(std.time.ns_per_ms);
     }
     try std.testing.expectEqual(@as(u64, 1), relay.metrics().retryable_failures);
 
@@ -779,7 +773,7 @@ test "relay records permanent failures and queue backpressure" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     try insertEvent(&app, "permanent");
     var publisher = Publisher{ .result = .permanent };
@@ -792,7 +786,7 @@ test "relay records permanent failures and queue backpressure" {
         try loop.run(.nowait);
         // dead_letters is recorded after permanent_failures, on the relay thread.
         if (relay.metrics().dead_letters == 1) break;
-        test_sleepNs(std.time.ns_per_ms);
+        sleepNs(std.time.ns_per_ms);
     }
     const metrics = relay.metrics();
     try std.testing.expectEqual(@as(u64, 1), metrics.attempts);
@@ -810,7 +804,7 @@ test "relay records permanent failures and queue backpressure" {
     for (0..20) |_| {
         try blocked_loop.run(.nowait);
         if (blocked.metrics().queue_limit_rejections != 0) break;
-        test_sleepNs(std.time.ns_per_ms);
+        sleepNs(std.time.ns_per_ms);
     }
     // The scan timer keeps firing on the relay thread, so later scans may add
     // more rejections; only require that backpressure rejected without publishing.
@@ -830,7 +824,7 @@ test "relay counts a fenced delivery result as a stale update" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     try insertEvent(&app, "stale-result");
 
@@ -861,7 +855,7 @@ test "relay counts a fenced delivery result as a stale update" {
     for (0..100) |_| {
         try loop.run(.nowait);
         if (relay.metrics().stale_updates == 1) break;
-        test_sleepNs(std.time.ns_per_ms);
+        sleepNs(std.time.ns_per_ms);
     }
 
     const metrics = relay.metrics();
@@ -877,7 +871,7 @@ test "relay dead-letters a retryable result at the attempt limit" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "relay.db" });
     defer std.testing.allocator.free(path);
-    var app = try test_app_mod.App.init(std.testing.allocator, path);
+    var app = try app_mod.App.init(std.testing.allocator, path);
     defer app.deinit();
     try insertEvent(&app, "exhausted");
 
@@ -897,7 +891,7 @@ test "relay dead-letters a retryable result at the attempt limit" {
     for (0..100) |_| {
         try loop.run(.nowait);
         if (relay.metrics().dead_letters == 1) break;
-        test_sleepNs(std.time.ns_per_ms);
+        sleepNs(std.time.ns_per_ms);
     }
     const metrics = relay.metrics();
     try std.testing.expectEqual(@as(u64, 1), metrics.attempts);
@@ -920,7 +914,7 @@ test "outbox crash before publish recovers the committed event unchanged" {
     const payload = [_]u8{ 0, 0xff, 0x10, 0x80 };
 
     {
-        var app = try test_app_mod.App.init(std.testing.allocator, path);
+        var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
         try insertBinaryEvent(&app, "fault-event", &payload);
         var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
@@ -929,7 +923,7 @@ test "outbox crash before publish recovers the committed event unchanged" {
         try std.testing.expectEqualSlices(u8, &payload, first.events[0].payload);
     }
 
-    var reopened = try test_app_mod.App.init(std.testing.allocator, path);
+    var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
     try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired("tenant-a", 10));
     var recovered = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);
@@ -949,7 +943,7 @@ test "outbox fault before and after commit preserve atomic outcomes" {
 
     var fault = CommitFault{};
     {
-        var app = try test_app_mod.App.init(std.testing.allocator, path);
+        var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
 
         var before_commit = try app.db().beginTransaction();
@@ -975,7 +969,7 @@ test "outbox fault before and after commit preserve atomic outcomes" {
         try after_commit.commit();
     }
 
-    var reopened = try test_app_mod.App.init(std.testing.allocator, path);
+    var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
     const durable = try reopened.db().prepare(
         "SELECT users.name, outbox.payload FROM users JOIN outbox ON outbox.aggregate_id = 'aggregate' WHERE outbox.event_id = 'fault-after-commit';",
@@ -999,7 +993,7 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
     var recorder = IdempotentRecorder{};
     defer recorder.deinit();
     {
-        var app = try test_app_mod.App.init(std.testing.allocator, path);
+        var app = try app_mod.App.init(std.testing.allocator, path);
         defer app.deinit();
         try insertBinaryEvent(&app, "duplicate-event", &payload);
         var first = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, "tenant-a", 0, 1, 10);
@@ -1009,7 +1003,7 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
         // the conditional delivered-state transaction is attempted.
     }
 
-    var reopened = try test_app_mod.App.init(std.testing.allocator, path);
+    var reopened = try app_mod.App.init(std.testing.allocator, path);
     defer reopened.deinit();
     try std.testing.expectEqual(@as(usize, 1), try outbox.Repository.init(reopened.db()).recoverExpired("tenant-a", 10));
     var second = try outbox.Repository.init(reopened.db()).claimReady(std.testing.allocator, "tenant-a", 10, 1, 10);

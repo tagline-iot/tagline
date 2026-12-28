@@ -399,11 +399,9 @@ pub fn Op(comptime Ctx: type, comptime T: type, comptime E: type) type {
 // end with the service dropping its caller; here that is `destroy` with
 // an accepted job still running, which must drain it.
 const testing = std.testing;
-const test_Db = @import("../../../lib/db/lns_storage.zig").Db;
-const test_Service = Service;
 const support = @import("test/support.zig");
-const test_Op = Op(*Probe, i64, []const u8);
-const test_Outcome = test_Op.Outcome;
+const ProbeOp = Op(*Probe, i64, []const u8);
+const ProbeOutcome = ProbeOp.Outcome;
 
 fn sleepMs(ms: u64) void {
     var remaining: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
@@ -466,10 +464,10 @@ const Probe = struct {
     value: i64 = 0,
     order: [64]u8 = undefined,
     order_len: usize = 0,
-    outcome: ?test_Outcome = null,
+    outcome: ?ProbeOutcome = null,
 };
 
-fn test_done(probe: *Probe, outcome: test_Outcome) void {
+fn onProbeDone(probe: *Probe, outcome: ProbeOutcome) void {
     probe.outcome = outcome;
     probe.completed.store(true, .release);
 }
@@ -495,22 +493,22 @@ fn gated(probe: *Probe) void {
     while (!probe.gate.load(.acquire)) sleepMs(1);
 }
 
-fn slowWrite(probe: *Probe, db: *test_Db) anyerror!Result(i64, []const u8) {
+fn slowWrite(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
     try db.exec("CREATE TABLE work (kind TEXT)");
     gated(probe);
     return .{ .ok = probe.ticks.?.load(.acquire) };
 }
 
-fn insertLabel(probe: *Probe, db: *test_Db) anyerror!Result(i64, []const u8) {
-    try db.run("INSERT INTO work VALUES (?)", &.{test_Db.text(probe.label)});
+fn insertLabel(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
+    try db.run("INSERT INTO work VALUES (?)", &.{Db.text(probe.label)});
     return .{ .ok = 0 };
 }
 
-fn unreachableJob(_: *Probe, _: *test_Db) anyerror!Result(i64, []const u8) {
+fn unreachableJob(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
     @panic("rejected job ran");
 }
 
-fn readOrder(probe: *Probe, db: *test_Db) anyerror!Result(i64, []const u8) {
+fn readOrder(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
     var rows = try db.query("SELECT kind FROM work ORDER BY rowid", &.{});
     defer rows.deinit();
     var w: std.Io.Writer = .fixed(&probe.order);
@@ -524,8 +522,8 @@ fn readOrder(probe: *Probe, db: *test_Db) anyerror!Result(i64, []const u8) {
     return .{ .ok = 0 };
 }
 
-fn test_start(loop: *Loop, path: []const u8) !*test_Service {
-    return test_Service.start(testing.allocator, loop.handle(), .{
+fn startService(loop: *Loop, path: []const u8) !*Service {
+    return Service.start(testing.allocator, loop.handle(), .{
         .path = path,
         .deadline_capacity = 1,
         .normal_capacity = 1,
@@ -534,8 +532,8 @@ fn test_start(loop: *Loop, path: []const u8) !*test_Service {
     });
 }
 
-fn op(probe: *Probe, operation: *const fn (*Probe, *test_Db) anyerror!Result(i64, []const u8)) test_Op {
-    return .{ .context = probe, .operation = operation, .done = test_done };
+fn op(probe: *Probe, operation: *const fn (*Probe, *Db) anyerror!Result(i64, []const u8)) ProbeOp {
+    return .{ .context = probe, .operation = operation, .done = onProbeDone };
 }
 
 test "lns_store service: write priority, admission and drain" {
@@ -546,7 +544,7 @@ test "lns_store service: write priority, admission and drain" {
     try loop.init();
     defer loop.deinit();
     {
-        const service = try test_start(&loop, tmp.path);
+        const service = try startService(&loop, tmp.path);
         defer service.destroy();
         var ticks: std.atomic.Value(i64) = .init(0);
         var slow_probe: Probe = .{ .ticks = &ticks };
@@ -591,7 +589,7 @@ test "lns_store service: write priority, admission and drain" {
         try testing.expect(!rejected_probe.completed.load(.acquire));
     }
     {
-        const service = try test_start(&loop, tmp.path);
+        const service = try startService(&loop, tmp.path);
         defer service.destroy();
         var probe: Probe = .{};
         var read = op(&probe, readOrder);
@@ -602,17 +600,17 @@ test "lns_store service: write priority, admission and drain" {
     }
 }
 
-fn forbidden(_: *Probe, db: *test_Db) anyerror!Result(i64, []const u8) {
+fn forbidden(_: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
     db.exec("CREATE TABLE forbidden (id INTEGER)") catch return .{ .err = "storage" };
     return .{ .ok = 0 };
 }
 
-fn gatedRead(probe: *Probe, _: *test_Db) anyerror!Result(i64, []const u8) {
+fn gatedRead(probe: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
     gated(probe);
     return .{ .ok = 0 };
 }
 
-fn answer(_: *Probe, _: *test_Db) anyerror!Result(i64, []const u8) {
+fn answer(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
     return .{ .ok = 42 };
 }
 
@@ -623,7 +621,7 @@ test "lns_store service: query-only readers on distinct threads" {
     var loop: Loop = .{};
     try loop.init();
     defer loop.deinit();
-    const service = try test_start(&loop, tmp.path);
+    const service = try startService(&loop, tmp.path);
     defer service.destroy();
 
     var forbidden_probe: Probe = .{};
@@ -666,11 +664,11 @@ test "lns_store service: query-only readers on distinct threads" {
     try testing.expectEqual(@as(i64, 42), try expectOk(&pending_probe));
 }
 
-fn failingJob(_: *Probe, _: *test_Db) anyerror!Result(i64, []const u8) {
+fn failingJob(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
     return error.JobFailed;
 }
 
-fn gatedDrain(probe: *Probe, db: *test_Db) anyerror!Result(i64, []const u8) {
+fn gatedDrain(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
     gated(probe);
     try db.exec("CREATE TABLE drained (id INTEGER)");
     probe.finished.store(true, .release);
@@ -686,7 +684,7 @@ test "lns_store service: job errors reach the caller and destroy drains accepted
     defer loop.deinit();
     var drain_probe: Probe = .{};
     {
-        const service = try test_start(&loop, tmp.path);
+        const service = try startService(&loop, tmp.path);
         defer service.destroy();
         var failing_probe: Probe = .{};
         var failing = op(&failing_probe, failingJob);
@@ -722,14 +720,14 @@ test "lns_store service: an invalid database path fails startup" {
     defer loop.deinit();
     var buf: [256]u8 = undefined;
     const path = try std.fmt.bufPrint(&buf, "{s}/missing/lns.sqlite", .{tmp.path});
-    try testing.expectError(error.Unavailable, test_Service.start(testing.allocator, loop.handle(), .{
+    try testing.expectError(error.Unavailable, Service.start(testing.allocator, loop.handle(), .{
         .path = path,
         .deadline_capacity = 1,
         .normal_capacity = 1,
         .read_capacity = 1,
         .reader_count = 1,
     }));
-    try testing.expectError(error.InvalidArgument, test_Service.start(testing.allocator, loop.handle(), .{
+    try testing.expectError(error.InvalidArgument, Service.start(testing.allocator, loop.handle(), .{
         .path = tmp.path,
         .deadline_capacity = 1,
         .normal_capacity = 1,

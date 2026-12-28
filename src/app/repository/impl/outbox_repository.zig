@@ -509,8 +509,6 @@ fn newToken(allocator: std.mem.Allocator, io: std.Io) ![]u8 {
 }
 
 test "outbox claim is bounded, ordered, copied, and fenced" {
-    const dbstore = @import("../../../lib/db/dbstore.zig");
-    const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
@@ -561,8 +559,6 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
 }
 
 test "outbox recovery is inclusive and reclaimed claims get a new token" {
-    const dbstore = @import("../../../lib/db/dbstore.zig");
-    const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
@@ -587,8 +583,6 @@ test "outbox recovery is inclusive and reclaimed claims get a new token" {
 }
 
 test "outbox claim validates bounds before starting a transaction" {
-    const dbstore = @import("../../../lib/db/dbstore.zig");
-    const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
@@ -607,8 +601,8 @@ test "outbox claim validates bounds before starting a transaction" {
     try std.testing.expectError(error.InvalidTimestamp, repository.acknowledgeDelivered("tenant-a", "unknown", "token", -1));
 }
 
-const test_dbstore = @import("../../../lib/db/dbstore.zig");
-const test_migrations = @import("../../migrations.zig");
+const dbstore = @import("../../../lib/db/dbstore.zig");
+const migrations = @import("../../migrations.zig");
 
 const TestDb = struct {
     db: *@import("../../../lib/db.zig").Db,
@@ -619,9 +613,9 @@ const TestDb = struct {
         defer std.testing.allocator.free(directory);
         const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
         errdefer std.testing.allocator.free(path);
-        const db = try test_dbstore.create(std.testing.allocator, path);
+        const db = try dbstore.create(std.testing.allocator, path);
         errdefer db.destroy();
-        try test_migrations.run(db);
+        try migrations.run(db);
         return .{ .db = db, .path = path };
     }
 
@@ -838,9 +832,9 @@ test "outbox lease survives reopen and claim recovers an expired row" {
     defer std.testing.allocator.free(old_token);
     fixture.close();
 
-    var reopened = try test_dbstore.create(std.testing.allocator, path);
+    var reopened = try dbstore.create(std.testing.allocator, path);
     defer reopened.destroy();
-    try test_migrations.run(reopened);
+    try migrations.run(reopened);
     var second = try Repository.init(reopened).claimReady(std.testing.allocator, "tenant-a", 20, 1, 10);
     defer second.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), second.events.len);
@@ -1149,7 +1143,7 @@ test "outbox tenant-required migration preserves rows from the compatibility sch
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "legacy-outbox.db" });
     defer std.testing.allocator.free(path);
-    const db = try test_dbstore.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
 
     try db.exec(
@@ -1159,7 +1153,7 @@ test "outbox tenant-required migration preserves rows from the compatibility sch
             "INSERT INTO outbox(event_id, destination, event_type, aggregate_id, payload, attempts, state, available_at_ms, created_at_ms, lease_token) VALUES('legacy-event', 'mqtt', 'updated', 'aggregate', X'00FF10', 2, 'processing', 10, 11, 'legacy-token');",
     );
 
-    try test_migrations.run(db);
+    try migrations.run(db);
 
     const row = try db.prepare("SELECT tenant_id, event_id, hex(payload), attempts, state, lease_token FROM outbox;");
     defer row.deinit();

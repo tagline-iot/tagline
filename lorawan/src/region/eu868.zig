@@ -157,13 +157,13 @@ const yojson = @import("compat").yojson;
 const min_int = std.math.minInt(i64);
 const max_int = std.math.maxInt(i64);
 
-fn test_lora(sf: i64, bw: i64) DataRate {
+fn loraRate(sf: i64, bw: i64) DataRate {
     return .{ .lora = .{ .spreading_factor = sf, .bandwidth_hz = bw } };
 }
 
 // Verified against RP002-1.0.4 §2.4.3 table 8.
 test "eu868 data rates" {
-    const rates = [_]DataRate{ test_lora(12, 125_000), test_lora(11, 125_000), test_lora(10, 125_000), test_lora(9, 125_000), test_lora(8, 125_000), test_lora(7, 125_000), test_lora(7, 250_000), .{ .fsk = .{ .bitrate = 50_000 } } };
+    const rates = [_]DataRate{ loraRate(12, 125_000), loraRate(11, 125_000), loraRate(10, 125_000), loraRate(9, 125_000), loraRate(8, 125_000), loraRate(7, 125_000), loraRate(7, 250_000), .{ .fsk = .{ .bitrate = 50_000 } } };
     for (rates, 0..) |rate, i| {
         const dr: i64 = @intCast(i);
         try testing.expect(E.dataRateOfDr(dr).?.eql(rate));
@@ -174,7 +174,7 @@ test "eu868 data rates" {
         try testing.expect(E.dataRateOfDr(dr) == null);
         try testing.expect(!E.validUplinkDr(dr) and !E.validDownlinkDr(dr));
     }
-    try testing.expectEqual(@as(?i64, null), E.drOfDataRate(test_lora(7, 500_000)));
+    try testing.expectEqual(@as(?i64, null), E.drOfDataRate(loraRate(7, 500_000)));
     try testing.expectEqual(@as(?i64, null), E.drOfDataRate(.{ .fsk = .{ .bitrate = 49_999 } }));
 }
 

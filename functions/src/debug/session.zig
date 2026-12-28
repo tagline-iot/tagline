@@ -1326,7 +1326,7 @@ const runtime = @import("../runtime.zig");
 const testing = std.testing;
 const Step = channel_mod.Script.Step;
 
-const test_source =
+const sample_source =
     \\export function handler(event) {
     \\  const base = 10;
     \\  let total = add(base, event.n);
@@ -1425,7 +1425,7 @@ test "a breakpoint pauses with frames and scopes; evaluate and set a variable" {
         .{ .after = "\"id\":9", .send = "{\"id\":10,\"method\":\"Debugger.setVariableValue\",\"params\":{\"scopeNumber\":0,\"variableName\":\"nothing\",\"newValue\":{\"value\":1},\"callFrameId\":\"0\"}}" },
         .{ .after = "\"id\":10", .send = "{\"id\":11,\"method\":\"Runtime.getProperties\",\"params\":{\"objectId\":\"1\"}}" },
         .{ .after = "\"id\":11", .send = "{\"id\":12,\"method\":\"Debugger.resume\"}" },
-    }, request("{\"n\":5}", test_source));
+    }, request("{\"n\":5}", sample_source));
     defer run.deinit();
     try run.expectResult("{\"total\":200}");
 
@@ -1453,7 +1453,7 @@ test "a client's own file: shown as the script's URL, and its breakpoints apply"
         .{ .send = "{\"id\":2,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"urlRegex\":\"[fF][iI][lL][eE]:\\\\/\\\\/\\\\/home\\\\/me\\\\/app\\\\/todo\\\\.js|\\\\/home\\\\/me\\\\/app\\\\/todo\\\\.js\",\"lineNumber\":8}}" },
         .{ .send = "{\"id\":3,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
         .{ .after = "\"Debugger.paused\"", .send = "{\"id\":4,\"method\":\"Debugger.resume\"}" },
-    }, request("{\"n\":5}", test_source), "file:///home/me/app/todo.js");
+    }, request("{\"n\":5}", sample_source), "file:///home/me/app/todo.js");
     defer run.deinit();
     try run.expectResult("{\"total\":30}");
     try run.expectSent(&.{ "\"Debugger.scriptParsed\"", "\"url\":\"file:///home/me/app/todo.js\"" });
@@ -1532,7 +1532,7 @@ test "step into, out and over" {
         .{ .after = "\"Debugger.paused\"", .send = "{\"id\":6,\"method\":\"Debugger.stepOut\"}" },
         .{ .after = "\"Debugger.paused\"", .send = "{\"id\":7,\"method\":\"Debugger.stepOver\"}" },
         .{ .after = "\"Debugger.paused\"", .send = "{\"id\":8,\"method\":\"Debugger.resume\"}" },
-    }, request("{\"n\":1}", test_source));
+    }, request("{\"n\":1}", sample_source));
     defer run.deinit();
     try run.expectResult("{\"total\":22}");
     try run.expectSent(&.{ "\"id\":2", "\"locations\":[{\"scriptId\":\"1\"" });
@@ -1659,7 +1659,7 @@ test "an error the router turns into a 500 is uncaught; the function's own catch
 }
 
 test "time stops while paused; evaluations have their own limit" {
-    var limited = request("{\"n\":1}", test_source);
+    var limited = request("{\"n\":1}", sample_source);
     limited.limits.timeout_ns = 150 * std.time.ns_per_ms;
     var run: Run = undefined;
     run.start(&.{
@@ -1678,7 +1678,7 @@ test "time stops while paused; evaluations have their own limit" {
 test "a client that disconnects aborts the run" {
     {
         var run: Run = undefined;
-        run.start(&.{}, request("{\"n\":1}", test_source));
+        run.start(&.{}, request("{\"n\":1}", sample_source));
         defer run.deinit();
         try testing.expectEqual(@as(?runtime.FailureKind, .cancelled), run.outcome.failure);
     }
@@ -1687,7 +1687,7 @@ test "a client that disconnects aborts the run" {
         run.start(&.{
             .{ .send = "{\"id\":1,\"method\":\"Debugger.setBreakpointByUrl\",\"params\":{\"url\":\"handler.js\",\"lineNumber\":8}}" },
             .{ .send = "{\"id\":2,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
-        }, request("{\"n\":1}", test_source));
+        }, request("{\"n\":1}", sample_source));
         defer run.deinit();
         try testing.expectEqual(@as(?runtime.FailureKind, .exception), run.outcome.failure);
         try testing.expect(std.mem.find(u8, run.outcome.body, "aborted by debugger") != null);
@@ -1702,7 +1702,7 @@ test "unknown methods answer an empty result; bad requests an error" {
         .{ .send = "{\"id\":2,\"method\":\"Debugger.getScriptSource\",\"params\":{\"scriptId\":\"9\"}}" },
         .{ .send = "{\"id\":3,\"method\":\"Debugger.stepOver\"}" },
         .{ .send = "{\"id\":4,\"method\":\"Runtime.runIfWaitingForDebugger\"}" },
-    }, request("{\"n\":1}", test_source));
+    }, request("{\"n\":1}", sample_source));
     defer run.deinit();
     try run.expectResult("{\"total\":22}");
     try run.expectSent(&.{"{\"id\":1,\"result\":{}}"});

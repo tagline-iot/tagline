@@ -1463,16 +1463,14 @@ fn logDecodeError(phase: Policy.Phase, err: Bs.DecodeError) void {
 // The scenarios run the service on a libuv loop with a mock clock and a
 // raw-socket client (station_tls_fixture.zig); each waits at most five real seconds.
 const testing = std.testing;
-const test_gpa = testing.allocator;
 const GatewayCore = @import("lorawan").gateway_core;
 const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
 const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const Domain = @import("../domain.zig");
 const Store = @import("../store.zig");
 const P = root.Policy;
-const test_Service = root.Service;
 const H = @import("test/station_tls_fixture.zig");
-const test_timesync = "{\"msgtype\":\"timesync\",\"txtime\":17}";
+const timesync_message = "{\"msgtype\":\"timesync\",\"txtime\":17}";
 const radio = "\"Freq\":868100000,\"upinfo\":{\"rctx\":2,\"xtime\":9223372036854775807,\"gpstime\":123000001,\"rssi\":-73,\"snr\":-1.25}";
 const jreq = "{\"msgtype\":\"jreq\",\"MHdr\":4,\"JoinEui\":\"00-0F-A1-23-00-F8-01-00\",\"DevEui\":\"ff-01-02-03-04-05-06-07\",\"DevNonce\":4660,\"MIC\":-1,\"DR\":7," ++ radio ++ "}";
 const propdf = "{\"msgtype\":\"propdf\",\"FRMPayload\":\"e0ab01020304\",\"DR\":5," ++ radio ++ "}";
@@ -1492,7 +1490,7 @@ const ReservationProbe = struct {
     }
 };
 
-fn test_version(arena: std.mem.Allocator, protocol: i64) !Bs.Incoming {
+fn versionMessage(arena: std.mem.Allocator, protocol: i64) !Bs.Incoming {
     const text = try std.fmt.allocPrint(arena, "{{\"msgtype\":\"version\",\"station\":\"fixture\",\"firmware\":\"\",\"package\":\"\",\"model\":\"\",\"protocol\":{d},\"features\":\"\"}}", .{protocol});
     return switch (try Bs.decodeGatewayMessage(arena, Bs.default_limits, text)) {
         .ok => |m| m,
@@ -1505,32 +1503,32 @@ fn eqlString(a: []const u8, b: []const u8) bool {
 }
 
 test "service policy" {
-    var arena_state = std.heap.ArenaAllocator.init(test_gpa);
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const t = switch (try Bs.decodeGatewayMessage(arena, Bs.default_limits, test_timesync)) {
+    const t = switch (try Bs.decodeGatewayMessage(arena, Bs.default_limits, timesync_message)) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };
-    try testing.expectEqual(P.Decision.configure, P.receive(.await_version, try test_version(arena, 2)));
+    try testing.expectEqual(P.Decision.configure, P.receive(.await_version, try versionMessage(arena, 2)));
     const unsupported: Bs.Incoming = .{ .version = .{ .station = "fixture", .firmware = "", .package = "", .model = "", .features = "", .protocol = 1 } };
     try testing.expectEqual(P.Decision.unsupported_version, P.receive(.await_version, unsupported));
     try testing.expectEqual(P.Decision.unexpected_message, P.receive(.await_version, t));
-    try testing.expectEqual(P.Decision.unexpected_message, P.receive(.active, try test_version(arena, 2)));
+    try testing.expectEqual(P.Decision.unexpected_message, P.receive(.active, try versionMessage(arena, 2)));
     try testing.expectEqual(P.Decision.deliver, P.receive(.active, t));
 
     const router: u64 = 1;
     var routes: P.Routes([]const u8) = .empty;
-    defer routes.deinit(test_gpa);
-    try testing.expectEqual(@as(?[]const u8, null), try routes.install(test_gpa, router, "old"));
-    try testing.expectEqualStrings("old", (try routes.install(test_gpa, router, "new")).?);
+    defer routes.deinit(testing.allocator);
+    try testing.expectEqual(@as(?[]const u8, null), try routes.install(testing.allocator, router, "old"));
+    try testing.expectEqualStrings("old", (try routes.install(testing.allocator, router, "new")).?);
     routes.removeCurrent(router, "old", eqlString);
     try testing.expectEqualStrings("new", routes.find(router).?);
     routes.removeCurrent(router, "new", eqlString);
     try testing.expectEqual(@as(?[]const u8, null), routes.find(router));
 
-    var pending = try P.Pending([]const u8).empty(test_gpa, 1);
-    defer pending.deinit(test_gpa);
+    var pending = try P.Pending([]const u8).empty(testing.allocator, 1);
+    defer pending.deinit(testing.allocator);
     try pending.add(1, "first");
     try testing.expectError(error.Duplicate, pending.add(1, "other"));
     try testing.expectError(error.Full, pending.add(2, "other"));
@@ -1538,13 +1536,13 @@ test "service policy" {
     try testing.expectEqualStrings("first", pending.take(1).?);
     try testing.expectEqual(@as(?[]const u8, null), pending.take(1));
     try pending.add(2, "other");
-    try testing.expectError(error.InvalidArgument, P.Pending(u8).empty(test_gpa, 0));
+    try testing.expectError(error.InvalidArgument, P.Pending(u8).empty(testing.allocator, 0));
 }
 
 test "service pending order" {
     // OCaml `Map` iterates in signed key order; the sorted store keeps it.
-    var pending = try P.Pending(u8).empty(test_gpa, 4);
-    defer pending.deinit(test_gpa);
+    var pending = try P.Pending(u8).empty(testing.allocator, 4);
+    defer pending.deinit(testing.allocator);
     for ([_]i64{ 5, -3, 9, 0 }, 0..) |id, i| try pending.add(id, @intCast(i));
     try testing.expectEqualSlices(i64, &.{ -3, 0, 5, 9 }, pending.ids());
     try testing.expectEqual(@as(?u8, 0), pending.take(5));
@@ -1559,7 +1557,7 @@ test "service pending order" {
 // ---------------------------------------------------------------- scenarios
 
 fn downlink(diid: i64) !root.Outbound {
-    const message = switch (try Bs.dnmsg(test_gpa, 1, diid, 0, .{ .class_a = .{
+    const message = switch (try Bs.dnmsg(testing.allocator, 1, diid, 0, .{ .class_a = .{
         .rx_delay = 1,
         .windows = .{ .rx1 = .{ .dr = 0, .freq = 868100000 } },
         .xtime = 1,
@@ -1572,16 +1570,16 @@ fn downlink(diid: i64) !root.Outbound {
 }
 
 /// `Server.send server ~router (downlink diid)`, freeing the message.
-fn sendDownlink(service: *test_Service, diid: i64) !void {
+fn sendDownlink(service: *Service, diid: i64) !void {
     const out = try downlink(diid);
-    defer out.downlink.message.deinit(test_gpa);
+    defer out.downlink.message.deinit(testing.allocator);
     return service.send(H.router, out);
 }
 
-fn sendVia(test_sender: test_Service.Sender, options: test_Service.Sender.Options, diid: i64) !void {
+fn sendVia(router_sender: Service.Sender, options: Service.Sender.Options, diid: i64) !void {
     const out = try downlink(diid);
-    defer out.downlink.message.deinit(test_gpa);
-    return test_sender.send(options, out);
+    defer out.downlink.message.deinit(testing.allocator);
+    return router_sender.send(options, out);
 }
 
 fn txConfirmation(buffer: []u8, diid: i64) []const u8 {
@@ -1594,7 +1592,7 @@ fn rejected(err: root.Error) root.Termination {
 
 test "service WSS and discovery" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .tls = true });
+    try f.init(testing.allocator, .{ .tls = true });
     defer f.deinit();
     const Case = struct { token: []const u8, payload: []const u8, expected: []const u8, reason: root.Termination };
     const cases = [_]Case{
@@ -1608,9 +1606,9 @@ test "service WSS and discovery" {
         try testing.expectEqual(@as(u16, 101), client.status);
         try client.sendText(case.payload);
         const actual = try client.recvText();
-        const a = try std.json.parseFromSlice(std.json.Value, test_gpa, actual, .{});
+        const a = try std.json.parseFromSlice(std.json.Value, testing.allocator, actual, .{});
         defer a.deinit();
-        const e = try std.json.parseFromSlice(std.json.Value, test_gpa, case.expected, .{});
+        const e = try std.json.parseFromSlice(std.json.Value, testing.allocator, case.expected, .{});
         defer e.deinit();
         try testing.expect(jsonEql(a.value, e.value));
         try client.recvClose(1000);
@@ -1663,13 +1661,13 @@ fn jsonEql(a: std.json.Value, b: std.json.Value) bool {
 
 test "service upgrade and frame rejection" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{});
+    try f.init(testing.allocator, .{});
     defer f.deinit();
     const port = f.service.listeningPort();
     var buf: [512]u8 = undefined;
     const TestHttp = struct {
         fn run(fx: *H.Fixture, p: u16, req: []const u8, status: u16, reason: root.Error) !void {
-            const client = try H.Client.connect(test_gpa, &fx.loop, p, null, req);
+            const client = try H.Client.connect(testing.allocator, &fx.loop, p, null, req);
             defer client.close();
             try testing.expectEqual(status, client.status);
             const close = try fx.recorder.event(&fx.loop);
@@ -1680,8 +1678,8 @@ test "service upgrade and frame rejection" {
     try TestHttp.run(&f, port, H.request(&buf, "/lns/gateway/0000000000000003", "test-router", "13"), 403, .router_mismatch);
     try TestHttp.run(&f, port, H.request(&buf, H.data_path, "test-router", "12"), 400, .invalid_upgrade);
     {
-        const long = try test_gpa.alloc(u8, 5 + 8192);
-        defer test_gpa.free(long);
+        const long = try testing.allocator.alloc(u8, 5 + 8192);
+        defer testing.allocator.free(long);
         @memcpy(long[0..5], "GET /");
         @memset(long[5..], 'a');
         try TestHttp.run(&f, port, long, 400, .invalid_upgrade);
@@ -1691,19 +1689,19 @@ test "service upgrade and frame rejection" {
             var b: [512]u8 = undefined;
             const upgrade = H.request(&b, H.data_path, "test-router", "13");
             out.clearRetainingCapacity();
-            try out.appendSlice(test_gpa, upgrade[0 .. upgrade.len - 2]);
-            try out.appendSlice(test_gpa, headers);
-            try out.appendSlice(test_gpa, "\r\n");
+            try out.appendSlice(testing.allocator, upgrade[0 .. upgrade.len - 2]);
+            try out.appendSlice(testing.allocator, headers);
+            try out.appendSlice(testing.allocator, "\r\n");
             return out.items;
         }
     };
     var scratch: std.ArrayList(u8) = .empty;
-    defer scratch.deinit(test_gpa);
+    defer scratch.deinit(testing.allocator);
     {
         var headers: std.ArrayList(u8) = .empty;
-        defer headers.deinit(test_gpa);
+        defer headers.deinit(testing.allocator);
         const a60: [60]u8 = @splat('a');
-        for (0..140) |i| try headers.print(test_gpa, "X-Station-{d}: {s}\r\n", .{ i, &a60 });
+        for (0..140) |i| try headers.print(testing.allocator, "X-Station-{d}: {s}\r\n", .{ i, &a60 });
         try TestHttp.run(&f, port, try WithHeaders.make(&scratch, headers.items), 400, .invalid_upgrade);
     }
     try TestHttp.run(&f, port, try WithHeaders.make(&scratch, "Content-Length: 1\r\n"), 400, .invalid_upgrade);
@@ -1722,7 +1720,7 @@ test "service upgrade and frame rejection" {
     };
     try TestWs.run(&f, false, struct {
         fn s(c: *H.Client) !void {
-            try c.sendText(test_timesync);
+            try c.sendText(timesync_message);
         }
     }.s, 1002, .unexpected_message);
     try TestWs.run(&f, false, struct {
@@ -1791,13 +1789,13 @@ test "service connection and handshake limits" {
     var f: H.Fixture = undefined;
     var cfg = H.config(.loopback_plaintext);
     cfg.max_connections = 1;
-    try f.init(test_gpa, .{ .config = cfg });
+    try f.init(testing.allocator, .{ .config = cfg });
     defer f.deinit();
     {
         const first = try f.connect(H.data_path, "test-router");
         defer first.close();
         try testing.expectEqual(@as(u16, 101), first.status);
-        const extra = try H.Client.open(test_gpa, &f.loop, f.service.listeningPort(), null);
+        const extra = try H.Client.open(testing.allocator, &f.loop, f.service.listeningPort(), null);
         try f.recorder.expectEvent(&f.loop, null, rejected(.connection_limit));
         extra.close();
         f.loop.advance();
@@ -1822,7 +1820,7 @@ fn expectOutcome(f: *H.Fixture, diid: i64, outcome: root.Outcome) !void {
 
 test "service replacement and outbound bounds" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .tls = true, .transmit_ready = true });
+    try f.init(testing.allocator, .{ .tls = true, .transmit_ready = true });
     defer f.deinit();
     const s = &f.service;
     var buf: [256]u8 = undefined;
@@ -1884,7 +1882,7 @@ test "service replacement and outbound bounds" {
 
 test "service downlink confirmations and deadlines" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{});
+    try f.init(testing.allocator, .{});
     defer f.deinit();
     f.recorder.confirmations_auth = true;
     f.recorder.any_router = true;
@@ -1892,16 +1890,16 @@ test "service downlink confirmations and deadlines" {
     const first = try f.connect(H.data_path, "test-router");
     defer first.close();
     try H.enableConfig(first, f.router_config.json);
-    const test_sender = f.service.sender(H.router).?;
+    const router_sender = f.service.sender(H.router).?;
     const confirm = f.recorder.confirmHook();
-    try sendVia(test_sender, .{ .handoff_deadline_mono_ms = 10, .expires_mono_ms = 1000, .on_confirm = confirm }, 1);
+    try sendVia(router_sender, .{ .handoff_deadline_mono_ms = 10, .expires_mono_ms = 1000, .on_confirm = confirm }, 1);
     f.loop.setMs(10);
     try H.barrier(first, "barrier");
-    try testing.expectError(error.TooLate, sendVia(test_sender, .{ .handoff_deadline_mono_ms = 10, .expires_mono_ms = 1000, .on_confirm = confirm }, 2));
+    try testing.expectError(error.TooLate, sendVia(router_sender, .{ .handoff_deadline_mono_ms = 10, .expires_mono_ms = 1000, .on_confirm = confirm }, 2));
     try first.sendText(txConfirmation(&buf, 1));
     try H.barrier(first, "barrier");
     try testing.expectEqual(@as(u62, 1), f.service.confirmationCounts().expired);
-    try sendVia(test_sender, .{ .expires_mono_ms = 1000, .on_confirm = confirm }, 2);
+    try sendVia(router_sender, .{ .expires_mono_ms = 1000, .on_confirm = confirm }, 2);
     _ = try first.recvText();
     {
         const second = try f.connect("/lns/gateway/0000000000000002", "second");
@@ -1921,30 +1919,30 @@ test "service downlink confirmations and deadlines" {
     try testing.expectEqual(@as(usize, 1), f.recorder.confirmed);
     try testing.expectEqual(@as(u62, 1), f.service.confirmationCounts().duplicate);
     try testing.expectEqual(@as(u62, 1), f.service.confirmationCounts().unknown);
-    try sendVia(test_sender, .{ .expires_mono_ms = 30, .on_confirm = confirm }, 3);
+    try sendVia(router_sender, .{ .expires_mono_ms = 30, .on_confirm = confirm }, 3);
     _ = try first.recvText();
     f.loop.setMs(30);
     try first.sendText(txConfirmation(&buf, 3));
     try H.barrier(first, "barrier");
     try testing.expectEqual(@as(u62, 2), f.service.confirmationCounts().expired);
     try testing.expectEqual(@as(usize, 1), f.recorder.confirmed);
-    try sendVia(test_sender, .{ .expires_mono_ms = 1000, .on_confirm = confirm }, 4);
+    try sendVia(router_sender, .{ .expires_mono_ms = 1000, .on_confirm = confirm }, 4);
     _ = try first.recvText();
     try first.closeNormally();
     _ = try f.recorder.event(&f.loop);
-    try testing.expectError(error.Offline, sendVia(test_sender, .{ .expires_mono_ms = 1000, .on_confirm = confirm }, 5));
+    try testing.expectError(error.Offline, sendVia(router_sender, .{ .expires_mono_ms = 1000, .on_confirm = confirm }, 5));
     try testing.expectEqual(@as(usize, 1), f.recorder.confirmed);
 }
 
 /// The Eio_mock flow of `blocked_writer`: input is the upgrade and the
 /// version; the first write after the upgrade never completes.
 const BlockedTransport = struct {
-    conn: ?*test_Service.Connection = null,
+    conn: ?*Service.Connection = null,
     writes: usize = 0,
     blocked: bool = false,
     closed: bool = false,
 
-    const vtable: test_Service.Transport.VTable = .{
+    const vtable: Service.Transport.VTable = .{
         .read_start = readStart,
         .read_stop = noop,
         .write = write,
@@ -1958,16 +1956,16 @@ const BlockedTransport = struct {
         return @ptrCast(@alignCast(ctx));
     }
 
-    fn readStart(ctx: *anyopaque, conn: *test_Service.Connection) void {
+    fn readStart(ctx: *anyopaque, conn: *Service.Connection) void {
         const self = of(ctx);
         if (self.conn != null) return;
         self.conn = conn;
         var buf: [512]u8 = undefined;
         var input: std.ArrayList(u8) = .empty;
-        defer input.deinit(test_gpa);
-        input.appendSlice(test_gpa, H.request(&buf, H.data_path, "test-router", "13")) catch unreachable;
+        defer input.deinit(testing.allocator);
+        input.appendSlice(testing.allocator, H.request(&buf, H.data_path, "test-router", "13")) catch unreachable;
         var vbuf: [256]u8 = undefined;
-        H.appendClientFrame(test_gpa, &input, 1, true, H.version(&vbuf, 2)) catch unreachable;
+        H.appendClientFrame(testing.allocator, &input, 1, true, H.version(&vbuf, 2)) catch unreachable;
         conn.received(input.items, @intCast(input.items.len));
     }
 
@@ -1987,7 +1985,7 @@ const BlockedTransport = struct {
         return if (of(ctx).blocked) 1 else 0;
     }
 
-    fn shutdown(_: *anyopaque, conn: *test_Service.Connection) void {
+    fn shutdown(_: *anyopaque, conn: *Service.Connection) void {
         conn.shutdownDone(0);
     }
 
@@ -1995,7 +1993,7 @@ const BlockedTransport = struct {
         return null;
     }
 
-    fn close(ctx: *anyopaque, conn: *test_Service.Connection) void {
+    fn close(ctx: *anyopaque, conn: *Service.Connection) void {
         of(ctx).closed = true;
         conn.transportClosed();
     }
@@ -2005,28 +2003,28 @@ test "service blocked WebSocket writer" {
     var loop: H.Loop = .{};
     try loop.init();
     defer loop.deinit();
-    const rc = try H.routerConfigFixture(test_gpa);
-    defer rc.deinit(test_gpa);
-    var recorder: H.Recorder = .{ .gpa = test_gpa, .setup = .{ .config = rc, .data_rates = &H.unavailable_rates } };
+    const rc = try H.routerConfigFixture(testing.allocator);
+    defer rc.deinit(testing.allocator);
+    var recorder: H.Recorder = .{ .gpa = testing.allocator, .setup = .{ .config = rc, .data_rates = &H.unavailable_rates } };
     defer recorder.deinit();
-    var service: test_Service = undefined;
-    try service.init(test_gpa, null, H.config(.loopback_plaintext), recorder.callbacks(), .{
+    var service: Service = undefined;
+    try service.init(testing.allocator, null, H.config(.loopback_plaintext), recorder.callbacks(), .{
         .queue = &loop.runtime.queue,
         .clock = loop.mock.clock(),
         .wall_now = H.wallNow,
     });
     var transport: BlockedTransport = .{};
     try testing.expect(service.adopt(.{ .context = &transport, .vtable = &BlockedTransport.vtable }));
-    const test_sender = service.sender(H.router).?;
-    try sendVia(test_sender, .{}, 1);
+    const router_sender = service.sender(H.router).?;
+    try sendVia(router_sender, .{}, 1);
     try H.waitUntil(&loop, &transport, struct {
         fn started(t: *BlockedTransport) bool {
             return t.blocked;
         }
     }.started);
-    try sendVia(test_sender, .{}, 2);
-    try sendVia(test_sender, .{}, 3);
-    try testing.expectError(error.QueueFull, sendVia(test_sender, .{}, 4));
+    try sendVia(router_sender, .{}, 2);
+    try sendVia(router_sender, .{}, 3);
+    try testing.expectError(error.QueueFull, sendVia(router_sender, .{}, 4));
     service.cancel();
     try testing.expect(transport.closed);
     loop.pump();
@@ -2035,22 +2033,22 @@ test "service blocked WebSocket writer" {
 
 fn enqueueOnTimesync(recorder: *H.Recorder, router: u64) void {
     const out = downlink(33) catch unreachable;
-    defer out.downlink.message.deinit(test_gpa);
+    defer out.downlink.message.deinit(testing.allocator);
     recorder.service.?.send(router, out) catch @panic("enqueue while processing input");
 }
 
 test "service queued close" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .tls = true });
+    try f.init(testing.allocator, .{ .tls = true });
     defer f.deinit();
     f.recorder.on_timesync = enqueueOnTimesync;
     const client = try f.connect(H.data_path, "test-router");
     defer client.close();
     try H.enableConfig(client, f.router_config.json);
     var frames: std.ArrayList(u8) = .empty;
-    defer frames.deinit(test_gpa);
-    try H.appendClientFrame(test_gpa, &frames, 1, true, test_timesync);
-    try H.appendClientFrame(test_gpa, &frames, 8, true, &std.mem.toBytes(std.mem.nativeToBig(u16, 1000)));
+    defer frames.deinit(testing.allocator);
+    try H.appendClientFrame(testing.allocator, &frames, 1, true, timesync_message);
+    try H.appendClientFrame(testing.allocator, &frames, 8, true, &std.mem.toBytes(std.mem.nativeToBig(u16, 1000)));
     try client.raw(frames.items);
     try client.recvClose(1000);
     try expectOutcome(&f, 33, .{ .failed = .closed });
@@ -2063,14 +2061,14 @@ fn cancelOnTimesync(recorder: *H.Recorder, _: u64) void {
 
 test "service cancellation" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{});
+    try f.init(testing.allocator, .{});
     defer f.deinit();
     f.recorder.on_timesync = cancelOnTimesync;
     const client = try f.connect(H.data_path, "test-router");
     defer client.close();
     try H.enableConfig(client, f.router_config.json);
     try sendDownlink(&f.service, 22);
-    try client.sendText(test_timesync);
+    try client.sendText(timesync_message);
     try expectOutcome(&f, 22, .{ .failed = .cancelled });
     try f.recorder.expectEvent(&f.loop, H.router, .cancelled);
     try testing.expectError(error.Offline, sendDownlink(&f.service, 22));
@@ -2081,19 +2079,19 @@ fn updf(buffer: []u8, dr: u8) []const u8 {
 }
 
 fn ingressConfig() !root.RouterConfig.Built {
-    return root.RouterConfig.build(test_gpa, "EU868", "000013");
+    return root.RouterConfig.build(testing.allocator, "EU868", "000013");
 }
 
 test "service Class B beacon configuration and downlink" {
-    const enabled = try root.RouterConfig.buildWithBeacon(test_gpa, true, "EU868", "000013");
-    defer enabled.deinit(test_gpa);
+    const enabled = try root.RouterConfig.buildWithBeacon(testing.allocator, true, "EU868", "000013");
+    defer enabled.deinit(testing.allocator);
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
+    try f.init(testing.allocator, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
     defer f.deinit();
     const client = try f.connect(H.data_path, "test-router");
     defer client.close();
     try H.enableConfig(client, enabled.config.json);
-    const test_sender = f.service.sender(H.router).?;
+    const router_sender = f.service.sender(H.router).?;
     const class_b_downlink: GatewayCore.Downlink = .{
         .gateway = H.router,
         .phy_payload = "\x01\x02",
@@ -2101,13 +2099,13 @@ test "service Class B beacon configuration and downlink" {
         .data_rate = .{ .lora = .{ .spreading_factor = 9, .bandwidth_hz = 125_000 } },
         .timing = .{ .gps = 1_384_035_213_125_000 },
     };
-    const message = switch (try ClassBDispatch.stationMessage(test_gpa, test_sender, .{ .bits = H.router }, 73, class_b_downlink)) {
+    const message = switch (try ClassBDispatch.stationMessage(testing.allocator, router_sender, .{ .bits = H.router }, 73, class_b_downlink)) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };
-    defer message.deinit(test_gpa);
-    try test_sender.send(.{}, .{ .downlink = .{ .diid = 73, .message = message } });
-    const json = try std.json.parseFromSlice(std.json.Value, test_gpa, try client.recvText(), .{});
+    defer message.deinit(testing.allocator);
+    try router_sender.send(.{}, .{ .downlink = .{ .diid = 73, .message = message } });
+    const json = try std.json.parseFromSlice(std.json.Value, testing.allocator, try client.recvText(), .{});
     defer json.deinit();
     try testing.expectEqual(@as(i64, 73), json.value.object.get("diid").?.integer);
     try testing.expectEqual(@as(i64, 1), json.value.object.get("dC").?.integer);
@@ -2127,12 +2125,12 @@ test "service Class B beacon configuration and downlink" {
     StationTxOutcome.complete(.accepted, confirmed_attempt, .{ .bits = H.router }, .{ .context = &reservation_probe, .call = ReservationProbe.release });
     try testing.expectEqual(@as(usize, 0), reservation_probe.calls);
 
-    const failed_message = switch (try ClassBDispatch.stationMessage(test_gpa, test_sender, .{ .bits = H.router }, 74, class_b_downlink)) {
+    const failed_message = switch (try ClassBDispatch.stationMessage(testing.allocator, router_sender, .{ .bits = H.router }, 74, class_b_downlink)) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };
-    defer failed_message.deinit(test_gpa);
-    try test_sender.send(.{}, .{ .downlink = .{ .diid = 74, .message = failed_message } });
+    defer failed_message.deinit(testing.allocator);
+    try router_sender.send(.{}, .{ .downlink = .{ .diid = 74, .message = failed_message } });
     _ = try client.recvText();
     try client.closeNormally();
     const failed = try f.recorder.nextOutcome(&f.loop);
@@ -2149,27 +2147,27 @@ test "service Class B beacon configuration and downlink" {
 
 test "service Class C immediate downlink and confirmation" {
     const enabled = try ingressConfig();
-    defer enabled.deinit(test_gpa);
+    defer enabled.deinit(testing.allocator);
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
+    try f.init(testing.allocator, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
     defer f.deinit();
     const client = try f.connect(H.data_path, "test-router");
     defer client.close();
     try H.enableConfig(client, enabled.config.json);
-    const test_sender = f.service.sender(H.router).?;
-    try testing.expectEqual(@as(usize, 16), test_sender.dataRates().len);
+    const router_sender = f.service.sender(H.router).?;
+    try testing.expectEqual(@as(usize, 16), router_sender.dataRates().len);
     // `Lns_cli.Downlink_dispatch.to_station` of an Immediate RX2 downlink
     // (EU868 RX2: DR0, 869.525 MHz) with rctx 17; that module is ported
     // with lorawan_cli, so the Station timing is given directly.
-    const message = switch (try Bs.dnmsg(test_gpa, H.router, 74, 0, .{ .class_c = .{
+    const message = switch (try Bs.dnmsg(testing.allocator, H.router, 74, 0, .{ .class_c = .{
         .rx2 = .{ .dr = 0, .freq = 869_525_000 },
         .rctx = 17,
     } }, "\x01\x02")) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };
-    defer message.deinit(test_gpa);
-    try test_sender.send(.{ .on_confirm = f.recorder.confirmHook() }, .{ .downlink = .{ .diid = 74, .message = message } });
+    defer message.deinit(testing.allocator);
+    try router_sender.send(.{ .on_confirm = f.recorder.confirmHook() }, .{ .downlink = .{ .diid = 74, .message = message } });
     try testing.expectEqualStrings(
         "{\"msgtype\":\"dnmsg\",\"DevEui\":\"00-00-00-00-00-00-00-01\",\"diid\":74,\"pdu\":\"0102\",\"priority\":0,\"dC\":2,\"RX2DR\":0,\"RX2Freq\":869525000,\"rctx\":17}",
         try client.recvText(),
@@ -2197,9 +2195,9 @@ fn expectUplink(actual: @import("lorawan").gateway_core.Uplink, data_rate: @impo
 
 test "service uplink normalization and timesync" {
     const enabled = try ingressConfig();
-    defer enabled.deinit(test_gpa);
+    defer enabled.deinit(testing.allocator);
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .utc_gps_offset_s = 13, .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
+    try f.init(testing.allocator, .{ .utc_gps_offset_s = 13, .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
     defer f.deinit();
     var buf: [512]u8 = undefined;
     {
@@ -2212,7 +2210,7 @@ test "service uplink normalization and timesync" {
         try expectUplink(try f.recorder.nextSubmission(&f.loop), .{ .fsk = .{ .bitrate = 50_000 } }, "\x04\x00\x01\xf8\x00\x23\xa1\x0f\x00\x07\x06\x05\x04\x03\x02\x01\xff\x34\x12\xff\xff\xff\xff");
         try client.sendText(propdf);
         try client.sendText(updf(&buf, 15));
-        try client.sendText(test_timesync);
+        try client.sendText(timesync_message);
         try testing.expectEqualStrings("{\"msgtype\":\"timesync\",\"txtime\":17,\"gpstime\":1384035213125000}", try client.recvText());
         try client.sendText("{\"msgtype\":\"future_station_message\"}");
         try client.recvClose(1007);
@@ -2224,9 +2222,9 @@ test "service uplink normalization and timesync" {
 
 test "service ingress saturation and cancellation" {
     const enabled = try ingressConfig();
-    defer enabled.deinit(test_gpa);
+    defer enabled.deinit(testing.allocator);
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
+    try f.init(testing.allocator, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
     defer f.deinit();
     f.recorder.submit_mode = .isolated;
     f.recorder.any_router = true;
@@ -2246,7 +2244,7 @@ test "service ingress saturation and cancellation" {
         defer other.close();
         try H.enableConfig(other, enabled.config.json);
         try other.sendText(updf(&buf, 5));
-        try other.sendText(test_timesync);
+        try other.sendText(timesync_message);
         _ = try other.recvText();
         // The single-slot stream holds router 1's first uplink; router 3's
         // submission waits behind it without blocking router 3's reader.
@@ -2264,16 +2262,16 @@ test "service ingress saturation and cancellation" {
                 return r.blocked_cancelled;
             }
         }.cancelled);
-        try other.sendText(test_timesync);
+        try other.sendText(timesync_message);
         _ = try other.recvText();
     }
 }
 
 test "service graceful drain" {
     const enabled = try ingressConfig();
-    defer enabled.deinit(test_gpa);
+    defer enabled.deinit(testing.allocator);
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
+    try f.init(testing.allocator, .{ .setup = .{ .config = enabled.config, .data_rates = &enabled.data_rates } });
     defer f.deinit();
     f.recorder.submit_mode = .block;
     var buf: [512]u8 = undefined;
@@ -2290,17 +2288,17 @@ test "service graceful drain" {
     try testing.expectEqual(@as(usize, 1), f.service.ingressWork());
     f.recorder.release();
     try H.waitUntil(&f.loop, &f.service, struct {
-        fn idle(s: *test_Service) bool {
+        fn idle(s: *Service) bool {
             return s.ingressWork() == 0;
         }
     }.idle);
     try sendDownlink(&f.service, 51);
     try H.waitUntil(&f.loop, &f.service, struct {
-        fn idle(s: *test_Service) bool {
+        fn idle(s: *Service) bool {
             return s.outboundWork() == 0;
         }
     }.idle);
-    const reply = try std.json.parseFromSlice(std.json.Value, test_gpa, try client.recvText(), .{});
+    const reply = try std.json.parseFromSlice(std.json.Value, testing.allocator, try client.recvText(), .{});
     defer reply.deinit();
     try testing.expectEqual(@as(i64, 51), reply.value.object.get("diid").?.integer);
     try client.sendText(updf(&buf, 5));
@@ -2313,7 +2311,7 @@ test "service graceful drain" {
 
 test "service configuration validation" {
     const base = H.config(.loopback_plaintext);
-    var bad: [7]test_Service.Config = @splat(base);
+    var bad: [7]Service.Config = @splat(base);
     bad[0].bind_address = "0.0.0.0";
     bad[1].public_wss_base = "ws://station.test";
     bad[2].max_frame_bytes = 0;
@@ -2321,13 +2319,13 @@ test "service configuration validation" {
     bad[4].outbound_capacity = 0;
     bad[5].pending_capacity = 0;
     bad[6].handshake_timeout_s = std.math.nan(f64);
-    for (bad) |cfg| try testing.expectError(error.InvalidArgument, test_Service.validate(cfg));
-    try test_Service.validate(base);
+    for (bad) |cfg| try testing.expectError(error.InvalidArgument, Service.validate(cfg));
+    try Service.validate(base);
 }
 
 test "service metrics" {
     var f: H.Fixture = undefined;
-    try f.init(test_gpa, .{});
+    try f.init(testing.allocator, .{});
     defer f.deinit();
     {
         const client = try f.connect(H.data_path, "bad");
@@ -2341,7 +2339,7 @@ test "service metrics" {
         try client.closeNormally();
     }
     _ = try f.recorder.event(&f.loop);
-    var out: std.Io.Writer.Allocating = .init(test_gpa);
+    var out: std.Io.Writer.Allocating = .init(testing.allocator);
     defer out.deinit();
     try f.service.renderMetrics(&out.writer);
     try testing.expectEqualStrings(

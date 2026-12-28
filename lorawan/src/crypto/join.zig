@@ -101,7 +101,7 @@ const crypto = @import("../crypto.zig");
 const hex = @import("test/hex.zig").hex;
 const Join = crypto.Join;
 const app_key_bytes = hex("2b7e151628aed2a6abf7158809cf4f3c");
-const test_app_key = Key.ofString(&app_key_bytes).ok;
+const sample_app_key = Key.ofString(&app_key_bytes).ok;
 
 // Inputs from Pigeon test_main.c (Join-Request parse fixture,
 // test_join_accept_10x and test_derive_10x). Expected bytes generated
@@ -109,14 +109,14 @@ const test_app_key = Key.ofString(&app_key_bytes).ok;
 // using the constructions in TS001-1.0.4 sections 6.2.5 and 6.2.6.
 test "test_request_mic" {
     const request = hex("000807060504030201a8a7a6a5a4a3a2a16655");
-    const mic = Join.requestMic(&test_app_key, &request).ok;
+    const mic = Join.requestMic(&sample_app_key, &request).ok;
     try std.testing.expectEqualSlices(u8, &hex("5fc4c0a7"), &mic);
 }
 
 fn testAccept(body: []const u8, expected_mic: []const u8, expected_phy: []const u8) !void {
-    const mic = Join.acceptMic(&test_app_key, body).ok;
+    const mic = Join.acceptMic(&sample_app_key, body).ok;
     try std.testing.expectEqualSlices(u8, expected_mic, &mic);
-    const phy = Join.encryptAccept(&test_app_key, body).ok;
+    const phy = Join.encryptAccept(&sample_app_key, body).ok;
     try std.testing.expectEqualSlices(u8, expected_phy, phy.bytes());
     // Round trip: the device ECB-encrypts the ciphertext to recover body|MIC.
     const aes = Aes128.initEnc(app_key_bytes);
@@ -142,7 +142,7 @@ test "test_accept: Join-Accept with CFList" {
 }
 
 test "test_derivation" {
-    const keys = Join.deriveSessionKeys(&test_app_key, 0x030201, 0xefcdab, 0x1122).ok;
+    const keys = Join.deriveSessionKeys(&sample_app_key, 0x030201, 0xefcdab, 0x1122).ok;
     try std.testing.expectEqualSlices(u8, &hex("45f187edcfb26b36e4b56150d71a00d8"), keys.nwk_s_key.unsafeBytes());
     try std.testing.expectEqualSlices(u8, &hex("634bf851a71ee169f6aac8bf768f73c5"), keys.app_s_key.unsafeBytes());
 }
@@ -152,19 +152,19 @@ test "test_invalid_inputs" {
     for (0..34) |length| {
         const body = zeros[0..length];
         if (length != 19) {
-            try std.testing.expectEqual(length, Join.requestMic(&test_app_key, body).err.invalid_request_length.length);
+            try std.testing.expectEqual(length, Join.requestMic(&sample_app_key, body).err.invalid_request_length.length);
         }
         if (length != 12 and length != 28) {
-            try std.testing.expectEqual(length, Join.acceptMic(&test_app_key, body).err.invalid_accept_length.length);
-            try std.testing.expectEqual(length, Join.encryptAccept(&test_app_key, body).err.invalid_accept_length.length);
+            try std.testing.expectEqual(length, Join.acceptMic(&sample_app_key, body).err.invalid_accept_length.length);
+            try std.testing.expectEqual(length, Join.encryptAccept(&sample_app_key, body).err.invalid_accept_length.length);
         }
     }
     for ([_]i64{ -1, 0x1000000 }) |value| {
-        try std.testing.expectEqual(value, Join.deriveSessionKeys(&test_app_key, value, 0, 0).err.invalid_join_nonce);
-        try std.testing.expectEqual(value, Join.deriveSessionKeys(&test_app_key, 0, value, 0).err.invalid_net_id);
+        try std.testing.expectEqual(value, Join.deriveSessionKeys(&sample_app_key, value, 0, 0).err.invalid_join_nonce);
+        try std.testing.expectEqual(value, Join.deriveSessionKeys(&sample_app_key, 0, value, 0).err.invalid_net_id);
     }
     for ([_]i64{ -1, 0x10000 }) |value| {
-        try std.testing.expectEqual(value, Join.deriveSessionKeys(&test_app_key, 0, 0, value).err.invalid_dev_nonce);
+        try std.testing.expectEqual(value, Join.deriveSessionKeys(&sample_app_key, 0, 0, value).err.invalid_dev_nonce);
     }
-    try std.testing.expect(Join.deriveSessionKeys(&test_app_key, 0xffffff, 0xffffff, 0xffff).isOk());
+    try std.testing.expect(Join.deriveSessionKeys(&sample_app_key, 0xffffff, 0xffffff, 0xffff).isOk());
 }

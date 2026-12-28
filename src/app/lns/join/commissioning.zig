@@ -1114,39 +1114,38 @@ pub fn listPending(db: *Db, arena: Allocator, boot_id: []const u8, now_monotonic
 
 // Port of `test/lns_join/commissioning_test.ml`.
 const testing = std.testing;
-const test_Db = @import("../../../lib/db/lns_storage.zig").Db;
 const support = @import("test/support.zig");
 const check = support.check;
 const ok = support.ok;
 const isErr = support.isErr;
 const isCredential = support.isCredential;
-const test_tenant_id = domain.TenantId.ofString("tenant-a") catch unreachable;
+const sample_tenant_id = domain.TenantId.ofString("tenant-a") catch unreachable;
 const other_tenant = domain.TenantId.ofString("tenant-b") catch unreachable;
-const test_dev_eui = domain.Eui64.ofInt64(1);
-const test_join_eui = domain.Eui64.ofInt64(2);
+const sample_dev_eui = domain.Eui64.ofInt64(1);
+const sample_join_eui = domain.Eui64.ofInt64(2);
 
-const test_app_key: [16]u8 = @splat(0x12);
+const sample_app_key: [16]u8 = @splat(0x12);
 
 const requireActiveFn = requireActive;
 
 const Ops = struct {
     arena: Allocator,
-    db: *test_Db,
+    db: *Db,
 
     fn prepare(self: Ops, request_id: []const u8) @import("compat").Result(Credential, Error) {
-        return prepareCredential(self.db, self.arena, request_id, test_tenant_id, test_dev_eui, test_join_eui, &test_app_key);
+        return prepareCredential(self.db, self.arena, request_id, sample_tenant_id, sample_dev_eui, sample_join_eui, &sample_app_key);
     }
 
     fn activate(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("compat").Result(Credential, Error) {
-        return activateCredential(self.db, self.arena, request_id, test_tenant_id, test_dev_eui, credential_ref);
+        return activateCredential(self.db, self.arena, request_id, sample_tenant_id, sample_dev_eui, credential_ref);
     }
 
     fn delete(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("compat").Result(void, Error) {
-        return deleteCredential(self.db, self.arena, false, request_id, test_tenant_id, test_dev_eui, credential_ref);
+        return deleteCredential(self.db, self.arena, false, request_id, sample_tenant_id, sample_dev_eui, credential_ref);
     }
 
     fn requireActive(self: Ops, credential_ref: []const u8) @import("compat").Result(void, Error) {
-        return requireActiveFn(self.db, self.arena, test_tenant_id, test_dev_eui, test_join_eui, credential_ref);
+        return requireActiveFn(self.db, self.arena, sample_tenant_id, sample_dev_eui, sample_join_eui, credential_ref);
     }
 };
 
@@ -1169,9 +1168,9 @@ test "lns_join commissioning: credential lifecycle" {
         try check("prepared credential cannot join", isErr(o.requireActive(credential_ref), .credential_not_active));
         try check("another request cannot replace a credential", isErr(o.prepare("other"), .{ .conflict = "already_exists" }));
         const changed_key: [16]u8 = @splat(0x13);
-        try check("changed key cannot reuse prepare ID", isErr(prepareCredential(&db, arena, "commission", test_tenant_id, test_dev_eui, test_join_eui, &changed_key), .{ .conflict = "request_id_reused" }));
-        try check("foreign tenant sees reference as absent", isErr(activateCredential(&db, arena, "commission", other_tenant, test_dev_eui, credential_ref), .not_found));
-        try check("same tenant wrong device conflicts", isErr(activateCredential(&db, arena, "commission", test_tenant_id, test_join_eui, credential_ref), .{ .conflict = "credential_mismatch" }));
+        try check("changed key cannot reuse prepare ID", isErr(prepareCredential(&db, arena, "commission", sample_tenant_id, sample_dev_eui, sample_join_eui, &changed_key), .{ .conflict = "request_id_reused" }));
+        try check("foreign tenant sees reference as absent", isErr(activateCredential(&db, arena, "commission", other_tenant, sample_dev_eui, credential_ref), .not_found));
+        try check("same tenant wrong device conflicts", isErr(activateCredential(&db, arena, "commission", sample_tenant_id, sample_join_eui, credential_ref), .{ .conflict = "credential_mismatch" }));
     }
     const credential_ref = prepared.credential_ref;
     var active: Credential = undefined;
@@ -1183,7 +1182,7 @@ test "lns_join commissioning: credential lifecycle" {
         active = try ok("activate", o.activate("commission", credential_ref));
         try check("active state", active.state == .active);
         try check("active credential passes admission", o.requireActive(credential_ref) == .ok);
-        try check("wrong JoinEUI fails admission", isErr(requireActive(&db, arena, test_tenant_id, test_dev_eui, test_dev_eui, credential_ref), .credential_not_active));
+        try check("wrong JoinEUI fails admission", isErr(requireActive(&db, arena, sample_tenant_id, sample_dev_eui, sample_dev_eui, credential_ref), .credential_not_active));
         try check("activate retry retains original result", isCredential(o.activate("commission", credential_ref), active));
         try check("fresh activation request retains original timestamp", isCredential(o.activate("repeat", credential_ref), active));
         try check("prepare retry retains prepared snapshot", isCredential(o.prepare("commission"), prepared));
@@ -1224,8 +1223,8 @@ test "lns_join commissioning: deletion guard" {
         credential_ref = (try ok("prepare", o.prepare("prepare"))).credential_ref;
         _ = try ok("activate", o.activate("activate", credential_ref));
     }
-    const tenant = test_Db.text("tenant-a");
-    const device = test_Db.text("0000000000000001");
+    const tenant = Db.text("tenant-a");
+    const device = Db.text("0000000000000001");
     {
         var db = try support.openSql(tmp.path);
         defer db.close();
@@ -1243,18 +1242,18 @@ test "lns_join commissioning: deletion guard" {
             \\VALUES (?, ?, 7, 1)
             \\
         , &.{ tenant, device });
-        const Handoff = struct { test_Db.Data, []const u8, []const u8 };
+        const Handoff = struct { Db.Data, []const u8, []const u8 };
         for ([_]Handoff{
             .{ tenant, "b", "planned" },
             .{ tenant, "a", "submitted" },
-            .{ test_Db.text("tenant-b"), "foreign", "planned" },
+            .{ Db.text("tenant-b"), "foreign", "planned" },
         }) |h| try db.run(
             \\
             \\INSERT INTO join_accept_handoffs
             \\  (tenant_id, id, dev_eui, activation_id, gateway_eui, correlation_id, phy_payload, concentrator_tmst, frequency_hz, data_rate, power_dbm, deadline_monotonic_ms, status, created_at)
             \\VALUES (?, ?, ?, 'activation', '0000000000000003', ?, X'20', 0, 868100000, 'SF7BW125', 16, 1, ?, 1)
             \\
-        , &.{ h[0], test_Db.text(h[1]), device, test_Db.text(h[1]), test_Db.text(h[2]) });
+        , &.{ h[0], Db.text(h[1]), device, Db.text(h[1]), Db.text(h[2]) });
     }
     const ids = [_][]const u8{ "a", "b" };
     {
@@ -1272,7 +1271,7 @@ test "lns_join commissioning: deletion guard" {
     {
         var db = try support.openDb(tmp.path);
         defer db.close();
-        try check("terminal handoffs still block device deletion", isErr(deleteCredential(&db, arena, true, "device-delete", test_tenant_id, test_dev_eui, credential_ref), .{ .resource_in_use = &ids }));
+        try check("terminal handoffs still block device deletion", isErr(deleteCredential(&db, arena, true, "device-delete", sample_tenant_id, sample_dev_eui, credential_ref), .{ .resource_in_use = &ids }));
     }
     {
         var db = try support.openSql(tmp.path);
@@ -1283,7 +1282,7 @@ test "lns_join commissioning: deletion guard" {
         var db = try support.openDb(tmp.path);
         defer db.close();
         const o: Ops = .{ .arena = arena, .db = &db };
-        try check("retained nonces block device deletion after handoff retention", isErr(deleteCredential(&db, arena, true, "device-delete", test_tenant_id, test_dev_eui, credential_ref), .consumed_dev_nonces));
+        try check("retained nonces block device deletion after handoff retention", isErr(deleteCredential(&db, arena, true, "device-delete", sample_tenant_id, sample_dev_eui, credential_ref), .consumed_dev_nonces));
         try check("nonce guard keeps credential active", o.requireActive(credential_ref) == .ok);
         try ok("delete once handoffs are terminal", o.delete("delete", credential_ref));
     }

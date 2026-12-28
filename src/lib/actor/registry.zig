@@ -196,7 +196,6 @@ const A = L.Actor;
 const B = L.Behavior;
 const S = L.Supervisor;
 const Reg = L.Registry;
-const test_gpa = testing.allocator;
 const IntMsg = union(enum) { add: i64, get: *?i64, crash };
 const StrMsg = union(enum) { say: []const u8 };
 const IntCtx = A.Actor(IntMsg).Ctx;
@@ -227,7 +226,7 @@ const IntActor = struct {
 
     pub fn init(self: *IntActor, ctx: *IntCtx, out: *i64) anyerror!A.Completion {
         if (self.self_register) |reg| {
-            try self.reg_results.append(test_gpa, try reg.register(IntMsg, .init("device/0011", int_w), ctx.selfRef()));
+            try self.reg_results.append(testing.allocator, try reg.register(IntMsg, .init("device/0011", int_w), ctx.selfRef()));
             out.* = @as(i64, @intCast(ctx.generation())) * 100;
         } else out.* = 0;
         return .done;
@@ -259,7 +258,7 @@ const StrActor = struct {
 };
 
 fn intActor(loop: *H.Loop, scope: *L.Scope, impl: *IntActor, name: []const u8) !*A.Actor(IntMsg) {
-    return A.spawn(IntActor, test_gpa, &loop.queue, scope, impl, .{ .name = name, .capacity = 8 });
+    return A.spawn(IntActor, testing.allocator, &loop.queue, scope, impl, .{ .name = name, .capacity = 8 });
 }
 
 fn get(loop: *H.Loop, r: A.Actor(IntMsg).Ref) ?i64 {
@@ -269,7 +268,7 @@ fn get(loop: *H.Loop, r: A.Actor(IntMsg).Ref) ?i64 {
     return slot;
 }
 
-fn test_key(name: []const u8) Reg.Key(IntMsg) {
+fn intKey(name: []const u8) Reg.Key(IntMsg) {
     return .init(name, int_w);
 }
 
@@ -277,15 +276,15 @@ test "actor registry typed lookup" {
     witnesses();
     var loop: H.Loop = undefined;
     loop.init();
-    var reg = try Reg.Registry.init(test_gpa, 8);
+    var reg = try Reg.Registry.init(testing.allocator, 8);
     defer reg.deinit();
     var ai: IntActor = .{};
     const a = try intActor(&loop, &loop.scope, &ai, "a");
     defer a.destroy();
     var si: StrActor = .{};
-    const s = try A.spawn(StrActor, test_gpa, &loop.queue, &loop.scope, &si, .{ .name = "s", .capacity = 8 });
+    const s = try A.spawn(StrActor, testing.allocator, &loop.queue, &loop.scope, &si, .{ .name = "s", .capacity = 8 });
     defer s.destroy();
-    const ka = test_key("entity/a");
+    const ka = intKey("entity/a");
     try testing.expectEqualStrings("entity/a", ka.name);
     try testing.expect(reg.lookup(IntMsg, ka) == null);
     try testing.expect(try reg.register(IntMsg, ka, a.ref()) == null);
@@ -328,7 +327,7 @@ test "actor registry removal on termination" {
     witnesses();
     var loop: H.Loop = undefined;
     loop.init();
-    var reg = try Reg.Registry.init(test_gpa, 8);
+    var reg = try Reg.Registry.init(testing.allocator, 8);
     defer reg.deinit();
     var ai: IntActor = .{ .reg = &reg, .probe_name = "stopping" };
     const a = try intActor(&loop, &loop.scope, &ai, "stopping");
@@ -339,19 +338,19 @@ test "actor registry removal on termination" {
     var ci: IntActor = .{};
     const c = try intActor(&loop, &loop.scope, &ci, "cancelled");
     defer c.destroy();
-    _ = try reg.register(IntMsg, test_key("stopping"), a.ref());
-    _ = try reg.register(IntMsg, test_key("failing"), f.ref());
-    _ = try reg.register(IntMsg, test_key("failing-alias"), f.ref());
+    _ = try reg.register(IntMsg, intKey("stopping"), a.ref());
+    _ = try reg.register(IntMsg, intKey("failing"), f.ref());
+    _ = try reg.register(IntMsg, intKey("failing-alias"), f.ref());
     try testing.expectEqual(@as(usize, 3), reg.length());
     a.stop(null);
     loop.settle();
-    try testing.expect(reg.lookup(IntMsg, test_key("stopping")) == null);
+    try testing.expect(reg.lookup(IntMsg, intKey("stopping")) == null);
     try testing.expectEqual(@as(?bool, false), ai.seen_in_on_stop);
     f.ref().send(.crash) catch {};
     loop.settle();
     try testing.expectEqual(error.Boom, f.exitReason().?.crashed);
-    try testing.expect(reg.lookup(IntMsg, test_key("failing")) == null and reg.lookup(IntMsg, test_key("failing-alias")) == null and reg.length() == 0);
-    try testing.expect((try reg.register(IntMsg, test_key("stopping"), a.ref())).? == .stale);
+    try testing.expect(reg.lookup(IntMsg, intKey("failing")) == null and reg.lookup(IntMsg, intKey("failing-alias")) == null and reg.length() == 0);
+    try testing.expect((try reg.register(IntMsg, intKey("stopping"), a.ref())).? == .stale);
     // Cancellation of the actor's scope also removes it.
     var inner = L.Scope.init(&loop.queue);
     try inner.attachTo(&loop.scope);
@@ -359,10 +358,10 @@ test "actor registry removal on termination" {
     var c2i: IntActor = .{};
     const c2 = try intActor(&loop, &inner, &c2i, "cancelled-2");
     defer c2.destroy();
-    try testing.expect(try reg.register(IntMsg, test_key("cancelled-2"), c2.ref()) == null);
+    try testing.expect(try reg.register(IntMsg, intKey("cancelled-2"), c2.ref()) == null);
     inner.fail(error.Exit);
     loop.settle();
-    try testing.expect(reg.lookup(IntMsg, test_key("cancelled-2")) == null);
+    try testing.expect(reg.lookup(IntMsg, intKey("cancelled-2")) == null);
     try testing.expectEqual(@as(usize, 0), reg.length());
     c.stop(null);
     loop.settle();
@@ -377,17 +376,17 @@ test "actor registry generations" {
     witnesses();
     var loop: H.Loop = undefined;
     loop.init();
-    var reg = try Reg.Registry.init(test_gpa, 8);
+    var reg = try Reg.Registry.init(testing.allocator, 8);
     defer reg.deinit();
-    const k = test_key("device/0011");
-    const sup = try S.Supervisor.create(test_gpa, &loop.queue, &loop.scope, loop.clock(), .{ .random = .{ .context = &dummy, .call = half } });
+    const k = intKey("device/0011");
+    const sup = try S.Supervisor.create(testing.allocator, &loop.queue, &loop.scope, loop.clock(), .{ .random = .{ .context = &dummy, .call = half } });
     defer sup.destroy();
     var config = S.default_config;
     config.restart = .permanent;
     config.strategy = .restart;
     config.backoff.jitter = 0;
     var impl: IntActor = .{ .self_register = &reg };
-    defer impl.reg_results.deinit(test_gpa);
+    defer impl.reg_results.deinit(testing.allocator);
     const child = try sup.startChild(IntActor, &impl, config, .{ .name = "device", .capacity = 8 });
     loop.settle();
     const r1 = child.ref();
@@ -406,7 +405,7 @@ test "actor registry generations" {
     for (impl.reg_results.items) |res| try testing.expect(res == null);
     try testing.expect((try reg.register(IntMsg, k, r1)).? == .stale);
     try testing.expect(reg.lookup(IntMsg, k).?.eql(r2));
-    try testing.expect((try reg.register(IntMsg, test_key("device/alias"), r1)).? == .stale);
+    try testing.expect((try reg.register(IntMsg, intKey("device/alias"), r1)).? == .stale);
     r2.send(.crash) catch {};
     loop.settle();
     try testing.expect(reg.lookup(IntMsg, k) == null);
@@ -420,10 +419,10 @@ test "actor registry generations" {
 
 test "actor registry bound" {
     witnesses();
-    try testing.expectError(error.InvalidArgument, Reg.Registry.init(test_gpa, 0));
+    try testing.expectError(error.InvalidArgument, Reg.Registry.init(testing.allocator, 0));
     var loop: H.Loop = undefined;
     loop.init();
-    var reg = try Reg.Registry.init(test_gpa, 2);
+    var reg = try Reg.Registry.init(testing.allocator, 2);
     defer reg.deinit();
     try testing.expectEqual(@as(usize, 2), reg.capacity());
     var impls: [3]IntActor = @splat(.{});
@@ -433,14 +432,14 @@ test "actor registry bound" {
     defer b.destroy();
     const c = try intActor(&loop, &loop.scope, &impls[2], "c");
     defer c.destroy();
-    try testing.expect(try reg.register(IntMsg, test_key("a"), a.ref()) == null);
-    try testing.expect(try reg.register(IntMsg, test_key("b"), b.ref()) == null);
-    try testing.expect((try reg.register(IntMsg, test_key("c"), c.ref())).? == .registry_full);
-    try testing.expect(try reg.register(IntMsg, test_key("a"), a.ref()) == null);
+    try testing.expect(try reg.register(IntMsg, intKey("a"), a.ref()) == null);
+    try testing.expect(try reg.register(IntMsg, intKey("b"), b.ref()) == null);
+    try testing.expect((try reg.register(IntMsg, intKey("c"), c.ref())).? == .registry_full);
+    try testing.expect(try reg.register(IntMsg, intKey("a"), a.ref()) == null);
     try testing.expectEqual(@as(usize, 2), reg.length());
     a.stop(null);
     loop.settle();
-    try testing.expect(try reg.register(IntMsg, test_key("c"), c.ref()) == null);
+    try testing.expect(try reg.register(IntMsg, intKey("c"), c.ref()) == null);
     try testing.expectEqual(@as(usize, 2), reg.length());
     b.stop(null);
     c.stop(null);

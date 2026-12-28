@@ -677,16 +677,15 @@ pub fn Child(comptime Impl: type) type {
 const testing = std.testing;
 const L = @import("../actor.zig");
 const H = @import("test/harness.zig");
-const test_A = L.Actor;
+const Actor = L.Actor;
 const B = L.Behavior;
 const S = L.Supervisor;
 const D = L.DeadLetters;
-const test_gpa = testing.allocator;
 const Kind = enum { @"resume", restart, stop, escalate, limit_stop, limit_escalate };
 const Message = union(enum) { incr, get: *?i64, crash, finish };
-const Ctx = test_A.Actor(Message).Ctx;
-const StopRecord = struct { generation: u64, state: ?i64, reason: test_A.ExitReason };
-const test_Child = S.Child(Counter);
+const Ctx = Actor.Actor(Message).Ctx;
+const StopRecord = struct { generation: u64, state: ?i64, reason: Actor.ExitReason };
+const CounterChild = S.Child(Counter);
 const default_restart = restartConfig(5, .escalate, .transient);
 const T = @import("test/timer_test.zig");
 
@@ -711,7 +710,7 @@ fn kindOf(d: S.Decision) Kind {
 }
 
 /// The expected table, written out independently of the implementation.
-fn expected(policy: S.RestartPolicy, strategy: S.FailureStrategy, reason: test_A.ExitReason, resumable: bool) Kind {
+fn expected(policy: S.RestartPolicy, strategy: S.FailureStrategy, reason: Actor.ExitReason, resumable: bool) Kind {
     return switch (reason) {
         .cancelled => .stop,
         .normal => if (policy == .permanent) .restart else .stop,
@@ -726,7 +725,7 @@ fn expected(policy: S.RestartPolicy, strategy: S.FailureStrategy, reason: test_A
 
 test "actor supervisor decide table" {
     var cases: usize = 0;
-    const reasons = [_]test_A.ExitReason{ .{ .normal = "done" }, .{ .crashed = error.Exit }, .cancelled };
+    const reasons = [_]Actor.ExitReason{ .{ .normal = "done" }, .{ .crashed = error.Exit }, .cancelled };
     for ([_]S.RestartPolicy{ .permanent, .transient, .temporary }) |policy| {
         for ([_]S.FailureStrategy{ .@"resume", .restart, .stop, .escalate }) |strategy| {
             for (reasons) |reason| for ([_]bool{ false, true }) |resumable| {
@@ -759,7 +758,7 @@ test "actor supervisor decide limit" {
     base.strategy = .restart;
     base.limit = .{ .max_restarts = 2, .window = 10 };
     base.backoff.jitter = 0;
-    const crash: test_A.ExitReason = .{ .crashed = error.Exit };
+    const crash: Actor.ExitReason = .{ .crashed = error.Exit };
     const d1 = try S.decide(base, .empty, at(0), 0.5, false, crash);
     const d2 = try S.decide(base, d1.history, at(1), 0.5, false, crash);
     const d3 = try S.decide(base, d2.history, at(2), 0.5, false, crash);
@@ -843,7 +842,7 @@ const Counter = struct {
     n_stops: usize = 0,
     init_fails: bool = false,
 
-    pub fn init(self: *Counter, ctx: *Ctx, out: *i64) anyerror!test_A.Completion {
+    pub fn init(self: *Counter, ctx: *Ctx, out: *i64) anyerror!Actor.Completion {
         if (self.init_fails) return error.Boom;
         self.inits += 1;
         out.* = @as(i64, @intCast(ctx.generation())) * self.gen_factor;
@@ -860,7 +859,7 @@ const Counter = struct {
             .finish => .{ .stop = "finished" },
         };
     }
-    pub fn onStop(self: *Counter, ctx: *Ctx, st: ?i64, reason: test_A.ExitReason) anyerror!void {
+    pub fn onStop(self: *Counter, ctx: *Ctx, st: ?i64, reason: Actor.ExitReason) anyerror!void {
         self.stop_buf[self.n_stops] = .{ .generation = ctx.generation(), .state = st, .reason = reason };
         self.n_stops += 1;
     }
@@ -891,17 +890,17 @@ const Env = struct {
 
     fn init(self: *Env, opts: S.CreateOptions) !void {
         self.loop.init();
-        self.sup = try S.Supervisor.create(test_gpa, &self.loop.queue, &self.loop.scope, self.loop.clock(), opts);
+        self.sup = try S.Supervisor.create(testing.allocator, &self.loop.queue, &self.loop.scope, self.loop.clock(), opts);
     }
     fn deinit(self: *Env) void {
         self.sup.stop();
         self.loop.settle();
         self.sup.destroy();
     }
-    fn start(self: *Env, impl: *Counter, config: S.Config, name: []const u8, dl: ?*D) !*test_Child {
+    fn start(self: *Env, impl: *Counter, config: S.Config, name: []const u8, dl: ?*D) !*CounterChild {
         return try self.sup.startChild(Counter, impl, config, .{ .name = name, .capacity = 8, .dead_letters = dl });
     }
-    fn get(self: *Env, r: test_A.Actor(Message).Ref) ?i64 {
+    fn get(self: *Env, r: Actor.Actor(Message).Ref) ?i64 {
         var slot: ?i64 = null;
         r.send(.{ .get = &slot }) catch return null;
         self.loop.settle();
@@ -951,8 +950,8 @@ test "actor supervisor stale reference" {
     var env: Env = .{};
     try env.init(.{ .random = fixed_random });
     defer env.deinit();
-    var dl = try D.init(test_gpa, 8);
-    defer dl.deinit(test_gpa);
+    var dl = try D.init(testing.allocator, 8);
+    defer dl.deinit(testing.allocator);
     var impl: Counter = .{};
     defer impl.deinit();
     const c = try env.start(&impl, default_restart, "stale", &dl);
@@ -979,10 +978,10 @@ test "actor supervisor stale reference" {
 }
 
 const Escalations = struct {
-    notices: std.ArrayList(test_A.Termination) = .empty,
-    fn call(ctx: *anyopaque, n: test_A.Termination) void {
+    notices: std.ArrayList(Actor.Termination) = .empty,
+    fn call(ctx: *anyopaque, n: Actor.Termination) void {
         const self: *Escalations = @ptrCast(@alignCast(ctx));
-        self.notices.append(test_gpa, n) catch unreachable;
+        self.notices.append(testing.allocator, n) catch unreachable;
     }
     fn hook(self: *Escalations) S.OnEscalate {
         return .{ .context = self, .call = call };
@@ -991,7 +990,7 @@ const Escalations = struct {
 
 test "actor supervisor limit stop" {
     var esc: Escalations = .{};
-    defer esc.notices.deinit(test_gpa);
+    defer esc.notices.deinit(testing.allocator);
     var env: Env = .{};
     try env.init(.{ .random = fixed_random, .on_escalate = esc.hook() });
     defer env.deinit();
@@ -1023,7 +1022,7 @@ test "actor supervisor limit stop" {
 
 test "actor supervisor limit escalate" {
     var esc: Escalations = .{};
-    defer esc.notices.deinit(test_gpa);
+    defer esc.notices.deinit(testing.allocator);
     var env: Env = .{};
     try env.init(.{ .random = fixed_random, .on_escalate = esc.hook() });
     defer env.deinit();
@@ -1066,11 +1065,11 @@ test "actor supervisor escalate strategy" {
 }
 
 const NoticeLog = struct {
-    watcher: test_A.Watcher = .{ .notify = notify },
-    seen: std.ArrayList(test_A.Termination) = .empty,
-    fn notify(w: *test_A.Watcher, n: test_A.Termination) void {
+    watcher: Actor.Watcher = .{ .notify = notify },
+    seen: std.ArrayList(Actor.Termination) = .empty,
+    fn notify(w: *Actor.Watcher, n: Actor.Termination) void {
         const self: *NoticeLog = @fieldParentPtr("watcher", w);
-        self.seen.append(test_gpa, n) catch unreachable;
+        self.seen.append(testing.allocator, n) catch unreachable;
     }
 };
 
@@ -1082,7 +1081,7 @@ test "actor supervisor scope cancellation" {
     defer impl.deinit();
     const c = try env.start(&impl, restartConfig(5, .escalate, .permanent), "victim", null);
     var notices: NoticeLog = .{};
-    defer notices.seen.deinit(test_gpa);
+    defer notices.seen.deinit(testing.allocator);
     try c.watch(&notices.watcher);
     c.ref().send(.incr) catch {};
     env.loop.settle();
@@ -1126,9 +1125,9 @@ test "actor supervisor siblings untouched" {
     const b = try env.start(&impls[1], default_restart, "b", null);
     const c = try env.start(&impls[2], default_restart, "c", null);
     var wa: NoticeLog = .{};
-    defer wa.seen.deinit(test_gpa);
+    defer wa.seen.deinit(testing.allocator);
     var wc: NoticeLog = .{};
-    defer wc.seen.deinit(test_gpa);
+    defer wc.seen.deinit(testing.allocator);
     try a.watch(&wa.watcher);
     try c.watch(&wc.watcher);
     a.ref().send(.incr) catch {};
@@ -1220,19 +1219,19 @@ test "actor supervisor stop child during backoff" {
 }
 
 const GenWatcher = struct {
-    pub const Msg = test_A.Termination;
+    pub const Msg = Actor.Termination;
     pub const State = void;
     got: std.ArrayList(u64) = .empty,
-    pub fn init(_: *GenWatcher, _: *test_A.Actor(test_A.Termination).Ctx, _: *void) anyerror!test_A.Completion {
+    pub fn init(_: *GenWatcher, _: *Actor.Actor(Actor.Termination).Ctx, _: *void) anyerror!Actor.Completion {
         return .done;
     }
-    pub fn handle(self: *GenWatcher, _: void, n: test_A.Termination) anyerror!B.Transition(void, void) {
-        try self.got.append(test_gpa, n.generation);
+    pub fn handle(self: *GenWatcher, _: void, n: Actor.Termination) anyerror!B.Transition(void, void) {
+        try self.got.append(testing.allocator, n.generation);
         return .{ .@"continue" = {} };
     }
 };
 
-fn identity(n: test_A.Termination) test_A.Termination {
+fn identity(n: Actor.Termination) Actor.Termination {
     return n;
 }
 
@@ -1244,9 +1243,9 @@ test "actor supervisor watch per incarnation" {
     defer impl.deinit();
     const c = try env.start(&impl, default_restart, "watched", null);
     var w: NoticeLog = .{};
-    defer w.seen.deinit(test_gpa);
+    defer w.seen.deinit(testing.allocator);
     var w2: NoticeLog = .{};
-    defer w2.seen.deinit(test_gpa);
+    defer w2.seen.deinit(testing.allocator);
     try c.watch(&w.watcher);
     try c.watch(&w2.watcher);
     w2.watcher.unwatch();
@@ -1264,7 +1263,7 @@ test "actor supervisor watch per incarnation" {
     }
     try testing.expectEqual(@as(usize, 0), w2.seen.items.len);
     var late: NoticeLog = .{};
-    defer late.seen.deinit(test_gpa);
+    defer late.seen.deinit(testing.allocator);
     try c.watch(&late.watcher);
     try testing.expect(late.seen.items.len == 1 and late.seen.items[0].generation == 2);
     w.watcher.unwatch();
@@ -1273,19 +1272,19 @@ test "actor supervisor watch per incarnation" {
     defer dimpl.deinit();
     const d = try env.sup.startChild(Counter, &dimpl, S.default_config, .{ .name = "bounded", .capacity = 1, .max_watchers = 2 });
     var ws: [3]NoticeLog = @splat(.{});
-    defer for (&ws) |*x| x.seen.deinit(test_gpa);
+    defer for (&ws) |*x| x.seen.deinit(testing.allocator);
     try d.watch(&ws[0].watcher);
     try d.watch(&ws[1].watcher);
     try testing.expectError(error.TooManyWatchers, d.watch(&ws[2].watcher));
     // watch_ref delivers notices to another actor.
     var gw: GenWatcher = .{};
-    defer gw.got.deinit(test_gpa);
-    const watcher = try test_A.spawn(GenWatcher, test_gpa, &env.loop.queue, &env.loop.scope, &gw, .{ .name = "watcher", .capacity = 4 });
+    defer gw.got.deinit(testing.allocator);
+    const watcher = try Actor.spawn(GenWatcher, testing.allocator, &env.loop.queue, &env.loop.scope, &gw, .{ .name = "watcher", .capacity = 4 });
     defer watcher.destroy();
     var eimpl: Counter = .{};
     defer eimpl.deinit();
     const e = try env.start(&eimpl, default_restart, "e", null);
-    var rw: test_A.RefWatcher(test_A.Termination) = .{ .target = watcher.ref(), .make = identity };
+    var rw: Actor.RefWatcher(Actor.Termination) = .{ .target = watcher.ref(), .make = identity };
     try e.watch(&rw.watcher);
     e.stopChild(null);
     env.loop.settle();
@@ -1299,7 +1298,7 @@ test "actor supervisor watch per incarnation" {
 test "actor supervisor start errors" {
     var loop: H.Loop = undefined;
     loop.init();
-    try testing.expectError(error.InvalidArgument, S.Supervisor.create(test_gpa, &loop.queue, &loop.scope, loop.clock(), .{ .max_children = 0 }));
+    try testing.expectError(error.InvalidArgument, S.Supervisor.create(testing.allocator, &loop.queue, &loop.scope, loop.clock(), .{ .max_children = 0 }));
     var env: Env = .{};
     try env.init(.{ .max_children = 1 });
     defer env.deinit();

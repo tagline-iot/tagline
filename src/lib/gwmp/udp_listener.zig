@@ -463,10 +463,9 @@ fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const uv.So
 const testing = std.testing;
 const C = std.c;
 const uv_runtime = @import("uv").runtime;
-const test_Listener = Listener;
 const gw = Gwmp.GatewayEui.ofHex("aa555a0000000101").?;
 const rxpk = "{\"rxpk\":[{\"tmst\":1,\"data\":\"QAE=\"}]}";
-const test_txpk = "{\"txpk\":{\"imme\":true,\"data\":\"YA==\"}}";
+const sample_txpk = "{\"txpk\":{\"imme\":true,\"data\":\"YA==\"}}";
 const loopback = S.Address.v("\x7f\x00\x00\x01", 0).?;
 const count = 6000;
 const every = 300;
@@ -528,14 +527,14 @@ const Loop = struct {
 /// A listener on 127.0.0.1 and a client socket; `with_listener`.
 const Harness = struct {
     l: Loop,
-    listener: *test_Listener,
+    listener: *Listener,
     client: c_int,
     port: u16,
     buf: [Gwmp.max_datagram_bytes]u8 = undefined,
 
     fn init(self: *Harness, config: Config, notify: ?TransmitReady) !void {
         try self.l.init();
-        self.listener = try test_Listener.create(testing.allocator, self.l.loop, config, self.l.options(notify), loopback);
+        self.listener = try Listener.create(testing.allocator, self.l.loop, config, self.l.options(notify), loopback);
         self.port = try self.listener.localPort();
         const client = try loopbackSocket(true);
         self.client = client.fd;
@@ -599,11 +598,11 @@ test "udp listener downlink" {
     var h: Harness = undefined;
     try h.init(default_config, null);
     defer h.deinit() catch {};
-    try testing.expect(h.listener.sendDownlink(gw, test_txpk).err.downlink == .unknown_gateway);
+    try testing.expect(h.listener.sendDownlink(gw, sample_txpk).err.downlink == .unknown_gateway);
     h.sendPacket(.{ .pull_data = .{ .token = 0x0102, .gateway = gw } });
     try expectPacket(.{ .pull_ack = .{ .token = 0x0102 } }, try h.recv());
-    try testing.expect(h.listener.sendDownlink(gw, test_txpk) == .ok);
-    try testing.expectEqualStrings(test_txpk, Gwmp.decode(try h.recv()).ok.pull_resp.json);
+    try testing.expect(h.listener.sendDownlink(gw, sample_txpk) == .ok);
+    try testing.expectEqualStrings(sample_txpk, Gwmp.decode(try h.recv()).ok.pull_resp.json);
     try testing.expectEqual(1, h.listener.counters().downlinks);
     // The typed downlink is encoded and decodes back to the same txpk.
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -676,8 +675,8 @@ test "udp listener allowlist" {
     try expectPacket(.{ .pull_ack = .{ .token = 10 } }, try h.recv());
     try testing.expectEqual(2, h.listener.counters().rejected_gateways);
     try testing.expectEqual(0, h.listener.uplinks.length());
-    try testing.expect(h.listener.sendDownlink(other, test_txpk).err.downlink == .gateway_not_allowed);
-    try testing.expect(h.listener.sendDownlink(gw, test_txpk) == .ok);
+    try testing.expect(h.listener.sendDownlink(other, sample_txpk).err.downlink == .gateway_not_allowed);
+    try testing.expect(h.listener.sendDownlink(gw, sample_txpk) == .ok);
 }
 
 test "udp listener config rejects" {
@@ -689,7 +688,7 @@ test "udp listener config rejects" {
         .{ .recv_buffer_bytes = 0 },
         .{ .recv_buffer_bytes = Gwmp.max_datagram_bytes + 1 },
         .{ .gateway_timeout_s = 0 },
-    }) |config| try testing.expectError(error.InvalidArgument, test_Listener.create(testing.allocator, l.loop, config, l.options(null), loopback));
+    }) |config| try testing.expectError(error.InvalidArgument, Listener.create(testing.allocator, l.loop, config, l.options(null), loopback));
     _ = d;
     try l.deinit();
 }
@@ -709,14 +708,14 @@ test "udp listener of socket" {
     try l.init();
     const raw = try loopbackSocket(false);
     defer _ = C.close(raw.fd);
-    const listener = try test_Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd);
+    const listener = try Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd);
     const client = try loopbackSocket(true);
     defer _ = C.close(client.fd);
     var buf: [1024]u8 = undefined;
     try listener.run();
     try testing.expect((try exchange(&l, client.fd, raw.port, .{ .push_data = .{ .token = 0x0A01, .gateway = gw, .json = rxpk } }, &buf)).eql(.{ .push_ack = .{ .token = 0x0A01 } }));
     try testing.expect((try exchange(&l, client.fd, raw.port, .{ .pull_data = .{ .token = 0x0A02, .gateway = gw } }, &buf)).eql(.{ .pull_ack = .{ .token = 0x0A02 } }));
-    try testing.expect(listener.sendDownlink(gw, test_txpk) == .ok);
+    try testing.expect(listener.sendDownlink(gw, sample_txpk) == .ok);
     listener.stop();
     // Stopping did not close the socket: a second run still serves.
     try listener.run();
@@ -735,11 +734,11 @@ test "udp listener of socket session" {
     const d = default_config;
     var bad = d;
     bad.queue_capacity = 0;
-    try testing.expectError(error.InvalidArgument, test_Listener.ofSocket(gpa, l.loop, bad, l.options(null), null, raw.fd));
+    try testing.expectError(error.InvalidArgument, Listener.ofSocket(gpa, l.loop, bad, l.options(null), null, raw.fd));
     var session = try newSession(gpa, d);
     defer session.deinit();
     // A matching session is accepted (the listener takes over a clone).
-    const matching = try test_Listener.ofSocket(gpa, l.loop, d, l.options(null), try session.clone(), raw.fd);
+    const matching = try Listener.ofSocket(gpa, l.loop, d, l.options(null), try session.clone(), raw.fd);
     matching.destroy();
     var timeout = d;
     timeout.gateway_timeout_s = 31;
@@ -748,14 +747,14 @@ test "udp listener of socket session" {
     var allow = d;
     allow.allowlist = &.{gw};
     for ([_]Config{ timeout, bound, allow }) |config|
-        try testing.expectError(error.InvalidArgument, test_Listener.ofSocket(gpa, l.loop, config, l.options(null), session, raw.fd));
+        try testing.expectError(error.InvalidArgument, Listener.ofSocket(gpa, l.loop, config, l.options(null), session, raw.fd));
     // A restored session is used as given: the downlink path is known.
     const now: S.Time = @intCast(l.rt.clock().now());
     var restored = try session.clone();
     const stats = try restored.restore(now, &.{.{ .gateway = gw, .address = S.Address.v("\x7f\x00\x00\x01", 9).?, .last_pull = now }});
     try testing.expectEqual(1, stats.restored);
-    const listener = try test_Listener.ofSocket(gpa, l.loop, d, l.options(null), restored, raw.fd);
-    try testing.expect(listener.sendDownlink(gw, test_txpk) == .ok);
+    const listener = try Listener.ofSocket(gpa, l.loop, d, l.options(null), restored, raw.fd);
+    try testing.expect(listener.sendDownlink(gw, sample_txpk) == .ok);
     listener.destroy();
     try l.deinit();
 }
@@ -816,9 +815,9 @@ test "udp listener handover" {
     try l.init();
     const raw = try loopbackSocket(false);
     defer _ = C.close(raw.fd);
-    const listeners = [2]*test_Listener{
-        try test_Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd),
-        try test_Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd),
+    const listeners = [2]*Listener{
+        try Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd),
+        try Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd),
     };
     const client = try testing.allocator.create(HandoverClient);
     defer testing.allocator.destroy(client);

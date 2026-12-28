@@ -1142,7 +1142,6 @@ pub fn openDb(gpa: std.mem.Allocator, path: []const u8) Result(Db, Db.Error) {
 // `schema_payload_test.zig` and `schema_join_test.zig`.
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const test_Db = @import("../../../lib/db/lns_storage.zig").Db;
 const gateway_core = @import("lorawan").gateway_core;
 const store = @import("../store.zig");
 const rows = @import("rows.zig");
@@ -1172,9 +1171,9 @@ const load = schema_support.load;
 const sessionEql = schema_support.sessionEql;
 
 /// OCaml `one`: the single row of `table` for tenant alpha.
-fn oneRow(comptime R: type, arena: Allocator, db: *test_Db, table: []const u8) !R {
+fn oneRow(comptime R: type, arena: Allocator, db: *Db, table: []const u8) !R {
     const sql = try std.mem.concat(arena, u8, &.{ "SELECT ", R.columns, " FROM ", table, " WHERE tenant_id = ?" });
-    var q = try db.query(sql, &.{test_Db.text("alpha")});
+    var q = try db.query(sql, &.{Db.text("alpha")});
     defer q.deinit();
     if (!try q.next()) return error.ExpectedOneRow;
     const row = switch (try R.ofRow(arena, &q)) {
@@ -1188,7 +1187,7 @@ fn oneRow(comptime R: type, arena: Allocator, db: *test_Db, table: []const u8) !
     return row;
 }
 
-fn checkRows(arena: Allocator, db: *test_Db) !void {
+fn checkRows(arena: Allocator, db: *Db) !void {
     const tenant = try oneRow(rows.Tenants, arena, db, "tenants");
     try check("tenant ID", std.mem.eql(u8, tenant.tenant_id.toString(), "alpha"));
     _ = try oneRow(rows.Users, arena, db, "users");
@@ -1209,7 +1208,7 @@ fn checkRows(arena: Allocator, db: *test_Db) !void {
     try check("command correlation ID", command.correlation_id.toInt64() == 42);
 }
 
-fn checkConstraints(db: *test_Db) !void {
+fn checkConstraints(db: *Db) !void {
     const fk = "CONSTRAINT: FOREIGN KEY";
     try support.expectConstraint(db, "cross-tenant status", fk, "UPDATE gateway_status SET tenant_id='beta' WHERE tenant_id='alpha'");
     try support.expectConstraint(db, "cross-tenant API key", fk, "UPDATE api_keys SET tenant_id='beta' WHERE tenant_id='alpha'");
@@ -1233,7 +1232,7 @@ fn checkConstraints(db: *test_Db) !void {
         "('alpha','other-message',43,'create-device','accepted','{}','retry-key',x'00')");
 }
 
-fn expectInvalid(comptime R: type, arena: Allocator, db: *test_Db, label: []const u8, sql: []const u8, expected: []const u8) !void {
+fn expectInvalid(comptime R: type, arena: Allocator, db: *Db, label: []const u8, sql: []const u8, expected: []const u8) !void {
     var q = try db.query(sql, &.{});
     defer q.deinit();
     try check(label, try q.next());
@@ -1242,7 +1241,7 @@ fn expectInvalid(comptime R: type, arena: Allocator, db: *test_Db, label: []cons
     try check(label, !try q.next());
 }
 
-fn checkBadRows(arena: Allocator, db: *test_Db) !void {
+fn checkBadRows(arena: Allocator, db: *Db) !void {
     try expectInvalid(rows.Tenants, arena, db, "tenant slug", "SELECT 'Bad tenant'", "tenant_id");
     try expectInvalid(rows.Tenants, arena, db, "revision positive", "SELECT 'alpha','Alpha',1,0", "revision");
     try expectInvalid(rows.Tenants, arena, db, "revision integer", "SELECT 'alpha','Alpha',1,'1'", "revision");
@@ -1251,21 +1250,21 @@ fn checkBadRows(arena: Allocator, db: *test_Db) !void {
     try expectInvalid(rows.CommandResults, arena, db, "correlation positive", "SELECT 'alpha','msg',0", "correlation_id");
 }
 
-fn checkRollback(db: *test_Db) !void {
+fn checkRollback(db: *Db) !void {
     const Body = struct {
-        fn run(d: *test_Db) test_Db.Fail!void {
+        fn run(d: *Db) Db.Fail!void {
             try d.begin();
             errdefer d.rollback();
             try d.exec("INSERT INTO tenants (tenant_id,name) VALUES ('rollback','Rollback')");
             return d.fail(.not_found);
         }
     };
-    const result = test_Db.protect(db, void, Body.run(db));
+    const result = Db.protect(db, void, Body.run(db));
     try check("rollback reported", result == .err and result.err == .not_found);
     try check("rollback persisted nothing", try support.scalar(db, "SELECT count(*) FROM tenants WHERE tenant_id = 'rollback'", &.{}) == 0);
 }
 
-fn expectCells(arena: Allocator, db: *test_Db, label: []const u8, sql: []const u8, expected: []const u8) !void {
+fn expectCells(arena: Allocator, db: *Db, label: []const u8, sql: []const u8, expected: []const u8) !void {
     const actual = try support.cells(arena, db, sql, &.{});
     if (!std.mem.eql(u8, actual, expected)) {
         std.debug.print("{s}: got {s}, expected {s}\n", .{ label, actual, expected });
@@ -1275,7 +1274,7 @@ fn expectCells(arena: Allocator, db: *test_Db, label: []const u8, sql: []const u
 
 const Caller = struct {
     arena: Allocator,
-    db: *test_Db,
+    db: *Db,
 
     fn accept(self: Caller, expected_version: Revision, f: UplinkTx.Frame) Result(UplinkTx.Accepted, store.Error) {
         return UplinkTx.accept(self.db, self.arena, null, alpha, .{ .id = activation, .expected_version = expected_version }, f, &.{rx});
@@ -1295,7 +1294,7 @@ const Caller = struct {
     }
 };
 
-fn checkUplink(arena: Allocator, db: *test_Db) !void {
+fn checkUplink(arena: Allocator, db: *Db) !void {
     try insertSessionKeys(db);
     const gateway_row = try ok("gateway resolver", store.resolveGateway(db, arena, gateway));
     try check("gateway tenant", gateway_row.tenant_id.eql(alpha));
@@ -1350,7 +1349,7 @@ fn checkUplink(arena: Allocator, db: *test_Db) !void {
     try support.expectConstraint(db, "confirmed ACK deadline must be positive", "CONSTRAINT: CHECK", "UPDATE uplink_frames SET ack_expires_at_ms = 0 WHERE fcnt_up = 0");
 }
 
-fn addCandidate(arena: Allocator, db: *test_Db, n: usize) !void {
+fn addCandidate(arena: Allocator, db: *Db, n: usize) !void {
     const sql = try std.fmt.allocPrint(arena,
         \\INSERT INTO tenants (tenant_id,name) VALUES ('tenant-{[n]d}','Tenant {[n]d}');
         \\INSERT INTO network_policies (id,tenant_id,name,net_id)
@@ -1374,7 +1373,7 @@ fn addCandidate(arena: Allocator, db: *test_Db, n: usize) !void {
     try db.commit();
 }
 
-fn checkCandidateLimit(arena: Allocator, db: *test_Db) !void {
+fn checkCandidateLimit(arena: Allocator, db: *Db) !void {
     const max = domain.Resolution.max_candidates;
     for (1..max) |n| try addCandidate(arena, db, n);
     const candidates = try ok("candidate lookup at limit", store.devAddrCandidates(db, arena, dev_addr));
@@ -1384,7 +1383,7 @@ fn checkCandidateLimit(arena: Allocator, db: *test_Db) !void {
     try check("overflow fails closed", overflow == .err and overflow.err == .candidate_limit);
 }
 
-fn checkRestart(arena: Allocator, db: *test_Db) !void {
+fn checkRestart(arena: Allocator, db: *Db) !void {
     const session = try load(arena, db);
     try check("restart reloaded activation version", session.version.eql(revision(3)));
     const expected = try fingerprint(arena, 1);
@@ -1412,7 +1411,7 @@ const Fixture = struct {
     }
 };
 
-fn strings(arena: Allocator, db: *test_Db, sql: []const u8) ![]const []const u8 {
+fn strings(arena: Allocator, db: *Db, sql: []const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     var q = try db.query(sql, &.{});
     defer q.deinit();
@@ -1420,7 +1419,7 @@ fn strings(arena: Allocator, db: *test_Db, sql: []const u8) ![]const []const u8 
     return out.items;
 }
 
-fn expectStrings(arena: Allocator, db: *test_Db, label: []const u8, sql: []const u8, expected: []const []const u8) !void {
+fn expectStrings(arena: Allocator, db: *Db, label: []const u8, sql: []const u8, expected: []const []const u8) !void {
     const actual = try strings(arena, db, sql);
     var equal = actual.len == expected.len;
     if (equal) for (actual, expected) |x, y| {
@@ -1433,7 +1432,7 @@ fn expectStrings(arena: Allocator, db: *test_Db, label: []const u8, sql: []const
     }
 }
 
-fn foreignKeysValid(arena: Allocator, db: *test_Db) !bool {
+fn foreignKeysValid(arena: Allocator, db: *Db) !bool {
     return (try support.cells(arena, db, "PRAGMA foreign_key_check", &.{})).len == 0;
 }
 
@@ -1531,7 +1530,7 @@ test "lns_store schema: v5 upgrade" {
             "rx_delay_s = 1",
         "UPDATE downlink_attempts SET concentrator_tmst = NULL, " ++
             "station_xtime = 1, rx_delay_s = 1",
-    }) |sql| try check("invalid timing rejected by the schema", test_Db.protect(&db, void, db.exec(sql)) == .err);
+    }) |sql| try check("invalid timing rejected by the schema", Db.protect(&db, void, db.exec(sql)) == .err);
     try expectCells(arena, &db, "v5 autoincrement sequences preserved", "SELECT seq FROM sqlite_sequence WHERE name IN ('downlink_queue', " ++
         "'downlink_attempts') ORDER BY name", "90;70;");
     try check("foreign keys hold after upgrade", try foreignKeysValid(arena, &db));

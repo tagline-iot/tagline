@@ -764,7 +764,7 @@ fn expectEmpty(p: PushData) !void {
     try testing.expect(p.rxpk.len == 0 and p.stat == null);
 }
 
-fn test_item(a: Allocator, stat: i64, datr: []const u8, data: []const u8) ![]u8 {
+fn rxpkJson(a: Allocator, stat: i64, datr: []const u8, data: []const u8) ![]u8 {
     return std.fmt.allocPrint(a,
         \\{{"tmst":1,"freq":868,"chan":0,"rfch":0,"stat":{d},"modu":"LORA","datr":"{s}","codr":"4/5","rssi":-120,"lsnr":-7.25,"size":{d},"data":"{s}"}}
     , .{ stat, datr, data.len, try b64(a, data) });
@@ -811,7 +811,7 @@ test "gwmp json push data" {
     try testing.expect(empty_stat.time == null and empty_stat.lati == null and empty_stat.txnb == null);
 
     // Several packets; CRC bad and no CRC; unpadded base64; all SF/BW.
-    const multi = try std.fmt.allocPrint(a, "{{\"rxpk\":[{s},{s}]}}", .{ try test_item(a, -1, "SF12BW500", "ab"), try test_item(a, 0, "SF10BW250", "abc") });
+    const multi = try std.fmt.allocPrint(a, "{{\"rxpk\":[{s},{s}]}}", .{ try rxpkJson(a, -1, "SF12BW500", "ab"), try rxpkJson(a, 0, "SF10BW250", "abc") });
     p = try okOf(PushData, try decodePushData(a, multi));
     try testing.expectEqual(2, p.rxpk.len);
     try testing.expectEqual(CrcStatus.crc_bad, p.rxpk[0].stat);
@@ -999,7 +999,7 @@ test "gwmp json errors" {
     }) |err| try testing.expect((try std.fmt.allocPrint(a, "{f}", .{err})).len > 0);
 }
 
-const test_lora: TxModulation = .{ .tx_lora = .{ .data_rate = .{ .spreading_factor = .sf9, .bandwidth = .bw125 }, .coding_rate = .cr4_5 } };
+const lora_sf9: TxModulation = .{ .tx_lora = .{ .data_rate = .{ .spreading_factor = .sf9, .bandwidth = .bw125 }, .coding_rate = .cr4_5 } };
 
 fn keyCount(body: yojson.Value, key: []const u8) usize {
     var n: usize = 0;
@@ -1021,8 +1021,8 @@ test "gwmp json txpk" {
     const a = arena.a();
     const data = "\x60\x04\x03\x02\x01\x00\x00\x00\x01\x02\x03\x04";
     const cases = [_]TxpkOptions{
-        .{ .timing = .immediate, .freq = 869.525, .rfch = 0, .modulation = test_lora, .powe = 27, .ipol = true, .data = data },
-        .{ .timing = .{ .tmst = 0xFFFF_FFFF }, .freq = 868.1, .rfch = 1, .modulation = test_lora, .prea = 8, .ncrc = true, .data = data },
+        .{ .timing = .immediate, .freq = 869.525, .rfch = 0, .modulation = lora_sf9, .powe = 27, .ipol = true, .data = data },
+        .{ .timing = .{ .tmst = 0xFFFF_FFFF }, .freq = 868.1, .rfch = 1, .modulation = lora_sf9, .prea = 8, .ncrc = true, .data = data },
         .{ .timing = .{ .tmms = 1_300_000_000_123 }, .freq = 869.0, .rfch = 0, .modulation = .{ .tx_fsk = .{ .bitrate = 50000, .fdev = 25000 } }, .powe = 14, .ipol = false, .prea = 5, .ncrc = false, .data = &@as([max_txpk_data_bytes]u8, @splat(0xAA)) },
         .{ .timing = .{ .tmst = 0 }, .freq = 923.3, .rfch = 0, .modulation = .{ .tx_lora = .{ .data_rate = .{ .spreading_factor = .sf12, .bandwidth = .bw500 }, .coding_rate = .cr4_8 } }, .data = "x" },
     };
@@ -1039,23 +1039,23 @@ test "gwmp json txpk" {
         try testing.expectEqual(t.modulation == .tx_lora, keyCount(body, "codr") == 1);
     }
     // A known encoding.
-    const known = try okOf(Txpk, try txpk(a, .{ .timing = .immediate, .freq = 869.525, .rfch = 0, .powe = 14, .modulation = test_lora, .data = "ab" }));
+    const known = try okOf(Txpk, try txpk(a, .{ .timing = .immediate, .freq = 869.525, .rfch = 0, .powe = 14, .modulation = lora_sf9, .data = "ab" }));
     try testing.expectEqualStrings(
         \\{"txpk":{"imme":true,"freq":869.525,"rfch":0,"powe":14,"modu":"LORA","datr":"SF9BW125","codr":"4/5","size":2,"data":"YWI="}}
     , try encodePullResp(a, known));
     // The constructor rejects invalid values.
-    try rejectsTxpk(a, .{ .timing = .{ .tmst = -1 }, .freq = 868, .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.tmst");
-    try rejectsTxpk(a, .{ .timing = .{ .tmst = 0x1_0000_0000 }, .freq = 868, .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.tmst");
-    try rejectsTxpk(a, .{ .timing = .{ .tmms = -1 }, .freq = 868, .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.tmms");
-    try rejectsTxpk(a, .{ .timing = .immediate, .freq = std.math.nan(f64), .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.freq");
-    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 0, .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.freq");
-    try rejectsTxpk(a, .{ .timing = .immediate, .freq = std.math.inf(f64), .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.freq");
-    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = -1, .modulation = test_lora, .data = "a" }, "txpk.rfch");
-    try rejectsTxpk(a, .{ .prea = 0, .timing = .immediate, .freq = 868, .rfch = 0, .modulation = test_lora, .data = "a" }, "txpk.prea");
+    try rejectsTxpk(a, .{ .timing = .{ .tmst = -1 }, .freq = 868, .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.tmst");
+    try rejectsTxpk(a, .{ .timing = .{ .tmst = 0x1_0000_0000 }, .freq = 868, .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.tmst");
+    try rejectsTxpk(a, .{ .timing = .{ .tmms = -1 }, .freq = 868, .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.tmms");
+    try rejectsTxpk(a, .{ .timing = .immediate, .freq = std.math.nan(f64), .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.freq");
+    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 0, .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.freq");
+    try rejectsTxpk(a, .{ .timing = .immediate, .freq = std.math.inf(f64), .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.freq");
+    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = -1, .modulation = lora_sf9, .data = "a" }, "txpk.rfch");
+    try rejectsTxpk(a, .{ .prea = 0, .timing = .immediate, .freq = 868, .rfch = 0, .modulation = lora_sf9, .data = "a" }, "txpk.prea");
     try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = 0, .modulation = .{ .tx_fsk = .{ .bitrate = 0, .fdev = 1 } }, .data = "a" }, "txpk.datr");
     try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = 0, .modulation = .{ .tx_fsk = .{ .bitrate = 1, .fdev = 0 } }, .data = "a" }, "txpk.fdev");
-    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = 0, .modulation = test_lora, .data = "" }, "txpk.size");
-    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = 0, .modulation = test_lora, .data = &@as([256]u8, @splat('a')) }, "txpk.size");
+    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = 0, .modulation = lora_sf9, .data = "" }, "txpk.size");
+    try rejectsTxpk(a, .{ .timing = .immediate, .freq = 868, .rfch = 0, .modulation = lora_sf9, .data = &@as([256]u8, @splat('a')) }, "txpk.size");
     // Decoder: timing combinations and other errors.
     const body_fmt = "{{\"txpk\":{{{s}\"freq\":868.1,\"rfch\":0,\"modu\":\"LORA\",\"datr\":\"SF7BW125\",\"codr\":\"4/5\",\"size\":1,\"data\":\"QQ==\"}}}}";
     try testing.expectEqualDeep(TxTiming{ .tmst = 5 }, (try okOf(Txpk, try decodePullResp(a, try std.fmt.allocPrint(a, body_fmt, .{"\"imme\":false,\"tmst\":5,"})))).timing);
@@ -1121,7 +1121,7 @@ test "gwmp json robustness" {
     var arena = Arena.init();
     defer arena.deinit();
     const a = arena.a();
-    const t = try okOf(Txpk, try txpk(a, .{ .timing = .{ .tmst = 7 }, .freq = 868.1, .rfch = 0, .modulation = test_lora, .data = "abc" }));
+    const t = try okOf(Txpk, try txpk(a, .{ .timing = .{ .tmst = 7 }, .freq = 868.1, .rfch = 0, .modulation = lora_sf9, .data = "abc" }));
     const samples = [_][]const u8{ try loraWithStat(a), fsk_rxpk, stat_only, try rx(a, &.{}), try encodePullResp(a, t), "{\"txpk_ack\":{\"error\":\"TOO_LATE\"}}" };
     for (samples) |s| for (0..s.len + 1) |n| try neverRaises(s[0..n]);
     var prng: std.Random.DefaultPrng = .init(0x6a50_2026);

@@ -65,15 +65,13 @@ pub fn decide(state: State, received: i64, fingerprint: []const u8) Decision {
 // Port of test/lns_domain/fcnt_up_test.ml.
 const testing = std.testing;
 const FcntUp = @import("../domain.zig").FcntUp;
-const test_State = FcntUp.State;
-const test_Decision = FcntUp.Decision;
-const Case = struct { []const u8, test_State, i64, []const u8, test_Decision };
+const Case = struct { []const u8, State, i64, []const u8, Decision };
 
-fn test_accepted(fcnt: i64) test_State {
+fn acceptedState(fcnt: i64) State {
     return .{ .accepted = .{ .fcnt = fcnt, .fingerprint = "accepted" } };
 }
 
-fn check(label: []const u8, state: test_State, received: i64, fingerprint: []const u8, expected: test_Decision) !void {
+fn check(label: []const u8, state: State, received: i64, fingerprint: []const u8, expected: Decision) !void {
     const actual = FcntUp.decide(state, received, fingerprint);
     if (!std.meta.eql(actual, expected)) {
         std.debug.print("{s}, wire={x}: expected {any}, got {any}\n", .{ label, received, expected, actual });
@@ -84,24 +82,24 @@ fn check(label: []const u8, state: test_State, received: i64, fingerprint: []con
 const cases = [_]Case{
     .{ "first zero", .uninitialized, 0, "new", .{ .fresh = 0 } },
     .{ "first max wire", .uninitialized, 0xffff, "new", .{ .fresh = 0xffff } },
-    .{ "accepted zero", test_accepted(0), 0, "accepted", .retransmission },
-    .{ "zero conflict", test_accepted(0), 0, "new", .conflict },
-    .{ "same epoch", test_accepted(0x2_0000), 7, "new", .{ .fresh = 0x2_0007 } },
-    .{ "max gap", test_accepted(1), 16_385, "new", .{ .fresh = 16_385 } },
-    .{ "over max gap", test_accepted(1), 16_386, "new", .gap_too_large },
-    .{ "lower wire far away", test_accepted(5), 4, "new", .gap_too_large },
-    .{ "rollover", test_accepted(0xffff), 0, "new", .{ .fresh = 0x1_0000 } },
-    .{ "max gap at rollover", test_accepted(0xc000), 0, "new", .{ .fresh = 0x1_0000 } },
-    .{ "over max gap at rollover", test_accepted(0xbfff), 0, "new", .gap_too_large },
-    .{ "last fresh", test_accepted(0xffff_fffe), 0xffff, "new", .{ .fresh = 0xffff_ffff } },
-    .{ "exhausted rollover", test_accepted(0xffff_ffff), 0, "new", .exhausted },
-    .{ "exhaustion before gap", test_accepted(0xffff_8000), 0, "new", .exhausted },
-    .{ "last retry", test_accepted(0xffff_ffff), 0xffff, "accepted", .retransmission },
-    .{ "last conflict", test_accepted(0xffff_ffff), 0xffff, "new", .conflict },
+    .{ "accepted zero", acceptedState(0), 0, "accepted", .retransmission },
+    .{ "zero conflict", acceptedState(0), 0, "new", .conflict },
+    .{ "same epoch", acceptedState(0x2_0000), 7, "new", .{ .fresh = 0x2_0007 } },
+    .{ "max gap", acceptedState(1), 16_385, "new", .{ .fresh = 16_385 } },
+    .{ "over max gap", acceptedState(1), 16_386, "new", .gap_too_large },
+    .{ "lower wire far away", acceptedState(5), 4, "new", .gap_too_large },
+    .{ "rollover", acceptedState(0xffff), 0, "new", .{ .fresh = 0x1_0000 } },
+    .{ "max gap at rollover", acceptedState(0xc000), 0, "new", .{ .fresh = 0x1_0000 } },
+    .{ "over max gap at rollover", acceptedState(0xbfff), 0, "new", .gap_too_large },
+    .{ "last fresh", acceptedState(0xffff_fffe), 0xffff, "new", .{ .fresh = 0xffff_ffff } },
+    .{ "exhausted rollover", acceptedState(0xffff_ffff), 0, "new", .exhausted },
+    .{ "exhaustion before gap", acceptedState(0xffff_8000), 0, "new", .exhausted },
+    .{ "last retry", acceptedState(0xffff_ffff), 0xffff, "accepted", .retransmission },
+    .{ "last conflict", acceptedState(0xffff_ffff), 0xffff, "new", .conflict },
     .{ "negative wire", .uninitialized, -1, "new", .replay },
-    .{ "oversized wire", test_accepted(0), 0x1_0000, "new", .replay },
-    .{ "negative stored counter", test_accepted(-1), 0, "new", .replay },
-    .{ "oversized stored counter", test_accepted(0x1_0000_0000), 0, "new", .exhausted },
+    .{ "oversized wire", acceptedState(0), 0x1_0000, "new", .replay },
+    .{ "negative stored counter", acceptedState(-1), 0, "new", .replay },
+    .{ "oversized stored counter", acceptedState(0x1_0000_0000), 0, "new", .exhausted },
 };
 
 test "fcnt up cases" {
@@ -121,9 +119,9 @@ test "fcnt up increasing sequences" {
             const step: i64 = 1 + random.intRangeLessThan(i64, 0, 16_384);
             const next = fcnt + step;
             const received = next & 0xffff;
-            try check("increasing", test_accepted(fcnt), received, "new", .{ .fresh = next });
-            try check("increasing", test_accepted(next), received, "accepted", .retransmission);
-            try check("increasing", test_accepted(next), received, "new", .conflict);
+            try check("increasing", acceptedState(fcnt), received, "new", .{ .fresh = next });
+            try check("increasing", acceptedState(next), received, "accepted", .retransmission);
+            try check("increasing", acceptedState(next), received, "new", .conflict);
             fcnt = next;
         }
     }

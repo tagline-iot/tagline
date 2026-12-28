@@ -631,19 +631,16 @@ const uv = @import("uv");
 const transport = @import("../../../lib/thrift/transport.zig");
 const uv_runtime = @import("uv").runtime;
 const crypto = @import("lorawan").crypto;
-const test_Db = @import("../../../lib/db/lns_storage.zig").Db;
-const test_join = @import("../join.zig");
-const test_C = test_join.Commissioning;
-const Join = test_join.Join;
-const test_Rpc = Join.JoinService;
+const join_mod = @import("../join.zig");
+const Join = join_mod.Join;
 const support = @import("test/support.zig");
 const check = support.check;
 const ok = support.ok;
-const test_limits = wire.default_limits;
+const default_limits = wire.default_limits;
 const T = transport.Error;
-const test_tenant = "tenant-a";
-const test_dev_eui = "87654321fedcba98";
-const test_join_eui = "123456789abcdef0";
+const sample_tenant = "tenant-a";
+const sample_dev_eui = "87654321fedcba98";
+const sample_join_eui = "123456789abcdef0";
 const Served = struct { env: *Env, client: *transport.Client, process: Process };
 
 const executable: []const u8 = @import("lns_test_paths").lns_join_exe;
@@ -723,7 +720,7 @@ const Sync = struct {
     }
 };
 
-fn test_ctx(arena: Allocator, request_id: []const u8) !*const Join.RequestContext {
+fn requestContext(arena: Allocator, request_id: []const u8) !*const Join.RequestContext {
     const value = try arena.create(Join.RequestContext);
     value.* = .{ .request_id = request_id };
     return value;
@@ -751,32 +748,32 @@ const Calls = struct {
     sync: Sync,
 
     fn health(self: Calls) !Join.JoinHealth {
-        return ok("health RPC", try test_Rpc.Client.health(T, self.arena, test_limits, self.sync, false, 1, .{ .ctx = try test_ctx(self.arena, "health") }));
+        return ok("health RPC", try Rpc.Client.health(T, self.arena, default_limits, self.sync, false, 1, .{ .ctx = try requestContext(self.arena, "health") }));
     }
 
     fn prepare(self: Calls) !Join.Credential {
-        return ok("prepare RPC", try test_Rpc.Client.prepareCredential(T, self.arena, test_limits, self.sync, false, 2, .{
-            .ctx = try test_ctx(self.arena, "prepare"),
-            .credential = try box(self.arena, Join.CredentialPrepare{ .tenant_id = test_tenant, .dev_eui = test_dev_eui, .join_eui = test_join_eui, .app_key = &app_key }),
+        return ok("prepare RPC", try Rpc.Client.prepareCredential(T, self.arena, default_limits, self.sync, false, 2, .{
+            .ctx = try requestContext(self.arena, "prepare"),
+            .credential = try box(self.arena, Join.CredentialPrepare{ .tenant_id = sample_tenant, .dev_eui = sample_dev_eui, .join_eui = sample_join_eui, .app_key = &app_key }),
         }));
     }
 
     fn activate(self: Calls, credential_ref: []const u8) !Join.Credential {
-        return ok("activate RPC", try test_Rpc.Client.activateCredential(T, self.arena, test_limits, self.sync, false, 3, .{
-            .ctx = try test_ctx(self.arena, "activate"),
-            .tenant_id = test_tenant,
-            .dev_eui = test_dev_eui,
+        return ok("activate RPC", try Rpc.Client.activateCredential(T, self.arena, default_limits, self.sync, false, 3, .{
+            .ctx = try requestContext(self.arena, "activate"),
+            .tenant_id = sample_tenant,
+            .dev_eui = sample_dev_eui,
             .credential_ref = credential_ref,
         }));
     }
 
-    fn join(self: Calls, credential_ref: []const u8, deadline: i64, net_id: []const u8, nonce: u16) !wire.Result(Join.JoinAccepted, wire.Rpc.ClientError(test_Rpc.handleJoinRequest_exception, T)) {
-        return test_Rpc.Client.handleJoinRequest(T, self.arena, test_limits, self.sync, false, 4, .{
-            .ctx = try test_ctx(self.arena, "join"),
+    fn join(self: Calls, credential_ref: []const u8, deadline: i64, net_id: []const u8, nonce: u16) !wire.Result(Join.JoinAccepted, wire.Rpc.ClientError(Rpc.handleJoinRequest_exception, T)) {
+        return Rpc.Client.handleJoinRequest(T, self.arena, default_limits, self.sync, false, 4, .{
+            .ctx = try requestContext(self.arena, "join"),
             .request = try box(self.arena, Join.JoinRequest{
-                .tenant_id = test_tenant,
-                .dev_eui = test_dev_eui,
-                .join_eui = test_join_eui,
+                .tenant_id = sample_tenant,
+                .dev_eui = sample_dev_eui,
+                .join_eui = sample_join_eui,
                 .credential_ref = credential_ref,
                 .phy_payload = try frame(self.arena, nonce),
                 .rx1_plan = .{
@@ -795,30 +792,30 @@ const Calls = struct {
         });
     }
 
-    fn pending(self: Calls, cursor: ?[]const u8, limit: ?i32) !wire.Result(Join.PendingHandoffPage, wire.Rpc.ClientError(test_Rpc.listPendingHandoffs_exception, T)) {
-        return test_Rpc.Client.listPendingHandoffs(T, self.arena, test_limits, self.sync, false, 5, .{
-            .ctx = try test_ctx(self.arena, "pending"),
+    fn pending(self: Calls, cursor: ?[]const u8, limit: ?i32) !wire.Result(Join.PendingHandoffPage, wire.Rpc.ClientError(Rpc.listPendingHandoffs_exception, T)) {
+        return Rpc.Client.listPendingHandoffs(T, self.arena, default_limits, self.sync, false, 5, .{
+            .ctx = try requestContext(self.arena, "pending"),
             .page = try box(self.arena, Join.PageRequest{ .limit = limit, .cursor = cursor }),
         });
     }
 
-    fn outcome(self: Calls, tenant_id: []const u8, tx_ack_code: ?[]const u8, handoff_id: []const u8, status: Join.HandoffStatus) !wire.Result(Join.HandoffState, wire.Rpc.ClientError(test_Rpc.recordHandoffOutcome_exception, T)) {
-        return test_Rpc.Client.recordHandoffOutcome(T, self.arena, test_limits, self.sync, false, 7, .{
-            .ctx = try test_ctx(self.arena, "outcome"),
+    fn outcome(self: Calls, tenant_id: []const u8, tx_ack_code: ?[]const u8, handoff_id: []const u8, status: Join.HandoffStatus) !wire.Result(Join.HandoffState, wire.Rpc.ClientError(Rpc.recordHandoffOutcome_exception, T)) {
+        return Rpc.Client.recordHandoffOutcome(T, self.arena, default_limits, self.sync, false, 7, .{
+            .ctx = try requestContext(self.arena, "outcome"),
             .outcome = try box(self.arena, Join.HandoffOutcome{ .tenant_id = tenant_id, .handoff_id = handoff_id, .status = status, .tx_ack_code = tx_ack_code }),
         });
     }
 
     fn expectOutcome(self: Calls, tx_ack_code: ?[]const u8, id: []const u8, reported: Join.HandoffStatus, expected: Join.HandoffStatus, applied: bool) !void {
-        const state = try ok("record outcome RPC", try self.outcome(test_tenant, tx_ack_code, id, reported));
+        const state = try ok("record outcome RPC", try self.outcome(sample_tenant, tx_ack_code, id, reported));
         try check("outcome returns the stored state and applied flag", std.mem.eql(u8, state.handoff_id, id) and state.status == expected and state.applied == applied);
     }
 
-    fn deleteCredential(self: Calls, credential_ref: []const u8) !wire.Result(void, wire.Rpc.ClientError(test_Rpc.deleteCredential_exception, T)) {
-        return test_Rpc.Client.deleteCredential(T, self.arena, test_limits, self.sync, false, 6, .{
-            .ctx = try test_ctx(self.arena, "delete"),
-            .tenant_id = test_tenant,
-            .dev_eui = test_dev_eui,
+    fn deleteCredential(self: Calls, credential_ref: []const u8) !wire.Result(void, wire.Rpc.ClientError(Rpc.deleteCredential_exception, T)) {
+        return Rpc.Client.deleteCredential(T, self.arena, default_limits, self.sync, false, 6, .{
+            .ctx = try requestContext(self.arena, "delete"),
+            .tenant_id = sample_tenant,
+            .dev_eui = sample_dev_eui,
             .credential_ref = credential_ref,
         });
     }
@@ -906,7 +903,7 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
         }
         _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 1_000_000 }, null);
     }
-    const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = test_limits, .timeout_ns = 10 * std.time.ns_per_s });
+    const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = default_limits, .timeout_ns = 10 * std.time.ns_per_s });
     const calls: Calls = .{ .arena = arena, .sync = .{ .env = env, .client = client } };
     const result = body(body_ctx, calls);
     // Leave the RPC connection open when sending SIGTERM.
@@ -923,9 +920,9 @@ fn markNonReplayable(path: []const u8, expired: []const u8, previous_boot: []con
     var db = try support.openSql(path);
     defer db.close();
     try db.run("UPDATE join_accept_handoffs SET deadline_monotonic_ms = 1 WHERE " ++
-        "tenant_id = ? AND id = ?", &.{ test_Db.text(test_tenant), test_Db.text(expired) });
+        "tenant_id = ? AND id = ?", &.{ Db.text(sample_tenant), Db.text(expired) });
     try db.run("UPDATE join_accept_handoffs SET boot_id = 'previous-boot' WHERE " ++
-        "tenant_id = ? AND id = ?", &.{ test_Db.text(test_tenant), test_Db.text(previous_boot) });
+        "tenant_id = ? AND id = ?", &.{ Db.text(sample_tenant), Db.text(previous_boot) });
 }
 
 fn isRejected(result: anytype, reason: Join.JoinRejectReason) bool {
@@ -990,7 +987,7 @@ const First = struct {
         try check("handoff retains the frame and RX1 plan", std.mem.eql(u8, handoff.handoff_id, self.second.handoff_id) and
             std.mem.eql(u8, handoff.phy_payload, self.second.phy_payload) and
             std.mem.eql(u8, handoff.activation_id, self.second.activation_id) and
-            std.mem.eql(u8, handoff.tenant_id, test_tenant) and
+            std.mem.eql(u8, handoff.tenant_id, sample_tenant) and
             handoff.rx1_plan.deadline_monotonic_ms == self.deadline + 1 and
             handoff.status == .PLANNED and resumed.next_cursor == null);
         const tampered = try calls.pending(try std.mem.concat(calls.arena, u8, &.{ self.cursor, "x" }), 1);
@@ -1063,17 +1060,17 @@ test "lns_join service: handoff deadlines" {
     defer db.close();
     var now: i64 = 100;
     const boot_id = "test-boot";
-    var handler: test_join.Service.Handler = .{ .observer = observability.noop, .boot_id = boot_id, .clock = test_C.Clock.fixed(&now), .db = &db };
-    const test_dispatcher = test_join.Service.dispatcher(test_limits, &handler);
-    const sync = test_dispatcher.dispatch();
+    var handler: join_mod.Service.Handler = .{ .observer = observability.noop, .boot_id = boot_id, .clock = C.Clock.fixed(&now), .db = &db };
+    const rpc_dispatcher = join_mod.Service.dispatcher(default_limits, &handler);
+    const sync = rpc_dispatcher.dispatch();
     const listener = try transport.listenUnix(testing.allocator, env.loop, paths.socket, 4);
-    const server = try transport.Server.start(testing.allocator, env.loop, env.rt.clock(), .{ .limits = test_limits }, listener, .fromSync(&sync));
+    const server = try transport.Server.start(testing.allocator, env.loop, env.rt.clock(), .{ .limits = default_limits }, listener, .fromSync(&sync));
     defer {
         server.cancel(onServerDone);
         listener.close(null);
         env.settle();
     }
-    const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = test_limits });
+    const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = default_limits });
     defer {
         client.destroy();
         env.settle();
@@ -1089,10 +1086,10 @@ test "lns_join service: handoff deadlines" {
 
     const foreign = try calls.outcome("tenant-b", null, planned, .SUBMITTED);
     try check("another tenant cannot mutate the handoff", foreign == .err and foreign.err == .declared and foreign.err.declared == .not_found);
-    const not_outcome = try calls.outcome(test_tenant, null, planned, .PLANNED);
+    const not_outcome = try calls.outcome(sample_tenant, null, planned, .PLANNED);
     try check("PLANNED is not an outcome", not_outcome == .err and not_outcome.err == .declared and not_outcome.err.declared == .invalid and
         std.mem.eql(u8, not_outcome.err.declared.invalid.field, "outcome.status"));
-    const with_code = try calls.outcome(test_tenant, "NONE", submitted, .SUBMITTED);
+    const with_code = try calls.outcome(sample_tenant, "NONE", submitted, .SUBMITTED);
     try check("submission cannot carry a TX_ACK code", with_code == .err and with_code.err == .declared and with_code.err.declared == .invalid and
         std.mem.eql(u8, with_code.err.declared.invalid.field, "outcome.tx_ack_code"));
     try calls.expectOutcome(null, reported_timeout, .TIMEOUT, .TIMEOUT, true);
@@ -1108,11 +1105,11 @@ test "lns_join service: handoff deadlines" {
     try check("submitted handoffs awaiting TX_ACK are no longer replayable", page.handoffs.len == 0);
     const ack_deadline = deadline + 5_100;
     now = ack_deadline - 1;
-    try ok("expire handoffs", test_C.expireHandoffs(&db, boot_id, now));
+    try ok("expire handoffs", C.expireHandoffs(&db, boot_id, now));
     try check("submitted handoffs remain pending before correlation expiry", (try calls.health()).pending_handoffs == 2);
     try calls.expectOutcome("NONE", submitted, .ACCEPTED, .ACCEPTED, true);
     now = ack_deadline;
-    try ok("expire handoffs", test_C.expireHandoffs(&db, boot_id, now));
+    try ok("expire handoffs", C.expireHandoffs(&db, boot_id, now));
     try check("unanswered submission expires at the correlation cutoff", (try calls.health()).pending_handoffs == 0);
     try calls.expectOutcome("NONE", unanswered, .ACCEPTED, .TIMEOUT, false);
 }

@@ -480,7 +480,7 @@ const gw3 = eui("aa555a0000000303");
 const gw4 = eui("aa555a0000000404");
 const timeout = sec(30);
 const FreshOptions = struct { allowlist: ?[]const GatewayEui = null, max_gateways: u32 = 16 };
-const test_txpk = "{\"test_txpk\":{\"imme\":true,\"data\":\"YA==\"}}";
+const sample_txpk = "{\"txpk\":{\"imme\":true,\"data\":\"YA==\"}}";
 const rxpk = "{\"rxpk\":[{\"tmst\":1,\"data\":\"QAE=\"}]}";
 
 fn eui(comptime hex: []const u8) GatewayEui {
@@ -641,22 +641,22 @@ test "udp session downlink" {
     var s = try fresh(.{});
     defer s.deinit();
     var buf: DownlinkBuffer = undefined;
-    try testing.expect(s.downlink(sec(0), gw1, test_txpk, &buf).err == .unknown_gateway);
+    try testing.expect(s.downlink(sec(0), gw1, sample_txpk, &buf).err == .unknown_gateway);
     // PUSH_DATA alone is not enough.
     _ = s.handle(sec(0), addr(9), pushData(0x1234, gw1));
-    try testing.expect(s.downlink(sec(0), gw1, test_txpk, &buf).err == .unknown_gateway);
+    try testing.expect(s.downlink(sec(0), gw1, sample_txpk, &buf).err == .unknown_gateway);
     const source = addr(50010);
     pull(&s, sec(0), source, gw1);
-    const d = s.downlink(sec(10), gw1, test_txpk, &buf).ok;
+    const d = s.downlink(sec(10), gw1, sample_txpk, &buf).ok;
     try testing.expect(d.destination.eql(source));
     const p = Gwmp.decode(d.datagram).ok.pull_resp;
-    try testing.expectEqualStrings(test_txpk, p.json);
+    try testing.expectEqualStrings(sample_txpk, p.json);
     try testing.expectEqual(@as(Gwmp.Token, 0), p.token);
     // OCaml discards the state after this second downlink.
     var copy = try s.clone();
     defer copy.deinit();
-    try testing.expectEqual(@as(Gwmp.Token, 1), Gwmp.decode(copy.downlink(sec(10), gw1, test_txpk, &buf).ok.datagram).ok.token());
-    try testing.expectEqual(sec(31), s.downlink(sec(31), gw1, test_txpk, &buf).err.stale_gateway.age_ns);
+    try testing.expectEqual(@as(Gwmp.Token, 1), Gwmp.decode(copy.downlink(sec(10), gw1, sample_txpk, &buf).ok.datagram).ok.token());
+    try testing.expectEqual(sec(31), s.downlink(sec(31), gw1, sample_txpk, &buf).err.stale_gateway.age_ns);
     try testing.expect(s.downlink(sec(1), gw1, "", &buf).err == .empty_payload);
     const big: [Gwmp.max_json_bytes + 1]u8 = @splat('x');
     try testing.expectEqual(Gwmp.max_json_bytes + 1, s.downlink(sec(1), gw1, &big, &buf).err.payload_too_large.length);
@@ -673,7 +673,7 @@ test "udp session counters" {
         "\x02\x00\x00\x00short",
         encode(.{ .push_ack = .{ .token = 1 } }),
         encode(.{ .pull_ack = .{ .token = 1 } }),
-        encode(.{ .pull_resp = .{ .token = 1, .json = test_txpk } }),
+        encode(.{ .pull_resp = .{ .token = 1, .json = sample_txpk } }),
         pushData(0x1234, gw1),
     }) |d| _ = s.handle(sec(0), src, d);
     s.recordDroppedUplink();
@@ -742,8 +742,8 @@ test "udp session allowlist" {
     try testing.expectEqual(0, c.gateway_table_full);
     // Downlinks: allowed gateway works, others are refused up front.
     var buf: DownlinkBuffer = undefined;
-    try testing.expect(s.downlink(sec(3), gw1, test_txpk, &buf) == .ok);
-    try testing.expect(s.downlink(sec(3), gw2, test_txpk, &buf).err == .gateway_not_allowed);
+    try testing.expect(s.downlink(sec(3), gw1, sample_txpk, &buf) == .ok);
+    try testing.expect(s.downlink(sec(3), gw2, sample_txpk, &buf).err == .gateway_not_allowed);
     // An empty allowlist rejects everyone.
     var none = try fresh(.{ .allowlist = &.{} });
     defer none.deinit();
@@ -777,7 +777,7 @@ fn expectExport(expected: []const ExportEntry, s: *const Session, now: Time) !vo
     for (expected, got) |e, g| try testing.expect(e.gateway.eql(g.gateway) and e.address.eql(g.address) and e.last_pull == g.last_pull);
 }
 
-fn test_entry(gw: GatewayEui, port: i64, t: Time) ExportEntry {
+fn exportEntry(gw: GatewayEui, port: i64, t: Time) ExportEntry {
     return .{ .gateway = gw, .address = addr(port), .last_pull = t };
 }
 
@@ -790,8 +790,8 @@ test "udp session export restore" {
     // Only fresh entries are exported, in EUI order.
     const exported = try s.exportEntries(testing.allocator, sec(20));
     defer testing.allocator.free(exported);
-    try expectExport(&.{ test_entry(gw1, 1, sec(0)), test_entry(gw2, 2, sec(10)) }, &s, sec(20));
-    try expectExport(&.{test_entry(gw2, 2, sec(10))}, &s, sec(31));
+    try expectExport(&.{ exportEntry(gw1, 1, sec(0)), exportEntry(gw2, 2, sec(10)) }, &s, sec(20));
+    try expectExport(&.{exportEntry(gw2, 2, sec(10))}, &s, sec(31));
     // Round trip into a new session: downlinks work with no PULL_DATA.
     var r = try fresh(.{});
     defer r.deinit();
@@ -803,26 +803,26 @@ test "udp session export restore" {
     {
         var r2 = try r.clone();
         defer r2.deinit();
-        const d = r2.downlink(sec(20), gw2, test_txpk, &buf).ok;
+        const d = r2.downlink(sec(20), gw2, sample_txpk, &buf).ok;
         try testing.expect(d.destination.eql(addr(2)));
         try testing.expectEqual(@as(Gwmp.Token, 0), Gwmp.decode(d.datagram).ok.token());
         try testing.expectEqual(1, r2.counters.downlinks);
     }
     // Freshness keeps the original timestamp: gw1 expires at 30 s.
-    try testing.expect(r.downlink(sec(31), gw1, test_txpk, &buf).err == .stale_gateway);
+    try testing.expect(r.downlink(sec(31), gw1, sample_txpk, &buf).err == .stale_gateway);
     // Restored entries are refreshed by a later PULL_DATA as usual.
     pull(&r, sec(25), addr(7), gw1);
     try expectAddress(addr(7), r.gatewayAddress(sec(50), gw1));
 }
 
 test "udp session restore filters" {
-    const entries = [_]ExportEntry{ test_entry(gw1, 1, sec(5)), test_entry(gw2, 2, sec(1)), test_entry(gw3, 3, sec(100)), test_entry(gw4, 4, sec(9)) };
+    const entries = [_]ExportEntry{ exportEntry(gw1, 1, sec(5)), exportEntry(gw2, 2, sec(1)), exportEntry(gw3, 3, sec(100)), exportEntry(gw4, 4, sec(9)) };
     // The new session's allowlist applies.
     var r = try fresh(.{ .allowlist = &.{ gw1, gw2, gw3 } });
     defer r.deinit();
     // gw2 (t=1) is stale at 33 with a 30 s timeout; gw3 is in the future.
     try testing.expectEqual(RestoreStats{ .restored = 1, .not_allowed = 1, .stale = 1, .future = 1 }, try r.restore(sec(33), &entries));
-    try expectExport(&.{test_entry(gw1, 1, sec(5))}, &r, sec(33));
+    try expectExport(&.{exportEntry(gw1, 1, sec(5))}, &r, sec(33));
     // The new, shorter timeout judges freshness.
     var short = try Session.create(testing.allocator, .{ .gateway_timeout_ns = sec(2), .max_gateways = 16 });
     defer short.deinit();
@@ -830,25 +830,25 @@ test "udp session restore filters" {
     // Exactly at the timeout is still fresh, as for PULL_DATA.
     var a = try fresh(.{});
     defer a.deinit();
-    try testing.expectEqual(RestoreStats{ .restored = 1 }, try a.restore(sec(31), &.{test_entry(gw2, 2, sec(1))}));
+    try testing.expectEqual(RestoreStats{ .restored = 1 }, try a.restore(sec(31), &.{exportEntry(gw2, 2, sec(1))}));
     // Timestamp equal to now is not from the future.
     var b = try fresh(.{});
     defer b.deinit();
-    try testing.expectEqual(RestoreStats{ .restored = 1 }, try b.restore(sec(5), &.{test_entry(gw1, 1, sec(5))}));
+    try testing.expectEqual(RestoreStats{ .restored = 1 }, try b.restore(sec(5), &.{exportEntry(gw1, 1, sec(5))}));
 }
 
 test "udp session restore bound and duplicates" {
-    const entries = [_]ExportEntry{ test_entry(gw1, 1, sec(1)), test_entry(gw2, 2, sec(4)), test_entry(gw3, 3, sec(3)), test_entry(gw4, 4, sec(2)) };
+    const entries = [_]ExportEntry{ exportEntry(gw1, 1, sec(1)), exportEntry(gw2, 2, sec(4)), exportEntry(gw3, 3, sec(3)), exportEntry(gw4, 4, sec(2)) };
     // Freshest first: gw2 and gw3 win the two slots.
     var r = try fresh(.{ .max_gateways = 2 });
     defer r.deinit();
     try testing.expectEqual(RestoreStats{ .restored = 2, .over_bound = 2 }, try r.restore(sec(5), &entries));
-    try expectExport(&.{ test_entry(gw2, 2, sec(4)), test_entry(gw3, 3, sec(3)) }, &r, sec(5));
+    try expectExport(&.{ exportEntry(gw2, 2, sec(4)), exportEntry(gw3, 3, sec(3)) }, &r, sec(5));
     try testing.expectEqual(2, r.gatewayCount());
     // The last test_entry for a duplicate EUI wins, even if it is older.
     var d = try fresh(.{});
     defer d.deinit();
-    try testing.expectEqual(RestoreStats{ .restored = 2, .duplicates = 1 }, try d.restore(sec(10), &.{ test_entry(gw1, 1, sec(9)), test_entry(gw2, 2, sec(1)), test_entry(gw1, 5, sec(8)) }));
+    try testing.expectEqual(RestoreStats{ .restored = 2, .duplicates = 1 }, try d.restore(sec(10), &.{ exportEntry(gw1, 1, sec(9)), exportEntry(gw2, 2, sec(1)), exportEntry(gw1, 5, sec(8)) }));
     try expectAddress(addr(5), d.gatewayAddress(sec(10), gw1));
     // Restoring into a table that already knows a gateway keeps the newer.
     var live = try fresh(.{});
@@ -857,18 +857,18 @@ test "udp session restore bound and duplicates" {
     {
         var l = try live.clone();
         defer l.deinit();
-        _ = try l.restore(sec(10), &.{test_entry(gw1, 1, sec(5))});
+        _ = try l.restore(sec(10), &.{exportEntry(gw1, 1, sec(5))});
         try expectAddress(addr(20), l.gatewayAddress(sec(10), gw1));
     }
-    _ = try live.restore(sec(10), &.{test_entry(gw1, 1, sec(9))});
+    _ = try live.restore(sec(10), &.{exportEntry(gw1, 1, sec(9))});
     try expectAddress(addr(1), live.gatewayAddress(sec(10), gw1));
     try testing.expectEqual(1, live.gatewayCount());
     // A full table evicts stale entries for restored ones.
     var full = try fresh(.{ .max_gateways = 1 });
     defer full.deinit();
     pull(&full, sec(0), addr(1), gw1);
-    try testing.expectEqual(RestoreStats{ .restored = 1 }, try full.restore(sec(40), &.{test_entry(gw2, 2, sec(39))}));
-    try expectExport(&.{test_entry(gw2, 2, sec(39))}, &full, sec(40));
+    try testing.expectEqual(RestoreStats{ .restored = 1 }, try full.restore(sec(40), &.{exportEntry(gw2, 2, sec(39))}));
+    try expectExport(&.{exportEntry(gw2, 2, sec(39))}, &full, sec(40));
     var empty = try fresh(.{});
     defer empty.deinit();
     try testing.expectEqual(RestoreStats{}, try empty.restore(0, &.{}));

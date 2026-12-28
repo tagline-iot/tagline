@@ -805,7 +805,6 @@ const TestStream = struct {
     }
 
     fn openWith(self: *TestStream, hub: *Hub, protocol: Protocol, from: Start, can_send: bool) !void {
-        const request_mod = @import("../../lib/http/request.zig");
         var ctx = context_mod.Context.init(std.testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
         defer ctx.deinit();
         try hub.subscribe(&ctx, "acme", "metrics", protocol, from, can_send);
@@ -1026,7 +1025,7 @@ test "client messages reach the sink within limits, and replies reach one connec
 }
 
 // Stream events from a function through the tenant outbox to a subscriber.
-const test_request_mod = @import("../../lib/http/request.zig");
+const request_mod = @import("../../lib/http/request.zig");
 const fn_support = @import("../functions/test/support.zig");
 const testing = std.testing;
 
@@ -1073,7 +1072,7 @@ test "events a function publishes to stream: reach subscribers" {
     var capture: Capture = undefined;
     capture.init();
     defer capture.out.deinit(testing.allocator);
-    var ctx = context_mod.Context.init(testing.allocator, undefined, test_request_mod.Request.init(.GET, "/", "/", "", &.{}));
+    var ctx = context_mod.Context.init(testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
     defer ctx.deinit();
     try fixture.service.hub.subscribe(&ctx, "acme", "metrics", .sse, .buffered, false);
     const handler = ctx.stream_handler.?;
@@ -1118,7 +1117,7 @@ test "WebSocket messages invoke stream-triggered functions, which can answer the
     defer watcher.out.deinit(testing.allocator);
     var contexts: [2]context_mod.Context = undefined;
     for (&contexts, [_]*Capture{ &sender, &watcher }, [_]bool{ true, false }) |*ctx, capture, can_send| {
-        ctx.* = context_mod.Context.init(testing.allocator, undefined, test_request_mod.Request.init(.GET, "/", "/", "", &.{}));
+        ctx.* = context_mod.Context.init(testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
         try fixture.service.hub.subscribe(ctx, "acme", "chat", if (can_send) .websocket else .sse, .{ .last = 0 }, can_send);
         const handler = ctx.stream_handler.?;
         capture.stream.handler = handler;
@@ -1184,7 +1183,7 @@ test "HTML fragments published as text reach SSE as raw lines and WebSocket as a
     defer ws.out.deinit(testing.allocator);
     var contexts: [2]context_mod.Context = undefined;
     for (&contexts, [_]*Capture{ &sse, &ws }, [_]bool{ false, true }) |*ctx, capture, websocket| {
-        ctx.* = context_mod.Context.init(testing.allocator, undefined, test_request_mod.Request.init(.GET, "/", "/", "", &.{}));
+        ctx.* = context_mod.Context.init(testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
         try fixture.service.hub.subscribe(ctx, "acme", "board", if (websocket) .websocket else .sse, .{ .last = 0 }, false);
         const handler = ctx.stream_handler.?;
         capture.stream.handler = handler;

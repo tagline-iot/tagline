@@ -732,7 +732,6 @@ const L = @import("../actor.zig");
 const H = @import("test/harness.zig");
 const A = L.Actor;
 const B = L.Behavior;
-const test_gpa = testing.allocator;
 const Command = union(enum) { increment, decrement, get: *?i64, stop };
 const PingerMsg = union(enum) { start: i64, pong: i64 };
 const PongerMsg = struct { n: i64, reply_to: A.Actor(PingerMsg).Ref };
@@ -782,7 +781,7 @@ test "actor counter" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Counter = .{};
-    const counter = try A.spawn(Counter, test_gpa, &loop.queue, &loop.scope, &impl, .{ .name = "counter", .capacity = 16 });
+    const counter = try A.spawn(Counter, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "counter", .capacity = 16 });
     defer counter.destroy();
     const r = counter.ref();
     try testing.expect(counter.generation() == 1 and r.generation == 1);
@@ -855,10 +854,10 @@ test "actor ping pong" {
     var loop: H.Loop = undefined;
     loop.init();
     var pong_impl: Ponger = .{};
-    const ponger = try A.spawn(Ponger, test_gpa, &loop.queue, &loop.scope, &pong_impl, .{ .name = "ponger", .capacity = 4 });
+    const ponger = try A.spawn(Ponger, testing.allocator, &loop.queue, &loop.scope, &pong_impl, .{ .name = "ponger", .capacity = 4 });
     defer ponger.destroy();
     var ping_impl: Pinger = .{ .ponger = ponger.ref() };
-    const pinger = try A.spawn(Pinger, test_gpa, &loop.queue, &loop.scope, &ping_impl, .{ .name = "pinger", .capacity = 4 });
+    const pinger = try A.spawn(Pinger, testing.allocator, &loop.queue, &loop.scope, &ping_impl, .{ .name = "pinger", .capacity = 4 });
     defer pinger.destroy();
     try pinger.ref().send(.{ .start = 5 });
     loop.settle();
@@ -889,7 +888,7 @@ const EffectOrder = struct {
         return .done;
     }
     pub fn handle(self: *EffectOrder, _: void, n: u8) anyerror!B.Transition(void, [2]u8) {
-        try self.log.append(test_gpa, .{ 'h', n });
+        try self.log.append(testing.allocator, .{ 'h', n });
         self.buf = .{ .{ n, 'a' }, .{ n, 'b' } };
         return .{ .continue_with = .{ .state = {}, .effects = &self.buf } };
     }
@@ -901,7 +900,7 @@ const EffectOrder = struct {
     }
     fn resumeAfterYield(task: *core.Task) void {
         const self: *EffectOrder = @fieldParentPtr("yield_task", task);
-        self.log.append(test_gpa, self.pending) catch unreachable;
+        self.log.append(testing.allocator, self.pending) catch unreachable;
         self.ctx.?.complete({});
     }
 };
@@ -910,8 +909,8 @@ test "actor effect order" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: EffectOrder = .{ .queue = &loop.queue };
-    defer impl.log.deinit(test_gpa);
-    const a = try A.spawn(EffectOrder, test_gpa, &loop.queue, &loop.scope, &impl, .{ .name = "effects", .capacity = 4 });
+    defer impl.log.deinit(testing.allocator);
+    const a = try A.spawn(EffectOrder, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "effects", .capacity = 4 });
     defer a.destroy();
     a.ref().send(1) catch {};
     a.ref().send(2) catch {};
@@ -959,7 +958,7 @@ const Serial = struct {
             self.yields -= 1;
             return self.queue.post(&self.yield_task);
         }
-        self.seen.append(test_gpa, self.current) catch unreachable;
+        self.seen.append(testing.allocator, self.current) catch unreachable;
         self.active -= 1;
         self.ctx.?.complete({});
     }
@@ -999,8 +998,8 @@ test "actor one handler at a time" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Serial = .{ .queue = &loop.queue };
-    defer impl.seen.deinit(test_gpa);
-    const a = try A.spawn(Serial, test_gpa, &loop.queue, &loop.scope, &impl, .{ .name = "serial", .capacity = 64, .overflow = .wait });
+    defer impl.seen.deinit(testing.allocator);
+    const a = try A.spawn(Serial, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "serial", .capacity = 64, .overflow = .wait });
     defer a.destroy();
     var senders: [4]SerialSender = undefined;
     for (&senders, 0..) |*s, id| {
@@ -1094,7 +1093,7 @@ test "actor stop rejects" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Plain = .{};
-    const a = try A.spawn(Plain, test_gpa, &loop.queue, &loop.scope, &impl, .{ .name = "drain", .capacity = 8 });
+    const a = try A.spawn(Plain, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "drain", .capacity = 8 });
     defer a.destroy();
     const r = a.ref();
     for (0..3) |_| r.send({}) catch {};
@@ -1113,7 +1112,7 @@ test "actor stop rejects" {
 
     // Discard drops what is queued.
     var dimpl: Plain = .{};
-    const d = try A.spawn(Plain, test_gpa, &loop.queue, &loop.scope, &dimpl, .{ .name = "discard", .capacity = 8, .shutdown = .discard });
+    const d = try A.spawn(Plain, testing.allocator, &loop.queue, &loop.scope, &dimpl, .{ .name = "discard", .capacity = 8, .shutdown = .discard });
     defer d.destroy();
     for (0..3) |_| d.ref().send({}) catch {};
     d.stop(null);
@@ -1124,7 +1123,7 @@ test "actor stop rejects" {
 
     // A sender blocked by Wait wakes with Stopped.
     var gimpl: Gated = .{};
-    const w = try A.spawn(Gated, test_gpa, &loop.queue, &loop.scope, &gimpl, .{ .name = "wait", .capacity = 1, .overflow = .wait, .shutdown = .discard });
+    const w = try A.spawn(Gated, testing.allocator, &loop.queue, &loop.scope, &gimpl, .{ .name = "wait", .capacity = 1, .overflow = .wait, .shutdown = .discard });
     defer w.destroy();
     w.ref().send({}) catch {};
     loop.settle(); // the handler now waits on the gate
@@ -1157,7 +1156,7 @@ const SlowInit = struct {
         return .pending;
     }
     pub fn handle(self: *SlowInit, _: void, m: []const u8) anyerror!B.Transition(void, void) {
-        try self.handled.append(test_gpa, m);
+        try self.handled.append(testing.allocator, m);
         return .{ .@"continue" = {} };
     }
 };
@@ -1166,8 +1165,8 @@ test "actor stop during init" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: SlowInit = .{};
-    defer impl.handled.deinit(test_gpa);
-    const a = try A.spawn(SlowInit, test_gpa, &loop.queue, &loop.scope, &impl, .{ .name = "slow-init", .capacity = 4 });
+    defer impl.handled.deinit(testing.allocator);
+    const a = try A.spawn(SlowInit, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "slow-init", .capacity = 4 });
     defer a.destroy();
     try testing.expect(a.lifecycle == .starting);
     a.stop(null);
@@ -1185,10 +1184,10 @@ test "actor stale reference" {
     var q: core.RunQueue = .{};
     const S = L.ActorRef.Slot([]const u8);
     var slot = S.init(&q, "stale#0", null, null);
-    var mb1 = try S.Mbox.init(test_gpa, &q, 4, .reject);
-    defer mb1.deinit(test_gpa);
-    var mb2 = try S.Mbox.init(test_gpa, &q, 4, .reject);
-    defer mb2.deinit(test_gpa);
+    var mb1 = try S.Mbox.init(testing.allocator, &q, 4, .reject);
+    defer mb1.deinit(testing.allocator);
+    var mb2 = try S.Mbox.init(testing.allocator, &q, 4, .reject);
+    defer mb2.deinit(testing.allocator);
     var p1: L.ActorRef.Pending = .{ .max = 1 };
     var p2: L.ActorRef.Pending = .{ .max = 1 };
     const r0 = slot.install(&mb1, &p1);
@@ -1281,10 +1280,10 @@ test "actor failure isolation" {
     var loop: H.Loop = undefined;
     loop.init();
     var sib_impl: Counter = .{};
-    const sibling = try A.spawn(Counter, test_gpa, &loop.queue, &loop.scope, &sib_impl, .{ .name = "sibling", .capacity = 4 });
+    const sibling = try A.spawn(Counter, testing.allocator, &loop.queue, &loop.scope, &sib_impl, .{ .name = "sibling", .capacity = 4 });
     defer sibling.destroy();
     var cimpl: Crashing = .{};
-    const crashing = try A.spawn(Crashing, test_gpa, &loop.queue, &loop.scope, &cimpl, .{ .name = "crashing", .capacity = 4 });
+    const crashing = try A.spawn(Crashing, testing.allocator, &loop.queue, &loop.scope, &cimpl, .{ .name = "crashing", .capacity = 4 });
     defer crashing.destroy();
     const r = crashing.ref();
     r.send(.inc) catch {};
@@ -1300,20 +1299,20 @@ test "actor failure isolation" {
     try testing.expectEqual(@as(?i64, 1), get(&loop, sibling.ref()));
 
     var bimpl: BadInit = .{};
-    const bad_init = try A.spawn(BadInit, test_gpa, &loop.queue, &loop.scope, &bimpl, .{ .name = "bad-init", .capacity = 4 });
+    const bad_init = try A.spawn(BadInit, testing.allocator, &loop.queue, &loop.scope, &bimpl, .{ .name = "bad-init", .capacity = 4 });
     defer bad_init.destroy();
     try testing.expectEqual(error.Init, bad_init.exitReason().?.crashed);
     try testing.expect(bimpl.stops == 1 and bimpl.last == null);
 
     var eimpl: BadEffect = .{};
-    const bad_effect = try A.spawn(BadEffect, test_gpa, &loop.queue, &loop.scope, &eimpl, .{ .name = "bad-effect", .capacity = 4 });
+    const bad_effect = try A.spawn(BadEffect, testing.allocator, &loop.queue, &loop.scope, &eimpl, .{ .name = "bad-effect", .capacity = 4 });
     defer bad_effect.destroy();
     bad_effect.ref().send({}) catch {};
     loop.settle();
     try testing.expectEqual(error.Effect, bad_effect.exitReason().?.crashed);
 
     var climpl: BadCleanup = .{};
-    const bad_cleanup = try A.spawn(BadCleanup, test_gpa, &loop.queue, &loop.scope, &climpl, .{ .name = "bad-cleanup", .capacity = 4 });
+    const bad_cleanup = try A.spawn(BadCleanup, testing.allocator, &loop.queue, &loop.scope, &climpl, .{ .name = "bad-cleanup", .capacity = 4 });
     defer bad_cleanup.destroy();
     bad_cleanup.ref().send({}) catch {};
     loop.settle();
@@ -1346,7 +1345,7 @@ const Blocking = struct {
         return self.gate.onEffect(ctx, e);
     }
     pub fn onStop(self: *Blocking, _: *A.Actor(void).Ctx, _: ?void, r: A.ExitReason) anyerror!void {
-        try self.stops.append(test_gpa, r);
+        try self.stops.append(testing.allocator, r);
     }
 };
 
@@ -1369,12 +1368,12 @@ test "actor on_stop under cancellation" {
     var loop: H.Loop = undefined;
     loop.init();
     var stops: std.ArrayList(A.ExitReason) = .empty;
-    defer stops.deinit(test_gpa);
+    defer stops.deinit(testing.allocator);
     var idle_impl: Blocking = .{ .stops = &stops };
     var busy_impl: Blocking = .{ .stops = &stops };
-    const idle = try A.spawn(Blocking, test_gpa, &loop.queue, &loop.scope, &idle_impl, .{ .name = "idle", .capacity = 4 });
+    const idle = try A.spawn(Blocking, testing.allocator, &loop.queue, &loop.scope, &idle_impl, .{ .name = "idle", .capacity = 4 });
     defer idle.destroy();
-    const busy = try A.spawn(Blocking, test_gpa, &loop.queue, &loop.scope, &busy_impl, .{ .name = "busy", .capacity = 4 });
+    const busy = try A.spawn(Blocking, testing.allocator, &loop.queue, &loop.scope, &busy_impl, .{ .name = "busy", .capacity = 4 });
     defer busy.destroy();
     busy.ref().send({}) catch {};
     loop.yieldOnce();
@@ -1394,7 +1393,7 @@ test "actor on_stop under cancellation" {
     var loop2: H.Loop = undefined;
     loop2.init();
     var fimpl: Failing = .{};
-    const once = try A.spawn(Failing, test_gpa, &loop2.queue, &loop2.scope, &fimpl, .{ .name = "once", .capacity = 4 });
+    const once = try A.spawn(Failing, testing.allocator, &loop2.queue, &loop2.scope, &fimpl, .{ .name = "once", .capacity = 4 });
     defer once.destroy();
     once.ref().send({}) catch {};
     loop2.settle();
@@ -1405,7 +1404,7 @@ test "actor on_stop under cancellation" {
 
     // await_termination from a cancelled waiter: the actor is unaffected.
     var pimpl: Plain = .{};
-    const a = try A.spawn(Plain, test_gpa, &loop2.queue, &loop2.scope, &pimpl, .{ .name = "waited", .capacity = 4 });
+    const a = try A.spawn(Plain, testing.allocator, &loop2.queue, &loop2.scope, &pimpl, .{ .name = "waited", .capacity = 4 });
     defer a.destroy();
     var waiter: core.Promise(A.ExitReason).Waiter = .{ .task = .{ .run = undefined } };
     try testing.expect(a.awaitTermination(&waiter) == null);
@@ -1426,7 +1425,7 @@ test "actor no leak" {
     var actors: [5]*A.Actor(void) = undefined;
     for (&actors, &impls, 0..) |*a, *impl, i| {
         var name_buf: [8]u8 = undefined;
-        a.* = try A.spawn(Plain, test_gpa, &loop.queue, &loop.scope, impl, .{ .name = try std.fmt.bufPrint(&name_buf, "a{d}", .{i}), .capacity = 2 });
+        a.* = try A.spawn(Plain, testing.allocator, &loop.queue, &loop.scope, impl, .{ .name = try std.fmt.bufPrint(&name_buf, "a{d}", .{i}), .capacity = 2 });
     }
     defer for (actors) |a| a.destroy();
     for (actors) |a| a.stop(null);
@@ -1442,5 +1441,5 @@ test "actor invalid capacity" {
     var loop: H.Loop = undefined;
     loop.init();
     var impl: Plain = .{};
-    try testing.expectError(error.InvalidArgument, A.spawn(Plain, test_gpa, &loop.queue, &loop.scope, &impl, .{ .name = "bad", .capacity = 0 }));
+    try testing.expectError(error.InvalidArgument, A.spawn(Plain, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "bad", .capacity = 0 }));
 }

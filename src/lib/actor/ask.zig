@@ -204,7 +204,7 @@ const gpa = testing.allocator;
 const RT = Ask.ReplyTo(i64);
 const AskState = struct { n: i64 = 0, held: [8]RT = undefined, n_held: usize = 0 };
 const Ctx = A.Actor(Message).Ctx;
-const test_Result = Ask.AskResult(i64);
+const IntResult = Ask.AskResult(i64);
 
 const Message = union(enum) {
     get: RT,
@@ -270,7 +270,7 @@ const Asked = struct {
 const Asker = struct {
     call: Ask.Call(i64) = .{},
     done: core.Task = .{ .run = onDone },
-    result: ?test_Result = null,
+    result: ?IntResult = null,
 
     fn start(self: *Asker, loop: *H.Loop, timeout: f64, r: A.Actor(Message).Ref, comptime kind: std.meta.Tag(Message)) !void {
         self.call.done = &self.done;
@@ -291,14 +291,14 @@ const Asker = struct {
 };
 
 /// `Ask.ask` from the test fiber: starts, settles, returns the result.
-fn ask(loop: *H.Loop, r: A.Actor(Message).Ref, comptime kind: std.meta.Tag(Message)) !test_Result {
+fn ask(loop: *H.Loop, r: A.Actor(Message).Ref, comptime kind: std.meta.Tag(Message)) !IntResult {
     var a: Asker = .{};
     try a.start(loop, 1.0, r, kind);
     loop.settle();
     return a.result.?;
 }
 
-fn isError(e: Ask.AskError, r: ?test_Result) bool {
+fn isError(e: Ask.AskError, r: ?IntResult) bool {
     const res = r orelse return false;
     return res == .err and std.meta.eql(res.err, e);
 }

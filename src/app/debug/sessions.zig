@@ -633,13 +633,13 @@ fn services(fixture: *fn_support.Fixture) services_mod.Services {
     return result;
 }
 
-const test_Session = struct {
+const CreatedSession = struct {
     id: [32]u8,
     token: [64]u8,
 };
 
 /// POST /api/debug/:tenant; returns the status, and the session when created.
-fn test_create(fixture: *fn_support.Fixture, tenant: []const u8, body: []const u8, session: ?*test_Session) !Status {
+fn createSession(fixture: *fn_support.Fixture, tenant: []const u8, body: []const u8, session: ?*CreatedSession) !Status {
     const headers = [_]request_mod.Header{.{ .name = "Host", .value = "debug.test:8080" }};
     var ctx = Context.init(testing.allocator, services(fixture), request_mod.Request.init(.POST, "/", "/", body, &headers));
     defer ctx.deinit();
@@ -658,7 +658,7 @@ fn test_create(fixture: *fn_support.Fixture, tenant: []const u8, body: []const u
 
 /// GET /debug/:tenant/:session as a WebSocket upgrade. On 101, `capture`
 /// is the opened socket.
-fn test_connect(fixture: *fn_support.Fixture, tenant: []const u8, session: *const test_Session, token: []const u8, capture: ?*Capture) !Status {
+fn connectSession(fixture: *fn_support.Fixture, tenant: []const u8, session: *const CreatedSession, token: []const u8, capture: ?*Capture) !Status {
     const target = try std.fmt.allocPrint(testing.allocator, "/debug/{s}/{s}?token={s}", .{ tenant, &session.id, token });
     defer testing.allocator.free(target);
     var ctx = Context.init(testing.allocator, services(fixture), request_mod.Request.init(.GET, target, target[0..std.mem.findScalar(u8, target, '?').?], "", &upgrade_headers));
@@ -705,9 +705,9 @@ test "creating a session returns its URLs; a second for the tenant, and past the
     try testing.expect(std.mem.find(u8, answer.value.devtoolsUrl, "%3Ftoken%3D") != null);
     try testing.expect(answer.value.expiresAtMs > 0);
 
-    try testing.expectEqual(.conflict, try test_create(&fixture, "acme", "{\"function\":\"double\"}", null));
-    try testing.expectEqual(.created, try test_create(&fixture, "beta", "{\"function\":\"double\"}", null));
-    try testing.expectEqual(.too_many_requests, try test_create(&fixture, "gamma", "{\"function\":\"double\"}", null));
+    try testing.expectEqual(.conflict, try createSession(&fixture, "acme", "{\"function\":\"double\"}", null));
+    try testing.expectEqual(.created, try createSession(&fixture, "beta", "{\"function\":\"double\"}", null));
+    try testing.expectEqual(.too_many_requests, try createSession(&fixture, "gamma", "{\"function\":\"double\"}", null));
     try testing.expectEqual(@as(usize, 2), fixture.service.debug_sessions.count(null));
 
     // Closing makes room; unknown targets and bodies are refused.
@@ -722,11 +722,11 @@ test "creating a session returns its URLs; a second for the tenant, and past the
     try again.setParams(&.{ .{ .name = "tenant", .value = "acme" }, .{ .name = "session", .value = answer.value.session } });
     try handler.delete(&again);
     try testing.expectEqual(.not_found, again.res.status);
-    try testing.expectEqual(.not_found, try test_create(&fixture, "acme", "{\"function\":\"missing\"}", null));
-    try testing.expectEqual(.not_found, try test_create(&fixture, "acme", "{\"worker\":\"missing\"}", null));
-    try testing.expectEqual(.bad_request, try test_create(&fixture, "acme", "{}", null));
-    try testing.expectEqual(.bad_request, try test_create(&fixture, "acme", "{\"function\":\"double\",\"sourceUrl\":\"a\\nb\"}", null));
-    try testing.expectEqual(.bad_request, try test_create(&fixture, "acme", "{\"function\":\"double\",\"event\":1,\"invocationId\":\"x\"}", null));
+    try testing.expectEqual(.not_found, try createSession(&fixture, "acme", "{\"function\":\"missing\"}", null));
+    try testing.expectEqual(.not_found, try createSession(&fixture, "acme", "{\"worker\":\"missing\"}", null));
+    try testing.expectEqual(.bad_request, try createSession(&fixture, "acme", "{}", null));
+    try testing.expectEqual(.bad_request, try createSession(&fixture, "acme", "{\"function\":\"double\",\"sourceUrl\":\"a\\nb\"}", null));
+    try testing.expectEqual(.bad_request, try createSession(&fixture, "acme", "{\"function\":\"double\",\"event\":1,\"invocationId\":\"x\"}", null));
     try testing.expectEqual(@as(usize, 1), fixture.service.debug_sessions.count(null));
 }
 
@@ -736,18 +736,18 @@ test "the WebSocket needs the session's token, once; CDP passes both ways and th
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "double", "{}", deploy_double);
 
-    var session: test_Session = undefined;
-    try testing.expectEqual(.created, try test_create(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":21},\"sourceUrl\":\"file:///work/double.js\"}", &session));
+    var session: CreatedSession = undefined;
+    try testing.expectEqual(.created, try createSession(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":21},\"sourceUrl\":\"file:///work/double.js\"}", &session));
     var wrong = session.token;
     wrong[0] = if (wrong[0] == 'a') 'b' else 'a';
-    try testing.expectEqual(.unauthorized, try test_connect(&fixture, "acme", &session, &wrong, null));
-    try testing.expectEqual(.not_found, try test_connect(&fixture, "beta", &session, &session.token, null));
+    try testing.expectEqual(.unauthorized, try connectSession(&fixture, "acme", &session, &wrong, null));
+    try testing.expectEqual(.not_found, try connectSession(&fixture, "beta", &session, &session.token, null));
 
     var capture: Capture = undefined;
     capture.init();
     defer capture.deinit();
-    try testing.expectEqual(.switching_protocols, try test_connect(&fixture, "acme", &session, &session.token, &capture));
-    try testing.expectEqual(.conflict, try test_connect(&fixture, "acme", &session, &session.token, null));
+    try testing.expectEqual(.switching_protocols, try connectSession(&fixture, "acme", &session, &session.token, &capture));
+    try testing.expectEqual(.conflict, try connectSession(&fixture, "acme", &session, &session.token, null));
 
     // The run waits for the client, then runs to its end.
     capture.send("{\"id\":0,\"method\":\"Debugger.enable\"}");
@@ -778,12 +778,12 @@ test "a session past its idle or total limit is closed and its run aborted" {
 
     // Idle: the run waits for a client that says nothing.
     fake_now_ms = 1_000_000;
-    var idle: test_Session = undefined;
-    try testing.expectEqual(.created, try test_create(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":1}}", &idle));
+    var idle: CreatedSession = undefined;
+    try testing.expectEqual(.created, try createSession(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":1}}", &idle));
     var first: Capture = undefined;
     first.init();
     defer first.deinit();
-    try testing.expectEqual(.switching_protocols, try test_connect(&fixture, "acme", &idle, &idle.token, &first));
+    try testing.expectEqual(.switching_protocols, try connectSession(&fixture, "acme", &idle, &idle.token, &first));
     fake_now_ms += 9_000;
     manager.check(fake_now_ms);
     try testing.expectEqual(@as(usize, 1), manager.count(null));
@@ -793,12 +793,12 @@ test "a session past its idle or total limit is closed and its run aborted" {
     try fixture.runUntil(&fixture, noSessions);
 
     // Total: messages keep the session from idling, not from expiring.
-    var busy: test_Session = undefined;
-    try testing.expectEqual(.created, try test_create(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":1}}", &busy));
+    var busy: CreatedSession = undefined;
+    try testing.expectEqual(.created, try createSession(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":1}}", &busy));
     var second: Capture = undefined;
     second.init();
     defer second.deinit();
-    try testing.expectEqual(.switching_protocols, try test_connect(&fixture, "acme", &busy, &busy.token, &second));
+    try testing.expectEqual(.switching_protocols, try connectSession(&fixture, "acme", &busy, &busy.token, &second));
     for (0..3) |_| {
         fake_now_ms += 8_000;
         second.send("{\"id\":1,\"method\":\"Runtime.enable\"}");
@@ -812,8 +812,8 @@ test "a session past its idle or total limit is closed and its run aborted" {
     try testing.expect(!second.has("\"status\":\"succeeded\""));
 
     // A session nobody connects to ends too.
-    var unused: test_Session = undefined;
-    try testing.expectEqual(.created, try test_create(&fixture, "acme", "{\"function\":\"double\"}", &unused));
+    var unused: CreatedSession = undefined;
+    try testing.expectEqual(.created, try createSession(&fixture, "acme", "{\"function\":\"double\"}", &unused));
     fake_now_ms += 10_000;
     manager.check(fake_now_ms);
     try testing.expectEqual(@as(usize, 0), manager.count(null));
@@ -824,12 +824,12 @@ test "a client that leaves aborts the run" {
     try fixture.initWith(.{});
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "double", "{}", deploy_double);
-    var session: test_Session = undefined;
-    try testing.expectEqual(.created, try test_create(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":1}}", &session));
+    var session: CreatedSession = undefined;
+    try testing.expectEqual(.created, try createSession(&fixture, "acme", "{\"function\":\"double\",\"event\":{\"n\":1}}", &session));
     var capture: Capture = undefined;
     capture.init();
     defer capture.deinit();
-    try testing.expectEqual(.switching_protocols, try test_connect(&fixture, "acme", &session, &session.token, &capture));
+    try testing.expectEqual(.switching_protocols, try connectSession(&fixture, "acme", &session, &session.token, &capture));
     // A close frame from the client is echoed; the socket then closes.
     const close_frame = [_]u8{ 0x88, 0x82, 0, 0, 0, 0, 0x03, 0xe8 };
     const h = capture.stream.handler.?;

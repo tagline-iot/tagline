@@ -72,24 +72,24 @@ const Mic = crypto.Mic;
 const Compute = fn (*const Key, u32, u32, []const u8) @import("compat").Result([4]u8, Mic.Error);
 const Verify = fn (*const Key, u32, u32, []const u8, []const u8) @import("compat").Result(void, Mic.Error);
 
-fn test_key(comptime text: []const u8) Key {
+fn keyOfHex(comptime text: []const u8) Key {
     return Key.ofString(&hex(text)).ok;
 }
 
-const test_dev_addr: u32 = 0x01020304;
+const sample_dev_addr: u32 = 0x01020304;
 
 fn checkVector(compute: Compute, verify_fn: Verify, nwk_s_key: Key, fcnt: u32, message: []const u8, expected: []const u8) !void {
-    try std.testing.expectEqualSlices(u8, expected, &compute(&nwk_s_key, test_dev_addr, fcnt, message).ok);
-    try std.testing.expect(verify_fn(&nwk_s_key, test_dev_addr, fcnt, expected, message).isOk());
+    try std.testing.expectEqualSlices(u8, expected, &compute(&nwk_s_key, sample_dev_addr, fcnt, message).ok);
+    try std.testing.expect(verify_fn(&nwk_s_key, sample_dev_addr, fcnt, expected, message).isOk());
 }
 
 test "test_vectors" {
     // Pigeon test_main.c, test_data_mic_10x, ChirpStack cross-implementation KATs.
-    try checkVector(Mic.dataUplink, Mic.verifyUplink, test_key("02020202020202020202020202020202"), 1, &hex("400403020180010001a694642615"), &hex("d6c3b582"));
-    try checkVector(Mic.dataUplink, Mic.verifyUplink, test_key("01010101010101010101010101010101"), 0, &hex("4004030201030000020305016a3798f5"), &hex("b64dc039"));
+    try checkVector(Mic.dataUplink, Mic.verifyUplink, keyOfHex("02020202020202020202020202020202"), 1, &hex("400403020180010001a694642615"), &hex("d6c3b582"));
+    try checkVector(Mic.dataUplink, Mic.verifyUplink, keyOfHex("01010101010101010101010101010101"), 0, &hex("4004030201030000020305016a3798f5"), &hex("b64dc039"));
     // TS001 section 4.4, OpenSSL AES-128-CMAC over
     // 49000000000104030201010023f1000e | 600403020180010001a694642615.
-    try checkVector(Mic.dataDownlink, Mic.verifyDownlink, test_key("02020202020202020202020202020202"), 0xf1230001, &hex("600403020180010001a694642615"), &hex("2f15fbe5"));
+    try checkVector(Mic.dataDownlink, Mic.verifyDownlink, keyOfHex("02020202020202020202020202020202"), 0xf1230001, &hex("600403020180010001a694642615"), &hex("2f15fbe5"));
 }
 
 fn flipBit(comptime n: usize, bytes: [n]u8, bit: usize) [n]u8 {
@@ -103,33 +103,33 @@ fn expectMismatch(result: @import("compat").Result(void, Mic.Error)) !void {
 }
 
 test "test_mutations" {
-    const nwk_s_key = test_key("02020202020202020202020202020202");
+    const nwk_s_key = keyOfHex("02020202020202020202020202020202");
     const fcnt: u32 = 1;
     const message = hex("400403020180010001a694642615");
     const mic = hex("d6c3b582");
     for (0..8 * message.len) |bit| {
-        try expectMismatch(Mic.verifyUplink(&nwk_s_key, test_dev_addr, fcnt, &mic, &flipBit(message.len, message, bit)));
+        try expectMismatch(Mic.verifyUplink(&nwk_s_key, sample_dev_addr, fcnt, &mic, &flipBit(message.len, message, bit)));
     }
     for (0..32) |bit| {
         const mask = @as(u32, 1) << @intCast(bit);
-        try expectMismatch(Mic.verifyUplink(&nwk_s_key, test_dev_addr, fcnt ^ mask, &mic, &message));
-        try expectMismatch(Mic.verifyUplink(&nwk_s_key, test_dev_addr ^ mask, fcnt, &mic, &message));
-        try expectMismatch(Mic.verifyUplink(&nwk_s_key, test_dev_addr, fcnt, &flipBit(4, mic, bit), &message));
+        try expectMismatch(Mic.verifyUplink(&nwk_s_key, sample_dev_addr, fcnt ^ mask, &mic, &message));
+        try expectMismatch(Mic.verifyUplink(&nwk_s_key, sample_dev_addr ^ mask, fcnt, &mic, &message));
+        try expectMismatch(Mic.verifyUplink(&nwk_s_key, sample_dev_addr, fcnt, &flipBit(4, mic, bit), &message));
     }
-    try expectMismatch(Mic.verifyDownlink(&nwk_s_key, test_dev_addr, fcnt, &mic, &message));
+    try expectMismatch(Mic.verifyDownlink(&nwk_s_key, sample_dev_addr, fcnt, &mic, &message));
 }
 
 test "test_lengths" {
-    const nwk_s_key = test_key("02020202020202020202020202020202");
+    const nwk_s_key = keyOfHex("02020202020202020202020202020202");
     const zeros: [256]u8 = @splat(0);
     for ([_]usize{ 0, 3, 5 }) |length| {
-        const r = Mic.verifyUplink(&nwk_s_key, test_dev_addr, 1, zeros[0..length], "");
+        const r = Mic.verifyUplink(&nwk_s_key, sample_dev_addr, 1, zeros[0..length], "");
         try std.testing.expectEqual(length, r.err.invalid_mic_length.length);
     }
     const max_message = zeros[0..255];
-    const mic = Mic.dataUplink(&nwk_s_key, test_dev_addr, 1, max_message).ok;
-    try std.testing.expect(Mic.verifyUplink(&nwk_s_key, test_dev_addr, 1, &mic, max_message).isOk());
+    const mic = Mic.dataUplink(&nwk_s_key, sample_dev_addr, 1, max_message).ok;
+    try std.testing.expect(Mic.verifyUplink(&nwk_s_key, sample_dev_addr, 1, &mic, max_message).isOk());
     const oversized = zeros[0..256];
-    try std.testing.expectEqual(@as(usize, 256), Mic.dataUplink(&nwk_s_key, test_dev_addr, 1, oversized).err.message_too_long.length);
-    try std.testing.expectEqual(@as(usize, 256), Mic.verifyUplink(&nwk_s_key, test_dev_addr, 1, zeros[0..4], oversized).err.message_too_long.length);
+    try std.testing.expectEqual(@as(usize, 256), Mic.dataUplink(&nwk_s_key, sample_dev_addr, 1, oversized).err.message_too_long.length);
+    try std.testing.expectEqual(@as(usize, 256), Mic.verifyUplink(&nwk_s_key, sample_dev_addr, 1, zeros[0..4], oversized).err.message_too_long.length);
 }

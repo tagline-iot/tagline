@@ -2018,23 +2018,19 @@ pub const PayloadBinding = struct {
 
 // Port of test/lns_store/management_test.ml.
 const testing = std.testing;
-const test_Db = @import("../../../lib/db/lns_storage.zig").Db;
 const support = @import("test/support.zig");
-const test_Error = Error;
-const test_Tenant = Tenant;
-const test_Applications = Applications;
-const test_revision = support.revision;
-const test_count = support.count;
-const test_id = support.resourceId;
+const revisionOf = support.revision;
+const rowCount = support.count;
+const idOf = support.resourceId;
 const alpha = support.tenant("alpha");
 const beta = support.tenant("beta");
 const third = support.tenant("third");
-const revision_one = test_revision(1);
-const test_gateway = support.eui("00112233445566aa");
+const revision_one = revisionOf(1);
+const sample_gateway = support.eui("00112233445566aa");
 /// Tables whose rows exist only with a row of a reported kind.
 const implied_dependents = [_][]const u8{ "gateway_status", "device_activations", "uplink_receptions", "uplink_payload_refs", "application_events", "downlink_attempts", "payload_bindings" };
 
-fn errorText(buf: []u8, e: test_Error) []const u8 {
+fn errorText(buf: []u8, e: Error) []const u8 {
     return switch (e) {
         .not_found => "Not_found",
         .conflict => |c| std.fmt.bufPrint(buf, "Conflict {d}", .{c.current_revision.toInt64()}) catch unreachable,
@@ -2081,8 +2077,8 @@ fn check(label: []const u8, passed: bool) !void {
     }
 }
 
-const test_context: Context = .{
-    .key_id = test_id("operator-key"),
+const tenant_context: Context = .{
+    .key_id = idOf("operator-key"),
     .request_id = "request-001",
     .correlation_id = support.parse(domain.CorrelationId.ofInt64(1)),
     .now_ms = 1_700_000_000_321,
@@ -2090,11 +2086,11 @@ const test_context: Context = .{
 
 const fingerprint_a: [32]u8 = @splat('a');
 const fingerprint_b: [32]u8 = @splat('b');
-const test_idem: Idempotency = .{ .key = "create-1", .fingerprint = &fingerprint_a };
+const create_idempotency: Idempotency = .{ .key = "create-1", .fingerprint = &fingerprint_a };
 
-const provision: test_Tenant.Bootstrap = .{
+const provision: Tenant.Bootstrap = .{
     .name = "Alpha",
-    .gateway_eui = test_gateway,
+    .gateway_eui = sample_gateway,
     .gateway_name = "Alpha gateway",
     .net_id = "000000",
 };
@@ -2119,7 +2115,7 @@ const Fixture = struct {
     }
 };
 
-fn application(name: []const u8) test_Applications.Write {
+fn application(name: []const u8) Applications.Write {
     return .{ .name = name, .description = null, .enabled = true };
 }
 
@@ -2131,34 +2127,34 @@ test "lns_store management bootstrap" {
     {
         var db = try support.openDb(f.tmp.path);
         defer db.close();
-        const provisioned = try ok("bootstrap", test_Tenant.bootstrap(&db, arena, alpha, test_context, test_idem, provision));
+        const provisioned = try ok("bootstrap", Tenant.bootstrap(&db, arena, alpha, tenant_context, create_idempotency, provision));
         const profile = try ok("profile", DeviceProfiles.get(&db, arena, alpha, provisioned.device_profile_id));
         try check("published Class A OTAA profile", std.mem.eql(u8, profile.device_class, "A") and
             std.mem.eql(u8, profile.activation_mode, "OTAA") and profile.published_at != null);
         const policy = try ok("policy", NetworkPolicies.get(&db, arena, alpha, provisioned.network_policy_id));
         try check("EU868 defaults", std.mem.eql(u8, policy.region, "EU868") and policy.rx2_frequency_hz == 869525000);
-        try check("bootstrap audit count", 7 == try test_count(&db, "audit_events", alpha));
+        try check("bootstrap audit count", 7 == try rowCount(&db, "audit_events", alpha));
         var third_provision = provision;
         third_provision.name = "Third";
-        try expectError("duplicate gateway rolls back bootstrap", "Already_exists", test_Tenant.bootstrap(&db, arena, third, test_context, test_idem, third_provision));
+        try expectError("duplicate gateway rolls back bootstrap", "Already_exists", Tenant.bootstrap(&db, arena, third, tenant_context, create_idempotency, third_provision));
         for ([_][]const u8{ "tenants", "areas", "device_groups", "network_policies", "applications", "device_profiles", "gateways", "command_results", "audit_events" }) |table| {
-            if (0 != try test_count(&db, table, third)) {
+            if (0 != try rowCount(&db, table, third)) {
                 std.debug.print("bootstrap rollback {s}\n", .{table});
                 return error.TestUnexpectedResult;
             }
         }
-        try expectError("policy with dependents", "Resource_in_use", NetworkPolicies.delete(&db, arena, alpha, test_context, provisioned.network_policy_id, revision_one));
-        try check("failed delete emits no audit", 7 == try test_count(&db, "audit_events", alpha));
-        _ = try ok("update bootstrapped tenant", test_Tenant.update(&db, arena, alpha, test_context, revision_one, .{ .name = "Changed", .enabled = false }));
+        try expectError("policy with dependents", "Resource_in_use", NetworkPolicies.delete(&db, arena, alpha, tenant_context, provisioned.network_policy_id, revision_one));
+        try check("failed delete emits no audit", 7 == try rowCount(&db, "audit_events", alpha));
+        _ = try ok("update bootstrapped tenant", Tenant.update(&db, arena, alpha, tenant_context, revision_one, .{ .name = "Changed", .enabled = false }));
     }
     {
         var db = try support.openDb(f.tmp.path);
         defer db.close();
-        const replay = try ok("bootstrap replay after restart", test_Tenant.bootstrap(&db, arena, alpha, test_context, test_idem, provision));
-        try check("bootstrap gateway replay", replay.gateway_eui.eql(test_gateway));
-        const row = try ok("bootstrap snapshot", test_Tenant.createdRow(arena, replay.tenant));
+        const replay = try ok("bootstrap replay after restart", Tenant.bootstrap(&db, arena, alpha, tenant_context, create_idempotency, provision));
+        try check("bootstrap gateway replay", replay.gateway_eui.eql(sample_gateway));
+        const row = try ok("bootstrap snapshot", Tenant.createdRow(arena, replay.tenant));
         try check("bootstrap keeps original tenant", std.mem.eql(u8, row.name, "Alpha") and row.enabled and row.revision.eql(revision_one));
-        try check("bootstrap replay emits no audit", 8 == try test_count(&db, "audit_events", alpha));
+        try check("bootstrap replay emits no audit", 8 == try rowCount(&db, "audit_events", alpha));
     }
 }
 
@@ -2170,45 +2166,45 @@ test "lns_store management crud" {
     const original = blk: {
         var db = try support.openDb(f.tmp.path);
         defer db.close();
-        _ = try ok("tenant alpha", test_Tenant.create(&db, arena, alpha, test_context, null, .{ .name = "Alpha", .enabled = true }));
-        _ = try ok("tenant beta", test_Tenant.create(&db, arena, beta, test_context, null, .{ .name = "Beta", .enabled = true }));
-        const created = try ok("create application", test_Applications.create(&db, arena, alpha, test_context, test_idem, test_id("app"), application("App")));
-        const initial = try ok("initial snapshot", test_Applications.createdRow(arena, created));
-        const current = try ok("initial row", test_Applications.get(&db, arena, alpha, created.id));
+        _ = try ok("tenant alpha", Tenant.create(&db, arena, alpha, tenant_context, null, .{ .name = "Alpha", .enabled = true }));
+        _ = try ok("tenant beta", Tenant.create(&db, arena, beta, tenant_context, null, .{ .name = "Beta", .enabled = true }));
+        const created = try ok("create application", Applications.create(&db, arena, alpha, tenant_context, create_idempotency, idOf("app"), application("App")));
+        const initial = try ok("initial snapshot", Applications.createdRow(arena, created));
+        const current = try ok("initial row", Applications.get(&db, arena, alpha, created.id));
         try check("snapshot includes database timestamps", std.mem.eql(u8, initial.created_at, current.created_at) and
             std.mem.eql(u8, initial.updated_at, current.updated_at));
-        try expectError("cross-tenant get", "Not_found", test_Applications.get(&db, arena, beta, created.id));
-        try expectError("cross-tenant update", "Not_found", test_Applications.update(&db, arena, beta, test_context, created.id, revision_one, application("Other")));
-        const updated = try ok("CAS update", test_Applications.update(&db, arena, alpha, test_context, created.id, revision_one, application("Updated")));
+        try expectError("cross-tenant get", "Not_found", Applications.get(&db, arena, beta, created.id));
+        try expectError("cross-tenant update", "Not_found", Applications.update(&db, arena, beta, tenant_context, created.id, revision_one, application("Other")));
+        const updated = try ok("CAS update", Applications.update(&db, arena, alpha, tenant_context, created.id, revision_one, application("Updated")));
         try check("revision increment", updated.toInt64() == 2);
-        const replay = try ok("replay after update", test_Applications.create(&db, arena, alpha, test_context, test_idem, created.id, application("App")));
-        const snapshot = try ok("snapshot after update", test_Applications.createdRow(arena, replay));
+        const replay = try ok("replay after update", Applications.create(&db, arena, alpha, tenant_context, create_idempotency, created.id, application("App")));
+        const snapshot = try ok("snapshot after update", Applications.createdRow(arena, replay));
         try check("replay retains initial revision and name", snapshot.revision.eql(revision_one) and std.mem.eql(u8, snapshot.name, "App"));
-        try expectError("stale update", "Conflict 2", test_Applications.update(&db, arena, alpha, test_context, created.id, revision_one, application("Stale")));
-        try expectError("stale delete", "Conflict 2", test_Applications.delete(&db, arena, alpha, test_context, created.id, revision_one));
-        const row = try ok("read updated", test_Applications.get(&db, arena, alpha, created.id));
+        try expectError("stale update", "Conflict 2", Applications.update(&db, arena, alpha, tenant_context, created.id, revision_one, application("Stale")));
+        try expectError("stale delete", "Conflict 2", Applications.delete(&db, arena, alpha, tenant_context, created.id, revision_one));
+        const row = try ok("read updated", Applications.get(&db, arena, alpha, created.id));
         try check("stale update leaves row intact", std.mem.eql(u8, row.name, "Updated"));
-        try check("failed CAS emits no audit", 3 == try test_count(&db, "audit_events", alpha));
-        _ = try ok("delete application", test_Applications.delete(&db, arena, alpha, test_context, created.id, updated));
+        try check("failed CAS emits no audit", 3 == try rowCount(&db, "audit_events", alpha));
+        _ = try ok("delete application", Applications.delete(&db, arena, alpha, tenant_context, created.id, updated));
         break :blk created;
     };
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    const replay = try ok("replay after delete and restart", test_Applications.create(&db, arena, alpha, test_context, test_idem, test_id("would-be-new"), application("App")));
+    const replay = try ok("replay after delete and restart", Applications.create(&db, arena, alpha, tenant_context, create_idempotency, idOf("would-be-new"), application("App")));
     try check("same receipt", replay.id.eql(original.id) and replay.revision.eql(original.revision));
-    const snapshot = try ok("snapshot after deletion", test_Applications.createdRow(arena, replay));
+    const snapshot = try ok("snapshot after deletion", Applications.createdRow(arena, replay));
     try check("restart preserves original response", std.mem.eql(u8, snapshot.name, "App") and snapshot.revision.eql(revision_one));
-    try check("replay leaves row deleted", 0 == try test_count(&db, "applications", alpha));
-    const changed: Idempotency = .{ .key = test_idem.key, .fingerprint = &fingerprint_b };
-    try expectError("changed request before expiry", "Idempotency_key_reused", test_Applications.create(&db, arena, alpha, test_context, changed, test_id("new-app"), application("New")));
-    _ = try ok("other tenant can reuse key", test_Applications.create(&db, arena, beta, test_context, test_idem, test_id("beta-app"), application("App")));
-    var later = test_context;
+    try check("replay leaves row deleted", 0 == try rowCount(&db, "applications", alpha));
+    const changed: Idempotency = .{ .key = create_idempotency.key, .fingerprint = &fingerprint_b };
+    try expectError("changed request before expiry", "Idempotency_key_reused", Applications.create(&db, arena, alpha, tenant_context, changed, idOf("new-app"), application("New")));
+    _ = try ok("other tenant can reuse key", Applications.create(&db, arena, beta, tenant_context, create_idempotency, idOf("beta-app"), application("App")));
+    var later = tenant_context;
     later.now_ms += 86_400_000;
-    const fresh = try ok("key expires at 24 hours", test_Applications.create(&db, arena, alpha, later, changed, test_id("new-app"), application("New")));
-    try check("new receipt", fresh.id.eql(test_id("new-app")));
+    const fresh = try ok("key expires at 24 hours", Applications.create(&db, arena, alpha, later, changed, idOf("new-app"), application("New")));
+    try check("new receipt", fresh.id.eql(idOf("new-app")));
 }
 
-fn test_names(arena: std.mem.Allocator, page_result: anytype) ![]const []const u8 {
+fn pageNames(arena: std.mem.Allocator, page_result: anytype) ![]const []const u8 {
     const out = try arena.alloc([]const u8, page_result.items.len);
     for (out, page_result.items) |*n, row| n.* = row.name;
     return out;
@@ -2228,22 +2224,22 @@ test "lns_store management pages" {
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    _ = try ok("create tenant", test_Tenant.create(&db, arena, alpha, test_context, null, .{ .name = "Alpha", .enabled = true }));
-    _ = try ok("create tenant", test_Tenant.create(&db, arena, beta, test_context, null, .{ .name = "Beta", .enabled = true }));
+    _ = try ok("create tenant", Tenant.create(&db, arena, alpha, tenant_context, null, .{ .name = "Alpha", .enabled = true }));
+    _ = try ok("create tenant", Tenant.create(&db, arena, beta, tenant_context, null, .{ .name = "Beta", .enabled = true }));
     for ([_][]const u8{ "b", "d", "f" }) |name|
-        _ = try ok("application for pagination", test_Applications.create(&db, arena, alpha, test_context, null, test_id(name), application(name)));
-    const first = try ok("first page", test_Applications.list(&db, arena, alpha, .{ .limit = 1 }));
+        _ = try ok("application for pagination", Applications.create(&db, arena, alpha, tenant_context, null, idOf(name), application(name)));
+    const first = try ok("first page", Applications.list(&db, arena, alpha, .{ .limit = 1 }));
     const cursor = first.next_cursor.?;
-    try expectNames("first page contains b", try test_names(arena, first), &.{"b"});
+    try expectNames("first page contains b", try pageNames(arena, first), &.{"b"});
     for ([_][]const u8{ "a", "e" }) |name|
-        _ = try ok("application for pagination", test_Applications.create(&db, arena, alpha, test_context, null, test_id(name), application(name)));
-    const next = try ok("continue after inserts", test_Applications.list(&db, arena, alpha, .{ .limit = 100, .cursor = cursor }));
-    try expectNames("keyset remains stable across inserts", try test_names(arena, next), &.{ "d", "e", "f" });
+        _ = try ok("application for pagination", Applications.create(&db, arena, alpha, tenant_context, null, idOf(name), application(name)));
+    const next = try ok("continue after inserts", Applications.list(&db, arena, alpha, .{ .limit = 100, .cursor = cursor }));
+    try expectNames("keyset remains stable across inserts", try pageNames(arena, next), &.{ "d", "e", "f" });
     try check("keyset last page", next.next_cursor == null);
-    try expectError("cross-tenant cursor", "Invalid_input", test_Applications.list(&db, arena, beta, .{ .cursor = cursor }));
+    try expectError("cross-tenant cursor", "Invalid_input", Applications.list(&db, arena, beta, .{ .cursor = cursor }));
     try expectError("cross-repository cursor", "Invalid_input", Areas.list(&db, arena, alpha, .{ .cursor = cursor }));
-    try expectError("limit zero", "Invalid_input", test_Applications.list(&db, arena, alpha, .{ .limit = 0 }));
-    try expectError("limit > 100", "Invalid_input", test_Applications.list(&db, arena, alpha, .{ .limit = 101 }));
+    try expectError("limit zero", "Invalid_input", Applications.list(&db, arena, alpha, .{ .limit = 0 }));
+    try expectError("limit > 100", "Invalid_input", Applications.list(&db, arena, alpha, .{ .limit = 101 }));
 }
 
 test "lns_store management keys" {
@@ -2253,9 +2249,9 @@ test "lns_store management keys" {
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    _ = try ok("tenant", test_Tenant.create(&db, arena, alpha, test_context, null, .{ .name = "Alpha", .enabled = true }));
+    _ = try ok("tenant", Tenant.create(&db, arena, alpha, tenant_context, null, .{ .name = "Alpha", .enabled = true }));
     const secret_hash = "fake\x00hash";
-    const key = try ok("key creation", ApiKeys.create(&db, arena, alpha, test_context, null, test_id("service-key"), .{
+    const key = try ok("key creation", ApiKeys.create(&db, arena, alpha, tenant_context, null, idOf("service-key"), .{
         .user_id = null,
         .name = "Service",
         .key_prefix = "service-prefix",
@@ -2280,10 +2276,10 @@ test "lns_store management keys" {
         , rows.columnText(2));
         try check("audit includes request and key ID with field names only", !try rows.next());
     }
-    const rev = try ok("revoke key", ApiKeys.revokeKey(&db, arena, alpha, test_context, key.id, key.revision));
+    const rev = try ok("revoke key", ApiKeys.revokeKey(&db, arena, alpha, tenant_context, key.id, key.revision));
     try check("revoke bumps revision", rev.toInt64() == 2);
-    _ = try ok("repeat revoke", ApiKeys.revokeKey(&db, arena, alpha, test_context, key.id, key.revision));
-    try check("one revoke audit", 3 == try test_count(&db, "audit_events", alpha));
+    _ = try ok("repeat revoke", ApiKeys.revokeKey(&db, arena, alpha, tenant_context, key.id, key.revision));
+    try check("one revoke audit", 3 == try rowCount(&db, "audit_events", alpha));
 }
 
 test "lns_store management operator pages" {
@@ -2294,7 +2290,7 @@ test "lns_store management operator pages" {
     var db = try support.openDb(f.tmp.path);
     defer db.close();
     for ([_]domain.TenantId{ third, beta, alpha }) |t|
-        _ = try ok("create tenant", test_Tenant.create(&db, arena, t, test_context, null, .{ .name = t.toString(), .enabled = true }));
+        _ = try ok("create tenant", Tenant.create(&db, arena, t, tenant_context, null, .{ .name = t.toString(), .enabled = true }));
     const ids = struct {
         fn of(a: std.mem.Allocator, page_result: anytype) ![]const []const u8 {
             const out = try a.alloc([]const u8, page_result.items.len);
@@ -2302,16 +2298,16 @@ test "lns_store management operator pages" {
             return out;
         }
     }.of;
-    const first = try ok("operator first page", test_Tenant.listAll(&db, arena, .{ .limit = 1 }));
+    const first = try ok("operator first page", Tenant.listAll(&db, arena, .{ .limit = 1 }));
     try expectNames("operator first tenant", try ids(arena, first), &.{"alpha"});
     const cursor = first.next_cursor.?;
-    const next = try ok("operator next page", test_Tenant.listAll(&db, arena, .{ .limit = 2, .cursor = cursor }));
+    const next = try ok("operator next page", Tenant.listAll(&db, arena, .{ .limit = 2, .cursor = cursor }));
     try expectNames("operator sees remaining tenants", try ids(arena, next), &.{ "beta", "third" });
     try check("operator last page", next.next_cursor == null);
-    const scoped = try ok("tenant scoped list", test_Tenant.list(&db, arena, beta, .{}));
+    const scoped = try ok("tenant scoped list", Tenant.list(&db, arena, beta, .{}));
     try expectNames("scoped list sees only its tenant", try ids(arena, scoped), &.{"beta"});
-    try expectError("operator cursor rejected for scoped list", "Invalid_input", test_Tenant.list(&db, arena, alpha, .{ .cursor = cursor }));
-    try expectError("operator list rejects invalid limit", "Invalid_input", test_Tenant.listAll(&db, arena, .{ .limit = 101 }));
+    try expectError("operator cursor rejected for scoped list", "Invalid_input", Tenant.list(&db, arena, alpha, .{ .cursor = cursor }));
+    try expectError("operator list rejects invalid limit", "Invalid_input", Tenant.listAll(&db, arena, .{ .limit = 101 }));
 }
 
 test "lns_store management delete cleanup" {
@@ -2321,45 +2317,45 @@ test "lns_store management delete cleanup" {
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    const boot = try ok("bootstrap for cleanup", test_Tenant.bootstrap(&db, arena, alpha, test_context, null, provision));
+    const boot = try ok("bootstrap for cleanup", Tenant.bootstrap(&db, arena, alpha, tenant_context, null, provision));
     try db.exec("INSERT INTO application_events (tenant_id, sequence, application_id, " ++
         "correlation_id, event_type, payload_json)\n" ++
         "           VALUES ('alpha', 1, 'alpha-app', 1, 'uplink', '{}')");
     try db.exec("INSERT INTO gateway_status (tenant_id, gateway_eui, gps_locked)\n" ++
         "           VALUES ('alpha', '00112233445566aa', 0)");
     const ops = struct {
-        fn deleteApplication(d: *test_Db, a: std.mem.Allocator, app: domain.ResourceId) Result(void, test_Error) {
-            return test_Applications.delete(d, a, alpha, test_context, app, revision_one);
+        fn deleteApplication(d: *Db, a: std.mem.Allocator, app: domain.ResourceId) Result(void, Error) {
+            return Applications.delete(d, a, alpha, tenant_context, app, revision_one);
         }
-        fn deleteGateway(d: *test_Db, a: std.mem.Allocator) Result(void, test_Error) {
-            return Gateways.delete(d, a, alpha, test_context, test_gateway, revision_one);
+        fn deleteGateway(d: *Db, a: std.mem.Allocator) Result(void, Error) {
+            return Gateways.delete(d, a, alpha, tenant_context, sample_gateway, revision_one);
         }
     };
     try expectError("profile still blocks application deletion", "Resource_in_use", ops.deleteApplication(&db, arena, boot.application_id));
-    try check("blocked delete rolls back event cleanup", 1 == try test_count(&db, "application_events", alpha));
-    _ = try ok("remove profile", DeviceProfiles.delete(&db, arena, alpha, test_context, boot.device_profile_id, revision_one));
+    try check("blocked delete rolls back event cleanup", 1 == try rowCount(&db, "application_events", alpha));
+    _ = try ok("remove profile", DeviceProfiles.delete(&db, arena, alpha, tenant_context, boot.device_profile_id, revision_one));
     try db.exec("CREATE TEMP TRIGGER reject_delete_audit BEFORE INSERT ON audit_events\n" ++
         "           WHEN NEW.action = 'delete' BEGIN SELECT RAISE(ABORT, 'test " ++
         "failure'); END");
     try expectError("gateway audit failure", "Unavailable", ops.deleteGateway(&db, arena));
     try expectError("application audit failure", "Unavailable", ops.deleteApplication(&db, arena, boot.application_id));
     for ([_][]const u8{ "gateways", "gateway_status", "applications", "application_events" }) |table| {
-        if (1 != try test_count(&db, table, alpha)) {
+        if (1 != try rowCount(&db, table, alpha)) {
             std.debug.print("audit failure rolls back {s}\n", .{table});
             return error.TestUnexpectedResult;
         }
     }
-    try check("failed deletions add no audit", 8 == try test_count(&db, "audit_events", alpha));
+    try check("failed deletions add no audit", 8 == try rowCount(&db, "audit_events", alpha));
     try db.exec("DROP TRIGGER reject_delete_audit");
     _ = try ok("delete gateway and status", ops.deleteGateway(&db, arena));
     _ = try ok("delete application and retained events", ops.deleteApplication(&db, arena, boot.application_id));
     for ([_][]const u8{ "gateways", "gateway_status", "applications", "application_events" }) |table| {
-        if (0 != try test_count(&db, table, alpha)) {
+        if (0 != try rowCount(&db, table, alpha)) {
             std.debug.print("successful delete removes {s}\n", .{table});
             return error.TestUnexpectedResult;
         }
     }
-    try check("successful deletes audited", 10 == try test_count(&db, "audit_events", alpha));
+    try check("successful deletes audited", 10 == try rowCount(&db, "audit_events", alpha));
 }
 
 test "lns_store management tenant dependents" {
@@ -2370,29 +2366,29 @@ test "lns_store management tenant dependents" {
     var db = try support.openDb(f.tmp.path);
     defer db.close();
     const kinds = struct {
-        fn of(d: *test_Db, a: std.mem.Allocator, at: Context) ![]const u8 {
+        fn of(d: *Db, a: std.mem.Allocator, at: Context) ![]const u8 {
             var out: std.ArrayList([]const u8) = .empty;
-            for (try test_Tenant.dependents(d, a, alpha, at)) |dependent| try out.append(a, dependent.resource);
+            for (try Tenant.dependents(d, a, alpha, at)) |dependent| try out.append(a, dependent.resource);
             return std.mem.join(a, " ", out.items);
         }
     };
-    const boot = try ok("bootstrap", test_Tenant.bootstrap(&db, arena, alpha, test_context, test_idem, provision));
-    try expectError("contents block deletion", "Resource_in_use", test_Tenant.delete(&db, arena, alpha, test_context, revision_one));
-    try std.testing.expectEqualStrings("network_policy area gateway application device_group device_profile command_result", try kinds.of(&db, arena, test_context));
+    const boot = try ok("bootstrap", Tenant.bootstrap(&db, arena, alpha, tenant_context, create_idempotency, provision));
+    try expectError("contents block deletion", "Resource_in_use", Tenant.delete(&db, arena, alpha, tenant_context, revision_one));
+    try std.testing.expectEqualStrings("network_policy area gateway application device_group device_profile command_result", try kinds.of(&db, arena, tenant_context));
 
-    _ = try ok("gateway", Gateways.delete(&db, arena, alpha, test_context, test_gateway, revision_one));
-    _ = try ok("profile", DeviceProfiles.delete(&db, arena, alpha, test_context, boot.device_profile_id, revision_one));
-    _ = try ok("group", DeviceGroups.delete(&db, arena, alpha, test_context, boot.device_group_id, revision_one));
-    _ = try ok("application", test_Applications.delete(&db, arena, alpha, test_context, boot.application_id, revision_one));
-    _ = try ok("area", Areas.delete(&db, arena, alpha, test_context, boot.area_id, revision_one));
-    _ = try ok("policy", NetworkPolicies.delete(&db, arena, alpha, test_context, boot.network_policy_id, revision_one));
-    try expectError("the replayable create blocks deletion", "Resource_in_use", test_Tenant.delete(&db, arena, alpha, test_context, revision_one));
-    try std.testing.expectEqualStrings("command_result", try kinds.of(&db, arena, test_context));
+    _ = try ok("gateway", Gateways.delete(&db, arena, alpha, tenant_context, sample_gateway, revision_one));
+    _ = try ok("profile", DeviceProfiles.delete(&db, arena, alpha, tenant_context, boot.device_profile_id, revision_one));
+    _ = try ok("group", DeviceGroups.delete(&db, arena, alpha, tenant_context, boot.device_group_id, revision_one));
+    _ = try ok("application", Applications.delete(&db, arena, alpha, tenant_context, boot.application_id, revision_one));
+    _ = try ok("area", Areas.delete(&db, arena, alpha, tenant_context, boot.area_id, revision_one));
+    _ = try ok("policy", NetworkPolicies.delete(&db, arena, alpha, tenant_context, boot.network_policy_id, revision_one));
+    try expectError("the replayable create blocks deletion", "Resource_in_use", Tenant.delete(&db, arena, alpha, tenant_context, revision_one));
+    try std.testing.expectEqualStrings("command_result", try kinds.of(&db, arena, tenant_context));
 
-    var later = test_context;
+    var later = tenant_context;
     later.now_ms += 86_400_000;
     try std.testing.expectEqualStrings("", try kinds.of(&db, arena, later));
-    _ = try ok("deletion after the replay window", test_Tenant.delete(&db, arena, alpha, later, revision_one));
+    _ = try ok("deletion after the replay window", Tenant.delete(&db, arena, alpha, later, revision_one));
 }
 
 test "lns_store management tenant dependents cover the schema" {
@@ -2410,7 +2406,7 @@ test "lns_store management tenant dependents cover the schema" {
         const known = std.mem.eql(u8, table, "command_results") or
             for (implied_dependents) |name| {
                 if (std.mem.eql(u8, table, name)) break true;
-            } else for (test_Tenant.dependent_kinds) |kind| {
+            } else for (Tenant.dependent_kinds) |kind| {
                 if (std.mem.eql(u8, table, kind.table)) break true;
             } else false;
         if (!known) {
@@ -2418,7 +2414,7 @@ test "lns_store management tenant dependents cover the schema" {
             return error.TestUnexpectedResult;
         }
     }
-    try std.testing.expectEqual(1 + implied_dependents.len + test_Tenant.dependent_kinds.len, tables);
+    try std.testing.expectEqual(1 + implied_dependents.len + Tenant.dependent_kinds.len, tables);
 }
 
 test "lns_store management legacy receipt" {
@@ -2428,16 +2424,16 @@ test "lns_store management legacy receipt" {
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    _ = try ok("legacy tenant", test_Tenant.create(&db, arena, alpha, test_context, null, .{ .name = "Alpha", .enabled = true }));
-    _ = try ok("seed command result", test_Applications.create(&db, arena, alpha, test_context, test_idem, test_id("app"), application("App")));
+    _ = try ok("legacy tenant", Tenant.create(&db, arena, alpha, tenant_context, null, .{ .name = "Alpha", .enabled = true }));
+    _ = try ok("seed command result", Applications.create(&db, arena, alpha, tenant_context, create_idempotency, idOf("app"), application("App")));
     try db.exec(
         \\UPDATE command_results SET result_json = '["app","1"]'
         \\          WHERE tenant_id = 'alpha' AND message_type = 'applications.create'
     );
-    const receipt = try ok("legacy replay retains id and revision", test_Applications.create(&db, arena, alpha, test_context, test_idem, test_id("app"), application("App")));
-    try check("legacy receipt identity", receipt.id.eql(test_id("app")) and receipt.revision.eql(revision_one));
-    try expectError("legacy response snapshot is unavailable", "Unavailable", test_Applications.createdRow(arena, receipt));
-    try check("legacy replay writes no audit", 2 == try test_count(&db, "audit_events", alpha));
+    const receipt = try ok("legacy replay retains id and revision", Applications.create(&db, arena, alpha, tenant_context, create_idempotency, idOf("app"), application("App")));
+    try check("legacy receipt identity", receipt.id.eql(idOf("app")) and receipt.revision.eql(revision_one));
+    try expectError("legacy response snapshot is unavailable", "Unavailable", Applications.createdRow(arena, receipt));
+    try check("legacy replay writes no audit", 2 == try rowCount(&db, "audit_events", alpha));
 }
 
 test "lns_store management snapshot redaction" {
@@ -2447,8 +2443,8 @@ test "lns_store management snapshot redaction" {
     const arena = f.arena();
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    _ = try ok("tenant", test_Tenant.create(&db, arena, alpha, test_context, null, .{ .name = "Alpha", .enabled = true }));
-    const user = try ok("create user", Users.create(&db, arena, alpha, test_context, test_idem, test_id("user"), .{
+    _ = try ok("tenant", Tenant.create(&db, arena, alpha, tenant_context, null, .{ .name = "Alpha", .enabled = true }));
+    const user = try ok("create user", Users.create(&db, arena, alpha, tenant_context, create_idempotency, idOf("user"), .{
         .email = "user@example.test",
         .display_name = null,
         .password_hash = "test-verifier",
