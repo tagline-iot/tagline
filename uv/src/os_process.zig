@@ -177,6 +177,33 @@ pub fn isOpen(fd: Descriptor) bool {
     return true;
 }
 
+/// Takes the POSIX record lock on the whole of a file opened for writing,
+/// as `lockf(F_TLOCK)` at offset 0: false when another process holds it.
+/// The lock ends with `unlockFile`, closing any descriptor of the file, or
+/// the process.
+pub fn tryLockFile(fd: Descriptor) Error!bool {
+    var lock: linux.Flock = .{ .type = linux.F.WRLCK, .whence = linux.SEEK.SET, .start = 0, .len = 0, .pid = 0, ._unused = {} };
+    _ = check(linux.fcntl(fd, linux.F.SETLK, @intFromPtr(&lock))) catch |err| switch (err) {
+        error.AccessDenied, error.WouldBlock => return false,
+        else => return err,
+    };
+    return true;
+}
+
+/// Releases the lock `tryLockFile` took.
+pub fn unlockFile(fd: Descriptor) void {
+    var lock: linux.Flock = .{ .type = linux.F.UNLCK, .whence = linux.SEEK.SET, .start = 0, .len = 0, .pid = 0, ._unused = {} };
+    _ = linux.fcntl(fd, linux.F.SETLK, @intFromPtr(&lock));
+}
+
+/// The system's message for `errno`, as `strerror` gives it (libc: not
+/// for a child between `fork` and `execve`).
+pub fn errorMessage(errno: c_int) [:0]const u8 {
+    return std.mem.span(strerror(errno));
+}
+
+extern "c" fn strerror(errnum: c_int) [*:0]const u8;
+
 /// Closes every descriptor from `first` on.
 pub fn closeFrom(first: Descriptor) void {
     _ = linux.close_range(first, std.math.maxInt(Descriptor), .{ .UNSHARE = false, .CLOEXEC = false });
@@ -356,6 +383,33 @@ test "getenv finds a set variable and nothing else" {
     try testing.expectEqual(@as(?[:0]const u8, null), getenv("TAGLINE_UV_SURELY_UNSET"));
     try testing.expectEqual(@as(?[:0]const u8, null), getenv("PAT"));
     try testing.expect(uid() == linux.getuid() and effectiveUid() == linux.geteuid());
+}
+
+test "a file lock excludes another process until it is released" {
+    var path_buffer: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buffer, "/tmp/tagline-uv-lock-{d}", .{pid()}, 0);
+    const fd = @as(Descriptor, @intCast(try check(linux.openat(linux.AT.FDCWD, path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o600))));
+    defer _ = linux.unlinkat(linux.AT.FDCWD, path, 0);
+    defer close(fd);
+    try testing.expect(try tryLockFile(fd));
+    // POSIX record locks belong to the process: ask from a child.
+    const child = try fork() orelse {
+        const other = openReadWrite(path) catch exitNow(2);
+        const locked = tryLockFile(other) catch exitNow(3);
+        exitNow(if (locked) 1 else 0);
+    };
+    try testing.expectEqual(@as(u32, 0), linux.W.EXITSTATUS(try waitStatus(child)));
+    unlockFile(fd);
+    const again = try fork() orelse {
+        const other = openReadWrite(path) catch exitNow(2);
+        const locked = tryLockFile(other) catch exitNow(3);
+        exitNow(if (locked) 0 else 1);
+    };
+    try testing.expectEqual(@as(u32, 0), linux.W.EXITSTATUS(try waitStatus(again)));
+}
+
+test "errorMessage gives the system's text" {
+    try testing.expectEqualStrings("No such file or directory", errorMessage(@backingInt(linux.E.NOENT)));
 }
 
 test "monotonicNs advances across sleepNs" {

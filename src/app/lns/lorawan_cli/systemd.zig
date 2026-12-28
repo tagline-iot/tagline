@@ -219,9 +219,9 @@ pub const Notifier = struct {
 fn setListen(pid: i64) void {
     var buf: [32]u8 = undefined;
     const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{pid}, 0) catch unreachable;
-    _ = unix.setenv("LISTEN_PID", text, 1);
-    _ = unix.setenv("LISTEN_FDS", "1", 1);
-    _ = unix.setenv("LISTEN_FDNAMES", "gwmp", 1);
+    uv.setenv("LISTEN_PID", text) catch {};
+    uv.setenv("LISTEN_FDS", "1") catch {};
+    uv.setenv("LISTEN_FDNAMES", "gwmp") catch {};
 }
 
 fn unset() bool {
@@ -268,7 +268,7 @@ test "socket activation and notify variables are consumed" {
     } else {
         std.debug.print("systemd_test: descriptor 3 in use; success case skipped\n", .{});
     }
-    _ = unix.setenv("NOTIFY_SOCKET", "@lorawan-systemd-test", 1);
+    uv.setenv("NOTIFY_SOCKET", "@lorawan-systemd-test") catch {};
     var n = Notifier.init();
     defer n.deinit();
     try std.testing.expect(unix.getenv("NOTIFY_SOCKET") == null);
@@ -278,9 +278,9 @@ test "socket activation and notify variables are consumed" {
 }
 
 test "takeListenFd error wording" {
-    _ = unix.setenv("LISTEN_PID", "1", 1);
-    _ = unix.setenv("LISTEN_FDS", "1", 1);
-    _ = unix.unsetenv("LISTEN_FDNAMES");
+    uv.setenv("LISTEN_PID", "1") catch {};
+    uv.setenv("LISTEN_FDS", "1") catch {};
+    uv.unsetenv("LISTEN_FDNAMES") catch {};
     const got = takeListenFd("gwmp");
     try std.testing.expect(got == .err);
     try std.testing.expect(std.mem.startsWith(u8, got.err.text(), "socket activation: "));

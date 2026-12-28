@@ -69,17 +69,14 @@ pub const Lock = struct {
     /// True once this process holds the lock; false if another does.
     /// Other failures count as not holding it.
     pub fn tryLock(self: *Lock) bool {
-        // `lockf` locks from the current position; length 0 is "to the end".
-        self.file.seekToStart() catch {};
-        return unix.lockf(self.file.fd, unix.F_TLOCK, 0) == 0;
+        return os.tryLockFile(self.file.fd) catch false;
     }
 
     /// Unlocks and closes; idempotent and never fails.
     pub fn release(self: *Lock) void {
         if (self.closed) return;
         self.closed = true;
-        self.file.seekToStart() catch {};
-        _ = unix.lockf(self.file.fd, unix.F_ULOCK, 0);
+        os.unlockFile(self.file.fd);
         self.file.close();
     }
 };

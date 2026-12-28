@@ -119,6 +119,16 @@ pub fn randomBytes(buffer: []u8) void {
     if (c.uv_random(null, null, buffer.ptr, buffer.len, 0, null) != 0) @panic("the system random generator failed");
 }
 
+/// Sets the environment variable `name` to `value`, replacing it.
+pub fn setenv(name: [:0]const u8, value: [:0]const u8) !void {
+    try check(c.uv_os_setenv(name.ptr, value.ptr));
+}
+
+/// Removes the environment variable `name`; nothing when it is not set.
+pub fn unsetenv(name: [:0]const u8) !void {
+    try check(c.uv_os_unsetenv(name.ptr));
+}
+
 /// The current working directory, written into `buffer` (which also holds
 /// a terminating NUL).
 pub fn cwd(buffer: []u8) ![]u8 {
@@ -1077,6 +1087,16 @@ test "randomBytes fills the buffer" {
     randomBytes(&b);
     try std.testing.expect(!std.mem.eql(u8, &a, &b));
     randomBytes(&.{});
+}
+
+test "setenv and unsetenv change the environment" {
+    try setenv("TAGLINE_UV_TEST_VARIABLE", "one");
+    try std.testing.expectEqualStrings("one", os_process.getenv("TAGLINE_UV_TEST_VARIABLE").?);
+    try setenv("TAGLINE_UV_TEST_VARIABLE", "two");
+    try std.testing.expectEqualStrings("two", os_process.getenv("TAGLINE_UV_TEST_VARIABLE").?);
+    try unsetenv("TAGLINE_UV_TEST_VARIABLE");
+    try std.testing.expect(os_process.getenv("TAGLINE_UV_TEST_VARIABLE") == null);
+    try unsetenv("TAGLINE_UV_TEST_VARIABLE");
 }
 
 test "cwd is an absolute path" {

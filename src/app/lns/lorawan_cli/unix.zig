@@ -1,18 +1,11 @@
 //! System-call failures as OCaml's `Unix.Unix_error (e, function, arg)`,
-//! and the few libc functions `std.c` does not declare. Used only by the
-//! `lorawan_cli` modules (PORTING §5: `unix` → `std.posix`/libc here only).
+//! and OCaml's environment functions, for the `lorawan_cli` modules. The
+//! calls themselves are in the `uv` package.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const uv = @import("uv");
+const os = uv.os_process;
 const fs = @import("../../../lib/fs.zig");
-
-pub extern "c" fn strerror(errnum: c_int) [*:0]const u8;
-pub extern "c" fn lockf(fd: c_int, cmd: c_int, len: std.c.off_t) c_int;
-pub extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
-pub extern "c" fn unsetenv(name: [*:0]const u8) c_int;
-
-pub const F_ULOCK = 0;
-pub const F_TLOCK = 2;
 
 /// `Unix_error (code, function, arg)`; `arg` is borrowed.
 pub const Error = struct {
@@ -27,7 +20,7 @@ pub const Error = struct {
 
     /// `Unix.error_message`.
     pub fn message(self: Error) []const u8 {
-        return std.mem.span(strerror(self.code));
+        return os.errorMessage(self.code);
     }
 
     /// "function arg: message" (the handover form; the arg is left out
@@ -46,7 +39,7 @@ pub fn getenv(name: [*:0]const u8) ?[]const u8 {
 
 /// `Unix.unsetenv`, ignoring failures.
 pub fn unset(name: [*:0]const u8) void {
-    _ = unsetenv(name);
+    uv.unsetenv(std.mem.span(name)) catch {};
 }
 
 pub fn joinZ(buf: []u8, dir: []const u8, name: []const u8) error{NameTooLong}![:0]const u8 {
