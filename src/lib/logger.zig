@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 const time_mod = @import("time.zig");
+const fs = @import("fs.zig");
 
 pub const Level = enum {
     debug,
@@ -40,7 +41,7 @@ pub fn configureFileLogging(allocator: std.mem.Allocator, log_dir: []const u8) !
     var io_backend = std.Io.Threaded.init(allocator, .{});
     defer io_backend.deinit();
     try std.Io.Dir.cwd().createDirPath(io_backend.io(), log_dir);
-    try restrictPathMode(allocator, log_dir, 0o700);
+    try restrictPathMode(log_dir, 0o700);
 
     lockMutex();
     defer mutex.unlock();
@@ -117,25 +118,23 @@ fn writeFileRecord(encoded: []const u8) void {
     const path = std.fs.path.join(std.heap.page_allocator, &.{ dir, filename }) catch return;
     defer std.heap.page_allocator.free(path);
 
-    const path_z = std.heap.page_allocator.dupeSentinel(u8, path, 0) catch return;
-    defer std.heap.page_allocator.free(path_z);
+    const record = std.mem.concat(std.heap.page_allocator, u8, &.{ encoded, "\n" }) catch return;
+    defer std.heap.page_allocator.free(record);
 
-    const file = std.c.fopen(path_z.ptr, "ab") orelse return;
-    defer _ = std.c.fclose(file);
+    const file = fs.open(path, .{ .access = .write_only, .create = true, .append = true, .mode = 0o600 }) catch return;
+    defer file.close();
 
-    // fopen honours the process umask, which may be too permissive. Tighten
-    // both existing and newly-created managed log files before writing.
-    _ = std.c.chmod(path_z.ptr, 0o600);
+    // The create mode is masked by the umask, and an existing file may be
+    // more permissive. Tighten managed log files before writing.
+    file.chmod(0o600) catch {};
 
-    _ = std.c.fwrite(encoded.ptr, 1, encoded.len, file);
-    _ = std.c.fwrite("\n", 1, 1, file);
+    // One write per record, so appending processes do not interleave lines.
+    file.writeAll(record) catch {};
 }
 
-fn restrictPathMode(allocator: std.mem.Allocator, path: []const u8, mode: std.c.mode_t) !void {
+fn restrictPathMode(path: []const u8, mode: fs.Mode) !void {
     if (builtin.os.tag == .windows) return;
-    const path_z = try allocator.dupeSentinel(u8, path, 0);
-    defer allocator.free(path_z);
-    if (std.c.chmod(path_z.ptr, mode) != 0) return error.FilePermissionsFailed;
+    fs.chmod(path, mode) catch return error.FilePermissionsFailed;
 }
 
 fn writeStderr(bytes: []const u8) void {

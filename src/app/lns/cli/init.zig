@@ -5,7 +5,7 @@ const Domain = @import("../domain.zig");
 const api_key = @import("../rpc/api_key.zig");
 const SecretHash = @import("../rpc/secret_hash.zig");
 const filename = @import("compat").filename;
-const storage_db = @import("../../../lib/db/lns_storage/db.zig");
+const fs = @import("../../../lib/fs.zig");
 const Allocator = std.mem.Allocator;
 extern "c" fn flock(fd: c_int, operation: c_int) c_int;
 const lock_exclusive = 2;
@@ -30,45 +30,50 @@ const Random = struct {
     }
 };
 
-fn zpath(arena: Allocator, path: []const u8) Allocator.Error![:0]const u8 {
-    return std.mem.concatWithSentinel(arena, u8, &.{path}, 0);
+/// `lstat`, or null when the path cannot be inspected.
+fn lstat(path: []const u8) ?fs.Stat {
+    return fs.stat(path, .{ .follow_symlinks = false }) catch null;
 }
 
-fn checkAncestors(arena: Allocator, path: []const u8) anyerror!void {
+/// A regular file of this user with mode 0600 and no other links.
+fn isPrivateFile(st: fs.Stat) bool {
+    return st.isReg() and st.uid == std.c.getuid() and st.permissions() == 0o600 and st.nlink == 1;
+}
+
+fn checkAncestors(path: []const u8) anyerror!void {
     const parent = filename.dirname(path);
-    if (!std.mem.eql(u8, parent, path)) try checkAncestors(arena, parent);
-    var st: storage_db.Info = undefined;
-    const z = try zpath(arena, path);
-    if (storage_db.statPath(z, false, &st) != null or !st.isDir()) return error.UnsafeDirectoryPath;
+    if (!std.mem.eql(u8, parent, path)) try checkAncestors(parent);
+    const st = lstat(path) orelse return error.UnsafeDirectoryPath;
+    if (!st.isDir()) return error.UnsafeDirectoryPath;
 }
 
-fn prepareDirectory(arena: Allocator, dir: []const u8) anyerror!void {
-    try checkAncestors(arena, filename.dirname(dir));
-    const z = try zpath(arena, dir);
-    if (std.c.mkdir(z, 0o700) != 0 and std.c._errno().* != @backingInt(std.c.E.EXIST)) return error.KeyDirectoryCreate;
-    var st: storage_db.Info = undefined;
-    if (storage_db.statPath(z, false, &st) != null or !st.isDir() or st.uid != std.c.getuid() or st.mode & 0o7777 != 0o700) return error.UnsafeKeyDirectory;
+fn prepareDirectory(dir: []const u8) anyerror!void {
+    try checkAncestors(filename.dirname(dir));
+    fs.mkdir(dir, 0o700) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return error.KeyDirectoryCreate,
+    };
+    const st = lstat(dir) orelse return error.UnsafeKeyDirectory;
+    if (!st.isDir() or st.uid != std.c.getuid() or st.permissions() != 0o700) return error.UnsafeKeyDirectory;
 }
 
-fn lockInitialization(arena: Allocator, dir: []const u8) !c_int {
+fn lockInitialization(arena: Allocator, dir: []const u8) !fs.File {
     const path = try std.mem.concat(arena, u8, &.{ dir, "/.operator-key.lock" });
-    const z = try zpath(arena, path);
-    const fd = std.c.open(z, .{ .CREAT = true, .ACCMODE = .RDWR, .CLOEXEC = true, .NOFOLLOW = true }, @as(std.c.mode_t, 0o600));
-    if (fd < 0) return error.InitLockOpen;
-    errdefer _ = std.c.close(fd);
-    var st: storage_db.Info = undefined;
-    if (storage_db.statPath(z, false, &st) != null or !st.isReg() or st.uid != std.c.getuid() or st.mode & 0o7777 != 0o600 or st.nlink != 1) return error.UnsafeInitLock;
-    if (flock(fd, lock_exclusive) != 0) return error.InitLockAcquire;
-    return fd;
+    const file = fs.open(path, .{ .access = .read_write, .create = true, .follow_symlinks = false, .mode = 0o600 }) catch return error.InitLockOpen;
+    errdefer file.close();
+    const st = lstat(path) orelse return error.UnsafeInitLock;
+    if (!isPrivateFile(st)) return error.UnsafeInitLock;
+    if (flock(file.fd, lock_exclusive) != 0) return error.InitLockAcquire;
+    return file;
 }
 
-const FileStat = struct { mode: u32, uid: u32, nlink: u32 };
-fn inspectFile(arena: Allocator, path: []const u8) anyerror!?FileStat {
-    var st: storage_db.Info = undefined;
-    const z = try zpath(arena, path);
-    if (storage_db.statPath(z, false, &st)) |e| return if (e == .NOENT) null else error.KeyFileStat;
-    if (!st.isReg() or st.uid != std.c.getuid() or st.mode & 0o7777 != 0o600 or st.nlink != 1) return error.UnsafeKeyFile;
-    return .{ .mode = st.mode, .uid = st.uid, .nlink = st.nlink };
+fn inspectFile(path: []const u8) anyerror!?fs.Stat {
+    const st = fs.stat(path, .{ .follow_symlinks = false }) catch |err| return switch (err) {
+        error.FileNotFound => null,
+        else => error.KeyFileStat,
+    };
+    if (!isPrivateFile(st)) return error.UnsafeKeyFile;
+    return st;
 }
 
 fn queryVerifier(db: *Store.T, arena: Allocator) !?[]const u8 {
@@ -84,32 +89,21 @@ fn queryVerifier(db: *Store.T, arena: Allocator) !?[]const u8 {
     return encoded;
 }
 
-fn fileMatches(arena: Allocator, path: []const u8, encoded: []const u8) !bool {
-    const z = try zpath(arena, path);
-    const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .NONBLOCK = true, .CLOEXEC = true }, @as(std.c.mode_t, 0));
-    if (fd < 0) return error.KeyFileOpen;
-    defer _ = std.c.close(fd);
-    var st: storage_db.Info = undefined;
+fn fileMatches(path: []const u8, encoded: []const u8) !bool {
+    const file = fs.open(path, .{ .nonblocking = true }) catch return error.KeyFileOpen;
+    defer file.close();
     // Re-check after open to reject a path swapped between lstat and open.
-    if (storage_db.statPath(z, false, &st) != null or !st.isReg() or st.uid != std.c.getuid() or st.mode & 0o7777 != 0o600 or st.nlink != 1) return error.UnsafeKeyFile;
+    const st = lstat(path) orelse return error.UnsafeKeyFile;
+    if (!isPrivateFile(st)) return error.UnsafeKeyFile;
     var buf: [api_key.max_length + 2]u8 = undefined;
-    const n = std.c.read(fd, &buf, buf.len);
-    if (n < 0 or n == buf.len) return false;
-    const token = std.mem.trim(u8, buf[0..@intCast(n)], " \t\r\n");
+    const n = file.read(&buf) catch return false;
+    if (n == buf.len) return false;
+    const token = std.mem.trim(u8, buf[0..n], " \t\r\n");
     const parsed_key = api_key.parse(token) orelse return false;
     if (!parsed_key.id.eql(try Domain.ResourceId.ofString("local-dev"))) return false;
     const verifier = SecretHash.parse(.api_key, encoded) orelse return false;
     const digest = try SecretHash.derive(verifier.iterations, &verifier.salt, token);
     return verifier.matches(&digest);
-}
-
-fn writeAll(fd: c_int, data: []const u8) !void {
-    var off: usize = 0;
-    while (off < data.len) {
-        const n = std.c.write(fd, data[off..].ptr, data.len - off);
-        if (n <= 0) return error.KeyFileWrite;
-        off += @intCast(n);
-    }
 }
 
 fn publish(arena: Allocator, path: []const u8, token: []const u8) !void {
@@ -120,30 +114,25 @@ fn publish(arena: Allocator, path: []const u8, token: []const u8) !void {
         std.c.arc4random_buf(&nonce, nonce.len);
         const tmp_name = try std.fmt.allocPrint(arena, ".operator-key-{x}.tmp", .{nonce});
         const tmp_path = try std.mem.concat(arena, u8, &.{ dir, "/", tmp_name });
-        const tmp_z = try zpath(arena, tmp_path);
-        const fd = std.c.open(tmp_z, .{ .CREAT = true, .EXCL = true, .ACCMODE = .WRONLY, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
-        if (fd < 0) continue;
-        defer _ = std.c.close(fd);
+        const file = fs.open(tmp_path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 }) catch continue;
+        defer file.close();
         var linked = false;
         defer {
-            if (!linked) _ = std.c.unlink(tmp_z);
+            if (!linked) fs.unlink(tmp_path) catch {};
         }
-        try writeAll(fd, token);
-        try writeAll(fd, "\n");
-        if (std.c.fsync(fd) != 0) return error.KeyFileSync;
-        const dest_z = try zpath(arena, path);
-        if (std.c.link(tmp_z, dest_z) != 0) return error.KeyFilePublish;
+        file.writeAll(token) catch return error.KeyFileWrite;
+        file.writeAll("\n") catch return error.KeyFileWrite;
+        file.sync() catch return error.KeyFileSync;
+        fs.link(tmp_path, path) catch return error.KeyFilePublish;
         linked = true;
-        _ = std.c.unlink(tmp_z);
-        const dir_z = try zpath(arena, dir);
-        const dfd = std.c.open(dir_z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .CLOEXEC = true }, @as(std.c.mode_t, 0));
-        if (dfd >= 0) {
-            defer _ = std.c.close(dfd);
-            if (std.c.fsync(dfd) != 0) {
-                _ = std.c.unlink(dest_z);
+        fs.unlink(tmp_path) catch {};
+        if (fs.open(dir, .{ .directory = true })) |dir_file| {
+            defer dir_file.close();
+            dir_file.sync() catch {
+                fs.unlink(path) catch {};
                 return error.KeyDirectorySync;
-            }
-        }
+            };
+        } else |_| {}
         return;
     }
     return error.KeyFileTempCreate;
@@ -156,10 +145,10 @@ pub fn run(gpa: Allocator, db_path: []const u8, key_path: []const u8) !void {
     const tenant = try Domain.TenantId.ofString("ops");
     const id = try Domain.ResourceId.ofString("local-dev");
     const key_dir = filename.dirname(key_path);
-    try prepareDirectory(arena, key_dir);
-    const lock_fd = try lockInitialization(arena, key_dir);
-    defer _ = std.c.close(lock_fd);
-    const file = try inspectFile(arena, key_path);
+    try prepareDirectory(key_dir);
+    const lock = try lockInitialization(arena, key_dir);
+    defer lock.close();
+    const file = try inspectFile(key_path);
     var opened = Store.openDb(gpa, db_path);
     var db = switch (opened) {
         .ok => |*v| v,
@@ -170,7 +159,7 @@ pub fn run(gpa: Allocator, db_path: []const u8, key_path: []const u8) !void {
     if (encoded) |existing| {
         if (file) |stat| {
             _ = stat;
-            if (try fileMatches(arena, key_path, existing)) return;
+            if (try fileMatches(key_path, existing)) return;
             return error.OperatorKeyFileMismatch;
         }
         return error.OperatorKeyFileMissing;
@@ -243,9 +232,8 @@ test "lns init creates private operator key and verifies idempotent rerun" {
     var first: [128]u8 = undefined;
     const first_len = try readFile(path, &first);
     try std.testing.expect(first_len > 70);
-    var st: @import("../../../lib/db/lns_storage/db.zig").Info = undefined;
-    try std.testing.expect(@import("../../../lib/db/lns_storage/db.zig").statPath(path, false, &st) == null);
-    try std.testing.expectEqual(@as(u32, 0o600), st.mode & 0o7777);
+    const st = try fs.stat(path, .{ .follow_symlinks = false });
+    try std.testing.expectEqual(@as(u32, 0o600), st.permissions());
     try run(std.testing.allocator, tmp.path, path);
     var second: [128]u8 = undefined;
     const second_len = try readFile(path, &second);

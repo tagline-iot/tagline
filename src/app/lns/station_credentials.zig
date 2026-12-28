@@ -4,7 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Domain = @import("domain.zig");
-const unix = @import("lorawan_cli/unix.zig");
+const fs = @import("../../lib/fs.zig");
 const Result = @import("compat").Result;
 
 pub const max_entries = 4096;
@@ -86,25 +86,16 @@ pub fn parse(gpa: Allocator, contents: []const u8) (Allocator.Error || error{Mal
 /// Read a bounded regular file; private files must belong to this uid and
 /// grant no group or other permissions.
 pub fn readFile(gpa: Allocator, path: []const u8, private_file: bool, max_size: usize) Allocator.Error!Result([]u8, []const u8) {
-    const zpath = try gpa.dupeSentinel(u8, path, 0);
-    defer gpa.free(zpath);
-    const fd = std.c.open(zpath, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true });
-    if (fd < 0) return .{ .err = "cannot read file" };
-    defer _ = std.c.close(fd);
-    const stat = unix.fstat(fd) orelse return .{ .err = "cannot read file" };
-    if (stat.mode & 0o170000 != 0o100000) return .{ .err = "expected a regular file" };
+    const file = fs.open(path, .{ .nonblocking = true }) catch return .{ .err = "cannot read file" };
+    defer file.close();
+    const stat = file.stat() catch return .{ .err = "cannot read file" };
+    if (!stat.isReg()) return .{ .err = "expected a regular file" };
     if (private_file and (stat.uid != std.c.geteuid() or stat.mode & 0o077 != 0)) return .{ .err = "must be owned by the effective user and private (mode 0600 or stricter)" };
     if (stat.size > max_size) return .{ .err = "file is too large" };
     const bytes = try gpa.alloc(u8, max_size + 1);
     var transferred = false;
     defer if (!transferred) gpa.free(bytes);
-    var len: usize = 0;
-    while (len <= max_size) {
-        const n = std.c.read(fd, bytes[len..].ptr, max_size + 1 - len);
-        if (n < 0) return .{ .err = "cannot read file" };
-        if (n == 0) break;
-        len += @intCast(n);
-    }
+    const len = file.readAll(bytes) catch return .{ .err = "cannot read file" };
     if (len > max_size) return .{ .err = "file is too large" };
     const contents = try gpa.realloc(bytes, len);
     transferred = true;

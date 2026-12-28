@@ -27,6 +27,7 @@ const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const core = @import("uv").async_core;
 const wire = @import("wire.zig");
+const fs = @import("../fs.zig");
 const Result = @import("compat").Result;
 
 const List = std.DoublyLinkedList;
@@ -231,7 +232,7 @@ pub const Listener = struct {
         std.debug.assert(self.server == null);
         self.on_closed = on_closed;
         self.discardTlsPending();
-        if (self.path) |path| _ = std.c.unlink(path.ptr);
+        if (self.path) |path| fs.unlink(path) catch {};
         switch (self.socket) {
             .plain => |plain| plain.stream.close(onPlainClosed),
             .tls => |tls| tls.close(onTlsClosed),
@@ -260,16 +261,6 @@ pub const Listener = struct {
     }
 };
 
-/// Linux `lstat` fields the checks read.
-const Info = struct { mode: u32, uid: u32 };
-
-fn lstatInfo(path: [*:0]const u8) ?Info {
-    const linux = std.os.linux;
-    var buf: linux.Statx = undefined;
-    if (std.c.statx(linux.AT.FDCWD, path, linux.AT.SYMLINK_NOFOLLOW, .{ .TYPE = true, .MODE = true, .UID = true }, &buf) != 0) return null;
-    return .{ .mode = buf.mode, .uid = buf.uid };
-}
-
 /// Bind a Unix socket at `path` (`listen_unix`). Create its immediate
 /// parent with mode 0700 if missing; an existing parent must be owned by
 /// the current user with mode 0700. The socket gets mode 0600. The caller
@@ -279,13 +270,12 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_in
     const path_z = try gpa.dupeSentinel(u8, path, 0);
     var path_owned = true;
     errdefer if (path_owned) gpa.free(path_z);
-    const dir = try gpa.dupeSentinel(u8, std.fs.path.dirname(path) orelse ".", 0);
-    defer gpa.free(dir);
-    if (std.c.mkdir(dir.ptr, 0o700) == 0) {
-        if (std.c.chmod(dir.ptr, 0o700) != 0) return error.SystemError;
-    } else if (std.c._errno().* != @backingInt(std.c.E.EXIST)) return error.SystemError;
-    const info = lstatInfo(dir.ptr) orelse return error.SystemError;
-    if (info.mode & 0o170000 != 0o040000 or info.uid != std.c.geteuid() or info.mode & 0o7777 != 0o700)
+    const dir = std.fs.path.dirname(path) orelse ".";
+    if (fs.mkdir(dir, 0o700)) {
+        fs.chmod(dir, 0o700) catch return error.SystemError;
+    } else |err| if (err != error.PathAlreadyExists) return error.SystemError;
+    const info = fs.stat(dir, .{ .follow_symlinks = false }) catch return error.SystemError;
+    if (!info.isDir() or info.uid != std.c.geteuid() or info.permissions() != 0o700)
         return error.UnsafeDirectory;
 
     const self = try gpa.create(Listener);
@@ -299,7 +289,7 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_in
     const failed: ListenError = blk: {
         stream.bindPath(path_z) catch break :blk error.Uv;
         stream.listen(backlog, Listener.onConnection) catch break :blk error.Uv;
-        if (std.c.chmod(path_z.ptr, 0o600) != 0) break :blk error.SystemError;
+        fs.chmod(path_z, 0o600) catch break :blk error.SystemError;
         return self;
     };
     // Closing frees `self` and its path.

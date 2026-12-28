@@ -3,6 +3,7 @@
 //! `lorawan_cli` modules (PORTING §5: `unix` → `std.posix`/libc here only).
 
 const std = @import("std");
+const fs = @import("../../../lib/fs.zig");
 
 pub extern "c" fn strerror(errnum: c_int) [*:0]const u8;
 pub extern "c" fn lockf(fd: c_int, cmd: c_int, len: std.c.off_t) c_int;
@@ -24,6 +25,11 @@ pub const Error = struct {
 
     pub fn last(function: []const u8, arg: []const u8) Error {
         return .{ .code = errno(), .function = function, .arg = arg };
+    }
+
+    /// The failure of an `fs` call.
+    pub fn of(err: fs.Error, function: []const u8, arg: []const u8) Error {
+        return .{ .code = @backingInt(fs.errnoOf(err)), .function = function, .arg = arg };
     }
 
     /// `Unix.error_message`.
@@ -54,29 +60,4 @@ pub fn joinZ(buf: []u8, dir: []const u8, name: []const u8) error{NameTooLong}![:
     // `Filename.concat`: a separator unless `dir` already ends with one.
     const sep: []const u8 = if (dir.len > 0 and dir[dir.len - 1] == '/') "" else "/";
     return std.fmt.bufPrintSentinel(buf, "{s}{s}{s}", .{ dir, sep, name }, 0) catch error.NameTooLong;
-}
-
-pub fn pathZ(buf: []u8, path: []const u8) error{NameTooLong}![:0]const u8 {
-    return std.fmt.bufPrintSentinel(buf, "{s}", .{path}, 0) catch error.NameTooLong;
-}
-
-/// The `stat` fields used here (Zig has no `struct stat` on Linux).
-pub const Stat = struct { mode: u32, size: u64, uid: u32 };
-
-const AT_EMPTY_PATH = 0x1000;
-
-fn statxAt(dirfd: c_int, path: [*:0]const u8, flags: u32) ?Stat {
-    var sx: std.os.linux.Statx = undefined;
-    if (std.c.statx(dirfd, path, flags, .{ .TYPE = true, .MODE = true, .SIZE = true, .UID = true }, &sx) != 0) return null;
-    return .{ .mode = sx.mode, .size = sx.size, .uid = sx.uid };
-}
-
-/// `stat(2)`: null with `errno` set on failure.
-pub fn stat(path: [*:0]const u8) ?Stat {
-    return statxAt(std.os.linux.AT.FDCWD, path, 0);
-}
-
-/// `fstat(2)`: null with `errno` set on failure.
-pub fn fstat(fd: c_int) ?Stat {
-    return statxAt(fd, "", AT_EMPTY_PATH);
 }

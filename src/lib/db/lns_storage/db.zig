@@ -23,6 +23,7 @@ const std = @import("std");
 const dbstore = @import("dbstore");
 const Result = @import("compat").Result;
 const filename = @import("compat").filename;
+const fs = @import("../../fs.zig");
 
 /// An inline, truncated message so errors never borrow freed memory.
 pub const Message = struct {
@@ -282,76 +283,30 @@ pub fn close(db: *Db) void {
 
 // ---------------------------------------------------------------- paths
 
-const path_max = 4096;
-
-const ZPath = struct {
-    buf: [path_max + 1]u8 = undefined,
-
-    fn of(self: *ZPath, db: *Db, path: []const u8) Fail![*:0]const u8 {
-        if (path.len > path_max) return db.failStorage("{s}", .{"path too long"});
-        @memcpy(self.buf[0..path.len], path);
-        self.buf[path.len] = 0;
-        return self.buf[0..path.len :0];
-    }
-};
-
-fn errno() std.c.E {
-    return @fromBackingInt(@intCast(std.c._errno().*));
-}
-
 /// OCaml `Printexc.to_string (Unix.Unix_error (e, call, path))`.
-fn unixError(db: *Db, e: std.c.E, call: []const u8, path: []const u8) error{Db} {
-    return db.failStorage("Unix.Unix_error(Unix.E{s}, \"{s}\", \"{s}\")", .{ @tagName(e), call, path });
+fn unixError(db: *Db, err: fs.Error, call: []const u8, path: []const u8) error{Db} {
+    return db.failStorage("Unix.Unix_error(Unix.E{s}, \"{s}\", \"{s}\")", .{ @tagName(fs.errnoOf(err)), call, path });
 }
 
-/// The `Unix.stats` fields the checks read (Linux: from `statx`).
-pub const Info = struct {
-    mode: u32,
-    uid: u32,
-    nlink: u32,
-
-    pub fn isDir(self: Info) bool {
-        return self.mode & 0o170000 == 0o040000;
-    }
-
-    pub fn isReg(self: Info) bool {
-        return self.mode & 0o170000 == 0o100000;
-    }
-};
-
-/// `Unix.lstat` (`follow = false`) or `Unix.stat` (`follow = true`); the errno on failure.
-pub fn statPath(path: [*:0]const u8, follow: bool, info: *Info) ?std.c.E {
-    const linux = std.os.linux;
-    var buf: linux.Statx = undefined;
-    const flags: u32 = if (follow) 0 else linux.AT.SYMLINK_NOFOLLOW;
-    if (std.c.statx(linux.AT.FDCWD, path, flags, .{ .TYPE = true, .MODE = true, .NLINK = true, .UID = true }, &buf) != 0) return errno();
-    info.* = .{ .mode = buf.mode, .uid = buf.uid, .nlink = buf.nlink };
-    return null;
-}
-
-fn lstat(db: *Db, path: []const u8, st: *Info) Fail!?std.c.E {
-    var z: ZPath = .{};
-    return statPath(try z.of(db, path), false, st);
+fn lstat(db: *Db, path: []const u8) Fail!fs.Stat {
+    return fs.stat(path, .{ .follow_symlinks = false }) catch |err| db.unixError(err, "lstat", path);
 }
 
 /// Reject symlinks throughout the state path before opening SQLite sidecars.
 fn checkParents(db: *Db, path: []const u8) Fail!void {
     const parent = filename.dirname(path);
     if (!std.mem.eql(u8, parent, path)) try db.checkParents(parent);
-    var st: Info = undefined;
-    if (try db.lstat(path, &st)) |e| return db.unixError(e, "lstat", path);
+    const st = try db.lstat(path);
     if (!st.isDir()) return db.failStorage("{s}", .{"state parent is not a directory"});
 }
 
 fn privateFile(db: *Db, path: []const u8) Fail!void {
-    var st: Info = undefined;
-    if (try db.lstat(path, &st)) |e| {
-        if (e == .NOENT) return;
-        return db.unixError(e, "lstat", path);
-    }
+    const st = fs.stat(path, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return db.unixError(err, "lstat", path),
+    };
     if (st.isReg() and st.uid == std.c.getuid() and st.nlink == 1) {
-        var z: ZPath = .{};
-        if (std.c.chmod(try z.of(db, path), 0o600) != 0) return db.unixError(errno(), "chmod", path);
+        fs.chmod(path, 0o600) catch |err| return db.unixError(err, "chmod", path);
         return;
     }
     return db.failStorage("{s}", .{"unsafe database or sidecar path"});
@@ -362,28 +317,24 @@ fn preparePath(db: *Db, path: []const u8) Fail!void {
         return db.failStorage("{s}", .{"a durable database path is required"});
     const parent = filename.dirname(path);
     try db.checkParents(filename.dirname(parent));
-    var z: ZPath = .{};
-    const parent_z = try z.of(db, parent);
-    if (std.c.mkdir(parent_z, 0o700) != 0) {
-        const e = errno();
-        if (e != .EXIST) return db.unixError(e, "mkdir", parent);
-    }
+    fs.mkdir(parent, 0o700) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return db.unixError(err, "mkdir", parent),
+    };
     try db.checkParents(parent);
-    var st: Info = undefined;
-    if (statPath(parent_z, true, &st)) |e| return db.unixError(e, "stat", parent);
+    const st = fs.stat(parent, .{}) catch |err| return db.unixError(err, "stat", parent);
     if (st.uid != std.c.getuid()) return db.failStorage("{s}", .{"state directory belongs to another user"});
-    if (std.c.chmod(parent_z, 0o700) != 0) return db.unixError(errno(), "chmod", parent);
-    var sidecar: [path_max + 16]u8 = undefined;
+    fs.chmod(parent, 0o700) catch |err| return db.unixError(err, "chmod", parent);
+    var sidecar: [fs.max_path_bytes + 16]u8 = undefined;
     for ([_][]const u8{ "", "-wal", "-shm", "-journal" }) |suffix| {
         const name = std.fmt.bufPrint(&sidecar, "{s}{s}", .{ path, suffix }) catch return db.failStorage("{s}", .{"path too long"});
         try db.privateFile(name);
     }
-    var pz: ZPath = .{};
-    const fd = std.c.open(try pz.of(db, path), .{ .CREAT = true, .EXCL = true, .ACCMODE = .WRONLY }, @as(std.c.mode_t, 0o600));
-    if (fd < 0) {
-        const e = errno();
-        if (e != .EXIST) return db.unixError(e, "open", path);
-    } else _ = std.c.close(fd);
+    const file = fs.open(path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 }) catch |err| switch (err) {
+        error.PathAlreadyExists => return,
+        else => return db.unixError(err, "open", path),
+    };
+    file.close();
 }
 
 fn userVersion(db: *Db) Fail!?i64 {
@@ -489,9 +440,7 @@ fn expectNames(db: *Db, expected: []const []const u8) !void {
 }
 
 fn fileMode(path: [:0]const u8) !u32 {
-    var st: Db.Info = undefined;
-    try testing.expect(Db.statPath(path, true, &st) == null);
-    return st.mode & 0o7777;
+    return (try fs.stat(path, .{})).permissions();
 }
 
 fn insertThenFail(db: *Db) !void {

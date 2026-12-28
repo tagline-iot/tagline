@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const AsyncCore = @import("uv").async_core;
 const Observability = @import("../../../lib/observability.zig");
+const fs = @import("../../../lib/fs.zig");
 const CliConfig = @import("../cli/config.zig");
 const Join = @import("../join.zig");
 const JoinClient = @import("../join_client.zig").Client;
@@ -86,13 +87,8 @@ pub const Runtime = struct {
 };
 
 fn readBootId(out: *[36]u8) Runtime.InitError!void {
-    const fd = std.c.open("/proc/sys/kernel/random/boot_id", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
-    if (fd < 0) return error.BootIdUnavailable;
-    defer _ = std.c.close(fd);
     var buf: [64]u8 = undefined;
-    const n = std.c.read(fd, &buf, buf.len);
-    if (n <= 0) return error.BootIdUnavailable;
-    const bytes = buf[0..@intCast(n)];
+    const bytes = fs.readFile("/proc/sys/kernel/random/boot_id", &buf, .{}) catch return error.BootIdUnavailable;
     const len = std.mem.indexOfScalar(u8, bytes, '\n') orelse bytes.len;
     if (len != out.len) return error.BootIdUnavailable;
     @memcpy(out, bytes[0..len]);

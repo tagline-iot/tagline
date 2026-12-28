@@ -18,6 +18,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const unix = @import("unix.zig");
+const fs = @import("../../../lib/fs.zig");
 const gateway_snapshot = @import("lorawan").gateway_snapshot;
 
 pub const max_bytes = gateway_snapshot.max_snapshot_bytes;
@@ -27,30 +28,19 @@ pub const lock_name = "active.lock";
 /// A failure message, or nothing.
 pub const Message = @import("compat").message.Message(512);
 
-const S_IFMT = 0o170000;
-const S_IFDIR = 0o040000;
-const S_IFREG = 0o100000;
-
-fn statKind(mode: u32) u32 {
-    return mode & S_IFMT;
-}
-
 /// `check_dir`: false with `msg` set when `dir` cannot be used.
 pub fn checkDir(dir: []const u8, msg: *Message) bool {
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = unix.pathZ(&path_buf, dir) catch {
-        msg.set("handover directory: stat {s}: File name too long", .{dir});
+    const st = fs.stat(dir, .{}) catch |err| {
+        if (err == error.NameTooLong) {
+            msg.set("handover directory: stat {s}: File name too long", .{dir});
+        } else msg.set("handover directory: {f}", .{unix.Error.of(err, "stat", dir)});
         return false;
     };
-    const st = unix.stat(path) orelse {
-        msg.set("handover directory: {f}", .{unix.Error.last("stat", dir)});
-        return false;
-    };
-    if (statKind(st.mode) != S_IFDIR) {
+    if (!st.isDir()) {
         msg.set("handover directory {s} is not a directory", .{dir});
         return false;
     }
-    const perm: u32 = st.mode & 0o7777;
+    const perm: u32 = st.permissions();
     if (perm & 0o022 != 0) {
         msg.set("handover directory {s} is group- or world-writable (mode {o:0>3})", .{ dir, perm });
         return false;
@@ -59,7 +49,7 @@ pub fn checkDir(dir: []const u8, msg: *Message) bool {
 }
 
 pub const Lock = struct {
-    fd: c_int,
+    file: fs.File,
     closed: bool = false,
 
     /// `open_lock`: `DIR/active.lock`, created with mode 0600.
@@ -68,40 +58,34 @@ pub const Lock = struct {
             failure.* = .{ .code = @backingInt(std.c.E.NAMETOOLONG), .function = "open", .arg = dir };
             return null;
         };
-        const fd = std.c.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
-        if (fd < 0) {
-            failure.* = unix.Error.last("open", path);
+        const file = fs.open(path, .{ .access = .read_write, .create = true, .mode = 0o600 }) catch |err| {
+            failure.* = unix.Error.of(err, "open", path);
             return null;
-        }
-        return .{ .fd = fd };
+        };
+        return .{ .file = file };
     }
 
     /// True once this process holds the lock; false if another does.
     /// Other failures count as not holding it.
     pub fn tryLock(self: *Lock) bool {
         // `lockf` locks from the current position; length 0 is "to the end".
-        _ = std.c.lseek(self.fd, 0, std.c.SEEK.SET);
-        return unix.lockf(self.fd, unix.F_TLOCK, 0) == 0;
+        self.file.seekToStart() catch {};
+        return unix.lockf(self.file.fd, unix.F_TLOCK, 0) == 0;
     }
 
     /// Unlocks and closes; idempotent and never fails.
     pub fn release(self: *Lock) void {
         if (self.closed) return;
         self.closed = true;
-        _ = std.c.lseek(self.fd, 0, std.c.SEEK.SET);
-        _ = unix.lockf(self.fd, unix.F_ULOCK, 0);
-        _ = std.c.close(self.fd);
+        self.file.seekToStart() catch {};
+        _ = unix.lockf(self.file.fd, unix.F_ULOCK, 0);
+        self.file.close();
     }
 };
 
 /// `boot_id`: written into `buf`, "" when unknown.
 pub fn bootId(buf: *[64]u8) []const u8 {
-    const fd = std.c.open("/proc/sys/kernel/random/boot_id", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
-    if (fd < 0) return "";
-    defer _ = std.c.close(fd);
-    const n = std.c.read(fd, buf, buf.len);
-    if (n <= 0) return "";
-    const data = buf[0..@intCast(n)];
+    const data = fs.readFile("/proc/sys/kernel/random/boot_id", buf, .{}) catch return "";
     const line = data[0 .. std.mem.indexOfScalar(u8, data, '\n') orelse data.len];
     return std.mem.trim(u8, line, " \t\r\n\x0c");
 }
@@ -126,19 +110,17 @@ pub fn readSnapshot(gpa: Allocator, dir: []const u8) Allocator.Error!ReadResult 
         msg.set("open {s}/{s}: File name too long", .{ dir, snapshot_name });
         return .{ .err = msg };
     };
-    const fd = std.c.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true });
-    if (fd < 0) {
-        const e = unix.Error.last("open", path);
-        if (e.code == @backingInt(std.c.E.NOENT)) return .none;
-        msg.set("{f}", .{e});
-        return .{ .err = msg };
-    }
-    defer _ = std.c.close(fd);
-    const st = unix.fstat(fd) orelse {
-        msg.set("{f}", .{unix.Error.last("fstat", "")});
+    const file = fs.open(path, .{ .nonblocking = true }) catch |err| {
+        if (err == error.FileNotFound) return .none;
+        msg.set("{f}", .{unix.Error.of(err, "open", path)});
         return .{ .err = msg };
     };
-    if (statKind(st.mode) != S_IFREG) {
+    defer file.close();
+    const st = file.stat() catch |err| {
+        msg.set("{f}", .{unix.Error.of(err, "fstat", "")});
+        return .{ .err = msg };
+    };
+    if (!st.isReg()) {
         msg.set("{s} is not a regular file", .{path});
         return .{ .err = msg };
     }
@@ -149,17 +131,11 @@ pub fn readSnapshot(gpa: Allocator, dir: []const u8) Allocator.Error!ReadResult 
     // One byte more than the bound, in case the file grew after fstat.
     const buf = try gpa.alloc(u8, max_bytes + 1);
     errdefer gpa.free(buf);
-    var off: usize = 0;
-    while (off <= max_bytes) {
-        const n = std.c.read(fd, buf[off..].ptr, max_bytes + 1 - off);
-        if (n < 0) {
-            msg.set("{f}", .{unix.Error.last("read", "")});
-            gpa.free(buf);
-            return .{ .err = msg };
-        }
-        if (n == 0) break;
-        off += @intCast(n);
-    }
+    const off = file.readAll(buf) catch |err| {
+        msg.set("{f}", .{unix.Error.of(err, "read", "")});
+        gpa.free(buf);
+        return .{ .err = msg };
+    };
     if (off > max_bytes) {
         gpa.free(buf);
         msg.set("{s} is larger than {d} bytes", .{ path, max_bytes });
@@ -183,41 +159,26 @@ pub fn writeSnapshot(dir: []const u8, contents: []const u8, msg: *Message) bool 
         return false;
     };
     const failure: unix.Error = attempt: {
-        const fd = std.c.open(tmp, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
-        if (fd < 0) break :attempt unix.Error.last("open", tmp);
+        const file = fs.open(tmp, .{ .access = .write_only, .create = true, .truncate = true, .mode = 0o600 }) catch |err|
+            break :attempt unix.Error.of(err, "open", tmp);
         const written: ?unix.Error = body: {
             // O_CREAT applies the mode only to a new file; enforce it anyway.
-            if (std.c.fchmod(fd, 0o600) != 0) break :body unix.Error.last("fchmod", "");
-            var off: usize = 0;
-            while (off < contents.len) {
-                const n = std.c.write(fd, contents[off..].ptr, contents.len - off);
-                if (n < 0) {
-                    if (unix.errno() == @backingInt(std.c.E.INTR)) continue;
-                    break :body unix.Error.last("write", "");
-                }
-                off += @intCast(n);
-            }
-            if (std.c.fsync(fd) != 0) break :body unix.Error.last("fsync", "");
+            file.chmod(0o600) catch |err| break :body unix.Error.of(err, "fchmod", "");
+            file.writeAll(contents) catch |err| break :body unix.Error.of(err, "write", "");
+            file.sync() catch |err| break :body unix.Error.of(err, "fsync", "");
             break :body null;
         };
         if (written) |e| {
-            _ = std.c.close(fd);
+            file.close();
             break :attempt e;
         }
-        if (std.c.close(fd) != 0) break :attempt unix.Error.last("close", "");
-        if (std.c.rename(tmp, final) != 0) break :attempt unix.Error.last("rename", tmp);
+        file.closeChecked() catch |err| break :attempt unix.Error.of(err, "close", "");
+        fs.rename(tmp, final) catch |err| break :attempt unix.Error.of(err, "rename", tmp);
         // Make the rename durable.
-        var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
-        if (unix.pathZ(&dir_buf, dir)) |dir_z| {
-            const d = std.c.open(dir_z, .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
-            if (d >= 0) {
-                _ = std.c.fsync(d);
-                _ = std.c.close(d);
-            }
-        } else |_| {}
+        fs.syncDir(dir) catch {};
         return true;
     };
-    _ = std.c.unlink(tmp);
+    fs.unlink(tmp) catch {};
     msg.set("{f}", .{failure});
     return false;
 }

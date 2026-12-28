@@ -3,6 +3,7 @@
 //! first call and callbacks advance one idempotent write at a time.
 const std = @import("std");
 const context_mod = @import("../../lib/http/context.zig");
+const fs = @import("../../lib/fs.zig");
 const rpc_client = @import("../lns_rpc_client.zig");
 const rpc = @import("../lns/rpc.zig");
 const dbstore = @import("dbstore");
@@ -317,17 +318,9 @@ fn writeStatus(job: *Job, status: []const u8) void {
     defer if (pid) |value| job.allocator.free(value);
     const content = std.fmt.allocPrint(job.allocator, "{{\"id\":\"{s}\",\"status\":\"{s}\"{s}}}\n", .{ job.id, status, pid orelse "" }) catch return;
     defer job.allocator.free(content);
-    const z = std.mem.concatWithSentinel(job.allocator, u8, &.{job.manifest}, 0) catch return;
-    defer job.allocator.free(z);
-    const fd = std.c.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
-    if (fd < 0) return;
-    defer _ = std.c.close(fd);
-    var offset: usize = 0;
-    while (offset < content.len) {
-        const count_written = std.c.write(fd, content[offset..].ptr, content.len - offset);
-        if (count_written <= 0) return;
-        offset += @intCast(count_written);
-    }
+    const file = fs.open(job.manifest, .{ .access = .write_only, .create = true, .truncate = true, .mode = 0o600 }) catch return;
+    defer file.close();
+    file.writeAll(content) catch return;
 }
 
 fn loadPlan(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []const u8, station_credentials_path: []const u8, station_client_map_path: []const u8) !Plan {
@@ -425,41 +418,23 @@ fn loadPlan(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []con
 }
 
 fn readStationCredentials(allocator: std.mem.Allocator, path: []const u8) !?station_credentials_mod.Credentials {
-    const zpath = try std.mem.concatWithSentinel(allocator, u8, &.{path}, 0);
-    defer allocator.free(zpath);
-    const fd = std.c.open(zpath, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NOFOLLOW = true });
-    if (fd < 0) return error.InvalidCredentials;
-    defer _ = std.c.close(fd);
+    const file = fs.open(path, .{ .follow_symlinks = false }) catch return error.InvalidCredentials;
+    defer file.close();
     const bytes = try allocator.alloc(u8, station_credentials_mod.max_bytes + 1);
     defer allocator.free(bytes);
     defer std.crypto.secureZero(u8, bytes);
-    var length: usize = 0;
-    while (length < bytes.len) {
-        const count = std.c.read(fd, bytes[length..].ptr, bytes.len - length);
-        if (count < 0) return error.InvalidCredentials;
-        if (count == 0) break;
-        length += @intCast(count);
-    }
+    const length = file.readAll(bytes) catch return error.InvalidCredentials;
     if (length == 0) return null;
     if (length > station_credentials_mod.max_bytes) return error.InvalidCredentials;
     return try station_credentials_mod.parse(allocator, bytes[0..length]);
 }
 
 fn readStationClientMap(allocator: std.mem.Allocator, path: []const u8) !?@import("station_server.zig").CertificateCredentials {
-    const zpath = try std.mem.concatWithSentinel(allocator, u8, &.{path}, 0);
-    defer allocator.free(zpath);
-    const fd = std.c.open(zpath, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NOFOLLOW = true });
-    if (fd < 0) return error.InvalidCredentials;
-    defer _ = std.c.close(fd);
+    const file = fs.open(path, .{ .follow_symlinks = false }) catch return error.InvalidCredentials;
+    defer file.close();
     const bytes = try allocator.alloc(u8, 1_048_577);
     defer allocator.free(bytes);
-    var length: usize = 0;
-    while (length < bytes.len) {
-        const count = std.c.read(fd, bytes[length..].ptr, bytes.len - length);
-        if (count < 0) return error.InvalidCredentials;
-        if (count == 0) break;
-        length += @intCast(count);
-    }
+    const length = file.readAll(bytes) catch return error.InvalidCredentials;
     if (length == 0) return null;
     if (length > 1_048_576) return error.InvalidCredentials;
     var diagnostic: ?station_listener_mod.Diagnostic = null;
@@ -510,16 +485,13 @@ fn defaultResources(db: *dbstore.Connection, tenant_id: []const u8, name: []cons
 }
 
 fn isPending(allocator: std.mem.Allocator, path: []const u8) !bool {
-    const z = try std.mem.concatWithSentinel(allocator, u8, &.{path}, 0);
-    defer allocator.free(z);
-    const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NOFOLLOW = true });
-    if (fd < 0) return false;
-    defer _ = std.c.close(fd);
+    const file = fs.open(path, .{ .follow_symlinks = false }) catch return false;
+    defer file.close();
     var buffer: [256]u8 = undefined;
-    const n = std.c.read(fd, &buffer, buffer.len);
-    if (n <= 0) return false;
+    const n = file.read(&buffer) catch return false;
+    if (n == 0) return false;
     const ManifestState = struct { status: []const u8, pid: ?i32 = null };
-    const parsed = std.json.parseFromSlice(ManifestState, allocator, buffer[0..@intCast(n)], .{ .ignore_unknown_fields = true }) catch return false;
+    const parsed = std.json.parseFromSlice(ManifestState, allocator, buffer[0..n], .{ .ignore_unknown_fields = true }) catch return false;
     defer parsed.deinit();
     return if (std.mem.eql(u8, parsed.value.status, "pending") or std.mem.eql(u8, parsed.value.status, "failed")) true else if (std.mem.eql(u8, parsed.value.status, "running")) parsed.value.pid != std.c.getpid() else false;
 }

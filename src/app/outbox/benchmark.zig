@@ -5,6 +5,7 @@ const app_mod = @import("../../app.zig");
 const db_mod = @import("../../lib/db.zig");
 const dbstore_mod = @import("../../lib/db/dbstore.zig");
 const time_mod = @import("../../lib/time.zig");
+const fs = @import("../../lib/fs.zig");
 const uv_mod = @import("uv");
 const outbox = @import("../repository/impl/outbox_repository.zig");
 const relay_mod = @import("relay.zig");
@@ -324,16 +325,12 @@ pub fn main(init: std.process.Init) !void {
 
     const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ std.c.getpid(), time_mod.monotonicNs() });
     defer allocator.free(database_path);
-    const path_z = try allocator.dupeSentinel(u8, database_path, 0);
-    defer allocator.free(path_z);
     defer {
-        _ = std.c.unlink(path_z.ptr);
+        fs.unlink(database_path) catch {};
         var suffix: [128]u8 = undefined;
         for ([_][]const u8{ "-wal", "-shm" }) |ending| {
             const suffix_path = std.fmt.bufPrint(&suffix, "{s}{s}", .{ database_path, ending }) catch continue;
-            const suffix_z = allocator.dupeSentinel(u8, suffix_path, 0) catch continue;
-            defer allocator.free(suffix_z);
-            _ = std.c.unlink(suffix_z.ptr);
+            fs.unlink(suffix_path) catch {};
         }
     }
     var app = try app_mod.App.init(allocator, database_path);

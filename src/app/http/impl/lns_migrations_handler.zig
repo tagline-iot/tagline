@@ -3,6 +3,7 @@
 const std = @import("std");
 const dbstore = @import("dbstore");
 const context_mod = @import("../../../lib/http/context.zig");
+const fs = @import("../../../lib/fs.zig");
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
 const station_listener_mod = @import("../../lns/listeners/station_listener.zig");
@@ -45,7 +46,7 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     defer ctx.allocator.free(snapshot_path);
     try createEmptyPrivate(snapshot_path);
     var transferred = false;
-    defer if (!transferred) unlinkPath(ctx.allocator, snapshot_path);
+    defer if (!transferred) fs.unlink(snapshot_path) catch {};
     const snapshot_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{snapshot_path}, 0);
     defer ctx.allocator.free(snapshot_z);
     var snapshot = dbstore.Connection.open(snapshot_z) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create the database backup" });
@@ -137,11 +138,8 @@ pub fn status(ctx: *context_mod.Context) !void {
     for ([_][]const u8{ "lns.sqlite3", "join.sqlite3", "station-credentials", "station-client-map", "job.json" }) |name| {
         const path = try std.fs.path.join(ctx.allocator, &.{ job_dir, name });
         defer ctx.allocator.free(path);
-        const z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{path}, 0);
-        defer ctx.allocator.free(z);
-        const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NOFOLLOW = true });
-        if (fd < 0) return notFound(ctx);
-        _ = std.c.close(fd);
+        const file = fs.open(path, .{ .follow_symlinks = false }) catch return notFound(ctx);
+        file.close();
     }
     const lns_path = try std.fs.path.join(ctx.allocator, &.{ job_dir, "lns.sqlite3" });
     defer ctx.allocator.free(lns_path);
@@ -158,15 +156,12 @@ pub fn status(ctx: *context_mod.Context) !void {
 const Manifest = struct { id: []const u8, status: []const u8 };
 
 fn readManifest(allocator: std.mem.Allocator, path: []const u8) !std.json.Parsed(Manifest) {
-    const z = try std.mem.concatWithSentinel(allocator, u8, &.{path}, 0);
-    defer allocator.free(z);
-    const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NOFOLLOW = true });
-    if (fd < 0) return error.InvalidManifest;
-    defer _ = std.c.close(fd);
+    const file = fs.open(path, .{ .follow_symlinks = false }) catch return error.InvalidManifest;
+    defer file.close();
     var bytes: [4096]u8 = undefined;
-    const length = std.c.read(fd, &bytes, bytes.len);
-    if (length <= 0) return error.InvalidManifest;
-    return std.json.parseFromSlice(Manifest, allocator, bytes[0..@intCast(length)], .{ .ignore_unknown_fields = true });
+    const length = file.read(&bytes) catch return error.InvalidManifest;
+    if (length == 0) return error.InvalidManifest;
+    return std.json.parseFromSlice(Manifest, allocator, bytes[0..length], .{ .ignore_unknown_fields = true });
 }
 
 fn multipartBoundary(content_type: []const u8) ?[]const u8 {
@@ -230,62 +225,39 @@ fn randomId() [32]u8 {
 }
 
 fn mkdirPrivate(path: []const u8) !void {
-    const z = try std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0);
-    defer std.heap.page_allocator.free(z);
-    if (std.c.mkdir(z, 0o700) != 0 and std.c._errno().* != @as(i32, @intCast(@backingInt(std.c.E.EXIST)))) return error.MigrationStorageUnavailable;
-    const fd = std.c.open(z, .{ .ACCMODE = .RDONLY, .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true });
-    if (fd < 0) return error.MigrationStorageUnavailable;
-    defer _ = std.c.close(fd);
-    if (std.c.fchmod(fd, 0o700) != 0) return error.MigrationStorageUnavailable;
+    fs.mkdir(path, 0o700) catch |err| switch (err) {
+        error.PathAlreadyExists => {},
+        else => return error.MigrationStorageUnavailable,
+    };
+    const dir = fs.open(path, .{ .directory = true, .follow_symlinks = false }) catch return error.MigrationStorageUnavailable;
+    defer dir.close();
+    dir.chmod(0o700) catch return error.MigrationStorageUnavailable;
 }
 
 fn mkdirNewPrivate(path: []const u8) !void {
-    const z = try std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0);
-    defer std.heap.page_allocator.free(z);
-    if (std.c.mkdir(z, 0o700) != 0) return error.MigrationStorageUnavailable;
+    fs.mkdir(path, 0o700) catch return error.MigrationStorageUnavailable;
 }
 
 fn writePrivate(directory: []const u8, name: []const u8, bytes: []const u8) !void {
     const path = try std.fs.path.join(std.heap.page_allocator, &.{ directory, name });
     defer std.heap.page_allocator.free(path);
-    const z = try std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0);
-    defer std.heap.page_allocator.free(z);
-    const fd = std.c.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
-    if (fd < 0) return error.MigrationStorageUnavailable;
-    defer _ = std.c.close(fd);
-    var offset: usize = 0;
-    while (offset < bytes.len) {
-        const n = std.c.write(fd, bytes[offset..].ptr, bytes.len - offset);
-        if (n <= 0) return error.MigrationStorageUnavailable;
-        offset += @intCast(n);
-    }
+    const file = fs.open(path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 }) catch return error.MigrationStorageUnavailable;
+    defer file.close();
+    file.writeAll(bytes) catch return error.MigrationStorageUnavailable;
 }
 
 fn createEmptyPrivate(path: []const u8) !void {
-    const z = try std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0);
-    defer std.heap.page_allocator.free(z);
-    const fd = std.c.open(z, .{ .ACCMODE = .WRONLY, .CREAT = true, .EXCL = true, .CLOEXEC = true }, @as(std.c.mode_t, 0o600));
-    if (fd < 0) return error.MigrationStorageUnavailable;
-    _ = std.c.close(fd);
-}
-
-fn unlinkPath(allocator: std.mem.Allocator, path: []const u8) void {
-    const z = std.mem.concatWithSentinel(allocator, u8, &.{path}, 0) catch return;
-    defer allocator.free(z);
-    _ = std.c.unlink(z);
+    const file = fs.open(path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 }) catch return error.MigrationStorageUnavailable;
+    file.close();
 }
 
 fn removeJob(directory: []const u8) void {
     for ([_][]const u8{ "job.json", "station-credentials", "station-client-map", "join.sqlite3", "lns.sqlite3" }) |name| {
         const path = std.fs.path.join(std.heap.page_allocator, &.{ directory, name }) catch continue;
         defer std.heap.page_allocator.free(path);
-        const z = std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{path}, 0) catch continue;
-        defer std.heap.page_allocator.free(z);
-        _ = std.c.unlink(z);
+        fs.unlink(path) catch {};
     }
-    const z = std.mem.concatWithSentinel(std.heap.page_allocator, u8, &.{directory}, 0) catch return;
-    defer std.heap.page_allocator.free(z);
-    _ = std.c.rmdir(z);
+    fs.rmdir(directory) catch {};
 }
 
 fn badRequest(ctx: *context_mod.Context) !void {

@@ -60,6 +60,7 @@ pub const Cookie = struct {
 
 const http_transport = @import("transport.zig");
 const request_mod = @import("request.zig");
+const fs = @import("../fs.zig");
 
 pub const Status = enum(u16) {
     @"continue" = 100,
@@ -454,11 +455,7 @@ pub const Response = struct {
     fn resetFile(self: *Response) void {
         if (self.file) |file| {
             if (file.delete_after_response) {
-                const zpath = std.mem.concatWithSentinel(self.allocator, u8, &.{file.path}, 0) catch null;
-                if (zpath) |path| {
-                    defer self.allocator.free(path);
-                    _ = std.c.unlink(path);
-                }
+                fs.unlink(file.path) catch {};
             }
             self.allocator.free(file.path);
             if (file.content_range) |content_range| self.allocator.free(content_range);

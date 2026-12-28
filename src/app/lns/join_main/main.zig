@@ -15,6 +15,7 @@ const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const wire = @import("../../../lib/thrift/wire.zig");
 const transport = @import("../../../lib/thrift/transport.zig");
+const fs = @import("../../../lib/fs.zig");
 const uv_runtime = @import("uv").runtime;
 const O = @import("../../../lib/observability.zig");
 const logs = @import("../../../lib/observability/logs.zig");
@@ -127,13 +128,8 @@ fn startupFailed(message: []const u8, error_name: []const u8) void {
 
 /// `/proc/sys/kernel/random/boot_id`: 36 characters, newline dropped.
 fn hostBootId(out: *[36]u8) bool {
-    const fd = std.c.open("/proc/sys/kernel/random/boot_id", .{ .ACCMODE = .RDONLY, .CLOEXEC = true });
-    if (fd < 0) return false;
-    defer _ = std.c.close(fd);
     var buf: [64]u8 = undefined;
-    const n = std.c.read(fd, &buf, buf.len);
-    if (n <= 0) return false;
-    const text: []const u8 = buf[0..@intCast(n)];
+    const text = fs.readFile("/proc/sys/kernel/random/boot_id", &buf, .{}) catch return false;
     const line = text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
     if (line.len != 36) return false;
     @memcpy(out, line);

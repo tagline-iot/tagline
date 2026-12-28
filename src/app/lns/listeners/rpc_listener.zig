@@ -8,15 +8,13 @@ const Cli = @import("../cli/config.zig");
 const Server = @import("../rpc/server.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const uv = @import("uv");
-const storage_db = @import("../../../lib/db/lns_storage/db.zig");
+const fs = @import("../../../lib/fs.zig");
 
 const max_pem_bytes = 1_048_576;
 
 fn readPrivateKey(io: std.Io, gpa: Allocator, path: []const u8) ![]u8 {
-    const z = try gpa.dupeSentinel(u8, path, 0);
-    defer gpa.free(z);
-    var st: storage_db.Info = undefined;
-    if (storage_db.statPath(z, false, &st) != null or !st.isReg() or st.uid != std.c.geteuid() or st.mode & 0o077 != 0) return error.PrivateKeyPermissions;
+    const st = fs.stat(path, .{ .follow_symlinks = false }) catch return error.PrivateKeyPermissions;
+    if (!st.isReg() or st.uid != std.c.geteuid() or st.mode & 0o077 != 0) return error.PrivateKeyPermissions;
     return std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_pem_bytes));
 }
 
