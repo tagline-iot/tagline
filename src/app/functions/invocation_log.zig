@@ -286,7 +286,7 @@ test "pending records are written in one flush and the queue is bounded" {
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "tenant.db" });
     defer testing.allocator.free(path);
-    const db = try @import("../../lib/db/sqlite.zig").create(testing.allocator, path);
+    const db = try @import("../../lib/db/dbstore.zig").create(testing.allocator, path);
     defer db.destroy();
     try invocations.ensureSchema(db);
 

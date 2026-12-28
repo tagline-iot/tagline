@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const sqlite = @import("../../../lib/db/sqlite.zig");
+const dbstore = @import("../../../lib/db/dbstore.zig");
 const migrations = @import("../../migrations.zig");
 const Repository = @import("outbox_repository.zig").Repository;
 const max_batch_size = @import("outbox_repository.zig").max_batch_size;
@@ -15,7 +15,7 @@ const TestDb = struct {
         defer std.testing.allocator.free(directory);
         const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
         errdefer std.testing.allocator.free(path);
-        const db = try sqlite.create(std.testing.allocator, path);
+        const db = try dbstore.create(std.testing.allocator, path);
         errdefer db.destroy();
         try migrations.run(db);
         return .{ .db = db, .path = path };
@@ -234,7 +234,7 @@ test "outbox lease survives reopen and claim recovers an expired row" {
     defer std.testing.allocator.free(old_token);
     fixture.close();
 
-    var reopened = try sqlite.create(std.testing.allocator, path);
+    var reopened = try dbstore.create(std.testing.allocator, path);
     defer reopened.destroy();
     try migrations.run(reopened);
     var second = try Repository.init(reopened).claimReady(std.testing.allocator, "tenant-a", 20, 1, 10);
@@ -545,7 +545,7 @@ test "outbox tenant-required migration preserves rows from the compatibility sch
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "legacy-outbox.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
 
     try db.exec(

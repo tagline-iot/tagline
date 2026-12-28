@@ -170,7 +170,7 @@ pub const Repository = struct {
 const testing = std.testing;
 
 test "assets are stored per tenant, replaced, listed, served and deleted within quotas" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     const static_assets = @import("../../static_assets.zig");
     var tmp = std.testing.tmpDir(.{});
@@ -179,7 +179,7 @@ test "assets are stored per tenant, replaced, listed, served and deleted within 
     defer testing.allocator.free(directory);
     const db_path = try std.fs.path.join(testing.allocator, &.{ directory, "control.db" });
     defer testing.allocator.free(db_path);
-    const db = try sqlite.create(testing.allocator, db_path);
+    const db = try dbstore.create(testing.allocator, db_path);
     defer db.destroy();
     try db.exec("PRAGMA foreign_keys = ON;");
     try migrations.run(db);

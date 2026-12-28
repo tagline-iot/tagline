@@ -509,7 +509,7 @@ fn newToken(allocator: std.mem.Allocator, io: std.Io) ![]u8 {
 }
 
 test "outbox claim is bounded, ordered, copied, and fenced" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -518,7 +518,7 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
     defer std.testing.allocator.free(path);
 
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
     try db.exec(
@@ -540,7 +540,7 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
     try std.testing.expect(batch.events[0].lease_token.len > 0);
     try std.testing.expect(!std.mem.eql(u8, batch.events[0].lease_token, batch.events[1].lease_token));
 
-    const second_db = try sqlite.create(std.testing.allocator, path);
+    const second_db = try dbstore.create(std.testing.allocator, path);
     defer second_db.destroy();
     var second_batch = try Repository.init(second_db).claimReady(std.testing.allocator, "tenant-a", 20, 2, 50);
     defer second_batch.deinit(std.testing.allocator);
@@ -561,7 +561,7 @@ test "outbox claim is bounded, ordered, copied, and fenced" {
 }
 
 test "outbox recovery is inclusive and reclaimed claims get a new token" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -569,7 +569,7 @@ test "outbox recovery is inclusive and reclaimed claims get a new token" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
     try db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event', 'mqtt', 'update', 'a', X'01', 0, 0);");
@@ -587,7 +587,7 @@ test "outbox recovery is inclusive and reclaimed claims get a new token" {
 }
 
 test "outbox claim validates bounds before starting a transaction" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -595,7 +595,7 @@ test "outbox claim validates bounds before starting a transaction" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
     const repository = Repository.init(db);

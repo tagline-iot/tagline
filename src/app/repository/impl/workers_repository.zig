@@ -200,7 +200,7 @@ fn readWorker(allocator: std.mem.Allocator, stmt: db_mod.Statement) !Worker {
 const testing = std.testing;
 
 test "put creates and revises workers; pause and delete report missing rows" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -208,7 +208,7 @@ test "put creates and revises workers; pause and delete report missing rows" {
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "control.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     defer db.destroy();
     try db.exec("PRAGMA foreign_keys = ON;");
     try migrations.run(db);
@@ -251,7 +251,7 @@ test "put creates and revises workers; pause and delete report missing rows" {
 }
 
 test "the worker_versions migration keeps existing workers and their specs" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -259,7 +259,7 @@ test "the worker_versions migration keeps existing workers and their specs" {
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "control.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     defer db.destroy();
     try db.exec("PRAGMA foreign_keys = ON;");
     try migrations.run(db);

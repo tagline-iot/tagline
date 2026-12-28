@@ -226,14 +226,14 @@ fn hasColumn(db: *Db, table_name: []const u8, column_name: []const u8) !bool {
 }
 
 test "outbox migration creates schema and indexes" {
-    const sqlite = @import("../lib/db/sqlite.zig");
+    const dbstore = @import("../lib/db/dbstore.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
 
     try run(db);
@@ -301,14 +301,14 @@ test "outbox migration creates schema and indexes" {
 }
 
 test "outbox migration is idempotent and persists after reopen" {
-    const sqlite = @import("../lib/db/sqlite.zig");
+    const dbstore = @import("../lib/db/dbstore.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
     defer std.testing.allocator.free(path);
-    var db = try sqlite.create(std.testing.allocator, path);
+    var db = try dbstore.create(std.testing.allocator, path);
     try run(db);
     try run(db);
     const insert = try db.prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event-1', 'mqtt', 'updated', 'aggregate-1', X'0102', 10, 10);");
@@ -316,7 +316,7 @@ test "outbox migration is idempotent and persists after reopen" {
     try insert.expectDone();
     db.destroy();
 
-    db = try sqlite.create(std.testing.allocator, path);
+    db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try run(db);
     const count = try db.prepare("SELECT COUNT(*) FROM outbox WHERE event_id = 'event-1';");
@@ -330,14 +330,14 @@ test "outbox migration is idempotent and persists after reopen" {
 }
 
 test "outbox migration rolls back on schema failure" {
-    const sqlite = @import("../lib/db/sqlite.zig");
+    const dbstore = @import("../lib/db/dbstore.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "outbox.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try run(db);
     try db.exec("DROP INDEX outbox_ready_by_available; DROP INDEX outbox_expired_leases_by_expiry; DROP TABLE outbox; DROP TABLE functions; DROP TABLE function_versions; DROP TABLE function_bundles; DELETE FROM schema_migrations WHERE version >= 3; CREATE TABLE outbox (event_id TEXT PRIMARY KEY);");
@@ -345,14 +345,14 @@ test "outbox migration rolls back on schema failure" {
 }
 
 test "outbox migration fails closed for the original v3 schema" {
-    const sqlite = @import("../lib/db/sqlite.zig");
+    const dbstore = @import("../lib/db/dbstore.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "legacy-v3.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
 
     try db.exec(
@@ -386,14 +386,14 @@ test "outbox migration fails closed for the original v3 schema" {
 }
 
 test "application migration leaves typed KV ownership to kvstore" {
-    const sqlite = @import("../lib/db/sqlite.zig");
+    const dbstore = @import("../lib/db/dbstore.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "kv.db" });
     defer std.testing.allocator.free(path);
-    const db = try sqlite.create(std.testing.allocator, path);
+    const db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try run(db);
     try run(db);

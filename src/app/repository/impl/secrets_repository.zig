@@ -95,7 +95,7 @@ pub const Repository = struct {
 const testing = std.testing;
 
 test "secrets are stored per tenant, replaced, listed without values and deleted" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -103,7 +103,7 @@ test "secrets are stored per tenant, replaced, listed without values and deleted
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "control.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     defer db.destroy();
     try db.exec("PRAGMA foreign_keys = ON;");
     try migrations.run(db);

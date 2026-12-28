@@ -224,13 +224,13 @@ fn readVersion(allocator: std.mem.Allocator, stmt: db_mod.Statement, with_source
 const testing = std.testing;
 
 fn openTestDb(tmp: *std.testing.TmpDir) !*Db {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "control.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     errdefer db.destroy();
     try db.exec("PRAGMA foreign_keys = ON;");
     try migrations.run(db);

@@ -88,7 +88,7 @@ test {
     _ = @import("app.zig");
     _ = @import("app/test/cli_test.zig");
     _ = @import("lib/db/memory.zig");
-    _ = @import("lib/db/sqlite.zig");
+    _ = @import("lib/db/dbstore.zig");
     _ = @import("lib/udp.zig");
     _ = @import("lib/tcp.zig");
     _ = @import("app/mqtt/handler.zig");

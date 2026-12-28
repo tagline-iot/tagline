@@ -33,7 +33,7 @@ const std = @import("std");
 const functions = @import("functions");
 
 const db_mod = @import("../../lib/db.zig");
-const sqlite_mod = @import("../../lib/db/sqlite.zig");
+const dbstore_mod = @import("../../lib/db/dbstore.zig");
 const uv_mod = @import("uv");
 const time_mod = @import("../../lib/time.zig");
 const static_assets = @import("../static_assets.zig");
@@ -1340,7 +1340,7 @@ const TenantRuntime = struct {
         errdefer allocator.free(owned_id);
         const owned_path = try allocator.dupe(u8, database_path);
         errdefer allocator.free(owned_path);
-        const db = try sqlite_mod.create(allocator, database_path);
+        const db = try dbstore_mod.create(allocator, database_path);
         errdefer db.destroy();
         try db.exec("PRAGMA journal_mode = WAL;");
         try db.exec("PRAGMA synchronous = FULL;");

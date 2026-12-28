@@ -1,7 +1,7 @@
 const std = @import("std");
 
 const config_mod = @import("app/config.zig");
-const sqlite_mod = @import("lib/db/sqlite.zig");
+const dbstore_mod = @import("lib/db/dbstore.zig");
 const migrations_mod = @import("app/migrations.zig");
 const db_mod = @import("lib/db.zig");
 const app_transaction = @import("app/repository/transaction.zig");
@@ -23,7 +23,7 @@ pub const App = struct {
     lns_rpc: ?*lns_rpc_client_mod.Connection = null,
 
     pub fn init(allocator: std.mem.Allocator, path: []const u8) !App {
-        const database = try sqlite_mod.create(allocator, path);
+        const database = try dbstore_mod.create(allocator, path);
         errdefer database.destroy();
         try configureDatabase(database);
         try migrations_mod.run(database);

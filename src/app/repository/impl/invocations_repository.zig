@@ -269,14 +269,14 @@ fn optionalText(allocator: std.mem.Allocator, stmt: db_mod.Statement, column: us
 }
 
 const testing = std.testing;
-const sqlite = @import("../../../lib/db/sqlite.zig");
+const dbstore = @import("../../../lib/db/dbstore.zig");
 
 fn openTestDb(tmp: *testing.TmpDir) !*Db {
     const directory = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "tenant.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     errdefer db.destroy();
     try ensureSchema(db);
     return db;
@@ -354,7 +354,7 @@ test "a table from an earlier build gains the new columns" {
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "tenant.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     defer db.destroy();
     // The table as the first invocation-records build created it.
     try db.exec("CREATE TABLE invocations (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, function TEXT NOT NULL, " ++

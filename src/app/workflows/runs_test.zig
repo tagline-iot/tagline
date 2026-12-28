@@ -7,7 +7,7 @@ const service_test = @import("../functions/service_test.zig");
 const service_mod = @import("../functions/service.zig");
 const definition = @import("definition.zig");
 const runs_repo = @import("../repository/impl/workflow_runs_repository.zig");
-const sqlite = @import("../../lib/db/sqlite.zig");
+const dbstore = @import("../../lib/db/dbstore.zig");
 
 const testing = std.testing;
 const Fixture = service_test.Fixture;
@@ -164,7 +164,7 @@ test "a failing task fails the run with its error code; starts are checked and i
 fn tenantDb(fixture: *Fixture) !*@import("../../lib/db.zig").Db {
     const path = try std.fs.path.join(testing.allocator, &.{ fixture.tenant_directory, "acme.db" });
     defer testing.allocator.free(path);
-    return sqlite.create(testing.allocator, path);
+    return dbstore.create(testing.allocator, path);
 }
 
 const Delivered = struct {

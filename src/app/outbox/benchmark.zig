@@ -3,7 +3,7 @@ const std = @import("std");
 
 const app_mod = @import("../../app.zig");
 const db_mod = @import("../../lib/db.zig");
-const sqlite_mod = @import("../../lib/db/sqlite.zig");
+const dbstore_mod = @import("../../lib/db/dbstore.zig");
 const time_mod = @import("../../lib/time.zig");
 const uv_mod = @import("uv");
 const outbox = @import("../repository/impl/outbox_repository.zig");
@@ -194,7 +194,7 @@ fn writerMain(context: WriterContext) void {
 }
 
 fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePoint) void {
-    const database = sqlite_mod.create(context.allocator, context.path) catch {
+    const database = dbstore_mod.create(context.allocator, context.path) catch {
         _ = context.metrics.writer_errors.fetchAdd(1, .release);
         return;
     };

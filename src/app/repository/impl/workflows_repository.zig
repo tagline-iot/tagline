@@ -256,12 +256,12 @@ fn readWorkflow(allocator: std.mem.Allocator, stmt: db_mod.Statement) !Workflow 
 const testing = std.testing;
 
 fn openControl(tmp: *std.testing.TmpDir) !*Db {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "control.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     errdefer db.destroy();
     try db.exec("PRAGMA foreign_keys = ON;");
     return db;

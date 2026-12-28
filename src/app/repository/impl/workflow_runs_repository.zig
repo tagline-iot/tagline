@@ -740,12 +740,12 @@ fn dupe(allocator: std.mem.Allocator, text: ?[]const u8) !?[]const u8 {
 const testing = std.testing;
 
 fn openTenant(tmp: *std.testing.TmpDir) !*Db {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "tenant.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     errdefer db.destroy();
     try db.exec(
         "CREATE TABLE outbox (tenant_id TEXT NOT NULL, event_id TEXT NOT NULL, destination TEXT NOT NULL, event_type TEXT NOT NULL, aggregate_id TEXT NOT NULL, " ++
@@ -1008,12 +1008,12 @@ test "cancel ends a run and its branches; prune deletes runs that ended long ago
 test "the parallel columns are added to a tenant database created before them" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", testing.allocator);
     defer testing.allocator.free(directory);
     const path = try std.fs.path.join(testing.allocator, &.{ directory, "old.db" });
     defer testing.allocator.free(path);
-    const db = try sqlite.create(testing.allocator, path);
+    const db = try dbstore.create(testing.allocator, path);
     defer db.destroy();
     // The wf-runs schema, with a run in it.
     try db.exec(

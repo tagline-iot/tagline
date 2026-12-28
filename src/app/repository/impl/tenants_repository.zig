@@ -111,7 +111,7 @@ fn readEntity(stmt: db_mod.Statement, allocator: std.mem.Allocator) !Entity {
 }
 
 test "tenant repository creates and reads a tenant" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -119,7 +119,7 @@ test "tenant repository creates and reads a tenant" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "tenant-control.db" });
     defer std.testing.allocator.free(path);
-    var db = try sqlite.create(std.testing.allocator, path);
+    var db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
     const repo = Repository.init(db);
@@ -138,7 +138,7 @@ test "tenant repository creates and reads a tenant" {
 }
 
 test "tenant repository reports missing and invalid tenants" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -146,7 +146,7 @@ test "tenant repository reports missing and invalid tenants" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "tenant-control.db" });
     defer std.testing.allocator.free(path);
-    var db = try sqlite.create(std.testing.allocator, path);
+    var db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
     const repo = Repository.init(db);
@@ -156,7 +156,7 @@ test "tenant repository reports missing and invalid tenants" {
 }
 
 test "tenant migration is idempotent" {
-    const sqlite = @import("../../../lib/db/sqlite.zig");
+    const dbstore = @import("../../../lib/db/dbstore.zig");
     const migrations = @import("../../migrations.zig");
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -164,7 +164,7 @@ test "tenant migration is idempotent" {
     defer std.testing.allocator.free(directory);
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "tenant-control.db" });
     defer std.testing.allocator.free(path);
-    var db = try sqlite.create(std.testing.allocator, path);
+    var db = try dbstore.create(std.testing.allocator, path);
     defer db.destroy();
     try migrations.run(db);
     try migrations.run(db);

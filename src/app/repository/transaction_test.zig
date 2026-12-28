@@ -1,6 +1,6 @@
 const std = @import("std");
 const db_mod = @import("../../lib/db.zig");
-const sqlite = @import("../../lib/db/sqlite.zig");
+const dbstore = @import("../../lib/db/dbstore.zig");
 const kv = @import("impl/kv_repository.zig");
 const app_transaction = @import("transaction.zig");
 
@@ -112,7 +112,7 @@ test "typed KV opening rejects the legacy application schema" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "legacy.db" });
     defer std.testing.allocator.free(path);
 
-    var database = try sqlite.create(std.testing.allocator, path);
+    var database = try dbstore.create(std.testing.allocator, path);
     try database.exec("CREATE TABLE kv_entries (key TEXT PRIMARY KEY, value BLOB NOT NULL);");
     database.destroy();
 
@@ -127,7 +127,7 @@ test "attached KV store close preserves the owning SQLite connection" {
     const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "attached-lifecycle.db" });
     defer std.testing.allocator.free(path);
 
-    var database = try sqlite.create(std.testing.allocator, path);
+    var database = try dbstore.create(std.testing.allocator, path);
     defer database.destroy();
 
     var store = try db_mod.KvStore.openWithConnection(std.testing.allocator, database.connection(), &.{}, false);
