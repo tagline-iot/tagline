@@ -8,8 +8,6 @@ const relay_mod = @import("outbox/relay.zig");
 const functions = @import("functions");
 const functions_service_mod = @import("functions/service.zig");
 const tcp_mod = @import("../lib/tcp.zig");
-const udp_mod = @import("../lib/udp.zig");
-const lorawan_mod = @import("lorawan/handler.zig");
 const routes_mod = @import("http/routes.zig");
 const uv_mod = @import("uv");
 const UvRuntime = @import("uv").runtime.Runtime;
@@ -41,7 +39,7 @@ fn onLnsServerInfo(_: ?*anyopaque, result: std.mem.Allocator.Error!LnsRpcClient.
 }
 
 /// Runs the user-management HTTP API.
-pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u16) !void {
+pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     const loop = uv_mod.Loop.default() catch return error.ServerStartupFailed;
     defer drainClosedHandles(loop);
 
@@ -138,25 +136,6 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config, udp_port: u
         relay = relay_mod.Relay.init(app.allocator, loop, app.db(), publisher.transport(), .{ .tenant_id = tenant_id }) catch return error.ServerStartupFailed;
         relay.?.start() catch return error.ServerStartupFailed;
     }
-
-    const udp_listener = udp_mod.Listener.init(
-        app.allocator,
-        loop,
-        "0.0.0.0",
-        udp_port,
-        lorawan_mod.pingPong,
-    ) catch |err| {
-        logger_mod.err("lorawan", "listener_failed", "could not start the lorawan udp listener; is the port in use?", .{
-            .port = udp_port,
-            .error_name = @errorName(err),
-        });
-        return error.ServerStartupFailed;
-    };
-    defer udp_listener.deinit();
-    logger_mod.info("lorawan", "listener_started", "lorawan udp listener started", .{
-        .bind_address = "0.0.0.0",
-        .port = udp_port,
-    });
 
     const mqtt_listener = tcp_mod.Listener.init(
         app.allocator,

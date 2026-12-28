@@ -89,7 +89,6 @@ test {
     _ = @import("lib/db/sqlite.zig");
     _ = @import("lib/udp.zig");
     _ = @import("lib/tcp.zig");
-    _ = @import("app/lorawan/handler.zig");
     _ = @import("app/mqtt/handler.zig");
     _ = @import("app/http/handler.zig");
     _ = @import("app/http/impl/health_handler.zig");

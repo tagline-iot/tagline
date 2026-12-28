@@ -16,7 +16,6 @@ trap cleanup EXIT INT TERM
 
 http_port=${TAGLINE_TLS_TEST_HTTP_PORT:-19090}
 mqtt_port=${TAGLINE_TLS_TEST_MQTT_PORT:-18893}
-udp_port=${TAGLINE_TLS_TEST_UDP_PORT:-19168}
 
 openssl req -x509 -newkey rsa:2048 \
     -keyout "$run_dir/server.key" \
@@ -28,7 +27,6 @@ env \
     TAGLINE_ADMIN_PASS=test-password \
     TAGLINE_HTTP_PORT="$http_port" \
     TAGLINE_MQTT_PORT="$mqtt_port" \
-    TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/tagline.db" \
     TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/logs" \
@@ -83,7 +81,6 @@ env \
     TAGLINE_ADMIN_PASS=test-password \
     TAGLINE_HTTP_PORT="$http_port" \
     TAGLINE_MQTT_PORT="$mqtt_port" \
-    TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/plaintext.db" \
     TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/plaintext-logs" \
@@ -114,7 +111,6 @@ env \
     TAGLINE_ADMIN_PASS=test-password \
     TAGLINE_HTTP_PORT="$http_port" \
     TAGLINE_MQTT_PORT="$mqtt_port" \
-    TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/invalid.db" \
     TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/invalid-logs" \
@@ -133,7 +129,6 @@ env \
     TAGLINE_ADMIN_PASS=test-password \
     TAGLINE_HTTP_PORT="$http_port" \
     TAGLINE_MQTT_PORT="$mqtt_port" \
-    TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/one-sided.db" \
     TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/one-sided-logs" \
@@ -151,7 +146,6 @@ env \
     TAGLINE_ADMIN_PASS=test-password \
     TAGLINE_HTTP_PORT="$http_port" \
     TAGLINE_MQTT_PORT="$mqtt_port" \
-    TAGLINE_UDP_PORT="$udp_port" \
     TAGLINE_DB_PATH="$run_dir/key-only.db" \
     TAGLINE_FRONTEND_PATH="$root_dir/web" \
     TAGLINE_LOG_DIR="$run_dir/key-only-logs" \

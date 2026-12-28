@@ -43,7 +43,7 @@ fn serve_http() !u8 {
 
     var app = try app_mod.App.init(allocator, runtime_config.db_path);
     defer app.deinit();
-    server_mod.run(&app, &runtime_config, runtime_config.udp_port) catch |err| switch (err) {
+    server_mod.run(&app, &runtime_config) catch |err| switch (err) {
         error.ServerStartupFailed => return 1,
         error.TlsUnavailable => {
             logger_mod.err("server", "tls_unavailable", "TLS was requested but OpenSSL is unavailable in this build", .{});

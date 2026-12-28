@@ -17,6 +17,7 @@ const transport = @import("../../../lib/thrift/transport.zig");
 const uv_runtime = @import("uv").runtime;
 const O = @import("../../../lib/observability.zig");
 const logs = @import("../../../lib/observability/logs.zig");
+const logger = @import("../../../lib/logger.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const join = @import("../join.zig");
 const C = join.Commissioning;
@@ -80,9 +81,16 @@ fn writeStderr(text: []const u8) void {
     }
 }
 
-fn fail(comptime fmt: []const u8, args: anytype) void {
+const log_source = "lns.join";
+
+/// A command-line error, before logging is set up.
+fn usageError(comptime fmt: []const u8, args: anytype) void {
     var buf: [512]u8 = undefined;
     writeStderr(std.fmt.bufPrint(&buf, "lns-join: " ++ fmt ++ "\n", args) catch "lns-join: error\n");
+}
+
+fn startupFailed(message: []const u8, error_name: []const u8) void {
+    logger.err(log_source, "startup_failed", message, .{ .error_name = error_name });
 }
 
 /// `/proc/sys/kernel/random/boot_id`: 36 characters, newline dropped.
@@ -214,19 +222,19 @@ fn openHandles(app: *App) !void {
 }
 
 fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
-    const app = gpa.create(App) catch {
-        fail("out of memory", .{});
+    const app = gpa.create(App) catch |err| {
+        startupFailed("out of memory", @errorName(err));
         return exit_failure;
     };
     defer gpa.destroy(app);
     app.* = .{ .gpa = gpa };
-    app.loop = uv.Loop.init(&app.loop_storage) catch {
-        fail("cannot start the event loop", .{});
+    app.loop = uv.Loop.init(&app.loop_storage) catch |err| {
+        startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
     };
     defer app.loop.close() catch {};
-    app.rt.init(app.loop) catch {
-        fail("cannot start the event loop", .{});
+    app.rt.init(app.loop) catch |err| {
+        startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
     };
     var started = false;
@@ -237,20 +245,23 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
 
     // Validate the socket directory before opening the database, which may
     // tighten the mode of its own parent.
-    app.listener = transport.listenUnix(gpa, app.loop, options.socket, 64) catch |e| {
-        fail("cannot listen on {s}: {s}", .{ options.socket, @errorName(e) });
+    app.listener = transport.listenUnix(gpa, app.loop, options.socket, 64) catch |err| {
+        logger.err(log_source, "listener_failed", "could not start the join listener; is the socket directory private and the path free?", .{
+            .socket = options.socket,
+            .error_name = @errorName(err),
+        });
         return exit_failure;
     };
     var listening = true;
     defer if (listening) app.listener.close(null);
     if (!hostBootId(&app.boot_id)) {
-        fail("cannot read host boot ID", .{});
+        logger.err(log_source, "startup_failed", "cannot read the host boot ID", .{ .path = "/proc/sys/kernel/random/boot_id" });
         return exit_failure;
     }
     app.db = switch (C.openDb(gpa, options.db)) {
         .ok => |db| db,
         .err => {
-            fail("cannot open join database", .{});
+            logger.err(log_source, "startup_failed", "cannot open the join database", .{ .db_path = options.db });
             return exit_failure;
         },
     };
@@ -271,8 +282,8 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     current = app;
     defer current = null;
 
-    openHandles(app) catch {
-        fail("cannot start the event loop", .{});
+    openHandles(app) catch |err| {
+        startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
     };
     // From here on `finish` closes the listener and the runtime.
@@ -281,20 +292,24 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
 
     app.expire();
     app.expiry.start(App.onExpiry, 1_000, 1_000) catch {};
-    app.sigterm.start(App.onSigterm, @backingInt(std.posix.SIG.TERM)) catch {
-        fail("cannot install the SIGTERM handler", .{});
+    app.sigterm.start(App.onSigterm, @backingInt(std.posix.SIG.TERM)) catch |err| {
+        startupFailed("cannot install the SIGTERM handler", @errorName(err));
         app.finish();
         app.loop.run(.default) catch {};
         return exit_failure;
     };
-    const server = transport.Server.start(gpa, app.loop, app.rt.clock(), .{ .limits = limits }, app.listener, .fromSync(&app.sync)) catch {
-        fail("cannot start the join service", .{});
+    const server = transport.Server.start(gpa, app.loop, app.rt.clock(), .{ .limits = limits }, app.listener, .fromSync(&app.sync)) catch |err| {
+        logger.err(log_source, "listener_failed", "could not start serving the join listener", .{
+            .socket = options.socket,
+            .error_name = @errorName(err),
+        });
         app.requestStop();
         app.loop.run(.default) catch {};
         return exit_failure;
     };
     server.on_ended = App.onServerEnded;
     app.server = server;
+    logger.info(log_source, "listener_started", "join listener started", .{ .socket = options.socket });
     if (options.stop_on_stdin_eof) app.watchStdin();
     app.loop.run(.default) catch {};
     return 0;
@@ -306,9 +321,9 @@ pub fn main(init: std.process.Init) !u8 {
         .ok => |o| o,
         .err => |e| {
             switch (e) {
-                .missing => |name| fail("required option {s} is missing", .{name}),
-                .unknown => |arg| fail("unknown option {s}", .{arg}),
-                .needs_value => |name| fail("option {s} needs an argument", .{name}),
+                .missing => |name| usageError("required option {s} is missing", .{name}),
+                .unknown => |arg| usageError("unknown option {s}", .{arg}),
+                .needs_value => |name| usageError("option {s} needs an argument", .{name}),
             }
             writeStderr("Usage: tagline-lns-join --socket PATH --db PATH [-v|-vv] [--stop-on-stdin-eof]\n");
             return exit_usage;
@@ -328,4 +343,7 @@ pub fn main(init: std.process.Init) !u8 {
 // todos: 0    confidence: medium
 // note: Eio fibers → one libuv loop (uv_signal for SIGTERM, uv_timer for
 //       the expiry sweep and the 2 s drain bound, uv stream for stdin EOF);
-//       Cmdliner → `parse` with Cmdliner's exit codes (123 error, 124 usage)
+//       Cmdliner → `parse` with Cmdliner's exit codes (123 error, 124 usage);
+//       startup failures and the listener are `lib/logger` events
+//       (`startup_failed`, `listener_failed`, `listener_started`) instead of
+//       OCaml's `lns-join: …` stderr lines

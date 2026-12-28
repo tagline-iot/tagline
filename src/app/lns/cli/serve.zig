@@ -144,19 +144,7 @@ const Serve = struct {
             return 1;
         };
         if (!self.stopping) self.startServices() catch |err| {
-            switch (err) {
-                error.StationConfigurationReported => {},
-                error.DatabaseOpen => self.report("cannot open the LNS database", .{}),
-                error.JoinUnavailable => self.report("join service (unix {s}) is unavailable", .{self.config.join.socket}),
-                error.RpcUnsafeDirectory => self.report("RPC socket directory must be owned by the current user with mode 0700", .{}),
-                error.RpcPrivateKey => self.report("RPC TLS private key must be private (mode 0600 or stricter)", .{}),
-                error.StationCredentialsPermissions => self.report("station credentials must be owned by the effective user and private (mode 0600 or stricter)", .{}),
-                error.StationCredentialsGateway => self.report("invalid gateway EUI in station credentials", .{}),
-                error.StationCredentialsVerifier => self.report("invalid SHA-256 verifier in station credentials", .{}),
-                error.StationCredentialsDuplicateGateway => self.report("duplicate gateway EUI in station credentials", .{}),
-                error.StationCredentialsDuplicateVerifier => self.report("duplicate verifier in station credentials", .{}),
-                else => self.report("startup failed: {s}", .{@errorName(err)}),
-            }
+            self.logStartupFailure(err);
             self.exit_code = 1;
             self.requestStop();
         };
@@ -242,8 +230,11 @@ const Serve = struct {
             var diagnostic: ?StationListener.Diagnostic = null;
             self.station_loaded = StationListener.loadWithDiagnostic(self.gpa, station_config, &diagnostic) catch |err| {
                 if (diagnostic) |detail| {
-                    self.report("{s}: {s}", .{ detail.option, detail.message });
-                    return error.StationConfigurationReported;
+                    logger.err("lns.station", "invalid_configuration", "invalid station configuration", .{
+                        .option = detail.option,
+                        .reason = detail.message,
+                    });
+                    return error.StartupReported;
                 }
                 return err;
             };
@@ -276,7 +267,7 @@ const Serve = struct {
         station_callbacks.on_outcome = onStationOutcome;
         station_callbacks.on_confirmed_async = onStationConfirmed;
         self.lns = LnsRuntime.Runtime.create(self.gpa, self.loop, lns_config, station_callbacks) catch return error.LnsRuntimeCreate;
-        self.announce("storage service started");
+        logger.info("lns.store", "started", "storage service started", .{ .db_path = self.config.db });
         self.event_retention.init(self.gpa, self.lns.?.storeService(), self.config.event_retention) catch return error.EventRetentionInit;
         self.gateway_activity.init(self.gpa, self.lns.?.storeService()) catch return error.GatewayActivityInit;
 
@@ -289,13 +280,15 @@ const Serve = struct {
             observability.noop,
         ) catch return error.JoinClientInit;
         self.join_ready = true;
-        if (self.config.join == .socket and !joinSocketReady(self.config.join.socket)) return error.JoinUnavailable;
         switch (self.config.join) {
-            .socket => |path| self.announceFmt("join service healthy (unix {s})", .{path}),
-            .in_process => {
-                self.announce("join service healthy (in-process)");
-                self.announce("AppKeys are handled inside the LNS process");
+            .socket => |path| {
+                if (!joinSocketReady(path)) {
+                    logger.err("lns.join", "unavailable", "the join service is not reachable; is tagline-lns-join running?", .{ .socket = path });
+                    return error.StartupReported;
+                }
+                logger.info("lns.join", "ready", "join service reachable", .{ .mode = "socket", .socket = path });
             },
+            .in_process => logger.info("lns.join", "ready", "join service runs in-process; AppKeys are handled inside the LNS process", .{ .mode = "in_process" }),
         }
         self.dependencies.init(self.gpa, self.loop, clock, self.lns.?.storeService(), observability.noop, .{}) catch return error.DependenciesInit;
         self.dependencies_ready = true;
@@ -316,12 +309,16 @@ const Serve = struct {
         self.owner_ready = true;
         if (self.config.udp != null or self.config.station != null) {
             self.setupTxSchedule() catch return error.TxScheduleSetup;
-            self.announce("actor runtime started");
+            logger.info("lns.actors", "started", "actor runtime started", .{});
         }
-        self.rpc_servers.init(self.gpa, self.loop, self.config.rpc, &self.owner, 64) catch |err| switch (err) {
-            error.UnsafeDirectory => return error.RpcUnsafeDirectory,
-            error.PrivateKeyPermissions => return error.RpcPrivateKey,
-            else => return error.RpcServerInit,
+        self.rpc_servers.init(self.gpa, self.loop, self.config.rpc, &self.owner, 64) catch |err| {
+            const message = switch (err) {
+                error.UnsafeDirectory => "RPC socket directory must be owned by the current user with mode 0700",
+                error.PrivateKeyPermissions => "RPC TLS private key must be private (mode 0600 or stricter)",
+                else => "could not configure the RPC listeners",
+            };
+            logger.err("lns.rpc", "listener_failed", message, .{ .error_name = @errorName(err) });
+            return error.StartupReported;
         };
         self.rpc_servers_ready = true;
         self.rpc_servers.start(self.loop, clock, .{
@@ -329,25 +326,60 @@ const Serve = struct {
             .idle_timeout_ns = 60 * std.time.ns_per_s,
             .request_timeout_ns = 10 * std.time.ns_per_s,
             .auth_failures = .{ .max_failures = 10, .window = 60 },
-        }, null) catch return error.RpcServerStart;
-        for (self.config.rpc) |listener| switch (listener) {
-            .unix => |path| self.announceFmt("rpc listening on unix {s}", .{path}),
-            .tcp => |endpoint| self.announceEndpoint("rpc listening on tcp ", endpoint),
-            .tls => |value| self.announceEndpoint("rpc listening on tls ", value.endpoint),
+        }, null) catch |err| {
+            logger.err("lns.rpc", "listener_failed", "could not start the RPC listeners; is the address in use?", .{ .error_name = @errorName(err) });
+            return error.StartupReported;
         };
+        for (self.config.rpc) |listener| logRpcListenerStarted(listener);
+
         if (self.config.metrics_listen) |endpoint| {
+            var host_buf: [64]u8 = undefined;
+            const host = hostString(&host_buf, endpoint.host);
             self.metrics_listener.start(self.gpa, self.loop, endpoint, .{
                 .context = self.lns.?,
                 .write = renderRuntimeMetrics,
-            }) catch return error.MetricsListenerStart;
+            }) catch |err| {
+                logger.err("lns.metrics", "listener_failed", "could not start the metrics listener; is the port in use?", .{
+                    .bind_address = host,
+                    .port = endpoint.port,
+                    .error_name = @errorName(err),
+                });
+                return error.StartupReported;
+            };
             self.metrics_listener_ready = true;
-            self.announceEndpoint("metrics listening on ", endpoint);
+            logger.info("lns.metrics", "listener_started", "metrics listener started", .{
+                .bind_address = host,
+                .port = endpoint.port,
+            });
         }
-        self.attachUdp() catch return error.UdpAttach;
-        if (self.config.udp) |udp| switch (udp) {
-            .bind => |endpoint| self.announceEndpoint("udp listening on ", endpoint),
-            .fd => |name| self.announceFmt("udp listening on fd {s}", .{name}),
-        };
+
+        if (self.config.udp) |udp| {
+            var host_buf: [64]u8 = undefined;
+            self.attachUdp() catch |err| {
+                switch (udp) {
+                    .bind => |endpoint| logger.err("lns.udp", "listener_failed", "could not start the GWMP udp listener; is the port in use?", .{
+                        .bind_address = hostString(&host_buf, endpoint.host),
+                        .port = endpoint.port,
+                        .error_name = @errorName(err),
+                    }),
+                    .fd => |name| logger.err("lns.udp", "listener_failed", "could not start the GWMP udp listener on the inherited socket", .{
+                        .fd_name = name,
+                        .error_name = @errorName(err),
+                    }),
+                }
+                return error.StartupReported;
+            };
+            switch (udp) {
+                .bind => |endpoint| logger.info("lns.udp", "listener_started", "GWMP udp listener started", .{
+                    .bind_address = hostString(&host_buf, endpoint.host),
+                    .port = endpoint.port,
+                }),
+                .fd => |name| logger.info("lns.udp", "listener_started", "GWMP udp listener started on the inherited socket", .{
+                    .fd_name = name,
+                }),
+            }
+        }
+
         if (self.station_loaded) |loaded| {
             const options: Station.Service.Options = .{
                 .queue = &self.uv_runtime.queue,
@@ -355,8 +387,18 @@ const Serve = struct {
                 .wall_now = stationWallNow,
                 .utc_gps_offset_s = self.config.utc_gps_offset_s,
             };
-            self.lns.?.attachStation(loaded.config, options) catch return error.StationListenerStart;
-            self.announceFmt("station listening on {s}:{d}", .{ loaded.config.bind_address, loaded.config.bind_port });
+            self.lns.?.attachStation(loaded.config, options) catch |err| {
+                logger.err("lns.station", "listener_failed", "could not start the Basic Station listener; is the port in use?", .{
+                    .bind_address = loaded.config.bind_address,
+                    .port = loaded.config.bind_port,
+                    .error_name = @errorName(err),
+                });
+                return error.StartupReported;
+            };
+            logger.info("lns.station", "listener_started", "Basic Station listener started", .{
+                .bind_address = loaded.config.bind_address,
+                .port = loaded.config.bind_port,
+            });
         }
         if (self.config.udp != null or self.station_loaded != null) {
             self.station_joins = .{ .gpa = self.gpa, .store = self.lns.?.storeService(), .client = self.join_runtime.client, .station = self.lns.?.stationService(), .gateway = self.lns.?.gateway, .clock = clock, .schedule = &self.tx_schedule, .guard_us = self.config.class_b_guard_ms * std.time.us_per_ms };
@@ -377,22 +419,43 @@ const Serve = struct {
         return std.c.connect(fd, @ptrCast(&address), length) == 0;
     }
 
-    fn announce(self: *Serve, text: []const u8) void {
-        _ = self;
-        _ = std.c.write(std.posix.STDOUT_FILENO, text.ptr, text.len);
-        _ = std.c.write(std.posix.STDOUT_FILENO, "\n", 1);
+    fn hostString(buf: *[64]u8, host: CliConfig.IpAddress) []const u8 {
+        return std.fmt.bufPrint(buf, "{f}", .{host}) catch "?";
     }
 
-    fn announceFmt(self: *Serve, comptime format: []const u8, args: anytype) void {
-        var buf: [512]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, format ++ "\n", args) catch return;
-        self.announce(text[0 .. text.len - 1]);
+    fn logRpcListenerStarted(listener: CliConfig.Rpc) void {
+        var host_buf: [64]u8 = undefined;
+        switch (listener) {
+            .unix => |path| logger.info("lns.rpc", "listener_started", "RPC listener started", .{ .transport = "unix", .socket = path }),
+            .tcp => |endpoint| logger.info("lns.rpc", "listener_started", "RPC listener started", .{
+                .transport = "tcp",
+                .bind_address = hostString(&host_buf, endpoint.host),
+                .port = endpoint.port,
+            }),
+            .tls => |value| logger.info("lns.rpc", "listener_started", "RPC listener started", .{
+                .transport = "tls",
+                .bind_address = hostString(&host_buf, value.endpoint.host),
+                .port = value.endpoint.port,
+            }),
+        }
     }
 
-    fn announceEndpoint(self: *Serve, prefix: []const u8, endpoint: CliConfig.Endpoint) void {
-        const text = CliConfig.endpointToString(std.heap.page_allocator, endpoint) catch return;
-        defer std.heap.page_allocator.free(text);
-        self.announceFmt("{s}{s}", .{ prefix, text });
+    /// Logs a startup failure that its call site has not already logged.
+    fn logStartupFailure(self: *Serve, err: anyerror) void {
+        const message = switch (err) {
+            error.StartupReported => return,
+            error.DatabaseOpen => {
+                logger.err("lns", "startup_failed", "cannot open the LNS database", .{ .db_path = self.config.db });
+                return;
+            },
+            error.StationCredentialsPermissions => "station credentials must be owned by the effective user and private (mode 0600 or stricter)",
+            error.StationCredentialsGateway => "invalid gateway EUI in station credentials",
+            error.StationCredentialsVerifier => "invalid SHA-256 verifier in station credentials",
+            error.StationCredentialsDuplicateGateway => "duplicate gateway EUI in station credentials",
+            error.StationCredentialsDuplicateVerifier => "duplicate verifier in station credentials",
+            else => "startup failed",
+        };
+        logger.err("lns", "startup_failed", message, .{ .error_name = @errorName(err) });
     }
 
     fn setupTxSchedule(self: *Serve) anyerror!void {
@@ -480,17 +543,13 @@ const Serve = struct {
         if (self.stopping) return;
         self.stopping = true;
         if (self.ready_notified) self.notifier.notifyStatus(&.{SdDaemon.stopping}, "draining");
-        self.announce("stopping on signal: UDP receiving stopped");
+        logger.info("lns", "stopping", "stopping: draining listeners, actors, the join link and storage", .{ .drain_timeout_s = self.config.drain_timeout });
         const now: i64 = @intCast(self.uv_runtime.clock().now());
         const budget_f = self.config.drain_timeout * @as(f64, @floatFromInt(std.time.ns_per_s));
         const budget: i64 = if (budget_f >= @as(f64, @floatFromInt(std.math.maxInt(i64)))) std.math.maxInt(i64) else @intFromFloat(budget_f);
         self.drain_deadline_ns = std.math.add(i64, now, budget) catch std.math.maxInt(i64);
         self.stdin.stop();
         if (self.rpc_servers_ready) self.rpc_servers.stop();
-        self.announce("RPC listeners stopped");
-        if (self.actor_system_initialized) self.announce("draining the actor runtime");
-        if (self.join_ready) self.announce("closing the join service link");
-        self.announce("draining the storage service");
         if (self.station_joins) |*joins| joins.stopping = true;
         if (self.lns) |lns| lns.stop();
         self.gateway_activity.flush();
@@ -774,13 +833,6 @@ const Serve = struct {
             result[index] = .{ .kind = .GATEWAY_UDP, .state = .OK, .endpoint = endpoint, .tls = false };
         }
         return result;
-    }
-
-    fn report(self: *Serve, comptime format: []const u8, args: anytype) void {
-        _ = self;
-        var buf: [512]u8 = undefined;
-        const message = std.fmt.bufPrint(&buf, "lns: " ++ format ++ "\n", args) catch "lns: error\n";
-        _ = std.c.write(std.posix.STDERR_FILENO, message.ptr, message.len);
     }
 
     fn onSignal(signal: *uv.Signal, _: c_int) void {

@@ -166,8 +166,6 @@ pub const Listener = struct {
             self.release(false); // the errdefer frees the session
             return e;
         };
-        var text: [64]u8 = undefined;
-        logger.info(log_source, "udp_bound", std.fmt.bufPrint(&text, "bound {f}", .{address}) catch "bound", .{});
         return self;
     }
 

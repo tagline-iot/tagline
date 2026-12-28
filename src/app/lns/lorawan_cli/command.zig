@@ -337,12 +337,6 @@ fn failed(decode_failures: *u64, kind: []const u8, eui: []const u8, e: Json.Erro
 const lock_poll_ns = 10 * std.time.ns_per_ms;
 const drain_poll_ns = std.time.ns_per_ms;
 
-/// Where the socket comes from, already checked.
-const Source = union(enum) {
-    bind: Listen,
-    inherited: struct { name: []const u8, inherited: systemd.Inherited },
-};
-
 const Phase = enum { standby, active, draining, finished };
 
 const Server = struct {
@@ -363,9 +357,10 @@ const Server = struct {
     taker: core.Stream(udp_listener.QueuedUplink).Taker = .{ .task = .{ .run = onUplink } },
     decode_failures: u64 = 0,
     drain_deadline_ns: u64 = 0,
-    /// A failure that ends the process with exit code 1.
-    failure: ?[]const u8 = null,
-    failure_buf: [256]u8 = undefined,
+    /// Where the socket listens, for the listener log events.
+    endpoint: Endpoint,
+    /// Set by `fail`, which has logged the reason: the exit code is then 1.
+    failed: bool = false,
 
     fn clock(self: *Server) core.Clock {
         return self.runtime.clock();
@@ -400,10 +395,14 @@ const Server = struct {
     }
 
     fn makeListener(self: *Server, session: ?S.Session) !void {
-        self.listener = try udp_listener.Listener.ofSocket(self.gpa, self.loop, self.config, .{
+        self.listener = udp_listener.Listener.ofSocket(self.gpa, self.loop, self.config, .{
             .queue = &self.runtime.queue,
             .clock = self.clock(),
-        }, session, self.fd);
+        }, session, self.fd) catch |err| {
+            self.endpoint.logFailed("could not start the lorawan udp listener", @errorName(err));
+            return err;
+        };
+        self.endpoint.logStarted();
     }
 
     fn start(self: *Server) !void {
@@ -412,8 +411,12 @@ const Server = struct {
             var failure: unix.Error = undefined;
             var path_buf: [std.fs.max_path_bytes]u8 = undefined;
             self.lock = handover.Lock.open(dir, &failure, &path_buf) orelse {
-                self.fail("{f}", .{failure});
-                return;
+                var reason: [256]u8 = undefined;
+                logger.err(log_source, "handover_lock_failed", "could not open the handover lock", .{
+                    .handover_dir = dir,
+                    .reason = std.fmt.bufPrint(&reason, "{f}", .{failure}) catch failure.message(),
+                });
+                return self.fail();
             };
             self.notifier.notifyStatus(&.{sd.ready}, "standby");
             logf(.info, "standby", "standby: waiting for the lock on {s}/active.lock", .{dir});
@@ -421,25 +424,26 @@ const Server = struct {
         } else {
             // Without --handover-dir the process is active at once and
             // writes no snapshot (single-instance behaviour).
-            self.makeListener(null) catch |e| return self.fail("{s}", .{@errorName(e)});
+            self.makeListener(null) catch return self.fail();
             self.becomeActive(&.{sd.ready});
         }
     }
 
-    fn fail(self: *Server, comptime fmt: []const u8, args: anytype) void {
-        self.failure = std.fmt.bufPrint(&self.failure_buf, fmt, args) catch "failure";
+    /// Ends serving with exit code 1; the caller has logged why.
+    fn fail(self: *Server) void {
+        self.failed = true;
         self.finish();
     }
 
     fn pollLock(self: *Server) void {
         if (self.lock.?.tryLock()) {
             const session = self.loadSession();
-            self.makeListener(session) catch |e| {
+            self.makeListener(session) catch {
                 if (session) |s| {
                     var owned = s;
                     owned.deinit();
                 }
-                return self.fail("{s}", .{@errorName(e)});
+                return self.fail();
             };
             self.becomeActive(&.{});
             return;
@@ -461,7 +465,10 @@ const Server = struct {
         self.phase = .active;
         self.notifier.notifyStatus(extra, "active");
         logf(.info, "active", "active", .{});
-        self.listener.?.run() catch |e| return self.fail("{s}", .{@errorName(e)});
+        self.listener.?.run() catch |err| {
+            self.endpoint.logFailed("could not start receiving on the lorawan udp listener", @errorName(err));
+            return self.fail();
+        };
         self.takeUplinks();
     }
 
@@ -608,8 +615,8 @@ const Server = struct {
 };
 
 /// Binds a datagram socket like `Eio.Net.datagram_socket` (no address
-/// reuse). On failure, `msg` holds the OCaml form of the error.
-fn bindSocket(l: Listen, msg: *handover.Message) ?c_int {
+/// reuse). On failure, `failure` holds the failed call and its errno.
+fn bindSocket(l: Listen, failure: *unix.Error) ?c_int {
     var storage: std.c.sockaddr.storage = std.mem.zeroes(std.c.sockaddr.storage);
     var len: std.c.socklen_t = undefined;
     const family: c_uint = switch (l.ip) {
@@ -630,22 +637,45 @@ fn bindSocket(l: Listen, msg: *handover.Message) ?c_int {
     };
     const fd = std.c.socket(family, std.c.SOCK.DGRAM | std.c.SOCK.CLOEXEC, 0);
     if (fd < 0) {
-        msg.set("Unix_error ({s}, \"socket\", \"\")", .{unix.Error.last("", "").message()});
+        failure.* = unix.Error.last("socket", "");
         return null;
     }
     if (std.c.bind(fd, @ptrCast(&storage), len) != 0) {
-        msg.set("Unix_error ({s}, \"bind\", \"\")", .{unix.Error.last("", "").message()});
+        failure.* = unix.Error.last("bind", "");
         _ = std.c.close(fd);
         return null;
     }
     return fd;
 }
 
-fn printErr(comptime fmt: []const u8, args: anytype) void {
-    var buf: [1024]u8 = undefined;
-    const text = std.fmt.bufPrint(&buf, fmt, args) catch buf[0..];
-    _ = std.c.write(2, text.ptr, text.len);
-}
+/// The listening address in the listener log events: a bound address and
+/// port, or an inherited socket's name and, when known, its address.
+const Endpoint = struct {
+    bind_address: ?[]const u8 = null,
+    port: ?u16 = null,
+    fd_name: ?[]const u8 = null,
+
+    fn ofListen(buf: *[64]u8, l: Listen) Endpoint {
+        return .{ .bind_address = std.fmt.bufPrint(buf, "{f}", .{l.ip}) catch "?", .port = l.port };
+    }
+
+    fn logStarted(self: Endpoint) void {
+        logger.info(log_source, "listener_started", "lorawan udp listener started", .{
+            .bind_address = self.bind_address,
+            .port = self.port,
+            .fd_name = self.fd_name,
+        });
+    }
+
+    fn logFailed(self: Endpoint, message: []const u8, reason: []const u8) void {
+        logger.err(log_source, "listener_failed", message, .{
+            .bind_address = self.bind_address,
+            .port = self.port,
+            .fd_name = self.fd_name,
+            .reason = reason,
+        });
+    }
+};
 
 fn logAllowlist(config: udp_listener.Config) void {
     const set = config.allowlist orelse {
@@ -687,47 +717,49 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
     if (args.handover_dir) |dir| {
         var msg: handover.Message = .{};
         if (!handover.checkDir(dir, &msg)) {
-            printErr("lorawan: {s}\n", .{msg.text()});
+            logger.err(log_source, "invalid_handover_dir", "the handover directory cannot be used", .{
+                .handover_dir = dir,
+                .reason = msg.text(),
+            });
             return 1;
         }
     }
-    const source: Source = switch (args.listen) {
-        .address => |l| .{ .bind = l },
+    var address_buf: [64]u8 = undefined;
+    const fd, const endpoint = switch (args.listen) {
+        .address => |l| blk: {
+            const endpoint = Endpoint.ofListen(&address_buf, l);
+            var failure: unix.Error = undefined;
+            const fd = bindSocket(l, &failure) orelse {
+                endpoint.logFailed("could not bind the lorawan udp socket; is the port in use?", failure.message());
+                return 1;
+            };
+            break :blk .{ fd, endpoint };
+        },
         .fd_name => |name| switch (systemd.takeListenFd(name)) {
-            .ok => |i| .{ .inherited = .{ .name = name, .inherited = i } },
+            .ok => |inherited| blk: {
+                var endpoint: Endpoint = if (listenOfSockaddr(&inherited.address)) |l| Endpoint.ofListen(&address_buf, l) else .{};
+                endpoint.fd_name = name;
+                break :blk .{ inherited.fd, endpoint };
+            },
             .err => |m| {
-                printErr("lorawan: {s}\n", .{m.text()});
+                (Endpoint{ .fd_name = name }).logFailed("could not use the inherited lorawan udp socket", m.text());
                 return 1;
             },
         },
     };
-    var msg: handover.Message = .{};
-    var where_buf: [160]u8 = undefined;
-    const fd, const where = switch (source) {
-        .bind => |l| .{ bindSocket(l, &msg) orelse {
-            printErr("lorawan: {s}\n", .{msg.text()});
-            return 1;
-        }, listenToString(&where_buf, l) },
-        .inherited => |i| blk: {
-            var addr_buf: [64]u8 = undefined;
-            const addr = if (listenOfSockaddr(&i.inherited.address)) |l| listenToString(&addr_buf, l) else "?";
-            break :blk .{ i.inherited.fd, std.fmt.bufPrint(&where_buf, "fd {s} ({s})", .{ i.name, addr }) catch "fd" };
-        },
-    };
     // The process owns the socket (systemd keeps its own copy).
     defer _ = std.c.close(fd);
-    printErr("lorawan: udp listening on {s}\n", .{where});
     logAllowlist(args.config);
 
     var loop_storage: uv.Loop.Storage = undefined;
-    const loop = uv.Loop.init(&loop_storage) catch {
-        printErr("lorawan: event loop setup failed\n", .{});
+    const loop = uv.Loop.init(&loop_storage) catch |err| {
+        logger.err(log_source, "startup_failed", "event loop setup failed", .{ .error_name = @errorName(err) });
         return 1;
     };
     defer loop.close() catch {};
     var runtime: uv_runtime.Runtime = undefined;
-    runtime.init(loop) catch {
-        printErr("lorawan: event loop setup failed\n", .{});
+    runtime.init(loop) catch |err| {
+        logger.err(log_source, "startup_failed", "event loop setup failed", .{ .error_name = @errorName(err) });
         return 1;
     };
     var server: Server = .{
@@ -739,21 +771,22 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
         .handover_dir = args.handover_dir,
         .notifier = &notifier,
         .fd = fd,
+        .endpoint = endpoint,
     };
-    server.start() catch |e| server.fail("{s}", .{@errorName(e)});
+    server.start() catch |err| {
+        logger.err(log_source, "startup_failed", "could not start serving", .{ .error_name = @errorName(err) });
+        server.fail();
+    };
     loop.run(.default) catch {};
-    if (server.failure) |f| {
-        printErr("lorawan: {s}\n", .{f});
-        return 1;
-    }
-    return 0;
+    return if (server.failed) 1 else 0;
 }
 
 // PORT STATUS
 // source: bin/lns-basic/command.ml
 // status: complete
 // divergences: logs are the JSON records of `logger` (the OCaml text is the
-//   `message`); a bind failure prints `Unix_error (…, "bind", "")` without
-//   Eio's `Eio.Io` prefix; at most 256 distinct EUIs are listed in the
+//   `message`); startup and listener failures, and the listening address,
+//   are `listener_started`/`listener_failed`/`startup_failed` log events
+//   instead of OCaml's `lorawan: …` stderr lines; at most 256 distinct EUIs are listed in the
 //   "accepting" log line; help says `$(mname) lns serve` (the program name)
 //   instead of the hard-coded `cli lns serve`

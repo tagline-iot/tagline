@@ -207,10 +207,9 @@ fn onSent(status: udp.SendStatus) void {
 }
 ```
 
-The current [src/app/lorawan/handler.zig](src/app/lorawan/handler.zig) is deliberately just
-a `pingPong` callback. It shows the intended boundary: translate an incoming
-datagram into an application message, and send the result through
-`listener.send`.
+The platform server opens no UDP socket. LoRaWAN gateways reach the LNS
+process (`tagline lns serve`), whose GWMP listener in `src/lib/gwmp` builds on
+`udp.Socket`; the platform talks to the LNS over RPC.
 
 ### Actors
 

@@ -3,7 +3,6 @@ const builtin = @import("builtin");
 
 const logger_mod = @import("../lib/logger.zig");
 
-pub const env_udp_port = "TAGLINE_UDP_PORT";
 pub const env_mqtt_port = "TAGLINE_MQTT_PORT";
 /// Outbound relay broker endpoint; TAGLINE_MQTT_PORT remains the inbound app listener.
 pub const env_mqtt_broker_host = "TAGLINE_MQTT_BROKER_HOST";
@@ -56,12 +55,12 @@ pub const env_metrics_cleanup_period = "TAGLINE_METRICS_CLEANUP_PERIOD";
 pub const env_tls_cert = "TAGLINE_TLS_CERT";
 pub const env_tls_key = "TAGLINE_TLS_KEY";
 
-pub const default_udp_port: u16 = 1680;
 pub const default_mqtt_port: u16 = 1883;
 pub const default_mqtt_broker_host = "127.0.0.1";
 pub const default_mqtt_broker_port: u16 = 1883;
 pub const default_http_port: u16 = 8080;
-pub const default_udp_bind_address = "0.0.0.0";
+/// HTTP bind address behind a trusted reverse proxy.
+pub const default_public_bind_address = "0.0.0.0";
 pub const default_http_bind_address = "127.0.0.1";
 pub const default_cleanup_period_ms: i64 = 5 * 60 * 1000; // 5 minutes
 pub const default_function_workers: u16 = 2;
@@ -92,7 +91,6 @@ pub const Config = struct {
 
     allocator: std.mem.Allocator,
     bind_address: []const u8,
-    udp_port: u16,
     mqtt_port: u16 = default_mqtt_port,
     /// Endpoint used by the transactional outbox MQTT relay.
     mqtt_broker_host: []const u8 = default_mqtt_broker_host,
@@ -139,7 +137,6 @@ pub const Config = struct {
     pub fn init(
         allocator: std.mem.Allocator,
         bind_address: []const u8,
-        udp_port: u16,
         http_port: u16,
         db_path: []u8,
         frontend_path: []u8,
@@ -152,7 +149,6 @@ pub const Config = struct {
         return .{
             .allocator = allocator,
             .bind_address = bind_address,
-            .udp_port = udp_port,
             .http_port = http_port,
             .db_path = db_path,
             .frontend_path = frontend_path,
@@ -168,7 +164,6 @@ pub const Config = struct {
     pub fn initWithDefaultFrontendPath(
         allocator: std.mem.Allocator,
         bind_address: []const u8,
-        udp_port: u16,
         http_port: u16,
         db_path: []const u8,
         admin: AdminConfig,
@@ -185,7 +180,6 @@ pub const Config = struct {
         return Config.init(
             allocator,
             bind_address,
-            udp_port,
             http_port,
             resolved_db_path,
             resolved_frontend_path,
@@ -217,8 +211,7 @@ pub const Config = struct {
 
         var cfg = Config.init(
             allocator,
-            default_udp_bind_address,
-            try loadPortFromEnvMap(env_map, env_udp_port, default_udp_port),
+            default_public_bind_address,
             try loadPortFromEnvMap(env_map, env_http_port, default_http_port),
             db_path,
             frontend_path,
@@ -337,12 +330,10 @@ pub const Config = struct {
 
     pub fn logSummary(self: Config) void {
         logger_mod.info("config", "loaded", "runtime configuration loaded", .{
-            .udp_port = self.udp_port,
             .http_port = self.http_port,
             .db_path = self.db_path,
             .frontend_path = self.frontend_path,
             .log_dir = self.log_dir,
-            .udp_bind_address = self.bind_address,
             .http_bind_address = self.httpBindAddress(),
             .trusted_reverse_proxy = self.trusted_reverse_proxy,
             .log_level = @tagName(self.log_level),
@@ -538,8 +529,7 @@ test "validate accepts config even when frontend root is missing" {
 
     var cfg = Config.init(
         std.testing.allocator,
-        default_udp_bind_address,
-        default_udp_port,
+        default_public_bind_address,
         default_http_port,
         try std.testing.allocator.dupe(u8, "data/test.db"),
         try std.testing.allocator.dupe(u8, frontend_path),
@@ -558,8 +548,7 @@ test "validate accepts config even when frontend root is missing" {
 test "initWithDefaultFrontendRoot stores an absolute frontend path" {
     var cfg = try Config.initWithDefaultFrontendPath(
         std.testing.allocator,
-        default_udp_bind_address,
-        default_udp_port,
+        default_public_bind_address,
         default_http_port,
         "data/test.db",
         AdminConfig.init(null, null),
@@ -667,7 +656,7 @@ test "trusted reverse proxy mode must be explicitly enabled" {
     defer cfg.deinit();
 
     try std.testing.expect(cfg.trusted_reverse_proxy);
-    try std.testing.expectEqualStrings(default_udp_bind_address, cfg.httpBindAddress());
+    try std.testing.expectEqualStrings(default_public_bind_address, cfg.httpBindAddress());
 }
 
 test "TLS is disabled by default and keeps the MQTT default port" {
