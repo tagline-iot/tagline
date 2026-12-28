@@ -1,10 +1,10 @@
 //! The multi-application command line (`bin/cli.ml`): `tagline lns …` and
-//! `tagline lorawan …`, dispatched by `src/main.zig` before the existing
-//! server starts (PORTING D2).
+//! `tagline lorawan …` (PORTING D2).
 //!
-//! `isCommandLine(args)` decides whether the arguments are for this command
-//! line at all: a first argument of `lns`, `lorawan`, or a `--help` form.
-//! Anything else keeps the existing server's behaviour.
+//! `root` is the OCaml `cli` tree, which the Cmdliner tests compare byte for
+//! byte. The `tagline` executable parses a larger tree (`src/app/cli.zig`,
+//! which adds `serve`) and hands the LNS commands to `prepareRun` and
+//! `execute`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -16,6 +16,8 @@ const lns_init = @import("cli/init.zig");
 
 /// The `lns` application with its validated serve command.
 pub const lns_cmd: argv.Command = lns.cmd;
+/// The `lorawan` application.
+pub const lorawan_cmd: *const argv.Command = &lorawan.cmd;
 
 pub fn root(prog: []const u8) argv.Command {
     return .{
@@ -23,13 +25,6 @@ pub fn root(prog: []const u8) argv.Command {
         .doc = "Multi-application command line",
         .children = &.{ &lns_cmd, &lorawan.cmd },
     };
-}
-
-pub fn isCommandLine(args: []const []const u8) bool {
-    if (args.len == 0) return false;
-    const first = args[0];
-    return std.mem.eql(u8, first, "lns") or std.mem.eql(u8, first, "lorawan") or
-        std.mem.eql(u8, first, "--help") or std.mem.startsWith(u8, first, "--help=");
 }
 
 fn writeAll(fd: c_int, bytes: []const u8) void {
@@ -65,41 +60,45 @@ pub fn prepare(arena: Allocator, prog: []const u8, args: []const []const u8, out
             try argv.writeUsageError(err, prog, u.path, u.message);
             return .{ .exit = argv.exit_usage };
         },
-        .run => |r| {
-            if (r.path.len >= 2 and std.mem.eql(u8, r.path.items[1].name, lns.cmd.name)) {
-                var matches = r.matches;
-                if (r.path.len >= 3 and std.mem.eql(u8, r.path.items[2].name, lns.init_cmd.name)) {
-                    const args_init = lns.initArgs(&matches) catch |e| switch (e) {
-                        error.Usage => {
-                            try argv.writeUsageError(err, prog, r.path, matches.message);
-                            return .{ .exit = argv.exit_usage };
-                        },
-                        error.OutOfMemory => return error.OutOfMemory,
-                    };
-                    return .{ .lns_init = args_init };
-                }
-                if (r.path.len < 3 or !std.mem.eql(u8, r.path.items[2].name, lns.serve_cmd.name)) return .lns;
-                const config = lns.serveArgs(&matches) catch |e| switch (e) {
-                    error.Usage => {
-                        try argv.writeUsageError(err, prog, r.path, matches.message);
-                        return .{ .exit = argv.exit_usage };
-                    },
-                    error.OutOfMemory => return error.OutOfMemory,
-                };
-                return .{ .lns_serve = config };
-            }
-            if (r.path.len < 2 or r.path.items[1] != &lorawan.cmd) return .lns;
-            var matches = r.matches;
-            const serve = lorawan.serveArgs(&matches) catch |e| switch (e) {
+        .run => |r| return prepareRun(prog, r.path, r.matches, err),
+    }
+}
+
+/// The `lns` or `lorawan` command that `path` resolved to: its arguments,
+/// or the exit status after a usage error written to `err`.
+pub fn prepareRun(prog: []const u8, path: argv.Path, run_matches: argv.Matches, err: *std.Io.Writer) (Allocator.Error || std.Io.Writer.Error)!Prepared {
+    if (path.len >= 2 and std.mem.eql(u8, path.items[1].name, lns.cmd.name)) {
+        var matches = run_matches;
+        if (path.len >= 3 and std.mem.eql(u8, path.items[2].name, lns.init_cmd.name)) {
+            const args_init = lns.initArgs(&matches) catch |e| switch (e) {
                 error.Usage => {
-                    try argv.writeUsageError(err, prog, r.path, matches.message);
+                    try argv.writeUsageError(err, prog, path, matches.message);
                     return .{ .exit = argv.exit_usage };
                 },
                 error.OutOfMemory => return error.OutOfMemory,
             };
-            return .{ .lorawan_serve = serve };
-        },
+            return .{ .lns_init = args_init };
+        }
+        if (path.len < 3 or !std.mem.eql(u8, path.items[2].name, lns.serve_cmd.name)) return .lns;
+        const config = lns.serveArgs(&matches) catch |e| switch (e) {
+            error.Usage => {
+                try argv.writeUsageError(err, prog, path, matches.message);
+                return .{ .exit = argv.exit_usage };
+            },
+            error.OutOfMemory => return error.OutOfMemory,
+        };
+        return .{ .lns_serve = config };
     }
+    if (path.len < 2 or path.items[1] != &lorawan.cmd) return .lns;
+    var matches = run_matches;
+    const serve = lorawan.serveArgs(&matches) catch |e| switch (e) {
+        error.Usage => {
+            try argv.writeUsageError(err, prog, path, matches.message);
+            return .{ .exit = argv.exit_usage };
+        },
+        error.OutOfMemory => return error.OutOfMemory,
+    };
+    return .{ .lorawan_serve = serve };
 }
 
 /// `Cmd.eval'`: the exit status.
@@ -112,6 +111,11 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
     const prepared = prepare(arena, prog, args, &out.writer, &err.writer) catch return argv.exit_internal;
     writeAll(1, out.written());
     writeAll(2, err.written());
+    return execute(gpa, prog, prepared);
+}
+
+/// Runs what `prepare` or `prepareRun` returned: the exit status.
+pub fn execute(gpa: Allocator, prog: []const u8, prepared: Prepared) u8 {
     return switch (prepared) {
         .exit => |code| code,
         .lorawan_serve => |a| lorawan.runServe(gpa, a),
@@ -126,9 +130,8 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
             break :blk 0;
         },
         .lns => blk: {
-            err.clearRetainingCapacity();
-            err.writer.print("{s}: the lns application is not available in this build\n", .{prog}) catch {};
-            writeAll(2, err.written());
+            var message: [256]u8 = undefined;
+            writeAll(2, std.fmt.bufPrint(&message, "{s}: the lns application is not available in this build\n", .{prog}) catch "the lns application is not available in this build\n");
             break :blk 1;
         },
     };

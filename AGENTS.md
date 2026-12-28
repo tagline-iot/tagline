@@ -17,9 +17,15 @@ with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `sqlite`,
 `@import("lorawan")`.
 
 `argv` is the command-line parser of the executables (a port of OCaml's
-Cmdliner): `tagline lns …`, `tagline lorawan …` and `tagline-lns-join` declare
-an `argv.Command` and get the same help pages, usage errors and exit codes
-(124 usage, 125 internal). Use it for any new command-line entry point.
+Cmdliner): `tagline serve`, `tagline lns …`, `tagline lorawan …` and
+`tagline-lns-join` declare an `argv.Command` and get the same help pages, usage
+errors and exit codes (124 usage, 125 internal). Use it for any new
+command-line entry point. [src/app/cli.zig](src/app/cli.zig) is the `tagline`
+command tree; bare `tagline` runs `serve`. Each `serve` option falls back to
+its `TAGLINE_*` variable (`Opt.env`, read through `argv.parseEnv`). Secrets
+(passwords, API keys) get no option and are read with `Matches.envValue`, so
+they never appear in a process listing. Add a new server setting to
+`serve_options` in [src/app/config.zig](src/app/config.zig).
 
 ### LoRaWAN
 

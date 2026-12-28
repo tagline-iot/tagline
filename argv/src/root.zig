@@ -17,6 +17,10 @@
 //! - Errors print "Usage: …" and "PROG: message", the message wrapped like
 //!   Format (lines of at most 77 columns, continuation under the message).
 //!   Help is always the plain page (`--help=groff`/`pager` print it too).
+//! - An option with `env` falls back to that environment variable when it
+//!   is absent from the command line (`parseEnv`); a flag reads it as a
+//!   boolean. Values are trimmed, and an empty value counts as unset.
+//!   `Command.envs` documents variables that have no option.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -37,6 +41,41 @@ pub const Opt = struct {
     doc: []const u8,
     /// The `(absent=…)` shown in help.
     absent: ?[]const u8 = null,
+    /// The environment variable read when the option is absent.
+    env: ?[]const u8 = null,
+};
+
+/// An environment variable without an option, for the ENVIRONMENT section.
+pub const EnvInfo = struct { name: []const u8, doc: []const u8 };
+
+/// Looks up environment variables. The parser reads nothing else from the
+/// process; `none` has no variables.
+pub const Env = struct {
+    context: ?*const anyopaque = null,
+    lookup: *const fn (?*const anyopaque, []const u8) ?[]const u8 = noVariables,
+
+    pub const none: Env = .{};
+
+    fn noVariables(_: ?*const anyopaque, _: []const u8) ?[]const u8 {
+        return null;
+    }
+
+    /// The variables of `map`, which must outlive the parse results.
+    pub fn fromMap(map: *const std.process.Environ.Map) Env {
+        return .{ .context = map, .lookup = struct {
+            fn get(context: ?*const anyopaque, name: []const u8) ?[]const u8 {
+                const m: *const std.process.Environ.Map = @ptrCast(@alignCast(context.?));
+                return m.get(name);
+            }
+        }.get };
+    }
+
+    /// The trimmed value of `name`; null when unset or empty.
+    pub fn get(self: Env, name: []const u8) ?[]const u8 {
+        const raw = self.lookup(self.context, name) orelse return null;
+        const value = std.mem.trim(u8, raw, " \t\r\n");
+        return if (value.len == 0) null else value;
+    }
 };
 
 pub const Exit = struct { code: u8, doc: []const u8 };
@@ -61,6 +100,8 @@ pub const Command = struct {
     /// commands are not in this build); resolving to it runs it.
     group: bool = false,
     options: []const Opt = &.{},
+    /// Environment variables that have no option (secrets, for example).
+    envs: []const EnvInfo = &.{},
 
     pub fn isGroup(self: *const Command) bool {
         return self.group or self.children.len > 0;
@@ -99,8 +140,14 @@ pub const Outcome = union(enum) {
     run: struct { path: Path, matches: Matches },
 };
 
-/// Parses `args` (without the executable). Allocations live in `arena`.
+/// Parses `args` (without the executable) with no environment. Allocations
+/// live in `arena`.
 pub fn parse(arena: Allocator, root: *const Command, args: []const []const u8) Allocator.Error!Outcome {
+    return parseEnv(arena, root, args, .none);
+}
+
+/// Parses `args`; options with `env` fall back to `env`'s variables.
+pub fn parseEnv(arena: Allocator, root: *const Command, args: []const []const u8, env: Env) Allocator.Error!Outcome {
     var path: Path = .{};
     path.push(root);
     var i: usize = 0;
@@ -141,6 +188,7 @@ pub fn parse(arena: Allocator, root: *const Command, args: []const []const u8) A
         return .{ .usage = .{ .path = path, .message = out.written() } };
     }
     matches.arena = arena;
+    matches.env = env;
     return .{ .run = .{ .path = path, .matches = matches } };
 }
 
@@ -171,6 +219,7 @@ pub const Matches = struct {
     positional: std.ArrayList([]const u8) = .empty,
     /// The usage message of the last failed conversion.
     message: []const u8 = "",
+    env: Env = .none,
 
     pub const Error = error{ Usage, OutOfMemory };
 
@@ -188,7 +237,11 @@ pub const Matches = struct {
     /// `fn (@TypeOf(context), Allocator, []const u8) Allocator.Error!Converted(T)`.
     pub fn single(self: *Matches, index: usize, context: anytype, comptime conv: anytype) Error!?ConvType(conv) {
         const occurrences = self.per_opt[index].items;
-        if (occurrences.len == 0) return null;
+        if (occurrences.len == 0) {
+            const name = self.command.options[index].env orelse return null;
+            const value = self.env.get(name) orelse return null;
+            return try self.convertEnv(name, value, context, conv);
+        }
         if (occurrences.len > 1) {
             const f = occurrences[0].name;
             const g = occurrences[1].name;
@@ -201,16 +254,45 @@ pub const Matches = struct {
     /// `Arg.opt_all`: every occurrence, in command-line order.
     pub fn all(self: *Matches, index: usize, context: anytype, comptime conv: anytype) Error![]ConvType(conv) {
         const occurrences = self.per_opt[index].items;
+        if (occurrences.len == 0) if (self.command.options[index].env) |name| if (self.env.get(name)) |value| {
+            const out = try self.arena.alloc(ConvType(conv), 1);
+            out[0] = try self.convertEnv(name, value, context, conv);
+            return out;
+        };
         const out = try self.arena.alloc(ConvType(conv), occurrences.len);
         for (occurrences, out) |o, *v| v.* = try self.convert(o, context, conv);
         return out;
     }
 
-    /// `Arg.flag_all`: how many times the flag was given.
+    /// `Arg.flag_all`: how many times the flag was given. When it is absent
+    /// its environment variable counts once if it reads as true.
     pub fn flagCount(self: *Matches, index: usize) Error!usize {
         for (self.per_opt[index].items) |o| if (o.value) |v|
             return self.fail("option '{s}' is a flag, it cannot take the argument '{s}'", .{ o.name, v });
-        return self.per_opt[index].items.len;
+        const count = self.per_opt[index].items.len;
+        if (count > 0) return count;
+        const name = self.command.options[index].env orelse return 0;
+        const value = self.env.get(name) orelse return 0;
+        return if (try self.envBool(name, value)) 1 else 0;
+    }
+
+    /// The trimmed value of an environment variable; null when unset or
+    /// empty. For the variables listed in `Command.envs`.
+    pub fn envValue(self: *const Matches, name: []const u8) ?[]const u8 {
+        return self.env.get(name);
+    }
+
+    fn envBool(self: *Matches, name: []const u8, value: []const u8) Error!bool {
+        for ([_][]const u8{ "true", "yes", "y", "1" }) |t| if (std.ascii.eqlIgnoreCase(value, t)) return true;
+        for ([_][]const u8{ "false", "no", "n", "0" }) |f| if (std.ascii.eqlIgnoreCase(value, f)) return false;
+        return self.fail("environment variable '{s}': invalid value '{s}', must be a boolean (true, false, yes, no, 1 or 0)", .{ name, value });
+    }
+
+    fn convertEnv(self: *Matches, name: []const u8, value: []const u8, context: anytype, comptime conv: anytype) Error!ConvType(conv) {
+        return switch (try conv(context, self.arena, value)) {
+            .ok => |v| v,
+            .err => |e| self.fail("environment variable '{s}': {s}", .{ name, e }),
+        };
     }
 
     fn convert(self: *Matches, o: Occurrence, context: anytype, comptime conv: anytype) Error!ConvType(conv) {
@@ -570,16 +652,21 @@ pub fn writeHelp(arena: Allocator, w: *Writer, prog: []const u8, path: Path) (Wr
         const sorted = try arena.dupe(Opt, command.options);
         std.mem.sort(Opt, sorted, {}, optionKey);
         for (sorted) |o| {
-            const label = switch (o.kind) {
+            const name = switch (o.kind) {
                 .flag_all => if (o.short) |c|
                     try std.fmt.allocPrint(arena, "-{c}, --{s}", .{ c, o.long })
                 else
                     try std.fmt.allocPrint(arena, "--{s}", .{o.long}),
-                .opt, .opt_all => if (o.absent) |a|
-                    try std.fmt.allocPrint(arena, "--{s}={s} (absent={s})", .{ o.long, o.docv, a })
-                else
-                    try std.fmt.allocPrint(arena, "--{s}={s}", .{ o.long, o.docv }),
+                .opt, .opt_all => try std.fmt.allocPrint(arena, "--{s}={s}", .{ o.long, o.docv }),
             };
+            const absent = if (o.kind == .flag_all) null else o.absent;
+            const label = if (absent) |a| if (o.env) |e|
+                try std.fmt.allocPrint(arena, "{s} (absent={s} or {s} env)", .{ name, a, e })
+            else
+                try std.fmt.allocPrint(arena, "{s} (absent={s})", .{ name, a }) else if (o.env) |e|
+                try std.fmt.allocPrint(arena, "{s} (absent {s} env)", .{ name, e })
+            else
+                name;
             try h.item(label, try markup(arena, o.doc, o.docv, prog));
         }
     }
@@ -588,10 +675,29 @@ pub fn writeHelp(arena: Allocator, w: *Writer, prog: []const u8, path: Path) (Wr
     try h.section("EXIT STATUS");
     try h.paragraph(try std.fmt.allocPrint(arena, "{s} exits with:", .{invocation}));
     for (command.exits) |e| try h.item(try std.fmt.allocPrint(arena, "{d}", .{e.code}), e.doc);
+    try writeEnvironment(h, command, invocation);
     if (path.len > 1) {
         try h.section("SEE ALSO");
         try h.paragraph(try std.fmt.allocPrint(arena, "{s}(1)", .{prog}));
     }
+}
+
+fn envKey(_: void, a: EnvInfo, b: EnvInfo) bool {
+    return std.mem.order(u8, a.name, b.name) == .lt;
+}
+
+/// The ENVIRONMENT section: the options' variables and `Command.envs`, by
+/// name.
+fn writeEnvironment(h: Help, command: *const Command, invocation: []const u8) (Writer.Error || Allocator.Error)!void {
+    var envs: std.ArrayList(EnvInfo) = .empty;
+    for (command.options) |o| if (o.env) |name|
+        try envs.append(h.arena, .{ .name = name, .doc = try std.fmt.allocPrint(h.arena, "See option --{s}.", .{o.long}) });
+    for (command.envs) |e| try envs.append(h.arena, .{ .name = e.name, .doc = try markup(h.arena, e.doc, "", h.prog) });
+    if (envs.items.len == 0) return;
+    std.mem.sort(EnvInfo, envs.items, {}, envKey);
+    try h.section("ENVIRONMENT");
+    try h.paragraph(try std.fmt.allocPrint(h.arena, "These environment variables affect the execution of {s}:", .{invocation}));
+    for (envs.items) |e| try h.item(e.name, e.doc);
 }
 
 /// Exit codes `exits` plus Cmdliner's defaults, in code order.
@@ -622,12 +728,14 @@ fn contains(list: []const Exit, code: u8) bool {
 // source: cmdliner (opam, as pinned by tagline-lns): Cmdliner_eval command
 //   lookup, Cmdliner_cline option scanning and hints, Cmdliner_msg errors,
 //   Cmdliner_manpage plain pages, Cmdliner_base.suggest/edit_distance
-// status: complete for the features the LNS command lines use (no
-//   positional arguments, environment variables, man sections beyond the
-//   generated ones, or completion)
+// status: complete for the features the tagline command lines use (no
+//   positional arguments, man sections beyond the generated ones, or
+//   completion)
 // divergences: help is always the plain page; `CMDLINER_LEGACY_PREFIXES`
 //   is ignored; wrapping is greedy at 77 columns,
-//   checked against Cmdliner's output for these pages
+//   checked against Cmdliner's output for these pages; environment values
+//   are trimmed and an empty value counts as unset; the environment is an
+//   explicit `Env` passed to `parseEnv`, not read from the process
 
 test {
     _ = @import("test/parser_test.zig");

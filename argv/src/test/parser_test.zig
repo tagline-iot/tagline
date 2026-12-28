@@ -157,3 +157,119 @@ test "argv: usage error and help text" {
         }
     }
 }
+
+// ------------------------------------------------------------ environment
+
+const env_opt = struct {
+    const port = 0;
+    const tag = 1;
+    const public = 2;
+    const plain = 3;
+};
+
+const run_cmd: argv.Command = .{
+    .name = "run",
+    .doc = "Run with settings from the environment.",
+    .options = &.{
+        .{ .long = "port", .kind = .opt, .docv = "PORT", .doc = "Listening port.", .absent = "8080", .env = "APP_PORT" },
+        .{ .long = "tag", .kind = .opt_all, .docv = "TAG", .doc = "A tag.", .env = "APP_TAG" },
+        .{ .long = "public", .kind = .flag_all, .doc = "Listen on every address.", .env = "APP_PUBLIC" },
+        .{ .long = "plain", .kind = .opt, .docv = "X", .doc = "No variable." },
+    },
+    .envs = &.{.{ .name = "APP_SECRET", .doc = "The signing key." }},
+};
+
+fn runMatches(arena: Allocator, args: []const []const u8, map: *const std.process.Environ.Map) !argv.Matches {
+    return switch (try argv.parseEnv(arena, &run_cmd, args, .fromMap(map))) {
+        .run => |r| r.matches,
+        else => error.ExpectedRun,
+    };
+}
+
+test "argv: absent options fall back to their environment variables" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var map = std.process.Environ.Map.init(testing.allocator);
+    defer map.deinit();
+    try map.put("APP_PORT", " 9000\n");
+    try map.put("APP_TAG", "blue");
+    try map.put("APP_PUBLIC", "Yes");
+    try map.put("APP_SECRET", "s3cret");
+
+    var m = try runMatches(arena, &.{}, &map);
+    try testing.expectEqual(@as(?u16, 9000), try m.single(env_opt.port, {}, portConv));
+    const tags = try m.all(env_opt.tag, {}, textConv);
+    try testing.expectEqual(@as(usize, 1), tags.len);
+    try testing.expectEqualStrings("blue", tags[0]);
+    try testing.expectEqual(@as(usize, 1), try m.flagCount(env_opt.public));
+    try testing.expectEqualStrings("s3cret", m.envValue("APP_SECRET").?);
+    try testing.expectEqual(@as(?[]const u8, null), m.envValue("APP_MISSING"));
+
+    // The command line wins over the environment.
+    var given = try runMatches(arena, &.{ "--port", "1", "--tag", "red", "--tag", "green" }, &map);
+    try testing.expectEqual(@as(?u16, 1), try given.single(env_opt.port, {}, portConv));
+    try testing.expectEqual(@as(usize, 2), (try given.all(env_opt.tag, {}, textConv)).len);
+}
+
+test "argv: empty variables are unset and false flags do not count" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var map = std.process.Environ.Map.init(testing.allocator);
+    defer map.deinit();
+    try map.put("APP_PORT", "  ");
+    try map.put("APP_PUBLIC", "false");
+
+    var m = try runMatches(arena, &.{}, &map);
+    try testing.expectEqual(@as(?u16, null), try m.single(env_opt.port, {}, portConv));
+    try testing.expectEqual(@as(usize, 0), try m.flagCount(env_opt.public));
+    // Without parseEnv nothing is read.
+    var none = try matches(arena, &.{"serve"});
+    try testing.expectEqual(@as(?u16, null), try none.single(opt.port, {}, portConv));
+}
+
+test "argv: bad environment values are usage errors that name the variable" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var map = std.process.Environ.Map.init(testing.allocator);
+    defer map.deinit();
+    try map.put("APP_PORT", "x");
+    try map.put("APP_PUBLIC", "maybe");
+
+    var m = try runMatches(arena, &.{}, &map);
+    try testing.expectError(error.Usage, m.single(env_opt.port, {}, portConv));
+    try testing.expectEqualStrings("environment variable 'APP_PORT': must be a port number", m.message);
+    try testing.expectError(error.Usage, m.flagCount(env_opt.public));
+    try testing.expectEqualStrings("environment variable 'APP_PUBLIC': invalid value 'maybe', must be a boolean (true, false, yes, no, 1 or 0)", m.message);
+}
+
+test "argv: help lists the environment" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    var path: argv.Path = .{};
+    path.items[0] = &run_cmd;
+    path.len = 1;
+    var out: std.Io.Writer.Allocating = .init(arena);
+    try argv.writeHelp(arena, &out.writer, "run", path);
+    const page = out.written();
+    for ([_][]const u8{
+        "--port=PORT (absent=8080 or APP_PORT env)",
+        "--tag=TAG (absent APP_TAG env)",
+        "--public (absent APP_PUBLIC env)",
+        "       --plain=X\n",
+        "ENVIRONMENT\n       These environment variables affect the execution of run:",
+        "       APP_PORT\n           See option --port.",
+        "       APP_SECRET\n           The signing key.",
+    }) |expected| {
+        if (std.mem.indexOf(u8, page, expected) == null) {
+            std.debug.print("help page lacks {s}:\n{s}\n", .{ expected, page });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // Variables are listed by name.
+    try testing.expect(std.mem.indexOf(u8, page, "APP_PORT\n").? < std.mem.indexOf(u8, page, "APP_PUBLIC\n").?);
+}
