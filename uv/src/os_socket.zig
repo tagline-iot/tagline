@@ -49,17 +49,6 @@ pub fn bindDatagram(address: *const Address, failure: *Failure) ?Descriptor {
     return fd;
 }
 
-/// A TCP socket, neither bound nor connected; the caller closes it. A
-/// sandbox checks with it that its policy refuses sockets.
-pub fn openTcp(failure: *Failure) ?Descriptor {
-    const fd = c.socket(c.AF.INET, c.SOCK.STREAM | c.SOCK.CLOEXEC, 0);
-    if (fd < 0) {
-        failure.* = .last("socket");
-        return null;
-    }
-    return fd;
-}
-
 pub const SendError = error{
     /// The send buffer is full: wait until the socket is writable.
     WouldBlock,
@@ -188,14 +177,6 @@ test "a bound datagram socket inspects as datagram with its address" {
     try testing.expectEqual(@as(?Descriptor, null), bindDatagram(&seen.address, &failure));
     try testing.expectEqualStrings("bind", failure.call);
     try testing.expectEqual(@as(c_int, @backingInt(c.E.ADDRINUSE)), failure.errno);
-}
-
-test "openTcp gives an unbound socket" {
-    var failure: Failure = undefined;
-    const fd = openTcp(&failure) orelse return error.TestUnexpectedResult;
-    defer _ = c.close(fd);
-    const seen = inspect(fd, &failure) orelse return error.TestUnexpectedResult;
-    try testing.expect(!seen.datagram);
 }
 
 test "sendNow reports a full buffer and a gone peer" {

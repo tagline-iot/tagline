@@ -113,6 +113,12 @@ pub fn close(fd: Descriptor) void {
     _ = linux.close(fd);
 }
 
+/// A TCP socket, neither bound nor connected, as a sandbox checks that its
+/// filter refuses sockets. The caller closes it.
+pub fn openTcp() Error!Descriptor {
+    return @intCast(try check(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
+}
+
 /// Closes every descriptor from `first` on.
 pub fn closeFrom(first: Descriptor) void {
     _ = linux.close_range(first, std.math.maxInt(Descriptor), .{ .UNSHARE = false, .CLOEXEC = false });
@@ -232,6 +238,15 @@ test "descriptors: open, duplicate, read and write" {
     try testing.expectEqual(@as(usize, 0), linux.fcntl(fd, linux.F.GETFD, 0) & linux.FD_CLOEXEC);
     try testing.expectError(error.Failed, inheritOnExec(-1));
     try testing.expect(pid() > 0 and parentPid() > 0);
+}
+
+test "openTcp gives a stream socket" {
+    const fd = try openTcp();
+    defer close(fd);
+    var so_type: i32 = 0;
+    var len: linux.socklen_t = @sizeOf(i32);
+    try testing.expectEqual(@as(usize, 0), linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.TYPE, @ptrCast(&so_type), &len));
+    try testing.expectEqual(@as(i32, linux.SOCK.STREAM), so_type);
 }
 
 test "monotonicNs advances across sleepNs" {

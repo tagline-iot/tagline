@@ -57,9 +57,7 @@ pub fn selftest(args: []const [*:0]const u8) u8 {
     if (os.parentPid() != parsed.parent) return exit_orphaned;
     _ = confine.apply(parsed.options) catch return exit_confinement_failed;
     if (os.openReadOnly("/etc/hostname")) |_| return exit_open_allowed else |err| if (err != error.AccessDenied) return exit_open_allowed;
-    var socket_failure: uv.os_socket.Failure = undefined;
-    if (uv.os_socket.openTcp(&socket_failure) != null) return exit_socket_allowed;
-    if (socket_failure.errno != @backingInt(linux.E.ACCES)) return exit_socket_allowed;
+    if (os.openTcp()) |_| return exit_socket_allowed else |err| if (err != error.AccessDenied) return exit_socket_allowed;
     _ = os.fork() catch {};
     return exit_fork_survived;
 }
