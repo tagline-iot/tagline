@@ -630,6 +630,7 @@ const testing = std.testing;
 const uv = @import("uv");
 const transport = @import("../../../lib/thrift/transport.zig");
 const fs = @import("../../../lib/fs.zig");
+const time_mod = @import("../../../lib/time.zig");
 const uv_runtime = @import("uv").runtime;
 const crypto = @import("lorawan").crypto;
 const join_mod = @import("../join.zig");
@@ -671,14 +672,14 @@ const Env = struct {
         while (!done(state)) : (i += 1) {
             if (i > 100_000) return error.TestTimeout;
             self.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
     }
 
     fn settle(self: *Env) void {
         for (0..50) |_| {
             self.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
     }
 
@@ -902,7 +903,7 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
             _ = process.wait();
             return error.TestTimeout;
         }
-        _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 1_000_000 }, null);
+        time_mod.sleepMs(1);
     }
     const client = try transport.Client.connect(testing.allocator, env.loop, env.rt.clock(), paths.socket, .{ .limits = default_limits, .timeout_ns = 10 * std.time.ns_per_s });
     const calls: Calls = .{ .arena = arena, .sync = .{ .env = env, .client = client } };

@@ -20,6 +20,7 @@
 //! `try db.begin(); errdefer db.rollback(); ...; try db.commit();`.
 
 const std = @import("std");
+const time_mod = @import("../../time.zig");
 const dbstore = @import("dbstore");
 const Result = @import("compat").Result;
 const filename = @import("compat").filename;
@@ -94,9 +95,7 @@ pub fn optText(s: ?[]const u8) Data {
 
 /// Wall-clock time in milliseconds since the Unix epoch.
 pub fn nowMs() i64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.REALTIME, &ts);
-    return @as(i64, ts.sec) * 1000 + @divTrunc(@as(i64, ts.nsec), 1_000_000);
+    return time_mod.milliTimestamp();
 }
 
 const Db = @This();

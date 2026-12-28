@@ -2,6 +2,7 @@
 //! socket and in process, timeouts, and Station handoff recovery.
 
 const std = @import("std");
+const time_mod = @import("../../../../lib/time.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
@@ -54,14 +55,14 @@ const Env = struct {
         while (!done(state)) : (i += 1) {
             if (i > 50_000) return error.TestTimeout;
             self.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
     }
 
     fn settle(self: *Env) void {
         for (0..50) |_| {
             self.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
     }
 

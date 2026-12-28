@@ -2,6 +2,7 @@
 //! and is then freed once.
 
 const std = @import("std");
+const time_mod = @import("../../../../lib/time.zig");
 const testing = std.testing;
 const ApiError = @import("../api_error.zig").ApiError;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
@@ -89,7 +90,7 @@ pub const Backend = struct {
     fn turn(self: *Backend) void {
         self.loop.run(.nowait) catch {};
         _ = self.runtime.queue.drain();
-        _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+        time_mod.sleepNs(100 * std.time.ns_per_us);
     }
 
     fn settle(self: *Backend) void {

@@ -17,19 +17,11 @@ const TestPublisher = struct {
     fn publish(context: *anyopaque, _: outbox.Event) transport_mod.PublishResult {
         const self: *TestPublisher = @ptrCast(@alignCast(context));
         self.worker_thread.store(@intCast(std.Thread.getCurrentId()), .release);
-        sleepNs(20 * std.time.ns_per_ms);
+        time_mod.sleepNs(20 * std.time.ns_per_ms);
         _ = self.published.fetchAdd(1, .release);
         return .acknowledged;
     }
 };
-
-fn sleepNs(duration: u64) void {
-    var remaining: std.c.timespec = .{
-        .sec = @intCast(duration / std.time.ns_per_s),
-        .nsec = @intCast(duration % std.time.ns_per_s),
-    };
-    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
-}
 
 pub const Config = struct {
     tenant_id: []const u8 = "",
@@ -373,7 +365,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     for (0..100) |_| {
         try loop.run(.nowait);
         if (publisher.published.load(.acquire) != 0) break;
-        sleepNs(1 * std.time.ns_per_ms);
+        time_mod.sleepNs(1 * std.time.ns_per_ms);
     }
     try std.testing.expectEqual(@as(usize, 1), publisher.published.load(.acquire));
     try std.testing.expect(heartbeat > 0);
@@ -385,7 +377,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     for (0..100) |_| {
         try loop.run(.nowait);
         if (publisher.published.load(.acquire) == 2) break;
-        sleepNs(1 * std.time.ns_per_ms);
+        time_mod.sleepNs(1 * std.time.ns_per_ms);
     }
     try std.testing.expectEqual(@as(usize, 2), publisher.published.load(.acquire));
     relay.stop();
@@ -488,8 +480,7 @@ fn waitFor(loop: uv_mod.Loop, publisher: *Publisher, expected: usize) !void {
     for (0..200) |_| {
         try loop.run(.nowait);
         if (publisher.published.load(.acquire) >= expected) return;
-        var remaining: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-        while (std.c.nanosleep(&remaining, &remaining) != 0) {}
+        time_mod.sleepMs(1);
     }
     return error.TestTimeout;
 }
@@ -633,8 +624,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     for (0..200) |_| {
         try loop.run(.nowait);
         if (publisher.attempts.load(.acquire) >= 1) break;
-        var remaining: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-        while (std.c.nanosleep(&remaining, &remaining) != 0) {}
+        time_mod.sleepMs(1);
     }
     try std.testing.expectEqual(@as(usize, 0), publisher.published.load(.acquire));
     try waitFor(loop, &publisher, 1);
@@ -644,7 +634,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     for (0..200) |_| {
         if (relay.metrics().acknowledgements >= 1) break;
         try loop.run(.nowait);
-        sleepNs(std.time.ns_per_ms);
+        time_mod.sleepNs(std.time.ns_per_ms);
     }
 
     const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'retry-event';");
@@ -699,7 +689,7 @@ test "relay schedules the first retry from the persisted attempt count" {
     for (0..100) |_| {
         try loop.run(.nowait);
         if (relay.metrics().retryable_failures == 1) break;
-        sleepNs(std.time.ns_per_ms);
+        time_mod.sleepNs(std.time.ns_per_ms);
     }
     try std.testing.expectEqual(@as(u64, 1), relay.metrics().retryable_failures);
 
@@ -786,7 +776,7 @@ test "relay records permanent failures and queue backpressure" {
         try loop.run(.nowait);
         // dead_letters is recorded after permanent_failures, on the relay thread.
         if (relay.metrics().dead_letters == 1) break;
-        sleepNs(std.time.ns_per_ms);
+        time_mod.sleepNs(std.time.ns_per_ms);
     }
     const metrics = relay.metrics();
     try std.testing.expectEqual(@as(u64, 1), metrics.attempts);
@@ -804,7 +794,7 @@ test "relay records permanent failures and queue backpressure" {
     for (0..20) |_| {
         try blocked_loop.run(.nowait);
         if (blocked.metrics().queue_limit_rejections != 0) break;
-        sleepNs(std.time.ns_per_ms);
+        time_mod.sleepNs(std.time.ns_per_ms);
     }
     // The scan timer keeps firing on the relay thread, so later scans may add
     // more rejections; only require that backpressure rejected without publishing.
@@ -855,7 +845,7 @@ test "relay counts a fenced delivery result as a stale update" {
     for (0..100) |_| {
         try loop.run(.nowait);
         if (relay.metrics().stale_updates == 1) break;
-        sleepNs(std.time.ns_per_ms);
+        time_mod.sleepNs(std.time.ns_per_ms);
     }
 
     const metrics = relay.metrics();
@@ -891,7 +881,7 @@ test "relay dead-letters a retryable result at the attempt limit" {
     for (0..100) |_| {
         try loop.run(.nowait);
         if (relay.metrics().dead_letters == 1) break;
-        sleepNs(std.time.ns_per_ms);
+        time_mod.sleepNs(std.time.ns_per_ms);
     }
     const metrics = relay.metrics();
     try std.testing.expectEqual(@as(u64, 1), metrics.attempts);

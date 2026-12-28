@@ -2,6 +2,7 @@
 //! temporary databases, a libuv loop and `service.Service`.
 
 const std = @import("std");
+const time_mod = @import("../../../lib/time.zig");
 
 const app_mod = @import("../../../app.zig");
 const uv_mod = @import("uv");
@@ -168,7 +169,4 @@ const Captured = struct {
     }
 };
 
-pub fn sleepMs(ms: u64) void {
-    var remaining: std.c.timespec = .{ .sec = 0, .nsec = @intCast(ms * std.time.ns_per_ms) };
-    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
-}
+pub const sleepMs = time_mod.sleepMs;

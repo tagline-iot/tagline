@@ -4,6 +4,7 @@
 //! non-blocking libc sockets, independent of the transport under test.
 
 const std = @import("std");
+const time_mod = @import("../../../time.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
@@ -176,7 +177,7 @@ const Env = struct {
         while (!done(ctx)) : (i += 1) {
             if (i > 20_000) return error.TestTimeout;
             self.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
     }
 
@@ -184,7 +185,7 @@ const Env = struct {
     fn settle(self: *Env) void {
         for (0..50) |_| {
             self.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
     }
 
@@ -288,7 +289,7 @@ const Raw = struct {
             tries += 1;
             if (tries > 20_000) return error.TestTimeout;
             self.env.turn();
-            _ = std.c.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+            time_mod.sleepNs(100 * std.time.ns_per_us);
         }
         return true;
     }

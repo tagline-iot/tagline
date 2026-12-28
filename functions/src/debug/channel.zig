@@ -3,6 +3,7 @@
 //! Messages are whole Chrome DevTools Protocol JSON texts.
 
 const std = @import("std");
+const clock = @import("../clock.zig");
 
 pub const Error = error{ Closed, OutOfMemory };
 
@@ -118,10 +119,7 @@ pub const Script = struct {
 
     fn take(self: *Script, allocator: std.mem.Allocator, step: Step) Error![]u8 {
         self.next += 1;
-        if (step.delay_ms > 0) {
-            var remaining: std.c.timespec = .{ .sec = @intCast(step.delay_ms / 1000), .nsec = @intCast(@as(u64, step.delay_ms % 1000) * std.time.ns_per_ms) };
-            while (std.c.nanosleep(&remaining, &remaining) != 0) {}
-        }
+        if (step.delay_ms > 0) clock.sleepMs(step.delay_ms);
         if (step.close) {
             self.closed = true;
             return error.Closed;

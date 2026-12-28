@@ -49,7 +49,7 @@ pub const CronSource = struct {
         const due = self.due_ms.?;
         const now = self.clock();
         if (now < due) {
-            sleepMs(@intCast(@min(due - now, timeout_ms)));
+            time_mod.sleepMs(@intCast(@min(due - now, timeout_ms)));
             if (self.clock() < due) return null;
         }
         // Skip times already past, firing once for the latest of them.
@@ -74,12 +74,6 @@ pub const CronSource = struct {
         self.allocator.destroy(self);
     }
 };
-
-fn sleepMs(ms: u32) void {
-    if (ms == 0) return;
-    var request: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast(@as(u64, ms % 1000) * std.time.ns_per_ms) };
-    _ = std.c.nanosleep(&request, null);
-}
 
 var fake_now: i64 = 0;
 

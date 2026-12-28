@@ -6,6 +6,7 @@
 //! next one.
 
 const std = @import("std");
+const time_mod = @import("../../lib/time.zig");
 const Allocator = std.mem.Allocator;
 const Result = @import("compat").Result;
 const Session = @import("lorawan").udp_session;
@@ -208,8 +209,7 @@ const Fixture = struct {
         for (0..5000) |_| {
             self.loop.run(.nowait) catch {};
             if (!self.recorder.pending) return;
-            const ms: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-            _ = std.c.nanosleep(&ms, null);
+            time_mod.sleepMs(1);
         }
         return error.Timeout;
     }

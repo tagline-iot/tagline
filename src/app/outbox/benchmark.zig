@@ -94,8 +94,7 @@ fn waitUntil(deadline_ns: u64) void {
         const now = time_mod.monotonicNs();
         if (now >= deadline_ns) return;
         const remaining = deadline_ns - now;
-        var sleep_for: std.c.timespec = .{ .sec = 0, .nsec = @intCast(@min(remaining, 100 * std.time.ns_per_us)) };
-        _ = std.c.nanosleep(&sleep_for, null);
+        time_mod.sleepNs(@min(remaining, 100 * std.time.ns_per_us));
     }
 }
 

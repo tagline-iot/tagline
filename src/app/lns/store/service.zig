@@ -14,6 +14,7 @@
 //! completion (OCaml re-raised the job's exception in the waiting caller).
 
 const std = @import("std");
+const time_mod = @import("../../../lib/time.zig");
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
@@ -403,11 +404,6 @@ const support = @import("test/support.zig");
 const ProbeOp = Op(*Probe, i64, []const u8);
 const ProbeOutcome = ProbeOp.Outcome;
 
-fn sleepMs(ms: u64) void {
-    var remaining: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
-    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
-}
-
 fn threadId() usize {
     return @intCast(std.Thread.getCurrentId());
 }
@@ -416,7 +412,7 @@ fn threadId() usize {
 fn await(flag: *const std.atomic.Value(bool)) !void {
     for (0..5000) |_| {
         if (flag.load(.acquire)) return;
-        sleepMs(1);
+        time_mod.sleepMs(1);
     }
     return error.Timeout;
 }
@@ -442,7 +438,7 @@ const Loop = struct {
         for (0..5000) |_| {
             self.turn();
             if (flag.load(.acquire)) return;
-            sleepMs(1);
+            time_mod.sleepMs(1);
         }
         return error.Timeout;
     }
@@ -490,7 +486,7 @@ fn expectOk(probe: *const Probe) !i64 {
 fn gated(probe: *Probe) void {
     probe.thread.store(threadId(), .release);
     probe.started.store(true, .release);
-    while (!probe.gate.load(.acquire)) sleepMs(1);
+    while (!probe.gate.load(.acquire)) time_mod.sleepMs(1);
 }
 
 fn slowWrite(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
@@ -701,7 +697,7 @@ test "lns_store service: job errors reach the caller and destroy drains accepted
         try testing.expect(!drain_probe.finished.load(.acquire));
         const releaser = try std.Thread.spawn(.{}, struct {
             fn run(p: *Probe) void {
-                sleepMs(20);
+                time_mod.sleepMs(20);
                 p.gate.store(true, .release);
             }
         }.run, .{&drain_probe});

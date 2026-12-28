@@ -9,6 +9,7 @@
 //! deadline). Not a test file: imported by the scenario tests.
 
 const std = @import("std");
+const time_mod = @import("../../../../lib/time.zig");
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const Bs = @import("lorawan").basic_station;
@@ -105,24 +106,13 @@ pub const Loop = struct {
 };
 
 pub fn waitUntil(loop: *Loop, context: anytype, comptime done: fn (@TypeOf(context)) bool) !void {
-    const start = nowNs();
+    const start = time_mod.monotonicNs();
     while (!done(context)) {
         loop.pump();
         if (done(context)) return;
-        sleepMs(1);
-        if (nowNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
+        time_mod.sleepMs(1);
+        if (time_mod.monotonicNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
     }
-}
-
-fn nowNs() u64 {
-    var ts: std.c.timespec = undefined;
-    _ = std.c.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
-}
-
-fn sleepMs(ms: u31) void {
-    var fds = [_]std.c.pollfd{};
-    _ = std.c.poll(&fds, 0, ms);
 }
 
 // --------------------------------------------------------------- recorder
@@ -379,7 +369,7 @@ pub const Client = struct {
 
     /// 1 when the handshake completed, error.Rejected when it failed.
     pub fn handshake(self: *Client) !void {
-        const start = nowNs();
+        const start = time_mod.monotonicNs();
         while (true) {
             switch (lw_tls_fixture_client_handshake(self.tls.?)) {
                 1 => return,
@@ -387,8 +377,8 @@ pub const Client = struct {
                 else => return error.Rejected,
             }
             self.loop.pump();
-            sleepMs(1);
-            if (nowNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
+            time_mod.sleepMs(1);
+            if (time_mod.monotonicNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
         }
     }
 
@@ -424,15 +414,15 @@ pub const Client = struct {
     }
 
     fn wait(self: *Client, context: anytype, comptime done: fn (@TypeOf(context)) anyerror!bool) !void {
-        const start = nowNs();
+        const start = time_mod.monotonicNs();
         while (true) {
             while (try self.fill()) {}
             if (try done(context)) return;
             self.loop.pump();
             while (try self.fill()) {}
             if (try done(context)) return;
-            sleepMs(1);
-            if (nowNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
+            time_mod.sleepMs(1);
+            if (time_mod.monotonicNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
         }
     }
 
@@ -448,7 +438,7 @@ pub const Client = struct {
 
     pub fn raw(self: *Client, bytes: []const u8) !void {
         var rest = bytes;
-        const start = nowNs();
+        const start = time_mod.monotonicNs();
         while (rest.len > 0) {
             const n: i64 = if (self.tls) |t|
                 lw_tls_fixture_client_write(t, rest.ptr, rest.len)
@@ -461,8 +451,8 @@ pub const Client = struct {
             rest = rest[@intCast(n)..];
             if (rest.len > 0) {
                 self.loop.pump();
-                sleepMs(1);
-                if (nowNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
+                time_mod.sleepMs(1);
+                if (time_mod.monotonicNs() - start > 5 * std.time.ns_per_s) return error.Timeout;
             }
         }
         self.loop.pump();

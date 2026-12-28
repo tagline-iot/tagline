@@ -202,7 +202,7 @@ pub const Runner = struct {
         var remaining = ms;
         while (remaining > 0 and !self.stopRequested()) {
             const slice = @min(remaining, self.options.poll_ms);
-            sleepMs(slice);
+            time_mod.sleepMs(slice);
             remaining -= slice;
         }
     }
@@ -382,11 +382,6 @@ pub fn encodeMessage(w: *std.Io.Writer, message: source_mod.Message, received_at
     try w.print(",\"qos\":{d},\"retained\":{},\"receivedAtMs\":{d}", .{ message.qos, message.retained, received_at_ms });
     if (message.scheduled_at_ms) |scheduled| try w.print(",\"scheduledAtMs\":{d}", .{scheduled});
     try w.writeByte('}');
-}
-
-fn sleepMs(ms: u32) void {
-    var request: std.c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast(@as(u64, ms % 1000) * std.time.ns_per_ms) };
-    _ = std.c.nanosleep(&request, null);
 }
 
 test "messages encode as UTF-8 text or base64" {

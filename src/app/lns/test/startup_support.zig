@@ -2,6 +2,7 @@
 //! as child processes and reads the JSON log records they write to stderr.
 
 const std = @import("std");
+const time_mod = @import("../../../lib/time.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
@@ -14,10 +15,6 @@ pub const lns_join_exe: []const u8 = paths.lns_join_exe;
 /// How long a test waits for a process to log or exit.
 const timeout_ms = 10_000;
 const poll_ms = 5;
-
-fn sleepMs(ms: u32) void {
-    _ = std.c.nanosleep(&.{ .sec = 0, .nsec = @as(c_long, ms) * std.time.ns_per_ms }, null);
-}
 
 /// A fresh directory with mode 0700 from `std.testing.tmpDir`. Its path is
 /// relative to the working directory, which the children inherit, so Unix
@@ -129,7 +126,7 @@ pub const Process = struct {
                 self.kill();
                 return error.TestTimeout;
             }
-            sleepMs(poll_ms);
+            time_mod.sleepMs(poll_ms);
         }
         return self.exitCode();
     }
@@ -177,7 +174,7 @@ pub const Process = struct {
                 std.debug.print("no {s} {s} event; log:\n{s}\n", .{ scope, event, text });
                 return error.EventNotLogged;
             }
-            sleepMs(poll_ms);
+            time_mod.sleepMs(poll_ms);
         }
     }
 

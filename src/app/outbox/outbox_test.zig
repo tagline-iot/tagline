@@ -1,15 +1,11 @@
 const std = @import("std");
+const time_mod = @import("../../lib/time.zig");
 const app_mod = @import("../../app.zig");
 const mqtt = @import("mqtt.zig");
 const mock = @import("mock.zig");
 const relay_mod = @import("relay.zig");
 const transport = @import("transport.zig");
 const uv_mod = @import("uv");
-
-fn sleepOneMillisecond() void {
-    var remaining: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-    while (std.c.nanosleep(&remaining, &remaining) != 0) {}
-}
 
 const Scripted = struct {
     response: []const u8,
@@ -141,7 +137,7 @@ test "application outbox relay delivers a committed MQTT event after PUBACK" {
         }
         // acknowledgements is bumped just after the row is persisted.
         if (delivered and relay.metrics().acknowledgements == 1) break;
-        sleepOneMillisecond();
+        time_mod.sleepMs(1);
     }
 
     const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-integration-event';");
@@ -196,7 +192,7 @@ test "MQTT relay retry preserves event payload and identity" {
         defer state.deinit();
         try state.expectRow();
         if (std.mem.eql(u8, state.readText(0).?, "delivered") and relay.metrics().acknowledgements == 1) break;
-        sleepOneMillisecond();
+        time_mod.sleepMs(1);
     }
 
     const row = try app.db().prepare("SELECT event_id, state, attempts, payload FROM outbox WHERE event_id = 'mqtt-retry-event';");
@@ -251,7 +247,7 @@ test "MQTT relay permanently dead-letters an invalid destination before opening 
         try state.expectRow();
         // Metrics are bumped after the row is persisted; wait for both.
         if (std.mem.eql(u8, state.readText(0).?, "dead") and relay.metrics().permanent_failures == 1) break;
-        sleepOneMillisecond();
+        time_mod.sleepMs(1);
     }
 
     const row = try app.db().prepare("SELECT state, last_error FROM outbox WHERE event_id = 'mqtt-invalid-event';");
