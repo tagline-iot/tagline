@@ -45,8 +45,8 @@ test "wiretype hardening hostile inputs" {
     try testing.expectEqual(W.DescriptorError.Kind.invalid_value, e.kind);
     try testing.expectEqualStrings("", e.pointer);
     const literal = try std.mem.concat(a, u8, &.{ "0.", &@as([60_000]u8, @splat('0')), "1" });
-    const scale = W.Decimal.ofString(literal).ok;
-    const n = (try W.Decimal.normalize(a, -1, scale, W.Decimal.zero)).ok;
+    const scale = try W.Decimal.ofString(literal);
+    const n = try W.Decimal.normalize(a, -1, scale, W.Decimal.zero);
     try testing.expectEqualStrings(try std.mem.concat(a, u8, &.{ "-", literal }), n.decimal);
     try testing.expectEqual(@as(u64, 1) << 63, @as(u64, @bitCast(n.double)));
 }

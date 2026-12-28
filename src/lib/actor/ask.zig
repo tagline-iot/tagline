@@ -125,9 +125,9 @@ pub fn Call(comptime Reply: type) type {
         pub fn begin(self: *Self, comptime Msg: type, r: actor_ref.Ref(Msg)) Begin {
             self.* = .{ .done = self.done };
             const p = r.pending() orelse return .{ .err = .stopped };
-            if (p.register(&self.entry)) |e| return .{ .err = switch (e) {
-                .closed => .stopped,
-                .full => .too_many_pending,
+            p.register(&self.entry) catch |e| return .{ .err = switch (e) {
+                error.Closed => .stopped,
+                error.Full => .too_many_pending,
             } };
             self.pending = p;
             return .{ .ok = .{ .slot = r.slot, .lookup = actor_ref.Slot(Msg).pendingFor, .generation = r.generation, .correlation_id = self.entry.correlation_id } };
@@ -149,16 +149,13 @@ pub fn Call(comptime Reply: type) type {
                 self.abandon();
                 return error.InvalidArgument;
             }
-            switch (r.send(msg)) {
-                .ok => {},
-                .err => |e| {
-                    self.abandon();
-                    return .{ .err = switch (e) {
-                        .stopped => .stopped,
-                        .mailbox_full => .mailbox_full,
-                    } };
-                },
-            }
+            r.send(msg) catch |e| {
+                self.abandon();
+                return .{ .err = switch (e) {
+                    error.Stopped => .stopped,
+                    error.MailboxFull => .mailbox_full,
+                } };
+            };
             // A reply may already have arrived (the send runs nothing
             // inline, so it cannot); arm the timeout race.
             self.queue = queue;

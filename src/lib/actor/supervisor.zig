@@ -21,7 +21,6 @@ const context_mod = @import("context.zig");
 const mailbox_mod = @import("mailbox.zig");
 const Scope = @import("scope.zig");
 const log = @import("log.zig");
-const result_mod = @import("compat");
 const List = std.DoublyLinkedList;
 
 const ExitReason = actor_mod.ExitReason;
@@ -208,7 +207,7 @@ pub const Outcome = union(enum) {
     cancelled_by_switch,
 };
 
-pub const StartError = enum { supervisor_stopped, too_many_children };
+pub const StartError = error{ SupervisorStopped, TooManyChildren };
 
 /// The type-erased view of a child the supervisor needs.
 const ChildBase = struct {
@@ -362,11 +361,11 @@ pub const Supervisor = struct {
         impl: *Impl,
         config: Config,
         opts: actor_mod.Options,
-    ) (actor_mod.SpawnError)!result_mod.Result(*Child(Impl), StartError) {
+    ) (actor_mod.SpawnError || StartError)!*Child(Impl) {
         try validateConfig(config);
         if (opts.capacity == 0 or opts.max_watchers == 0 or opts.max_pending_asks == 0 or opts.max_timers == 0) return error.InvalidArgument;
-        if (self.ending != null) return .{ .err = .supervisor_stopped };
-        if (self.live_count >= self.max_children) return .{ .err = .too_many_children };
+        if (self.ending != null) return error.SupervisorStopped;
+        if (self.live_count >= self.max_children) return error.TooManyChildren;
         try self.scope.check();
         const c = try Child(Impl).create(self, impl, config, opts);
         self.all.append(&c.base.all_node);
@@ -376,7 +375,7 @@ pub const Supervisor = struct {
         self.scope.enter();
         try self.scope.cancel_ctx.register(&c.scope_hook);
         c.incarnation();
-        return .{ .ok = c };
+        return c;
     }
 };
 
@@ -518,11 +517,11 @@ pub fn Child(comptime Impl: type) type {
         /// `watch`: one notice per incarnation that terminates after the
         /// registration, until the child has terminated for good; at once
         /// with the last notice if it already has.
-        pub fn watch(c: *Self, w: *actor_mod.Watcher) ?actor_mod.WatchError {
+        pub fn watch(c: *Self, w: *actor_mod.Watcher) actor_mod.WatchError!void {
             if (c.final != null) if (c.last_notice) |n| {
                 w.active = true;
                 w.fire(n);
-                return null;
+                return;
             };
             return c.watchers.add(w);
         }

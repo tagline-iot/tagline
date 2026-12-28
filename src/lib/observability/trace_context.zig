@@ -4,13 +4,12 @@
 //! A value identifies one span of one trace: a 16-byte trace ID, an 8-byte
 //! span (parent) ID, the sampled flag and an opaque, validated `tracestate`.
 //! Values are immutable and carried explicitly across fibers and service
-//! boundaries. Decoders handle untrusted input and never fail untyped.
+//! boundaries. Decoders handle untrusted input.
 //!
 //! Port of lib/observability/trace_context.ml. `tracestate` borrows the
 //! decoder's input.
 
 const std = @import("std");
-const Result = @import("compat").Result;
 
 const TraceContext = @This();
 
@@ -19,22 +18,13 @@ span_id: [16]u8,
 sampled: bool,
 tracestate: ?[]const u8,
 
-pub const Error = enum {
+pub const Error = error{
     /// Wrong length, separators or non-lowercase-hex fields.
-    malformed,
+    Malformed,
     /// Version ff, which the specification forbids.
-    unsupported_version,
-    zero_trace_id,
-    zero_span_id,
-
-    pub fn toString(self: Error) []const u8 {
-        return switch (self) {
-            .malformed => "malformed traceparent",
-            .unsupported_version => "unsupported traceparent version",
-            .zero_trace_id => "all-zero trace ID",
-            .zero_span_id => "all-zero parent ID",
-        };
-    }
+    UnsupportedVersion,
+    ZeroTraceId,
+    ZeroSpanId,
 };
 
 fn isLowerHex(c: u8) bool {
@@ -124,9 +114,9 @@ fn validateTracestate(value: []const u8) ?[]const u8 {
 /// sampled flag of trace-flags is kept. An invalid `tracestate` (longer than
 /// 512 bytes, more than 32 members or duplicate keys) is discarded rather
 /// than failing the decode.
-pub fn decode(s: []const u8, tracestate: ?[]const u8) Result(TraceContext, Error) {
-    const version = hexField(s, 0, 2) orelse return .{ .err = .malformed };
-    if (std.mem.eql(u8, version, "ff")) return .{ .err = .unsupported_version };
+pub fn decode(s: []const u8, tracestate: ?[]const u8) Error!TraceContext {
+    const version = hexField(s, 0, 2) orelse return error.Malformed;
+    if (std.mem.eql(u8, version, "ff")) return error.UnsupportedVersion;
     const dash = struct {
         fn f(str: []const u8, pos: usize) bool {
             return str.len > pos and str[pos] == '-';
@@ -134,18 +124,18 @@ pub fn decode(s: []const u8, tracestate: ?[]const u8) Result(TraceContext, Error
     }.f;
     const shape_ok = dash(s, 2) and dash(s, 35) and dash(s, 52) and
         if (std.mem.eql(u8, version, "00")) s.len == 55 else s.len == 55 or (s.len > 55 and s[55] == '-');
-    if (!shape_ok) return .{ .err = .malformed };
-    const trace_id = hexField(s, 3, 32) orelse return .{ .err = .malformed };
-    const span_id = hexField(s, 36, 16) orelse return .{ .err = .malformed };
-    const flags = hexField(s, 53, 2) orelse return .{ .err = .malformed };
-    if (allZero(trace_id)) return .{ .err = .zero_trace_id };
-    if (allZero(span_id)) return .{ .err = .zero_span_id };
-    return .{ .ok = .{
+    if (!shape_ok) return error.Malformed;
+    const trace_id = hexField(s, 3, 32) orelse return error.Malformed;
+    const span_id = hexField(s, 36, 16) orelse return error.Malformed;
+    const flags = hexField(s, 53, 2) orelse return error.Malformed;
+    if (allZero(trace_id)) return error.ZeroTraceId;
+    if (allZero(span_id)) return error.ZeroSpanId;
+    return .{
         .trace_id = trace_id[0..32].*,
         .span_id = span_id[0..16].*,
         .sampled = hexValue(flags[1]) & 1 == 1,
         .tracestate = if (tracestate) |t| validateTracestate(t) else null,
-    } };
+    };
 }
 
 /// Version-00 encoding, e.g.

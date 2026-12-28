@@ -50,7 +50,7 @@ const Counter = struct {
 
 fn get(loop: *H.Loop, r: A.Actor(Command).Ref) ?i64 {
     var slot: ?i64 = null;
-    if (r.send(.{ .get = &slot }) != .ok) return null;
+    r.send(.{ .get = &slot }) catch return null;
     loop.settle();
     return slot;
 }
@@ -64,15 +64,15 @@ test "actor counter" {
     const r = counter.ref();
     try testing.expect(counter.generation() == 1 and r.generation == 1);
     try testing.expect(counter.lifecycle == .running);
-    for ([_]Command{ .increment, .increment, .increment, .decrement }) |m| try testing.expect(r.send(m) == .ok);
+    for ([_]Command{ .increment, .increment, .increment, .decrement }) |m| try r.send(m);
     try testing.expectEqual(@as(?i64, 2), get(&loop, r));
-    try testing.expect(r.send(.stop) == .ok);
+    try r.send(.stop);
     loop.settle();
     try expectNormal(counter.exitReason(), "stop requested");
     try testing.expect(counter.lifecycle == .stopped);
     try testing.expectEqual(@as(usize, 1), impl.stops);
     try testing.expectEqual(@as(?i64, 2), impl.stopped_with[0]);
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r.send(.increment).err);
+    try testing.expectError(error.Stopped, r.send(.increment));
     try testing.expectEqual(@as(?i64, null), get(&loop, r));
     try testing.expect(loop.scope.isIdle());
 }
@@ -95,7 +95,7 @@ const Ponger = struct {
         return .{ .continue_with = .{ .state = {}, .effects = &self.buf } };
     }
     pub fn onEffect(_: *Ponger, _: *A.Actor(Msg).Ctx, m: PongerMsg) anyerror!A.Completion {
-        if (m.reply_to.send(.{ .pong = m.n }) != .ok) return error.Reply;
+        try m.reply_to.send(.{ .pong = m.n });
         return .done;
     }
 };
@@ -126,7 +126,7 @@ const Pinger = struct {
         }
     }
     pub fn onEffect(self: *Pinger, _: *A.Actor(Msg).Ctx, m: PongerMsg) anyerror!A.Completion {
-        if (self.ponger.send(m) != .ok) return error.Ping;
+        try self.ponger.send(m);
         return .done;
     }
 };
@@ -140,7 +140,7 @@ test "actor ping pong" {
     var ping_impl: Pinger = .{ .ponger = ponger.ref() };
     const pinger = try A.spawn(Pinger, gpa, &loop.queue, &loop.scope, &ping_impl, .{ .name = "pinger", .capacity = 4 });
     defer pinger.destroy();
-    try testing.expect(pinger.ref().send(.{ .start = 5 }) == .ok);
+    try pinger.ref().send(.{ .start = 5 });
     loop.settle();
     try expectNormal(pinger.exitReason(), "done");
     try testing.expectEqual(@as(i64, 5), ping_impl.pongs);
@@ -193,8 +193,8 @@ test "actor effect order" {
     defer impl.log.deinit(gpa);
     const a = try A.spawn(EffectOrder, gpa, &loop.queue, &loop.scope, &impl, .{ .name = "effects", .capacity = 4 });
     defer a.destroy();
-    _ = a.ref().send(1);
-    _ = a.ref().send(2);
+    a.ref().send(1) catch {};
+    a.ref().send(2) catch {};
     a.stop(null);
     loop.settle();
     try testing.expect(a.exitReason() != null);
@@ -258,7 +258,9 @@ const SerialSender = struct {
     fn step(self: *SerialSender) void {
         if (self.i > 10) return;
         const r = self.target.sendWait(.{ self.id, self.i }, &self.waiter) orelse return;
-        if (r != .ok) self.failures += 1;
+        r catch {
+            self.failures += 1;
+        };
         self.i += 1;
         self.queue.post(&self.task);
     }
@@ -375,13 +377,13 @@ test "actor stop rejects" {
     const a = try A.spawn(Plain, gpa, &loop.queue, &loop.scope, &impl, .{ .name = "drain", .capacity = 8 });
     defer a.destroy();
     const r = a.ref();
-    for (0..3) |_| _ = r.send({});
+    for (0..3) |_| r.send({}) catch {};
     a.stop("first");
     try testing.expect(a.lifecycle == .stopping);
     a.stop("second");
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r.send({}).err);
+    try testing.expectError(error.Stopped, r.send({}));
     var dummy: core.Condition.Waiter = .{ .task = .{ .run = undefined } };
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r.sendWait({}, &dummy).?.err);
+    try testing.expectError(error.Stopped, r.sendWait({}, &dummy).?);
     loop.settle();
     try expectNormal(a.exitReason(), "first");
     a.stop(null);
@@ -393,7 +395,7 @@ test "actor stop rejects" {
     var dimpl: Plain = .{};
     const d = try A.spawn(Plain, gpa, &loop.queue, &loop.scope, &dimpl, .{ .name = "discard", .capacity = 8, .shutdown = .discard });
     defer d.destroy();
-    for (0..3) |_| _ = d.ref().send({});
+    for (0..3) |_| d.ref().send({}) catch {};
     d.stop(null);
     loop.settle();
     try expectNormal(d.exitReason(), "stopped");
@@ -404,18 +406,18 @@ test "actor stop rejects" {
     var gimpl: Gated = .{};
     const w = try A.spawn(Gated, gpa, &loop.queue, &loop.scope, &gimpl, .{ .name = "wait", .capacity = 1, .overflow = .wait, .shutdown = .discard });
     defer w.destroy();
-    _ = w.ref().send({});
+    w.ref().send({}) catch {};
     loop.settle(); // the handler now waits on the gate
     try testing.expect(gimpl.blocked);
-    _ = w.ref().send({}); // the mailbox is full
-    try testing.expectEqual(L.ActorRef.SendError.mailbox_full, w.ref().send({}).err);
+    w.ref().send({}) catch {}; // the mailbox is full
+    try testing.expectError(error.MailboxFull, w.ref().send({}));
     var blocked: Waiting = .{ .target = w.ref() };
     blocked.start();
     loop.settle();
     try testing.expect(blocked.result == null);
     w.stop(null);
     loop.settle();
-    try testing.expectEqual(L.ActorRef.SendError.stopped, blocked.result.?.err);
+    try testing.expectError(error.Stopped, blocked.result.?);
     try testing.expect(w.exitReason() == null);
     gimpl.open();
     loop.settle();
@@ -431,7 +433,7 @@ const SlowInit = struct {
     handled: std.ArrayList([]const u8) = .empty,
     pub fn init(self: *SlowInit, ctx: *A.Actor([]const u8).Ctx, _: *void) anyerror!A.Completion {
         self.ctx = ctx;
-        _ = ctx.selfRef().send("from init");
+        ctx.selfRef().send("from init") catch {};
         return .pending;
     }
     pub fn handle(self: *SlowInit, _: void, m: []const u8) anyerror!B.Transition(void, void) {
@@ -475,11 +477,11 @@ test "actor stale reference" {
     try testing.expectEqual(@as(u64, 2), r1.generation);
     try testing.expectEqualStrings(r0.id(), r1.id());
     try testing.expect(!r0.eql(r1));
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r0.send("x").err);
+    try testing.expectError(error.Stopped, r0.send("x"));
     var dummy: core.Condition.Waiter = .{ .task = .{ .run = undefined } };
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r0.sendWait("x", &dummy).?.err);
+    try testing.expectError(error.Stopped, r0.sendWait("x", &dummy).?);
     try testing.expectEqual(@as(usize, 0), mb1.depth());
-    try testing.expect(r1.send("y") == .ok);
+    try r1.send("y");
     try testing.expectEqual(@as(usize, 1), mb2.depth());
 }
 
@@ -565,16 +567,16 @@ test "actor failure isolation" {
     const crashing = try A.spawn(Crashing, gpa, &loop.queue, &loop.scope, &cimpl, .{ .name = "crashing", .capacity = 4 });
     defer crashing.destroy();
     const r = crashing.ref();
-    _ = r.send(.inc);
-    _ = r.send(.boom);
-    _ = r.send(.inc);
+    r.send(.inc) catch {};
+    r.send(.boom) catch {};
+    r.send(.inc) catch {};
     loop.settle();
     try testing.expectEqual(error.Boom, crashing.exitReason().?.crashed);
     try testing.expectEqual(error.Boom, crashing.lifecycle.failed);
     try testing.expect(cimpl.calls == 1 and cimpl.last.? == 11 and cimpl.reason.? == .crashed);
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r.send(.inc).err);
+    try testing.expectError(error.Stopped, r.send(.inc));
     try testing.expectEqual(@as(u64, 1), crashing.mailboxStats().discarded);
-    _ = sibling.ref().send(.increment);
+    sibling.ref().send(.increment) catch {};
     try testing.expectEqual(@as(?i64, 1), get(&loop, sibling.ref()));
 
     var bimpl: BadInit = .{};
@@ -586,14 +588,14 @@ test "actor failure isolation" {
     var eimpl: BadEffect = .{};
     const bad_effect = try A.spawn(BadEffect, gpa, &loop.queue, &loop.scope, &eimpl, .{ .name = "bad-effect", .capacity = 4 });
     defer bad_effect.destroy();
-    _ = bad_effect.ref().send({});
+    bad_effect.ref().send({}) catch {};
     loop.settle();
     try testing.expectEqual(error.Effect, bad_effect.exitReason().?.crashed);
 
     var climpl: BadCleanup = .{};
     const bad_cleanup = try A.spawn(BadCleanup, gpa, &loop.queue, &loop.scope, &climpl, .{ .name = "bad-cleanup", .capacity = 4 });
     defer bad_cleanup.destroy();
-    _ = bad_cleanup.ref().send({});
+    bad_cleanup.ref().send({}) catch {};
     loop.settle();
     try expectNormal(bad_cleanup.exitReason(), "bye");
     try testing.expect(sibling.lifecycle == .running);
@@ -654,7 +656,7 @@ test "actor on_stop under cancellation" {
     defer idle.destroy();
     const busy = try A.spawn(Blocking, gpa, &loop.queue, &loop.scope, &busy_impl, .{ .name = "busy", .capacity = 4 });
     defer busy.destroy();
-    _ = busy.ref().send({});
+    busy.ref().send({}) catch {};
     loop.yieldOnce();
     loop.scope.fail(error.Exit);
     loop.settle();
@@ -665,7 +667,7 @@ test "actor on_stop under cancellation" {
     for ([_]*A.Actor(void){ idle, busy }) |a| {
         try testing.expect(a.exitReason().? == .cancelled);
         try testing.expect(a.lifecycle == .stopped);
-        try testing.expectEqual(L.ActorRef.SendError.stopped, a.ref().send({}).err);
+        try testing.expectError(error.Stopped, a.ref().send({}));
     }
 
     // stop and failure, called repeatedly
@@ -674,7 +676,7 @@ test "actor on_stop under cancellation" {
     var fimpl: Failing = .{};
     const once = try A.spawn(Failing, gpa, &loop2.queue, &loop2.scope, &fimpl, .{ .name = "once", .capacity = 4 });
     defer once.destroy();
-    _ = once.ref().send({});
+    once.ref().send({}) catch {};
     loop2.settle();
     once.stop(null);
     once.stop(null);

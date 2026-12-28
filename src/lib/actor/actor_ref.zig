@@ -12,18 +12,17 @@ const std = @import("std");
 const core = @import("uv").async_core;
 const mailbox_mod = @import("mailbox.zig");
 const DeadLetters = @import("dead_letters.zig");
-const result_mod = @import("compat");
 const List = std.DoublyLinkedList;
 
-pub const SendError = enum {
+pub const SendError = error{
     /// The incarnation has stopped, failed, been cancelled or replaced, or
     /// its mailbox is closed.
-    stopped,
+    Stopped,
     /// The mailbox is at capacity (reject, wait with `send`, drop_newest).
-    mailbox_full,
+    MailboxFull,
 };
 
-pub const SendResult = result_mod.Result(void, SendError);
+pub const SendResult = SendError!void;
 
 /// The timer-side handle of a timer message (see Context).
 pub const Tick = struct {
@@ -74,17 +73,16 @@ pub const Pending = struct {
     hooks: List = .{},
     closed: bool = false,
 
-    pub const RegisterError = enum { closed, full };
+    pub const RegisterError = error{ Closed, Full };
 
     /// Records `entry` under a fresh, process-unique correlation id.
-    pub fn register(self: *Pending, entry: *PendingEntry) ?RegisterError {
-        if (self.closed) return .closed;
-        if (self.count >= self.max) return .full;
+    pub fn register(self: *Pending, entry: *PendingEntry) RegisterError!void {
+        if (self.closed) return error.Closed;
+        if (self.count >= self.max) return error.Full;
         entry.correlation_id = next_correlation.fetchAdd(1, .monotonic);
         entry.registered = true;
         self.entries.append(&entry.node);
         self.count += 1;
-        return null;
     }
 
     /// The registered entry with this correlation id, if any (linear in
@@ -222,27 +220,24 @@ pub fn Ref(comptime Msg: type) type {
         }
 
         fn resultOf(self: Self, msg: *const Msg, r: S.Mbox.Result) SendResult {
-            return switch (r) {
-                .accepted => .{ .ok = {} },
-                .dropped_oldest => |old| blk: {
-                    self.evicted(old);
-                    break :blk .{ .ok = {} };
-                },
-                .dropped_newest => blk: {
+            switch (r) {
+                .accepted => {},
+                .dropped_oldest => |old| self.evicted(old),
+                .dropped_newest => {
                     self.dead(.dropped_newest, msg);
-                    break :blk .{ .err = .mailbox_full };
+                    return error.MailboxFull;
                 },
-                .mailbox_full => blk: {
+                .mailbox_full => {
                     if (self.slot.on_rejected) |f| f.call(f.context);
-                    break :blk .{ .err = .mailbox_full };
+                    return error.MailboxFull;
                 },
-                .stopped => self.stale(msg),
-            };
+                .stopped => return self.stale(msg),
+            }
         }
 
-        fn stale(self: Self, msg: *const Msg) SendResult {
+        fn stale(self: Self, msg: *const Msg) SendError {
             self.dead(.stopped_recipient, msg);
-            return .{ .err = .stopped };
+            return error.Stopped;
         }
 
         /// Never blocks or yields.

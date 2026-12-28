@@ -19,7 +19,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("uv").async_core;
 const actor_ref = @import("actor_ref.zig");
-const result_mod = @import("compat");
 const log = @import("log.zig");
 const List = std.DoublyLinkedList;
 
@@ -33,17 +32,16 @@ pub const TimerMode = union(enum) {
     fixed_delay: f64,
 };
 
-pub const TimerError = enum {
+pub const TimerError = error{
     /// `max_timers` timers are already active.
-    too_many_timers,
+    TooManyTimers,
     /// The actor was spawned without a clock.
-    no_clock,
+    NoClock,
     /// The incarnation has terminated.
-    terminated,
+    Terminated,
 };
 
-pub const TimerResult = result_mod.Result(void, TimerError);
-pub const Error = error{InvalidArgument} || Allocator.Error;
+pub const Error = error{InvalidArgument} || TimerError || Allocator.Error;
 
 pub const EnqueueResult = enum { accepted, lost, closed };
 
@@ -215,11 +213,11 @@ pub fn Context(comptime Msg: type) type {
             self.gpa.destroy(e);
         }
 
-        fn addTimer(self: *Self, key: Key, delay: f64, mode: TimerMode, msg: Msg) Allocator.Error!TimerResult {
-            if (self.closed) return .{ .err = .terminated };
-            if (self.clock == null) return .{ .err = .no_clock };
+        fn addTimer(self: *Self, key: Key, delay: f64, mode: TimerMode, msg: Msg) (TimerError || Allocator.Error)!void {
+            if (self.closed) return error.Terminated;
+            if (self.clock == null) return error.NoClock;
             const existing = self.find(key);
-            if (existing == null and self.count >= self.max_timers) return .{ .err = .too_many_timers };
+            if (existing == null and self.count >= self.max_timers) return error.TooManyTimers;
             const e = try self.gpa.create(Entry);
             errdefer self.gpa.destroy(e);
             const owned: Key = switch (key) {
@@ -231,13 +229,12 @@ pub fn Context(comptime Msg: type) type {
             self.table.append(&e.node);
             self.count += 1;
             e.arm(delay);
-            return .{ .ok = {} };
         }
 
         /// `start_timer ~key ~mode ~delay msg`. `error.InvalidArgument` if
         /// `delay` is negative or not finite, or `fixed_delay d` with `d`
         /// not finite and positive.
-        pub fn startTimer(self: *Self, key: []const u8, mode: TimerMode, delay: f64, msg: Msg) Error!TimerResult {
+        pub fn startTimer(self: *Self, key: []const u8, mode: TimerMode, delay: f64, msg: Msg) Error!void {
             try checkDelay(delay);
             switch (mode) {
                 .once => {},
@@ -248,12 +245,11 @@ pub fn Context(comptime Msg: type) type {
 
         /// An anonymous `once` timer, cancelled only by `cancelAllTimers`
         /// and termination.
-        pub fn scheduleOnce(self: *Self, delay: f64, msg: Msg) Error!TimerResult {
+        pub fn scheduleOnce(self: *Self, delay: f64, msg: Msg) Error!void {
             try checkDelay(delay);
             const n = self.next_anonymous;
-            const r = try self.addTimer(.{ .anonymous = n }, delay, .once, msg);
-            if (r == .ok) self.next_anonymous = n + 1;
-            return r;
+            try self.addTimer(.{ .anonymous = n }, delay, .once, msg);
+            self.next_anonymous = n + 1;
         }
 
         /// Cancels the named timer, if active. Idempotent.

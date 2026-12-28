@@ -81,8 +81,7 @@ const GatewayActor = struct {
     pub const Msg = Message;
 
     pub fn init(self: *GatewayActor, ctx: *Ctx, out: *State) anyerror!Actors.Actor.Completion {
-        const timer = try ctx.startTimer("idle", .{ .fixed_delay = 5.0 }, 300.0, .{ .idle_check = .idle_check });
-        if (timer == .err) return error.TimerInvariant;
+        try ctx.startTimer("idle", .{ .fixed_delay = 5.0 }, 300.0, .{ .idle_check = .idle_check });
         const restored = try self.rebuild.call(self.rebuild.context, self.gpa, self.gateway, self.tenant);
         defer self.gpa.free(restored);
         const now = self.now.call(self.now.context);
@@ -163,10 +162,9 @@ pub const Schedule = struct {
 
     pub fn create(gpa: Allocator, system: *Actors.ActorSystem.System, clock: core.Clock, max_gateways: usize, now: Now, rebuild: Rebuild) Error!Schedule {
         if (max_gateways == 0) return error.InvalidArgument;
-        const created = try system.supervisor(null, "tx-schedule", max_gateways);
-        const supervisor = switch (created) {
-            .ok => |value| value,
-            .err => return error.SupervisorCapacity,
+        const supervisor = system.supervisor(null, "tx-schedule", max_gateways) catch |err| switch (err) {
+            error.SupervisorStopped, error.TooManyChildren => return error.SupervisorCapacity,
+            else => |e| return e,
         };
         return .{ .gpa = gpa, .system = system, .clock = clock, .now = now, .rebuild = rebuild, .supervisor = supervisor, .max_gateways = max_gateways, .children = .empty };
     }
@@ -254,7 +252,7 @@ pub const Schedule = struct {
 
     pub fn release(self: *Schedule, gateway: Domain.Eui64, tag: Tag) void {
         for (self.children.items) |child| if (child.gateway.eql(gateway)) {
-            _ = child.handle.ref().send(.{ .release = tag });
+            child.handle.ref().send(.{ .release = tag }) catch {};
             return;
         };
     }
@@ -277,18 +275,10 @@ pub const Schedule = struct {
         var name_buf: [64]u8 = undefined;
         const name = std.fmt.bufPrint(&name_buf, "{s}{x:0>16}", .{ ActorNamePrefix, gateway.bits }) catch unreachable;
         try self.children.ensureUnusedCapacity(self.gpa, 1);
-        const started = self.system.startChild(GatewayActor, actor, self.supervisor, .{ .strategy = .restart, .on_limit = .stop }, .{ .name = name, .capacity = 128, .max_pending_asks = 128, .max_timers = 1 }) catch {
+        const handle = self.system.startChild(GatewayActor, actor, self.supervisor, .{ .strategy = .restart, .on_limit = .stop }, .{ .name = name, .capacity = 128, .max_pending_asks = 128, .max_timers = 1 }) catch {
             self.gpa.destroy(actor);
             self.gpa.destroy(child);
             return null;
-        };
-        const handle = switch (started) {
-            .ok => |value| value,
-            .err => {
-                self.gpa.destroy(actor);
-                self.gpa.destroy(child);
-                return null;
-            },
         };
         child.* = .{ .gateway = gateway, .actor = actor, .handle = handle };
         self.children.appendAssumeCapacity(child);

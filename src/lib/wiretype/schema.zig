@@ -411,13 +411,11 @@ fn parseCondition(v: *V, pointer: []const u8, value: json.Value) Fail!Condition 
 }
 
 fn decimal(v: *V, nonzero: bool, pointer: []const u8, value: json.Value) Fail!Decimal.Decimal {
-    return switch (Decimal.ofString(try textOf(v, pointer, value))) {
-        .ok => |d| if (!nonzero or !Decimal.isZero(d)) d else v.fail(.invalid_decimal, pointer),
-        .err => |e| switch (e) {
-            .invalid_decimal => v.fail(.invalid_decimal, pointer),
-            .too_many_digits => v.limit(pointer),
-        },
+    const d = Decimal.ofString(try textOf(v, pointer, value)) catch |err| return switch (err) {
+        error.InvalidDecimal => v.fail(.invalid_decimal, pointer),
+        error.TooManyDigits => v.limit(pointer),
     };
+    return if (!nonzero or !Decimal.isZero(d)) d else v.fail(.invalid_decimal, pointer);
 }
 
 fn limitedText(v: *V, max: usize, pointer: []const u8, value: json.Value) Fail![]const u8 {

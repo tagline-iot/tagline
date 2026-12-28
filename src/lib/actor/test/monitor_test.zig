@@ -109,9 +109,9 @@ test "actor monitor watch once" {
     defer w2.seen.deinit(gpa);
     var removed: Recorder = .{ .order = &order, .tag = 9 };
     defer removed.seen.deinit(gpa);
-    try testing.expect(a.watch(&w1.watcher) == null);
-    try testing.expect(a.watch(&w2.watcher) == null);
-    try testing.expect(a.watch(&removed.watcher) == null);
+    try a.watch(&w1.watcher);
+    try a.watch(&w2.watcher);
+    try a.watch(&removed.watcher);
     removed.watcher.unwatch();
     a.stop("bye");
     a.stop(null);
@@ -125,7 +125,7 @@ test "actor monitor watch once" {
     try testing.expectEqual(@as(usize, 0), removed.seen.items.len);
     var late: Recorder = .{ .order = &order, .tag = 3 };
     defer late.seen.deinit(gpa);
-    try testing.expect(a.watch(&late.watcher) == null);
+    try a.watch(&late.watcher);
     try testing.expectEqual(@as(usize, 1), late.seen.items.len);
 }
 
@@ -157,8 +157,8 @@ test "actor monitor watch failure and ref" {
     const a = try spawn(&loop, &impl, "crashy", .{});
     defer a.destroy();
     var rw: A.RefWatcher(A.Termination) = .{ .target = watcher.ref(), .make = identity };
-    try testing.expect(a.watch(&rw.watcher) == null);
-    _ = a.ref().send(.crash);
+    try a.watch(&rw.watcher);
+    a.ref().send(.crash) catch {};
     loop.settle();
     try testing.expectEqual(@as(usize, 1), wimpl.got.items.len);
     try testing.expectEqual(error.Boom, wimpl.got.items[0].crashed);
@@ -172,8 +172,8 @@ test "actor monitor watch failure and ref" {
     defer x.seen.deinit(gpa);
     var y: Recorder = .{ .order = &order, .tag = 2 };
     defer y.seen.deinit(gpa);
-    try testing.expect(bounded.watch(&x.watcher) == null);
-    try testing.expectEqual(A.WatchError.too_many_watchers, bounded.watch(&y.watcher).?);
+    try bounded.watch(&x.watcher);
+    try testing.expectError(error.TooManyWatchers, bounded.watch(&y.watcher));
     var zimpl: Impl = .{};
     try testing.expectError(error.InvalidArgument, spawn(&loop, &zimpl, "x", .{ .max_watchers = 0 }));
     bounded.stop(null);
@@ -191,7 +191,7 @@ test "actor monitor watch cancelled" {
     defer order.deinit(gpa);
     var w: Recorder = .{ .order = &order, .tag = 1 };
     defer w.seen.deinit(gpa);
-    try testing.expect(a.watch(&w.watcher) == null);
+    try a.watch(&w.watcher);
     loop.settle();
     loop.scope.fail(error.StopTest);
     loop.settle();
@@ -235,13 +235,13 @@ test "actor monitor discarded and stopped" {
     const a = try spawn(&loop, &impl, "discard", .{ .dead_letters = &dl, .shutdown = .discard });
     defer a.destroy();
     const r = a.ref();
-    _ = r.send(.block);
+    r.send(.block) catch {};
     loop.settle();
-    _ = r.send(.{ .work = 1 });
-    _ = r.send(.{ .work = 2 });
+    r.send(.{ .work = 1 }) catch {};
+    r.send(.{ .work = 2 }) catch {};
     a.stop(null);
     try expectCauses(&dl, &.{ .{ .discarded, "work 1" }, .{ .discarded, "work 2" } });
-    try testing.expectEqual(L.ActorRef.SendError.stopped, r.send(.{ .work = 3 }).err);
+    try testing.expectError(error.Stopped, r.send(.{ .work = 3 }));
     impl.open();
     loop.settle();
     try testing.expect(a.exitReason() != null);
@@ -252,10 +252,10 @@ test "actor monitor discarded and stopped" {
     var bimpl: Impl = .{};
     const b = try spawn(&loop, &bimpl, "fail", .{ .dead_letters = &dl });
     defer b.destroy();
-    _ = b.ref().send(.block);
+    b.ref().send(.block) catch {};
     loop.settle();
-    _ = b.ref().send(.crash);
-    _ = b.ref().send(.{ .work = 7 });
+    b.ref().send(.crash) catch {};
+    b.ref().send(.{ .work = 7 }) catch {};
     bimpl.open();
     loop.settle();
     try testing.expect(b.exitReason() != null);
@@ -267,7 +267,7 @@ test "actor monitor discarded and stopped" {
     defer c.destroy();
     c.stop(null);
     loop.settle();
-    _ = c.ref().send(.{ .work = 9 });
+    c.ref().send(.{ .work = 9 }) catch {};
     try expectCauses(&dl, &.{.{ .stopped_recipient, null }});
     for (0..dl.length()) |i| try testing.expectEqualStrings(c.id, dl.get(i).recipient());
 }
@@ -285,10 +285,10 @@ test "actor monitor overflow dead letters" {
     const reject = try spawn(&loop, &impls[2], "r", .{ .dead_letters = &dl, .overflow = .reject, .capacity = 1 });
     defer reject.destroy();
     for ([_]*A.Actor(Message){ newest, oldest, reject }) |a| {
-        _ = a.ref().send(.block);
+        a.ref().send(.block) catch {};
         loop.settle();
-        _ = a.ref().send(.{ .work = 1 });
-        _ = a.ref().send(.{ .work = 2 });
+        a.ref().send(.{ .work = 1 }) catch {};
+        a.ref().send(.{ .work = 2 }) catch {};
     }
     try expectCauses(&dl, &.{ .{ .dropped_newest, "work 2" }, .{ .dropped_oldest, "work 1" } });
     for (&impls) |*i| i.open();

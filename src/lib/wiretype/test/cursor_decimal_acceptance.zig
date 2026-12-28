@@ -158,7 +158,7 @@ test "wiretype scalar decimal vectors" {
                 .intlit => |s| try std.fmt.parseInt(i64, s, 10),
                 else => return error.TestUnexpectedResult,
             };
-            const n = (try Decimal.normalize(a, raw, m.scale, m.offset)).ok;
+            const n = try Decimal.normalize(a, raw, m.scale, m.offset);
             try testing.expectEqualStrings(expected.string, n.decimal);
             try testing.expectEqualStrings(V.str(leaf, "double_bits"), try std.fmt.allocPrint(a, "{x:0>16}", .{@as(u64, @bitCast(n.double))}));
             count += 1;
@@ -203,7 +203,7 @@ test "wiretype decimal property" {
         const scale = try referenceDecimal(a, scale_places, scale_c);
         const offset = try referenceDecimal(a, offset_places, offset_c);
         const expected = try referenceDecimal(a, places, sum);
-        const n = (try Decimal.normalize(a, raw, Decimal.ofString(scale).ok, Decimal.ofString(offset).ok)).ok;
+        const n = try Decimal.normalize(a, raw, try Decimal.ofString(scale), try Decimal.ofString(offset));
         try testing.expectEqualStrings(expected, n.decimal);
         try testing.expectEqual(@as(u64, @bitCast(try std.fmt.parseFloat(f64, expected))), @as(u64, @bitCast(n.double)));
     }
@@ -213,8 +213,8 @@ test "wiretype decimal wide" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
-    const scale = Decimal.ofString("999999999999999999").ok;
-    const offset = Decimal.ofString("0.000000000000000001").ok;
-    try testing.expectEqualStrings("281474976710654999718525023289345.000000000000000001", (try Decimal.normalize(a, 0xffff_ffff_ffff, scale, offset)).ok.decimal);
-    try testing.expectEqual(Decimal.NormalizeError.raw_out_of_range, (try Decimal.normalize(a, std.math.minInt(i64), scale, offset)).err);
+    const scale = try Decimal.ofString("999999999999999999");
+    const offset = try Decimal.ofString("0.000000000000000001");
+    try testing.expectEqualStrings("281474976710654999718525023289345.000000000000000001", (try Decimal.normalize(a, 0xffff_ffff_ffff, scale, offset)).decimal);
+    try testing.expectError(error.RawOutOfRange, Decimal.normalize(a, std.math.minInt(i64), scale, offset));
 }

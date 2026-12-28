@@ -25,6 +25,10 @@ is in `src/lib/gwmp`, and network server policy in `src/app/lns`.
 `compat` holds what `lorawan` and the app share: `Result`, for errors that
 carry data, and the formatting and parsing of the OCaml original.
 
+Return a Zig error union (`Failure!Success`) when the error is only a name.
+Zig errors cannot hold a value, so use `Result(Success, Failure)` only when a
+caller needs data from the failure, such as the field that was invalid.
+
 ## Database and migrations
 
 Use `lib/db.zig` from repositories and migrations. Application code must not

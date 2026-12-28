@@ -6,27 +6,12 @@ const T = @import("../trace_context.zig");
 
 const valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 
-fn ok(r: anytype) !T {
-    return switch (r) {
-        .ok => |t| t,
-        .err => |e| {
-            std.debug.print("{s}\n", .{e.toString()});
-            return error.TestUnexpectedResult;
-        },
-    };
-}
-
 fn expectErr(expected: T.Error, input: []const u8) !void {
-    switch (T.decode(input, null)) {
-        .err => |e| if (e == expected) return,
-        .ok => {},
-    }
-    std.debug.print("accepted or misclassified {s}\n", .{input});
-    return error.TestUnexpectedResult;
+    try testing.expectError(expected, T.decode(input, null));
 }
 
 test "trace context accepts" {
-    const t = try ok(T.decode(valid, "congo=t61rcWkgMzE,rojo=00f067aa0ba902b7"));
+    const t = try T.decode(valid, "congo=t61rcWkgMzE,rojo=00f067aa0ba902b7");
     try testing.expectEqualStrings("4bf92f3577b34da6a3ce929d0e0e4736", &t.trace_id);
     try testing.expectEqualStrings("00f067aa0ba902b7", &t.span_id);
     try testing.expect(t.sampled);
@@ -36,35 +21,35 @@ test "trace context accepts" {
 
 test "trace context flags" {
     const cases = [_]struct { []const u8, bool }{ .{ "00", false }, .{ "03", true }, .{ "02", false } };
-    inline for (cases) |c| try testing.expectEqual(c[1], (try ok(T.decode(valid[0..53] ++ c[0], null))).sampled);
+    inline for (cases) |c| try testing.expectEqual(c[1], (try T.decode(valid[0..53] ++ c[0], null)).sampled);
     // Encoding drops unknown flags.
-    try testing.expectEqualStrings(valid, &(try ok(T.decode(valid[0..53] ++ "ff", null))).traceparent());
+    try testing.expectEqualStrings(valid, &(try T.decode(valid[0..53] ++ "ff", null)).traceparent());
 }
 
 test "trace context future version" {
     const future = "cc" ++ valid[2..55];
-    _ = try ok(T.decode(future, null));
-    _ = try ok(T.decode(future ++ "-extra", null));
-    try expectErr(.malformed, future ++ "x");
-    try expectErr(.malformed, valid ++ "-x");
+    _ = try T.decode(future, null);
+    _ = try T.decode(future ++ "-extra", null);
+    try expectErr(error.Malformed, future ++ "x");
+    try expectErr(error.Malformed, valid ++ "-x");
 }
 
 test "trace context rejects" {
     var upper: [valid.len]u8 = undefined;
     _ = std.ascii.upperString(&upper, valid);
-    try expectErr(.malformed, "");
-    try expectErr(.unsupported_version, "ff" ++ valid[2..55]);
-    try expectErr(.malformed, &upper);
-    try expectErr(.zero_trace_id, "00-00000000000000000000000000000000-00f067aa0ba902b7-01");
-    try expectErr(.zero_span_id, "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01");
-    try expectErr(.malformed, "00-4bf92f3577b34da6a3ce929d0e0e473-600f067aa0ba902b7-01");
-    try expectErr(.malformed, "00_4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
-    try expectErr(.malformed, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-0g");
-    try expectErr(.malformed, "0x-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+    try expectErr(error.Malformed, "");
+    try expectErr(error.UnsupportedVersion, "ff" ++ valid[2..55]);
+    try expectErr(error.Malformed, &upper);
+    try expectErr(error.ZeroTraceId, "00-00000000000000000000000000000000-00f067aa0ba902b7-01");
+    try expectErr(error.ZeroSpanId, "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01");
+    try expectErr(error.Malformed, "00-4bf92f3577b34da6a3ce929d0e0e473-600f067aa0ba902b7-01");
+    try expectErr(error.Malformed, "00_4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+    try expectErr(error.Malformed, "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-0g");
+    try expectErr(error.Malformed, "0x-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
 }
 
 fn state(value: []const u8) !?[]const u8 {
-    return (try ok(T.decode(valid, value))).tracestate;
+    return (try T.decode(valid, value)).tracestate;
 }
 
 fn kept(value: []const u8) !void {
@@ -118,7 +103,7 @@ test "trace context constructors" {
     try testing.expectEqualStrings("00000000000000000000000000000001", &r.trace_id);
     try testing.expectEqualStrings("0102030405060708", &r.span_id);
     try testing.expect(r.sampled);
-    const remote = try ok(T.decode(valid[0..53] ++ "00", "a=1"));
+    const remote = try T.decode(valid[0..53] ++ "00", "a=1");
     const c = T.child(remote, @splat(0xff));
     try testing.expectEqualStrings(&remote.trace_id, &c.trace_id);
     try testing.expect(!c.sampled);
@@ -153,15 +138,11 @@ test "trace context properties" {
             },
         };
         const tracestate = Mutate.f(random, &ts_buf, "a=1,b@c=2");
-        switch (T.decode(input, tracestate)) {
-            .err => {},
-            .ok => |t| {
-                const again = try ok(T.decode(&t.traceparent(), t.tracestate));
-                if (!T.eql(t, again)) {
-                    std.debug.print("round trip failed for {any}\n", .{input});
-                    return error.TestUnexpectedResult;
-                }
-            },
+        const t = T.decode(input, tracestate) catch continue;
+        const again = try T.decode(&t.traceparent(), t.tracestate);
+        if (!T.eql(t, again)) {
+            std.debug.print("round trip failed for {any}\n", .{input});
+            return error.TestUnexpectedResult;
         }
     }
 }

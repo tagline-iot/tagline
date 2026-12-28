@@ -77,7 +77,7 @@ fn intActor(loop: *H.Loop, scope: *L.Scope, impl: *IntActor, name: []const u8) !
 
 fn get(loop: *H.Loop, r: A.Actor(IntMsg).Ref) ?i64 {
     var slot: ?i64 = null;
-    if (r.send(.{ .get = &slot }) != .ok) return null;
+    r.send(.{ .get = &slot }) catch return null;
     loop.settle();
     return slot;
 }
@@ -104,7 +104,7 @@ test "actor registry typed lookup" {
     try testing.expect(try reg.register(IntMsg, ka, a.ref()) == null);
     const r = reg.lookup(IntMsg, ka).?;
     try testing.expect(r.eql(a.ref()));
-    try testing.expect(r.send(.{ .add = 41 }) == .ok);
+    try r.send(.{ .add = 41 });
     try testing.expectEqual(@as(?i64, 41), get(&loop, r));
     try testing.expect(reg.mem(IntMsg, ka));
     try testing.expect(try reg.register(IntMsg, ka, a.ref()) == null);
@@ -116,7 +116,7 @@ test "actor registry typed lookup" {
     try testing.expect((try reg.register(StrMsg, ka_str, s.ref())).? == .type_mismatch);
     const ks: Reg.Key(StrMsg) = .init("entity/s", str_w);
     try testing.expect(try reg.register(StrMsg, ks, s.ref()) == null);
-    try testing.expect(reg.lookup(StrMsg, ks).?.send(.{ .say = "hi" }) == .ok);
+    try reg.lookup(StrMsg, ks).?.send(.{ .say = "hi" });
     reg.unregister(StrMsg, ks);
     var bi: IntActor = .{};
     const b = try intActor(&loop, &loop.scope, &bi, "b");
@@ -160,7 +160,7 @@ test "actor registry removal on termination" {
     loop.settle();
     try testing.expect(reg.lookup(IntMsg, key("stopping")) == null);
     try testing.expectEqual(@as(?bool, false), ai.seen_in_on_stop);
-    _ = f.ref().send(.crash);
+    f.ref().send(.crash) catch {};
     loop.settle();
     try testing.expectEqual(error.Boom, f.exitReason().?.crashed);
     try testing.expect(reg.lookup(IntMsg, key("failing")) == null and reg.lookup(IntMsg, key("failing-alias")) == null and reg.length() == 0);
@@ -201,11 +201,11 @@ test "actor registry generations" {
     config.backoff.jitter = 0;
     var impl: IntActor = .{ .self_register = &reg };
     defer impl.reg_results.deinit(gpa);
-    const child = (try sup.startChild(IntActor, &impl, config, .{ .name = "device", .capacity = 8 })).ok;
+    const child = try sup.startChild(IntActor, &impl, config, .{ .name = "device", .capacity = 8 });
     loop.settle();
     const r1 = child.ref();
     try testing.expect(reg.lookup(IntMsg, k).?.eql(r1));
-    _ = r1.send(.crash);
+    r1.send(.crash) catch {};
     loop.settle();
     try testing.expect(child.lifecycle() == .restarting);
     try testing.expect(reg.lookup(IntMsg, k) == null);
@@ -220,7 +220,7 @@ test "actor registry generations" {
     try testing.expect((try reg.register(IntMsg, k, r1)).? == .stale);
     try testing.expect(reg.lookup(IntMsg, k).?.eql(r2));
     try testing.expect((try reg.register(IntMsg, key("device/alias"), r1)).? == .stale);
-    _ = r2.send(.crash);
+    r2.send(.crash) catch {};
     loop.settle();
     try testing.expect(reg.lookup(IntMsg, k) == null);
     try testing.expect(loop.tryAdvance());

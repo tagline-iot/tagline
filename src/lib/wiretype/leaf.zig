@@ -39,7 +39,7 @@ pub fn indexPath(arena: Allocator, parent: []const u8, index: usize) Allocator.E
 
 /// Builds an integer leaf. Without metadata the scale is one and the offset
 /// is zero, as for an integer array element.
-pub fn integer(arena: Allocator, path: []const u8, metadata: ?*const Schema.NumericMetadata, raw: i64) Allocator.Error!Result(Leaf, Decimal.NormalizeError) {
+pub fn integer(arena: Allocator, path: []const u8, metadata: ?*const Schema.NumericMetadata, raw: i64) (Decimal.NormalizeError || Allocator.Error)!Leaf {
     var scale = Decimal.one;
     var offset = Decimal.zero;
     var unit: ?[]const u8 = null;
@@ -53,10 +53,8 @@ pub fn integer(arena: Allocator, path: []const u8, metadata: ?*const Schema.Nume
             break;
         };
     }
-    return switch (try Decimal.normalize(arena, raw, scale, offset)) {
-        .ok => |n| .{ .ok = .{ .path = path, .raw = .{ .int = raw }, .normalization = .{ .decimal = n.decimal, .double = n.double, .unit = unit, .symbol = symbol } } },
-        .err => |e| .{ .err = e },
-    };
+    const n = try Decimal.normalize(arena, raw, scale, offset);
+    return .{ .path = path, .raw = .{ .int = raw }, .normalization = .{ .decimal = n.decimal, .double = n.double, .unit = unit, .symbol = symbol } };
 }
 
 /// Builds a boolean leaf.

@@ -89,7 +89,7 @@ pub const Termination = struct {
     reason: ExitReason,
 };
 
-pub const WatchError = enum { too_many_watchers };
+pub const WatchError = error{TooManyWatchers};
 
 /// A watch registration, owned by the watcher (intrusive).
 pub const Watcher = struct {
@@ -122,13 +122,12 @@ pub const Watchers = struct {
     count: usize = 0,
     max: usize,
 
-    pub fn add(self: *Watchers, w: *Watcher) ?WatchError {
-        if (self.count >= self.max) return .too_many_watchers;
+    pub fn add(self: *Watchers, w: *Watcher) WatchError!void {
+        if (self.count >= self.max) return error.TooManyWatchers;
         w.active = true;
         w.list = self;
         self.list.append(&w.node);
         self.count += 1;
-        return null;
     }
 
     /// Notifies every watcher once and unregisters them all.
@@ -180,10 +179,8 @@ pub fn RefWatcher(comptime W: type) type {
 
 /// `Private.notice_to`.
 pub fn noticeTo(comptime W: type, target: actor_ref.Ref(W), make: *const fn (Termination) W, term: Termination) void {
-    switch (target.send(make(term))) {
-        .ok => {},
-        .err => |e| log.warn("termination_notice_undelivered", .{ .id = term.id, .generation = term.generation, .watcher = target.id(), .@"error" = @tagName(e) }),
-    }
+    target.send(make(term)) catch |e|
+        log.warn("termination_notice_undelivered", .{ .id = term.id, .generation = term.generation, .watcher = target.id(), .@"error" = @errorName(e) });
 }
 
 pub const Options = struct {
@@ -374,11 +371,11 @@ pub fn Actor(comptime Msg: type) type {
         /// `watch`: `w.notify` is called exactly once, when this
         /// incarnation terminates (after `onStop`, after the termination
         /// promise resolved); at once if already terminated.
-        pub fn watch(self: *Self, w: *Watcher) ?WatchError {
+        pub fn watch(self: *Self, w: *Watcher) WatchError!void {
             if (self.exit) |reason| {
                 w.active = true;
                 w.fire(self.termination(reason));
-                return null;
+                return;
             }
             return self.watchers.add(w);
         }

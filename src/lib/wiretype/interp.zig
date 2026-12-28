@@ -98,9 +98,9 @@ fn integer(s: *State, at: DecodeError.Location, field: ?*const Schema.Field, raw
     if (metadata) |m| if (raw < m.min or raw > m.max) return s.fail(.out_of_range, at);
     if (s.leaves.items.len >= Schema.max_leaves) return s.fail(.limit_exceeded, at);
     // Wire values fit 48 bits; normalization size is bounded by the descriptor.
-    const leaf = switch (try Leaf.integer(s.arena, at.path, metadata, raw)) {
-        .ok => |l| l,
-        .err => unreachable,
+    const leaf = Leaf.integer(s.arena, at.path, metadata, raw) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.RawOutOfRange, error.ResultTooLong => unreachable,
     };
     return emit(s, at, leaf, .{ .int = raw }, .{ .scalar = .{ .integer = raw } });
 }

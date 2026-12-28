@@ -126,8 +126,8 @@ test "actor ask success" {
     defer a.destroy();
     const r = a.ref();
     try testing.expectEqual(@as(i64, 0), (try ask(&loop, r, .get)).ok);
-    _ = r.send(.incr);
-    _ = r.send(.incr);
+    r.send(.incr) catch {};
+    r.send(.incr) catch {};
     try testing.expectEqual(@as(i64, 2), (try ask(&loop, r, .get)).ok);
     try testing.expect(near(loop.seconds(), 0));
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
@@ -162,7 +162,7 @@ test "actor ask timeout and late reply" {
     try testing.expect(near(loop.seconds(), 2.5));
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
     // Late and duplicate replies are discarded.
-    try testing.expect(r.send(.{ .release = 7 }) == .ok);
+    try r.send(.{ .release = 7 });
     loop.settle();
     try testing.expect(a.lifecycle == .running);
     try testing.expectEqual(@as(i64, 0), (try ask(&loop, r, .get)).ok);
@@ -186,7 +186,7 @@ test "actor ask caller cancellation" {
     try testing.expectEqual(@as(usize, 1), r.pendingCount());
     p.call.cancel(); // Fiber.first: the other branch won
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
-    _ = r.send(.{ .release = 1 });
+    r.send(.{ .release = 1 }) catch {};
     loop.settle();
     try testing.expect(a.lifecycle == .running);
     try testing.expect(p.result == null);
@@ -221,10 +221,10 @@ test "actor ask termination fails pending" {
     const b = try spawn(&loop, &bimpl, 8, A.default_max_pending_asks);
     defer b.destroy();
     const rb = b.ref();
-    _ = rb.send(.block);
+    rb.send(.block) catch {};
     var held: Asker = .{};
     try held.start(&loop, 1, rb, .hold);
-    _ = rb.send(.crash);
+    rb.send(.crash) catch {};
     var queued: Asker = .{};
     try queued.start(&loop, 1, rb, .get);
     loop.settle();
@@ -251,13 +251,13 @@ test "actor ask restart fails pending" {
     config.backoff.jitter = 0;
     var impl: Asked = .{ .gen_factor = 100 };
     defer impl.cids.deinit(gpa);
-    const c = (try sup.startChild(Asked, &impl, config, .{ .name = "asked", .capacity = 8 })).ok;
+    const c = try sup.startChild(Asked, &impl, config, .{ .name = "asked", .capacity = 8 });
     const r1 = c.ref();
     var p: Asker = .{};
     try p.start(&loop, 1, r1, .hold);
     loop.settle();
     try testing.expectEqual(@as(usize, 1), r1.pendingCount());
-    _ = r1.send(.crash);
+    r1.send(.crash) catch {};
     loop.settle();
     try testing.expect(isError(.stopped, p.result));
     try testing.expectEqual(@as(usize, 0), r1.pendingCount());
@@ -279,9 +279,9 @@ test "actor ask mailbox full and bound" {
     const a = try spawn(&loop, &impl, 1, A.default_max_pending_asks);
     defer a.destroy();
     const r = a.ref();
-    _ = r.send(.block);
+    r.send(.block) catch {};
     loop.settle();
-    _ = r.send(.incr);
+    r.send(.incr) catch {};
     try testing.expect(isError(.mailbox_full, try ask(&loop, r, .get)));
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
     impl.open();

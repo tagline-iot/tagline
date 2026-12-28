@@ -46,10 +46,7 @@ pub const Context = struct {
     /// The result borrows `tracestate`.
     pub fn ofWire(traceparent_in: ?[]const u8, tracestate_in: ?[]const u8) Context {
         const tp = traceparent_in orelse return empty;
-        return switch (TraceContext.decode(tp, tracestate_in)) {
-            .ok => |t| .{ .trace = t },
-            .err => empty,
-        };
+        return .{ .trace = TraceContext.decode(tp, tracestate_in) catch return empty };
     }
 
     /// Version-00 traceparent to send at an outgoing boundary.

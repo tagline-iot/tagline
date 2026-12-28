@@ -219,10 +219,10 @@ test "wiretype resolved targets" {
 
 test "wiretype decimal" {
     for ([_][]const u8{ "0", "-1", "-0.000000000000000000000000000001", "123456789012345678", "0.123456789012345678" }) |input| {
-        try testing.expectEqualStrings(input, W.Decimal.ofString(input).ok);
+        try testing.expectEqualStrings(input, try W.Decimal.ofString(input));
     }
     for ([_][]const u8{ "", "-", "01", "+1", "-0", "0.0", "-0.00", "1.", ".1", "1e2", "1.20", " 1", "1_2" }) |input| {
-        try testing.expectEqual(W.Decimal.Error.invalid_decimal, W.Decimal.ofString(input).err);
+        try testing.expectError(error.InvalidDecimal, W.Decimal.ofString(input));
     }
-    try testing.expectEqual(W.Decimal.Error.too_many_digits, W.Decimal.ofString("1000000000000000000").err);
+    try testing.expectError(error.TooManyDigits, W.Decimal.ofString("1000000000000000000"));
 }

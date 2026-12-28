@@ -102,7 +102,7 @@ const Child = S.Child(Worker);
 fn start(sys: *Sys.System, sup: ?*S.Supervisor, config: S.Config, capacity: usize, w: *Worker, name: []const u8, events: ?*Events) !*Child {
     w.name = name;
     w.events = events;
-    return (try sys.startChild(Worker, w, sup, config, .{ .name = name, .capacity = capacity })).ok;
+    return try sys.startChild(Worker, w, sup, config, .{ .name = name, .capacity = capacity });
 }
 
 const Shutdown = struct {
@@ -129,7 +129,7 @@ fn shutdownNow(loop: *H.Loop, sys: *Sys.System) !Sys.Report {
 
 fn get(loop: *H.Loop, r: A.Actor(Message).Ref) ?i64 {
     var slot: ?i64 = null;
-    if (r.send(.{ .get = &slot }) != .ok) return null;
+    r.send(.{ .get = &slot }) catch return null;
     loop.settle();
     return slot;
 }
@@ -147,9 +147,9 @@ test "actor system ordered shutdown" {
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{});
     defer sys.destroy();
     const root = sys.rootSupervisor();
-    const mid = (try sys.supervisor(null, "mid", null)).ok;
-    const leaf = (try sys.supervisor(mid, "leaf", null)).ok;
-    const other = (try sys.supervisor(null, "other", null)).ok;
+    const mid = try sys.supervisor(null, "mid", null);
+    const leaf = try sys.supervisor(mid, "leaf", null);
+    const other = try sys.supervisor(null, "other", null);
     var ws: [6]Worker = @splat(.{});
     const children = [_]*Child{
         try start(sys, null, S.default_config, 8, &ws[0], "root-1", &events),
@@ -197,7 +197,7 @@ test "actor system supervisors end after children" {
     loop.init();
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{});
     defer sys.destroy();
-    const mid = (try sys.supervisor(null, "mid", null)).ok;
+    const mid = try sys.supervisor(null, "mid", null);
     var probe: OrderProbe = .{ .mid = mid };
     order_probe = &probe;
     defer order_probe = null;
@@ -221,7 +221,7 @@ test "actor system metrics" {
     config.restart = .permanent;
     config.strategy = .restart;
     config.backoff.jitter = 0;
-    const nested = (try sys.supervisor(null, "nested", null)).ok;
+    const nested = try sys.supervisor(null, "nested", null);
     var ws: [3]Worker = @splat(.{});
     const worker = try start(sys, null, config, 8, &ws[0], "worker", null);
     const busy = try start(sys, nested, S.default_config, 2, &ws[1], "busy", null);
@@ -229,34 +229,34 @@ test "actor system metrics" {
     try testing.expectEqual(@as(usize, 3), sys.metrics().actor_count);
     // Mailbox depth and rejections: block busy, fill its mailbox, overflow.
     const rb = busy.ref();
-    try testing.expect(rb.send(.block) == .ok);
+    try rb.send(.block);
     loop.settle();
-    try testing.expect(rb.send(.incr) == .ok);
-    try testing.expect(rb.send(.incr) == .ok);
+    try rb.send(.incr);
+    try rb.send(.incr);
     try testing.expectEqual(@as(usize, 2), sys.metrics().mailbox_depth);
-    try testing.expectEqual(L.ActorRef.SendError.mailbox_full, rb.send(.incr).err);
-    try testing.expectEqual(L.ActorRef.SendError.mailbox_full, rb.send(.incr).err);
+    try testing.expectError(error.MailboxFull, rb.send(.incr));
+    try testing.expectError(error.MailboxFull, rb.send(.incr));
     try testing.expectEqual(@as(u64, 2), sys.metrics().send_rejected_total);
     try testing.expectEqual(@as(u64, 0), sys.metrics().dead_letters_total);
     ws[1].open();
     loop.settle();
     try testing.expectEqual(@as(usize, 0), sys.metrics().mailbox_depth);
     // A failure and a restart.
-    try testing.expect(worker.ref().send(.crash) == .ok);
+    try worker.ref().send(.crash);
     loop.settle();
     const m1 = sys.metrics();
     try testing.expect(m1.failure_total == 1 and m1.restart_total == 0 and m1.actor_count == 3);
     try testing.expect(loop.tryAdvance());
     try testing.expectEqual(@as(u64, 1), sys.metrics().restart_total);
-    _ = worker.ref().send(.incr);
+    worker.ref().send(.incr) catch {};
     try testing.expectEqual(@as(?i64, 1), get(&loop, worker.ref()));
     // Dead letters: sends to a stopped child.
     const rp = plain.ref();
     plain.stopChild(null);
     loop.settle();
     try testing.expect(plain.exitReason() != null);
-    try testing.expectEqual(L.ActorRef.SendError.stopped, rp.send(.incr).err);
-    try testing.expectEqual(L.ActorRef.SendError.stopped, rp.send(.incr).err);
+    try testing.expectError(error.Stopped, rp.send(.incr));
+    try testing.expectError(error.Stopped, rp.send(.incr));
     const m2 = sys.metrics();
     try testing.expectEqual(@as(u64, 2), m2.dead_letters_total);
     try testing.expectEqual(@as(usize, 2), sys.dead_letters.length());
@@ -281,7 +281,7 @@ test "actor system deadline" {
     var ws: [2]Worker = @splat(.{});
     const stuck = try start(sys, null, S.default_config, 8, &ws[0], "stuck", &events);
     const fine = try start(sys, null, S.default_config, 8, &ws[1], "fine", &events);
-    try testing.expect(stuck.ref().send(.block) == .ok);
+    try stuck.ref().send(.block);
     loop.settle();
     var s: Shutdown = .{};
     try s.begin(sys, null);
@@ -320,8 +320,8 @@ test "actor system after shutdown" {
     try testing.expect(c.exitReason() != null);
     try testing.expectEqual(@as(usize, 0), sys.registry.length());
     var late: Worker = .{};
-    try testing.expectEqual(S.StartError.supervisor_stopped, (try sys.startChild(Worker, &late, null, S.default_config, .{ .name = "late", .capacity = 4 })).err);
-    try testing.expectEqual(S.StartError.supervisor_stopped, (try sys.supervisor(null, null, null)).err);
+    try testing.expectError(error.SupervisorStopped, sys.startChild(Worker, &late, null, S.default_config, .{ .name = "late", .capacity = 4 }));
+    try testing.expectError(error.SupervisorStopped, sys.supervisor(null, null, null));
     try testing.expectEqual(report, try shutdownNow(&loop, sys));
 }
 
@@ -343,15 +343,15 @@ test "actor system escalation and errors" {
     var esc: EscLog = .{};
     const sys = try Sys.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{ .max_supervisors = 1, .on_escalate = .{ .context = &esc, .call = EscLog.call } });
     defer sys.destroy();
-    const group = (try sys.supervisor(null, "group", null)).ok;
-    try testing.expectEqual(S.StartError.too_many_children, (try sys.supervisor(null, null, null)).err);
+    const group = try sys.supervisor(null, "group", null);
+    try testing.expectError(error.TooManyChildren, sys.supervisor(null, null, null));
     var config = S.default_config;
     config.strategy = .escalate;
     var ws: [4]Worker = @splat(.{});
     const bad = try start(sys, group, config, 8, &ws[0], "bad", null);
     const sibling = try start(sys, group, S.default_config, 8, &ws[1], "sibling", null);
     const root_child = try start(sys, null, S.default_config, 8, &ws[2], "root-child", null);
-    _ = bad.ref().send(.crash);
+    bad.ref().send(.crash) catch {};
     loop.settle();
     try testing.expectEqual(@as(usize, 1), esc.n);
     try testing.expectEqualStrings("group", esc.sup[0]);
@@ -360,7 +360,7 @@ test "actor system escalation and errors" {
     try testing.expect(sibling.exitReason() != null);
     try testing.expect(root_child.exitReason() == null);
     try testing.expectEqual(@as(u64, 1), sys.metrics().failure_total);
-    try testing.expectEqual(S.StartError.supervisor_stopped, (try sys.startChild(Worker, &ws[3], group, S.default_config, .{ .name = "x", .capacity = 1 })).err);
+    try testing.expectError(error.SupervisorStopped, sys.startChild(Worker, &ws[3], group, S.default_config, .{ .name = "x", .capacity = 1 }));
     const foreign = try S.Supervisor.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{});
     defer foreign.destroy();
     try testing.expectError(error.InvalidArgument, sys.startChild(Worker, &ws[3], foreign, S.default_config, .{ .name = "x", .capacity = 1 }));

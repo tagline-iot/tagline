@@ -10,7 +10,7 @@ const Crypto = @import("lorawan").crypto;
 const FcntUp = @import("../domain/fcnt_up.zig");
 const DevAddr = @import("../domain/dev_addr.zig");
 
-pub const Error = enum { malformed, unsupported };
+pub const Error = error{ Malformed, Unsupported };
 
 pub const Frame = struct {
     raw: []const u8,
@@ -19,20 +19,20 @@ pub const Frame = struct {
     is_confirmed: bool,
     sha256: [32]u8,
 
-    pub fn decode(raw: []const u8) Result(Frame, Error) {
+    pub fn decode(raw: []const u8) Error!Frame {
         const packet = switch (Phy.decode(null, raw)) {
-            .err => return .{ .err = .malformed },
+            .err => return error.Malformed,
             .ok => |value| value,
         };
-        const mic = packet.mic orelse return .{ .err = .unsupported };
+        const mic = packet.mic orelse return error.Unsupported;
         const data, const is_confirmed = switch (packet.payload) {
             .unconfirmed_data_up => |value| .{ value, false },
             .confirmed_data_up => |value| .{ value, true },
-            else => return .{ .err = .unsupported },
+            else => return error.Unsupported,
         };
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
-        return .{ .ok = .{ .raw = raw, .mic = mic, .data = data, .is_confirmed = is_confirmed, .sha256 = digest } };
+        return .{ .raw = raw, .mic = mic, .data = data, .is_confirmed = is_confirmed, .sha256 = digest };
     }
 
     pub fn devAddr(self: Frame) DevAddr {

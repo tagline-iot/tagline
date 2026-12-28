@@ -55,10 +55,10 @@ pub fn authenticate(
     gateways: []const GatewayEvidence,
     first: GatewayEvidence,
 ) Allocator.Error!Result(Authenticated, Rejection) {
-    const frame = switch (Frame.decode(logical.phy_payload)) {
-        .ok => |value| value,
-        .err => |err| return .{ .err = if (err == .malformed) .invalid_frame else .unsupported_frame },
-    };
+    const frame = Frame.decode(logical.phy_payload) catch |err| return .{ .err = switch (err) {
+        error.Malformed => .invalid_frame,
+        error.Unsupported => .unsupported_frame,
+    } };
     const sessions = switch (Store.devAddrCandidates(db, arena, frame.devAddr())) {
         .ok => |value| value,
         .err => |err| return .{ .err = if (err == .candidate_limit) .candidate_limit else .{ .storage = err } },

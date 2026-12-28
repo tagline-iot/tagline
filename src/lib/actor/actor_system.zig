@@ -10,7 +10,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const core = @import("uv").async_core;
-const result_mod = @import("compat");
 const actor_mod = @import("actor.zig");
 const S = @import("supervisor.zig");
 const Scope = @import("scope.zig");
@@ -180,17 +179,17 @@ pub const System = struct {
     }
 
     /// A nested supervisor under `parent` (default: the root).
-    pub fn supervisor(self: *System, parent: ?*Supervisor, name: ?[]const u8, max_children: ?usize) Error!result_mod.Result(*Supervisor, S.StartError) {
+    pub fn supervisor(self: *System, parent: ?*Supervisor, name: ?[]const u8, max_children: ?usize) (Error || S.StartError)!*Supervisor {
         if (max_children) |m| if (m == 0) return error.InvalidArgument;
         const p = if (parent) |s| try self.findNode(s) else self.root;
-        if (self.shutting or p.sup.outcome() != null) return .{ .err = .supervisor_stopped };
-        if (self.nodes.items.len - 1 >= self.max_supervisors) return .{ .err = .too_many_children };
+        if (self.shutting or p.sup.outcome() != null) return error.SupervisorStopped;
+        if (self.nodes.items.len - 1 >= self.max_supervisors) return error.TooManyChildren;
         try p.children.ensureUnusedCapacity(self.gpa, 1);
         var buf: [256]u8 = undefined;
         const n = name orelse std.fmt.bufPrint(&buf, "{s}/{d}", .{ p.sup.name, self.nodes.items.len }) catch return error.InvalidArgument;
         const node = try self.newNode(n, max_children orelse self.max_children);
         p.children.appendAssumeCapacity(node);
-        return .{ .ok = node.sup };
+        return node.sup;
     }
 
     /// `start_child`: under `sup` (default: the root). The system's dead
@@ -202,9 +201,9 @@ pub const System = struct {
         sup: ?*Supervisor,
         config: S.Config,
         opts: actor_mod.Options,
-    ) actor_mod.SpawnError!result_mod.Result(*S.Child(Impl), S.StartError) {
+    ) (actor_mod.SpawnError || S.StartError)!*S.Child(Impl) {
         const node = if (sup) |s| try self.findNode(s) else self.root;
-        if (self.shutting) return .{ .err = .supervisor_stopped };
+        if (self.shutting) return error.SupervisorStopped;
         var o = opts;
         if (o.dead_letters == null) o.dead_letters = &self.dead_letters;
         return node.sup.startChild(Impl, impl, config, o);
