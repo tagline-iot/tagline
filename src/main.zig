@@ -1,4 +1,5 @@
 const std = @import("std");
+const os = @import("uv").os_process;
 const argv = @import("argv");
 const functions = @import("functions");
 const uv = @import("uv");
@@ -37,16 +38,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
             return 1;
         },
     };
-    writeAll(std.posix.STDOUT_FILENO, out.written());
-    writeAll(std.posix.STDERR_FILENO, err.written());
+    os.writeAll(os.stdout, out.written()) catch {};
+    os.writeAll(os.stderr, err.written()) catch {};
     return cli.execute(allocator, prog, prepared);
-}
-
-fn writeAll(fd: c_int, bytes: []const u8) void {
-    var rest = bytes;
-    while (rest.len > 0) {
-        const n = std.c.write(fd, rest.ptr, rest.len);
-        if (n <= 0) return;
-        rest = rest[@intCast(n)..];
-    }
 }

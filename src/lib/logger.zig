@@ -3,6 +3,7 @@ const builtin = @import("builtin");
 
 const time_mod = @import("time.zig");
 const fs = @import("fs.zig");
+const os = @import("uv").os_process;
 
 pub const Level = enum {
     debug,
@@ -138,5 +139,5 @@ fn restrictPathMode(path: []const u8, mode: fs.Mode) !void {
 }
 
 fn writeStderr(bytes: []const u8) void {
-    _ = std.c.write(std.posix.STDERR_FILENO, bytes.ptr, bytes.len);
+    os.writeAll(os.stderr, bytes) catch {};
 }

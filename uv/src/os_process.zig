@@ -12,6 +12,10 @@ const linux = std.os.linux;
 
 pub const Pid = linux.pid_t;
 pub const Descriptor = linux.fd_t;
+
+pub const stdin: Descriptor = 0;
+pub const stdout: Descriptor = 1;
+pub const stderr: Descriptor = 2;
 pub const Signal = linux.SIG;
 pub const Resource = linux.rlimit_resource;
 /// A classic BPF instruction, as `struct sock_filter`.
@@ -146,6 +150,20 @@ pub fn write(fd: Descriptor, bytes: []const u8) Error!usize {
     return check(linux.write(fd, bytes.ptr, bytes.len));
 }
 
+/// Writes all of `bytes` to a blocking descriptor, such as `stdout` or
+/// `stderr`, again after a signal. Stops at the first failure.
+pub fn writeAll(fd: Descriptor, bytes: []const u8) Error!void {
+    var rest = bytes;
+    while (rest.len > 0) {
+        const n = write(fd, rest) catch |err| switch (err) {
+            error.Interrupted => continue,
+            else => return err,
+        };
+        if (n == 0) return error.Failed;
+        rest = rest[n..];
+    }
+}
+
 // ---------------------------------------------------------- confinement
 
 /// Sets both the soft and the hard limit of `resource`.
@@ -247,6 +265,13 @@ test "openTcp gives a stream socket" {
     var len: linux.socklen_t = @sizeOf(i32);
     try testing.expectEqual(@as(usize, 0), linux.getsockopt(fd, linux.SOL.SOCKET, linux.SO.TYPE, @ptrCast(&so_type), &len));
     try testing.expectEqual(@as(i32, linux.SOCK.STREAM), so_type);
+}
+
+test "writeAll writes everything and reports a bad descriptor" {
+    const fd = try openReadWrite("/dev/null");
+    defer close(fd);
+    try writeAll(fd, "a line\n");
+    try testing.expectError(error.Failed, writeAll(-1, "x"));
 }
 
 test "monotonicNs advances across sleepNs" {

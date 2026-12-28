@@ -9,6 +9,7 @@
 //! are expired at startup and every second.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const argv = @import("argv");
 const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
@@ -108,15 +109,6 @@ pub fn prepare(arena: Allocator, args: []const []const u8, out: *std.Io.Writer, 
             };
             return .{ .run = parsed };
         },
-    }
-}
-
-fn writeAll(fd: c_int, text: []const u8) void {
-    var rest = text;
-    while (rest.len > 0) {
-        const n = std.c.write(fd, rest.ptr, rest.len);
-        if (n <= 0) return;
-        rest = rest[@intCast(n)..];
     }
 }
 
@@ -349,8 +341,8 @@ pub fn main(init: std.process.Init) !u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
     const prepared = prepare(arena, args[1..], &out.writer, &err.writer) catch return argv.exit_internal;
-    writeAll(std.posix.STDOUT_FILENO, out.written());
-    writeAll(std.posix.STDERR_FILENO, err.written());
+    os.writeAll(os.stdout, out.written()) catch {};
+    os.writeAll(os.stderr, err.written()) catch {};
     const parsed = switch (prepared) {
         .exit => |code| return code,
         .run => |o| o,

@@ -7,6 +7,7 @@
 //! `execute`.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const argv = @import("argv");
 const lorawan = @import("lorawan_cli.zig").Command;
@@ -25,15 +26,6 @@ pub fn root(prog: []const u8) argv.Command {
         .doc = "Multi-application command line",
         .children = &.{ &lns_cmd, &lorawan.cmd },
     };
-}
-
-fn writeAll(fd: c_int, bytes: []const u8) void {
-    var off: usize = 0;
-    while (off < bytes.len) {
-        const n = std.c.write(fd, bytes[off..].ptr, bytes.len - off);
-        if (n <= 0) return;
-        off += @intCast(n);
-    }
 }
 
 /// What to do after the command line was read.
@@ -109,8 +101,8 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
     const prepared = prepare(arena, prog, args, &out.writer, &err.writer) catch return argv.exit_internal;
-    writeAll(1, out.written());
-    writeAll(2, err.written());
+    os.writeAll(os.stdout, out.written()) catch {};
+    os.writeAll(os.stderr, err.written()) catch {};
     return execute(gpa, prog, prepared);
 }
 
@@ -124,14 +116,14 @@ pub fn execute(gpa: Allocator, prog: []const u8, prepared: Prepared) u8 {
             lns_init.run(gpa, a.db, a.key_file) catch |e| {
                 var message: [256]u8 = undefined;
                 const rendered = std.fmt.bufPrint(&message, "lns init: {s}\n", .{lns_init.message(e)}) catch "lns init failed\n";
-                writeAll(2, rendered);
+                os.writeAll(os.stderr, rendered) catch {};
                 break :blk 1;
             };
             break :blk 0;
         },
         .lns => blk: {
             var message: [256]u8 = undefined;
-            writeAll(2, std.fmt.bufPrint(&message, "{s}: the lns application is not available in this build\n", .{prog}) catch "the lns application is not available in this build\n");
+            os.writeAll(os.stderr, std.fmt.bufPrint(&message, "{s}: the lns application is not available in this build\n", .{prog}) catch "the lns application is not available in this build\n") catch {};
             break :blk 1;
         },
     };

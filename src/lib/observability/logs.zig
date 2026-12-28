@@ -12,6 +12,7 @@ const std = @import("std");
 const O = @import("../observability.zig");
 const yojson = @import("compat").yojson;
 const time = @import("../time.zig");
+const os = @import("uv").os_process;
 
 /// `Logs.Src` of the LNS.
 pub const Source = enum {
@@ -74,12 +75,7 @@ pub const Output = struct {
     write: *const fn (?*anyopaque, []const u8) void = stdoutWrite,
 
     fn stdoutWrite(_: ?*anyopaque, line: []const u8) void {
-        var rest = line;
-        while (rest.len > 0) {
-            const n = std.c.write(std.posix.STDOUT_FILENO, rest.ptr, rest.len);
-            if (n <= 0) return;
-            rest = rest[@intCast(n)..];
-        }
+        os.writeAll(os.stdout, line) catch {};
     }
 };
 
