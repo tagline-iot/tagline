@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const lns_cli = @import("../../lns_cli.zig");
-const argv = @import("../argv.zig");
+const argv = @import("argv");
 
 const Run = struct { out: []const u8, err: []const u8, code: u8, ran: bool };
 

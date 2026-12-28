@@ -17,7 +17,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const argv = @import("../lns_cli/argv.zig");
+const argv = @import("argv");
 const handover = @import("handover.zig");
 const systemd = @import("systemd.zig");
 const unix = @import("unix.zig");

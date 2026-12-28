@@ -9,6 +9,7 @@
 //! are expired at startup and every second.
 
 const std = @import("std");
+const argv = @import("argv");
 const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
@@ -22,9 +23,8 @@ const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const join = @import("../join.zig");
 const C = join.Commissioning;
 
-/// Cmdliner's exit codes: `Error` from the term, and a command-line error.
+/// Cmdliner's exit code for an `Error` from the term.
 const exit_failure: u8 = 123;
-const exit_usage: u8 = 124;
 
 pub const Options = struct {
     socket: []const u8,
@@ -33,61 +33,93 @@ pub const Options = struct {
     stop_on_stdin_eof: bool = false,
 };
 
-pub const ParseError = union(enum) {
-    missing: []const u8,
-    unknown: []const u8,
-    needs_value: []const u8,
+const opt = struct {
+    const socket = 0;
+    const db = 1;
+    const verbose = 2;
+    const stop_on_stdin_eof = 3;
 };
 
-/// Parse the arguments after the program name (Cmdliner: `--opt VALUE`,
-/// `--opt=VALUE`, repeatable `-v`/`--verbose`, and `-vv`).
-pub fn parse(args: []const []const u8) union(enum) { ok: Options, err: ParseError } {
-    var socket: ?[]const u8 = null;
-    var db: ?[]const u8 = null;
-    var options: Options = .{ .socket = "", .db = "" };
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        const eq = std.mem.indexOfScalar(u8, arg, '=');
-        const name = if (std.mem.startsWith(u8, arg, "--") and eq != null) arg[0..eq.?] else arg;
-        if (std.mem.eql(u8, name, "--socket") or std.mem.eql(u8, name, "--db")) {
-            const value = if (eq != null and name.len != arg.len) arg[eq.? + 1 ..] else blk: {
-                i += 1;
-                if (i == args.len) return .{ .err = .{ .needs_value = name } };
-                break :blk args[i];
-            };
-            if (std.mem.eql(u8, name, "--socket")) socket = value else db = value;
-        } else if (std.mem.eql(u8, arg, "--verbose")) {
-            options.verbosity += 1;
-        } else if (arg.len >= 2 and arg[0] == '-' and arg[1] != '-' and std.mem.allEqual(u8, arg[1..], 'v')) {
-            options.verbosity += arg.len - 1;
-        } else if (std.mem.eql(u8, arg, "--stop-on-stdin-eof")) {
-            options.stop_on_stdin_eof = true;
-        } else {
-            return .{ .err = .{ .unknown = arg } };
-        }
-    }
-    options.socket = socket orelse return .{ .err = .{ .missing = "--socket" } };
-    options.db = db orelse return .{ .err = .{ .missing = "--db" } };
-    return .{ .ok = options };
+pub const prog = "tagline-lns-join";
+
+pub const cmd: argv.Command = .{
+    .name = prog,
+    .doc = "Serve the private LoRaWAN join service on a Unix socket",
+    .man = &.{
+        "The socket directory must be private (mode 0700). SIGTERM, or standard input reaching EOF with $(b,--stop-on-stdin-eof), stops accepting, drains open connections for at most two seconds and removes the socket.",
+    },
+    .options = &.{
+        .{ .long = "socket", .kind = .opt, .docv = "PATH", .doc = "The Unix socket to serve on." },
+        .{ .long = "db", .kind = .opt, .docv = "PATH", .doc = "The join database." },
+        .{ .long = "verbose", .short = 'v', .kind = .flag_all, .doc = "Log more: once for info, twice for debug." },
+        .{ .long = "stop-on-stdin-eof", .kind = .flag_all, .doc = "Drain and stop when standard input reaches EOF." },
+    },
+};
+
+fn pathConv(_: void, _: Allocator, s: []const u8) Allocator.Error!argv.Matches.Converted([]const u8) {
+    return .{ .ok = s };
 }
 
-fn writeStderr(text: []const u8) void {
+fn required(m: *argv.Matches, index: usize, comptime name: []const u8) argv.Matches.Error![]const u8 {
+    return try m.single(index, {}, pathConv) orelse {
+        m.message = "required option --" ++ name ++ " is missing";
+        return error.Usage;
+    };
+}
+
+/// The options of a resolved command line; `error.Usage` leaves the
+/// message in `m.message`.
+fn readOptions(m: *argv.Matches) argv.Matches.Error!Options {
+    return .{
+        .socket = try required(m, opt.socket, "socket"),
+        .db = try required(m, opt.db, "db"),
+        .verbosity = try m.flagCount(opt.verbose),
+        .stop_on_stdin_eof = try m.flagCount(opt.stop_on_stdin_eof) > 0,
+    };
+}
+
+pub const Prepared = union(enum) {
+    /// Help or a usage error was written: exit with this status.
+    exit: u8,
+    run: Options,
+};
+
+/// Reads the arguments after the program name; help goes to `out` and
+/// usage errors to `err`. The options borrow from `arena` and `args`.
+pub fn prepare(arena: Allocator, args: []const []const u8, out: *std.Io.Writer, err: *std.Io.Writer) (Allocator.Error || std.Io.Writer.Error)!Prepared {
+    switch (try argv.parse(arena, &cmd, args)) {
+        .help => |path| {
+            try argv.writeHelp(arena, out, prog, path);
+            return .{ .exit = argv.exit_ok };
+        },
+        .usage => |u| {
+            try argv.writeUsageError(err, prog, u.path, u.message);
+            return .{ .exit = argv.exit_usage };
+        },
+        .run => |r| {
+            var matches = r.matches;
+            const parsed = readOptions(&matches) catch |e| switch (e) {
+                error.Usage => {
+                    try argv.writeUsageError(err, prog, r.path, matches.message);
+                    return .{ .exit = argv.exit_usage };
+                },
+                error.OutOfMemory => return error.OutOfMemory,
+            };
+            return .{ .run = parsed };
+        },
+    }
+}
+
+fn writeAll(fd: c_int, text: []const u8) void {
     var rest = text;
     while (rest.len > 0) {
-        const n = std.c.write(std.posix.STDERR_FILENO, rest.ptr, rest.len);
+        const n = std.c.write(fd, rest.ptr, rest.len);
         if (n <= 0) return;
         rest = rest[@intCast(n)..];
     }
 }
 
 const log_source = "lns.join";
-
-/// A command-line error, before logging is set up.
-fn usageError(comptime fmt: []const u8, args: anytype) void {
-    var buf: [512]u8 = undefined;
-    writeStderr(std.fmt.bufPrint(&buf, "lns-join: " ++ fmt ++ "\n", args) catch "lns-join: error\n");
-}
 
 fn startupFailed(message: []const u8, error_name: []const u8) void {
     logger.err(log_source, "startup_failed", message, .{ .error_name = error_name });
@@ -316,26 +348,24 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
 }
 
 pub fn main(init: std.process.Init) !u8 {
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const options = switch (parse(args[1..])) {
-        .ok => |o| o,
-        .err => |e| {
-            switch (e) {
-                .missing => |name| usageError("required option {s} is missing", .{name}),
-                .unknown => |arg| usageError("unknown option {s}", .{arg}),
-                .needs_value => |name| usageError("option {s} needs an argument", .{name}),
-            }
-            writeStderr("Usage: tagline-lns-join --socket PATH --db PATH [-v|-vv] [--stop-on-stdin-eof]\n");
-            return exit_usage;
-        },
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    var out: std.Io.Writer.Allocating = .init(arena);
+    var err: std.Io.Writer.Allocating = .init(arena);
+    const prepared = prepare(arena, args[1..], &out.writer, &err.writer) catch return argv.exit_internal;
+    writeAll(std.posix.STDOUT_FILENO, out.written());
+    writeAll(std.posix.STDERR_FILENO, err.written());
+    const parsed = switch (prepared) {
+        .exit => |code| return code,
+        .run => |o| o,
     };
     var reporter: logs.Reporter = .{ .service = "lns-join" };
-    reporter.setLevel(switch (options.verbosity) {
+    reporter.setLevel(switch (parsed.verbosity) {
         0 => .warning,
         1 => .info,
         else => .debug,
     });
-    return serve(init.gpa, options, &reporter);
+    return serve(init.gpa, parsed, &reporter);
 }
 
 // PORT STATUS
@@ -343,7 +373,8 @@ pub fn main(init: std.process.Init) !u8 {
 // todos: 0    confidence: medium
 // note: Eio fibers → one libuv loop (uv_signal for SIGTERM, uv_timer for
 //       the expiry sweep and the 2 s drain bound, uv stream for stdin EOF);
-//       Cmdliner → `parse` with Cmdliner's exit codes (123 error, 124 usage);
+//       Cmdliner → the shared `argv` package (help, usage errors and exit
+//       codes 123 error, 124 usage, 125 internal);
 //       startup failures and the listener are `lib/logger` events
 //       (`startup_failed`, `listener_failed`, `listener_started`) instead of
 //       OCaml's `lns-join: …` stderr lines

@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const argv = @import("../lns_cli/argv.zig");
+const argv = @import("argv");
 const Config = @import("config.zig");
 const ipaddr = @import("compat").ipaddr;
 const parse = @import("compat").parse;

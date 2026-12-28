@@ -8,7 +8,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const argv = @import("lns_cli/argv.zig");
+const argv = @import("argv");
 const lorawan = @import("lorawan_cli.zig").Command;
 const lns = @import("cli/command.zig");
 const lns_serve = @import("cli/serve.zig");

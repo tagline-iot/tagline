@@ -10,6 +10,9 @@
         .compat = .{
             .path = "compat",
         },
+        .argv = .{
+            .path = "argv",
+        },
         .uv = .{
             .path = "uv",
         },

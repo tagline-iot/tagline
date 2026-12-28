@@ -1,0 +1,12 @@
+.{
+    .name = .tagline_argv,
+    .version = "0.1.0",
+    .fingerprint = 0xf5cd174fbbbcc83c,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

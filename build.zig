@@ -26,6 +26,8 @@ pub fn build(b: *std.Build) void {
     // The LoRaWAN protocol code, and the helpers it shares with the app.
     const lorawan = b.dependency("lorawan", .{ .target = target, .optimize = optimize }).module("lorawan");
     const compat = b.dependency("compat", .{ .target = target, .optimize = optimize }).module("compat");
+    // The command-line parser of the executables.
+    const argv = b.dependency("argv", .{ .target = target, .optimize = optimize }).module("argv");
 
     const kvstore = b.createModule(.{
         .root_source_file = b.path("kvstore/src/root.zig"),
@@ -57,6 +59,7 @@ pub fn build(b: *std.Build) void {
         .uv = uv,
         .lorawan = lorawan,
         .compat = compat,
+        .argv = argv,
         .kvstore = kvstore,
         .functions = functions,
     };
@@ -154,7 +157,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run LoRaWAN server unit tests");
     test_step.dependOn(&run_unit_tests.step);
     // The tests of the packages that hold code of this app.
-    for ([_]*std.Build.Module{ uv, lorawan, compat }) |package| {
+    for ([_]*std.Build.Module{ uv, lorawan, compat, argv }) |package| {
         const package_tests = b.addTest(.{
             .root_module = package,
             .filters = if (test_filter) |filter| &.{filter} else &.{},
@@ -215,6 +218,7 @@ pub fn build(b: *std.Build) void {
     app_module.addImport("uv", uv);
     app_module.addImport("lorawan", lorawan);
     app_module.addImport("compat", compat);
+    app_module.addImport("argv", argv);
     acceptance_tests.root_module.addImport("app", app_module);
     const run_acceptance_tests = b.addRunArtifact(acceptance_tests);
     const acceptance_step = b.step("acceptance", "Run generated Gherkin acceptance tests");
@@ -285,6 +289,7 @@ const NativeDeps = struct {
     uv: *std.Build.Module,
     lorawan: *std.Build.Module,
     compat: *std.Build.Module,
+    argv: *std.Build.Module,
     kvstore: *std.Build.Module,
     functions: *std.Build.Module,
 };
@@ -296,6 +301,7 @@ fn configureNativeDeps(compile: *std.Build.Step.Compile, native: NativeDeps) voi
     mod.addImport("uv", native.uv);
     mod.addImport("lorawan", native.lorawan);
     mod.addImport("compat", native.compat);
+    mod.addImport("argv", native.argv);
     mod.addImport("kvstore", native.kvstore);
     mod.addImport("functions", native.functions);
     mod.linkLibrary(native.sqlite_lib);

@@ -1,6 +1,6 @@
-//! The command-line parser of the LNS applications: the subset of Cmdliner
-//! (as pinned by tagline-lns) that its commands use, with the same
-//! resolution rules, error wording, exit codes and plain help pages
+//! The command-line parser of the tagline executables: the subset of
+//! Cmdliner (as pinned by tagline-lns) that their commands use, with the
+//! same resolution rules, error wording, exit codes and plain help pages
 //! (PORTING §5: one argv parser; exit 0 / 1 / 124 usage / 125 internal).
 //!
 //! - Commands resolve from the leading arguments that are not options.
@@ -628,3 +628,7 @@ fn contains(list: []const Exit, code: u8) bool {
 // divergences: help is always the plain page; `CMDLINER_LEGACY_PREFIXES`
 //   is ignored; wrapping is greedy at 77 columns,
 //   checked against Cmdliner's output for these pages
+
+test {
+    _ = @import("test/parser_test.zig");
+}

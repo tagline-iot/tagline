@@ -12,8 +12,14 @@ Keep protocol and business decisions out of `src/lib`. Lib owns resources
 and callbacks; application modules decide what a message means.
 
 Code that needs neither layer lives in packages at the repository root, each
-with its own `zig build test`: `lorawan`, `compat`, `uv`, `sqlite`, `kvstore`,
-`quickjs` and `functions`. Import them by name, such as `@import("lorawan")`.
+with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `sqlite`,
+`kvstore`, `quickjs` and `functions`. Import them by name, such as
+`@import("lorawan")`.
+
+`argv` is the command-line parser of the executables (a port of OCaml's
+Cmdliner): `tagline lns …`, `tagline lorawan …` and `tagline-lns-join` declare
+an `argv.Command` and get the same help pages, usage errors and exit codes
+(124 usage, 125 internal). Use it for any new command-line entry point.
 
 ### LoRaWAN
 
