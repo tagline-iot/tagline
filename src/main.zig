@@ -13,7 +13,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     if (functions.sandbox.main(init.args.vector)) |status| return status;
     // `tagline lns …` / `tagline lorawan …` (PORTING D2).
     if (try lnsCommandLine(init.args.vector)) |status| return status;
-    return serve_http();
+    return serveHttp();
 }
 
 fn lnsCommandLine(vector: []const [*:0]const u8) !?u8 {
@@ -29,7 +29,7 @@ fn lnsCommandLine(vector: []const [*:0]const u8) !?u8 {
 
 /// Returns the exit status: 1 when the server could not start, with the
 /// reason already logged.
-fn serve_http() !u8 {
+fn serveHttp() !u8 {
     defer _ = gpa.detectLeaks();
     const allocator = gpa.allocator();
 
