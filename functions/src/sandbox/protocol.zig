@@ -7,6 +7,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const uv = @import("uv");
+const os = uv.os_process;
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 
@@ -258,13 +259,14 @@ pub fn writeAll(fd: linux.fd_t, data: []const u8) IoError!void {
     var written: usize = 0;
     var waits: u5 = 0;
     while (written < data.len) {
-        const rc = linux.write(fd, data[written..].ptr, data.len - written);
-        switch (linux.errno(rc)) {
-            .SUCCESS => written += rc,
-            .INTR => continue,
-            .AGAIN => backOff(&waits),
+        written += os.write(fd, data[written..]) catch |err| switch (err) {
+            error.Interrupted => continue,
+            error.WouldBlock => {
+                backOff(&waits);
+                continue;
+            },
             else => return error.Io,
-        }
+        };
     }
 }
 
@@ -273,20 +275,18 @@ pub fn writeAll(fd: linux.fd_t, data: []const u8) IoError!void {
 fn backOff(waits: *u5) void {
     const ns = @min(@as(u64, 200 * std.time.ns_per_us) << @min(waits.*, 5), 5 * std.time.ns_per_ms);
     if (waits.* < 31) waits.* += 1;
-    var remaining: linux.timespec = .{ .sec = 0, .nsec = @intCast(ns) };
-    _ = linux.nanosleep(&remaining, null);
+    os.sleepNs(ns);
 }
 
 /// A frame if one has started to arrive on a non-blocking socket, without
 /// waiting otherwise; the sandbox's way to look for debugger messages.
 pub fn tryReadFrame(allocator: std.mem.Allocator, fd: linux.fd_t) IoError!?Frame {
     var header: [5]u8 = undefined;
-    const rc = linux.read(fd, &header, header.len);
-    switch (linux.errno(rc)) {
-        .SUCCESS => if (rc == 0) return error.EndOfStream,
-        .INTR, .AGAIN => return null,
+    const rc = os.read(fd, &header) catch |err| switch (err) {
+        error.Interrupted, error.WouldBlock => return null,
         else => return error.Io,
-    }
+    };
+    if (rc == 0) return error.EndOfStream;
     if (rc < header.len) try readExact(fd, header[rc..], null);
     return try readBody(allocator, fd, header, null);
 }
@@ -341,35 +341,29 @@ fn readExact(fd: linux.fd_t, buffer: []u8, deadline_ns: ?u64) IoError!void {
     var waits: u5 = 0;
     while (filled < buffer.len) {
         if (deadline_ns) |deadline| try waitReady(fd, .readable, deadline);
-        const rc = linux.read(fd, buffer[filled..].ptr, buffer.len - filled);
-        switch (linux.errno(rc)) {
-            .SUCCESS => {
-                if (rc == 0) return error.EndOfStream;
-                filled += rc;
-            },
-            .INTR => continue,
+        const rc = os.read(fd, buffer[filled..]) catch |err| switch (err) {
+            error.Interrupted => continue,
             // A debug sandbox's socket is non-blocking.
-            .AGAIN => if (deadline_ns == null) backOff(&waits),
+            error.WouldBlock => {
+                if (deadline_ns == null) backOff(&waits);
+                continue;
+            },
             else => return error.Io,
-        }
+        };
+        if (rc == 0) return error.EndOfStream;
+        filled += rc;
     }
 }
 
 fn waitReady(fd: linux.fd_t, readiness: uv.os_socket.Readiness, deadline_ns: u64) IoError!void {
     while (true) {
-        const now = monotonicNs();
+        const now = os.monotonicNs();
         if (now >= deadline_ns) return error.Timeout;
         const remaining_ms = @min((deadline_ns - now + std.time.ns_per_ms - 1) / std.time.ns_per_ms, std.math.maxInt(i32));
         // Readiness or a hangup: the read or write that follows reports
         // which. A timeout or a signal checks the deadline again.
         if (uv.os_socket.wait(fd, readiness, @intCast(remaining_ms)) catch return error.Io) return;
     }
-}
-
-pub fn monotonicNs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }
 
 test "fields round-trip and malformed input is rejected" {

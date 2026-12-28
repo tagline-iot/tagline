@@ -15,6 +15,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
+const os = @import("uv").os_process;
 
 pub const NamespacePolicy = enum {
     /// Do not create namespaces.
@@ -52,27 +53,24 @@ pub fn apply(options: Options) Error!Report {
     var namespaces = false;
     if (options.namespaces != .disabled) {
         const flags = linux.CLONE.NEWUSER | linux.CLONE.NEWNS | linux.CLONE.NEWNET | linux.CLONE.NEWIPC | linux.CLONE.NEWUTS | linux.CLONE.NEWCGROUP;
-        if (linux.errno(linux.unshare(flags)) == .SUCCESS) {
+        if (os.unshare(flags)) |_| {
             namespaces = true;
-        } else if (options.namespaces == .required) return error.Namespaces;
+        } else |_| if (options.namespaces == .required) return error.Namespaces;
     }
 
-    if (linux.errno(linux.prctl(@backingInt(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0)) != .SUCCESS) return error.NoNewPrivs;
-    _ = linux.prctl(@backingInt(linux.PR.SET_DUMPABLE), 0, 0, 0, 0);
+    os.noNewPrivileges() catch return error.NoNewPrivs;
+    os.notDumpable();
     try installFilter();
     return .{ .namespaces = namespaces };
 }
 
-fn setLimit(resource: linux.rlimit_resource, value: u64) Error!void {
-    const limit = linux.rlimit{ .cur = value, .max = value };
-    if (linux.errno(linux.setrlimit(resource, &limit)) != .SUCCESS) return error.ResourceLimit;
+fn setLimit(resource: os.Resource, value: u64) Error!void {
+    os.setLimit(resource, value) catch return error.ResourceLimit;
 }
 
 // --- seccomp ---------------------------------------------------------------------------
 
-/// Classic BPF instruction, as `struct sock_filter`.
-const SockFilter = extern struct { code: u16, jt: u8, jf: u8, k: u32 };
-const SockFprog = extern struct { len: u16, filter: [*]const SockFilter };
+const SockFilter = os.FilterInstruction;
 
 const BPF_LD_W_ABS: u16 = 0x00 | 0x00 | 0x20;
 const BPF_JMP_JEQ_K: u16 = 0x05 | 0x10 | 0x00;
@@ -166,8 +164,7 @@ const program = buildProgram();
 
 fn installFilter() Error!void {
     if (program_len > 255) @compileError("jump offsets must fit in a byte");
-    const fprog = SockFprog{ .len = program_len, .filter = &program };
-    if (linux.errno(linux.seccomp(SECCOMP.SET_MODE_FILTER, 0, &fprog)) != .SUCCESS) return error.Seccomp;
+    os.installSeccomp(&program) catch return error.Seccomp;
 }
 
 test "the filter program is well formed" {

@@ -7,6 +7,7 @@ const std = @import("std");
 const linux = std.os.linux;
 const kvstore = @import("kvstore");
 const uv = @import("uv");
+const os = uv.os_process;
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
@@ -53,20 +54,20 @@ fn parseArguments(args: []const [*:0]const u8) ?Arguments {
 /// SIGSYS. The supervisor expects death by SIGSYS; any exit is a failure.
 pub fn selftest(args: []const [*:0]const u8) u8 {
     const parsed = parseArguments(args) orelse return exit_bad_arguments;
-    if (linux.getppid() != parsed.parent) return exit_orphaned;
+    if (os.parentPid() != parsed.parent) return exit_orphaned;
     _ = confine.apply(parsed.options) catch return exit_confinement_failed;
-    if (linux.errno(linux.openat(linux.AT.FDCWD, "/etc/hostname", .{}, 0)) != .ACCES) return exit_open_allowed;
+    if (os.openReadOnly("/etc/hostname")) |_| return exit_open_allowed else |err| if (err != error.AccessDenied) return exit_open_allowed;
     var socket_failure: uv.os_socket.Failure = undefined;
     if (uv.os_socket.openTcp(&socket_failure) != null) return exit_socket_allowed;
     if (socket_failure.errno != @backingInt(linux.E.ACCES)) return exit_socket_allowed;
-    _ = linux.fork();
+    _ = os.fork() catch {};
     return exit_fork_survived;
 }
 
 pub fn main(args: []const [*:0]const u8) u8 {
     const parsed = parseArguments(args) orelse return exit_bad_arguments;
     // The supervisor may have died between fork and PR_SET_PDEATHSIG.
-    if (linux.getppid() != parsed.parent) return exit_orphaned;
+    if (os.parentPid() != parsed.parent) return exit_orphaned;
 
     const report = confine.apply(parsed.options) catch return exit_confinement_failed;
     const allocator = std.heap.c_allocator;

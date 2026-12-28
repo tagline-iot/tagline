@@ -11,6 +11,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const uv = @import("uv");
+const os = uv.os_process;
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
@@ -68,9 +69,9 @@ pub const Supervisor = struct {
     /// Run one invocation in the tenant's sandbox process. `request.store`
     /// is the tenant store the host calls use; `request.host` is ignored.
     pub fn invoke(self: *Supervisor, request: runtime.Request) runtime.Outcome {
-        const started = protocol.monotonicNs();
+        const started = os.monotonicNs();
         var outcome = self.invokeInner(request, null, null);
-        outcome.duration_ns = protocol.monotonicNs() -| started;
+        outcome.duration_ns = os.monotonicNs() -| started;
         return outcome;
     }
 
@@ -82,9 +83,9 @@ pub const Supervisor = struct {
     pub fn invokeDebug(self: *Supervisor, request: runtime.Request, client: channel_mod.Channel, source_url: ?[]const u8) runtime.Outcome {
         self.stop();
         defer self.stop();
-        const started = protocol.monotonicNs();
+        const started = os.monotonicNs();
         var outcome = self.invokeInner(request, client, source_url);
-        outcome.duration_ns = protocol.monotonicNs() -| started;
+        outcome.duration_ns = os.monotonicNs() -| started;
         return outcome;
     }
 
@@ -122,7 +123,7 @@ pub const Supervisor = struct {
         // the process dies mid-transaction.
         defer local.finish();
 
-        const deadline = protocol.monotonicNs() +| request.limits.timeout_ns +| self.config.kill_grace_ns;
+        const deadline = os.monotonicNs() +| request.limits.timeout_ns +| self.config.kill_grace_ns;
         var session = Session{ .allocator = allocator, .request = &request, .host = local.host(), .fd = process.fd, .deadline = deadline, .client = client, .source_url = source_url };
         const result = session.run();
         if (result) |outcome| {
@@ -152,8 +153,8 @@ pub const Supervisor = struct {
         const process = self.process orelse return null;
         self.process = null;
         defer self.allocator.free(process.tenant);
-        _ = linux.close(process.fd);
-        _ = linux.kill(process.pid, .KILL);
+        os.close(process.fd);
+        os.kill(process.pid, .KILL) catch {};
         return reap(process.pid);
     }
 
@@ -162,11 +163,11 @@ pub const Supervisor = struct {
         errdefer self.allocator.free(owned_tenant);
         const started = try launch(self.config, marker, debugged);
         errdefer {
-            _ = linux.close(started.fd);
-            _ = linux.kill(started.pid, .KILL);
+            os.close(started.fd);
+            os.kill(started.pid, .KILL) catch {};
             _ = reap(started.pid);
         }
-        const deadline = protocol.monotonicNs() +| self.config.startup_timeout_ns;
+        const deadline = os.monotonicNs() +| self.config.startup_timeout_ns;
         const frame = protocol.readFrame(self.allocator, started.fd, deadline) catch return error.StartupFailed;
         defer self.allocator.free(frame.body);
         if (frame.kind != @backingInt(protocol.Kind.ready) or frame.body.len != 1 or frame.body[0] > 1) return error.StartupFailed;
@@ -203,7 +204,7 @@ const Session = struct {
             if (self.client) |client| {
                 try self.relayClient(client);
                 if (!try protocol.readable(self.fd, client_poll_ms)) {
-                    if (self.held_since == null and protocol.monotonicNs() >= self.deadline) return error.Timeout;
+                    if (self.held_since == null and os.monotonicNs() >= self.deadline) return error.Timeout;
                     continue;
                 }
             }
@@ -221,7 +222,7 @@ const Session = struct {
                     if (self.client == null) return error.UnexpectedFrame;
                     const held = try r.boolean();
                     try r.end();
-                    const now = protocol.monotonicNs();
+                    const now = os.monotonicNs();
                     if (held) {
                         if (self.held_since == null) self.held_since = now;
                     } else if (self.held_since) |since| {
@@ -276,7 +277,7 @@ const Session = struct {
     }
 
     fn sendDeadline(self: *const Session) u64 {
-        return if (self.held_since == null) self.deadline else protocol.monotonicNs() +| std.time.ns_per_s;
+        return if (self.held_since == null) self.deadline else os.monotonicNs() +| std.time.ns_per_s;
     }
 
     fn sendInvoke(self: *Session) Error!void {
@@ -474,18 +475,14 @@ fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool)
     // belongs to its end only, and survives dup2 and exec.
     const pair = uv.socketPair(.{ false, nonblocking_child }) catch return error.SpawnFailed;
     var parent_end_open = true;
-    defer if (parent_end_open) {
-        _ = linux.close(pair[0]);
-    };
-    defer _ = linux.close(pair[1]);
-    const null_rc = linux.openat(linux.AT.FDCWD, "/dev/null", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
-    if (linux.errno(null_rc) != .SUCCESS) return error.SpawnFailed;
-    const dev_null: linux.fd_t = @intCast(null_rc);
-    defer _ = linux.close(dev_null);
+    defer if (parent_end_open) os.close(pair[0]);
+    defer os.close(pair[1]);
+    const dev_null = os.openReadWrite("/dev/null") catch return error.SpawnFailed;
+    defer os.close(dev_null);
 
     // Everything the child needs is prepared before fork: after it, the
     // child runs only system calls.
-    const parent = linux.getpid();
+    const parent = os.pid();
     var parent_buffer: [24]u8 = undefined;
     var limit_buffer: [24]u8 = undefined;
     const parent_z = std.fmt.bufPrintSentinel(&parent_buffer, "{d}", .{parent}, 0) catch unreachable;
@@ -494,40 +491,28 @@ fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool)
     const envp = [_:null]?[*:0]const u8{};
     const child_end = pair[1];
 
-    const fork_rc = linux.fork();
-    if (linux.errno(fork_rc) != .SUCCESS) return error.SpawnFailed;
-    if (fork_rc == 0) {
-        for ([_]linux.fd_t{ 0, 1, 2 }) |fd| {
-            if (linux.errno(linux.dup2(dev_null, fd)) != .SUCCESS) linux.exit_group(127);
-        }
+    const child = os.fork() catch return error.SpawnFailed;
+    if (child == null) {
+        for ([_]os.Descriptor{ 0, 1, 2 }) |fd| os.duplicateTo(dev_null, fd) catch os.exitNow(127);
         if (child_end == child_mod.socket_fd) {
             // dup2 onto itself keeps close-on-exec set.
-            if (!uv.os_socket.inheritOnExec(child_end)) linux.exit_group(127);
-        } else if (linux.errno(linux.dup2(child_end, child_mod.socket_fd)) != .SUCCESS) linux.exit_group(127);
+            os.inheritOnExec(child_end) catch os.exitNow(127);
+        } else os.duplicateTo(child_end, child_mod.socket_fd) catch os.exitNow(127);
         // The parent may ignore SIGPIPE, and an ignored signal stays
         // ignored across execve: give the sandbox the default.
-        const default_pipe: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
-        _ = linux.sigaction(.PIPE, &default_pipe, null);
-        _ = linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.KILL), 0, 0, 0);
-        if (linux.getppid() != parent) linux.exit_group(127);
-        _ = linux.close_range(child_mod.socket_fd + 1, std.math.maxInt(linux.fd_t), .{ .UNSHARE = false, .CLOEXEC = false });
-        _ = linux.execve(config.executable.ptr, &argv, &envp);
-        linux.exit_group(127);
+        os.defaultBrokenPipe();
+        os.dieWithParent() catch {};
+        if (os.parentPid() != parent) os.exitNow(127);
+        os.closeFrom(child_mod.socket_fd + 1);
+        os.execve(config.executable.ptr, &argv, &envp) catch {};
+        os.exitNow(127);
     }
     parent_end_open = false;
-    return .{ .pid = @intCast(fork_rc), .fd = pair[0] };
+    return .{ .pid = child.?, .fd = pair[0] };
 }
 
 fn reap(pid: linux.pid_t) ?u32 {
-    while (true) {
-        var status: i32 = 0;
-        const rc = linux.waitpid(pid, &status, 0);
-        switch (linux.errno(rc)) {
-            .SUCCESS => return @bitCast(status),
-            .INTR => continue,
-            else => return null,
-        }
-    }
+    return os.waitStatus(pid) catch null;
 }
 
 fn describeExit(status: ?u32) []const u8 {
@@ -554,7 +539,7 @@ pub const SelftestError = SpawnError || error{ PolicyNotEnforced, Unconfined };
 /// being refused a file and a socket.
 pub fn selftest(config: Config) SelftestError!void {
     const started = try launch(config, selftest_marker, false);
-    _ = linux.close(started.fd);
+    os.close(started.fd);
     const status = reap(started.pid) orelse return error.SpawnFailed;
     if (linux.W.IFSIGNALED(status) and linux.W.TERMSIG(status) == .SYS) return;
     if (linux.W.IFEXITED(status)) switch (linux.W.EXITSTATUS(status)) {

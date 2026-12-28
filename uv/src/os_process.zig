@@ -1,0 +1,241 @@
+//! The process calls libuv has no operation for, as a sandbox needs them:
+//! starting a child by hand, confining the calling process, and plain
+//! descriptor reads and writes.
+//!
+//! These are raw Linux system calls, not libc. A child may make them
+//! between `fork` and `execve`, and a process under a seccomp filter makes
+//! exactly the system call its filter sees. Which limits, namespaces and
+//! filter to apply stays with the caller.
+
+const std = @import("std");
+const linux = std.os.linux;
+
+pub const Pid = linux.pid_t;
+pub const Descriptor = linux.fd_t;
+pub const Signal = linux.SIG;
+pub const Resource = linux.rlimit_resource;
+/// A classic BPF instruction, as `struct sock_filter`.
+pub const FilterInstruction = extern struct { code: u16, jt: u8, jf: u8, k: u32 };
+const FilterProgram = extern struct { len: u16, filter: [*]const FilterInstruction };
+
+pub const Error = error{
+    /// EACCES, as a seccomp filter refuses a call.
+    AccessDenied,
+    /// EINTR: a signal came first.
+    Interrupted,
+    /// EAGAIN on a non-blocking descriptor.
+    WouldBlock,
+    /// Any other errno.
+    Failed,
+};
+
+fn check(rc: usize) Error!usize {
+    return switch (linux.errno(rc)) {
+        .SUCCESS => rc,
+        .ACCES => error.AccessDenied,
+        .INTR => error.Interrupted,
+        .AGAIN => error.WouldBlock,
+        else => error.Failed,
+    };
+}
+
+// ------------------------------------------------------------ processes
+
+/// `fork`: the child's pid in the parent, null in the child.
+pub fn fork() Error!?Pid {
+    const rc = try check(linux.fork());
+    return if (rc == 0) null else @intCast(rc);
+}
+
+/// Replaces the process image. Returns only on a failure.
+pub fn execve(path: [*:0]const u8, argv: [*:null]const ?[*:0]const u8, envp: [*:null]const ?[*:0]const u8) Error!noreturn {
+    _ = try check(linux.execve(path, argv, envp));
+    unreachable;
+}
+
+/// Ends the process at once: no atexit handlers, no flushing.
+pub fn exitNow(code: u8) noreturn {
+    linux.exit_group(code);
+}
+
+pub fn pid() Pid {
+    return linux.getpid();
+}
+
+pub fn parentPid() Pid {
+    return linux.getppid();
+}
+
+pub fn kill(target: Pid, signal: Signal) Error!void {
+    _ = try check(linux.kill(target, signal));
+}
+
+/// Waits for `child` to end: its raw wait status, retried after signals.
+pub fn waitStatus(child: Pid) Error!u32 {
+    while (true) {
+        var status: i32 = 0;
+        _ = check(linux.waitpid(child, &status, 0)) catch |err| switch (err) {
+            error.Interrupted => continue,
+            else => return err,
+        };
+        return @bitCast(status);
+    }
+}
+
+/// The kernel kills this process with SIGKILL when the thread that forked
+/// it ends. A child checks `parentPid` afterwards: the parent may already
+/// be gone.
+pub fn dieWithParent() Error!void {
+    _ = try check(linux.prctl(@backingInt(linux.PR.SET_PDEATHSIG), @backingInt(linux.SIG.KILL), 0, 0, 0));
+}
+
+/// Gives SIGPIPE its default action. An ignored signal stays ignored
+/// across `execve`: a child resets it for the program it starts.
+pub fn defaultBrokenPipe() void {
+    const action: linux.Sigaction = .{ .handler = .{ .handler = linux.SIG.DFL }, .mask = linux.sigemptyset(), .flags = 0 };
+    _ = linux.sigaction(.PIPE, &action, null);
+}
+
+// ---------------------------------------------------------- descriptors
+
+/// Opens `path` read-write with close-on-exec.
+pub fn openReadWrite(path: [*:0]const u8) Error!Descriptor {
+    return @intCast(try check(linux.openat(linux.AT.FDCWD, path, .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0)));
+}
+
+/// Opens `path` read-only, as a sandbox checks that its filter refuses
+/// files.
+pub fn openReadOnly(path: [*:0]const u8) Error!Descriptor {
+    return @intCast(try check(linux.openat(linux.AT.FDCWD, path, .{}, 0)));
+}
+
+pub fn close(fd: Descriptor) void {
+    _ = linux.close(fd);
+}
+
+/// Closes every descriptor from `first` on.
+pub fn closeFrom(first: Descriptor) void {
+    _ = linux.close_range(first, std.math.maxInt(Descriptor), .{ .UNSHARE = false, .CLOEXEC = false });
+}
+
+/// Makes `target` a copy of `fd` (without close-on-exec), closing what
+/// `target` was.
+pub fn duplicateTo(fd: Descriptor, target: Descriptor) Error!void {
+    _ = try check(linux.dup2(fd, target));
+}
+
+/// Clears close-on-exec on `fd`, so the program `execve` starts inherits
+/// it.
+pub fn inheritOnExec(fd: Descriptor) Error!void {
+    _ = try check(linux.fcntl(fd, linux.F.SETFD, 0));
+}
+
+/// Reads into `buffer`: the byte count, 0 at the end of the stream.
+pub fn read(fd: Descriptor, buffer: []u8) Error!usize {
+    return check(linux.read(fd, buffer.ptr, buffer.len));
+}
+
+/// Writes from `bytes`: the byte count written.
+pub fn write(fd: Descriptor, bytes: []const u8) Error!usize {
+    return check(linux.write(fd, bytes.ptr, bytes.len));
+}
+
+// ---------------------------------------------------------- confinement
+
+/// Sets both the soft and the hard limit of `resource`.
+pub fn setLimit(resource: Resource, value: u64) Error!void {
+    const limit = linux.rlimit{ .cur = value, .max = value };
+    _ = try check(linux.setrlimit(resource, &limit));
+}
+
+/// Moves the process into new namespaces: `flags` of `linux.CLONE`.
+pub fn unshare(flags: usize) Error!void {
+    _ = try check(linux.unshare(flags));
+}
+
+/// `no_new_privs`: `execve` never grants privileges again.
+pub fn noNewPrivileges() Error!void {
+    _ = try check(linux.prctl(@backingInt(linux.PR.SET_NO_NEW_PRIVS), 1, 0, 0, 0));
+}
+
+/// No core dumps and no ptrace attach by other processes of the user.
+pub fn notDumpable() void {
+    _ = linux.prctl(@backingInt(linux.PR.SET_DUMPABLE), 0, 0, 0, 0);
+}
+
+/// Installs a seccomp filter program; `noNewPrivileges` comes first.
+pub fn installSeccomp(filter: []const FilterInstruction) Error!void {
+    const program = FilterProgram{ .len = @intCast(filter.len), .filter = filter.ptr };
+    _ = try check(linux.seccomp(linux.SECCOMP.SET_MODE_FILTER, 0, &program));
+}
+
+// ---------------------------------------------------------------- time
+
+/// Monotonic nanoseconds, for deadlines (`clock_gettime`, which a seccomp
+/// filter may allow where other clocks are not).
+pub fn monotonicNs() u64 {
+    var ts: linux.timespec = undefined;
+    _ = linux.clock_gettime(.MONOTONIC, &ts);
+    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+}
+
+/// Sleeps the calling thread for `ns` nanoseconds (`nanosleep`); a signal
+/// may end it early.
+pub fn sleepNs(ns: u64) void {
+    var remaining: linux.timespec = .{ .sec = @intCast(ns / std.time.ns_per_s), .nsec = @intCast(ns % std.time.ns_per_s) };
+    _ = linux.nanosleep(&remaining, null);
+}
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+test "a forked child's exit status reaches the parent" {
+    const child = try fork() orelse exitNow(7);
+    const status = try waitStatus(child);
+    try testing.expect(linux.W.IFEXITED(status));
+    try testing.expectEqual(@as(u32, 7), linux.W.EXITSTATUS(status));
+}
+
+test "a killed child reports its signal" {
+    const child = try fork() orelse {
+        sleepNs(10 * std.time.ns_per_s);
+        exitNow(0);
+    };
+    try kill(child, .KILL);
+    const status = try waitStatus(child);
+    try testing.expect(linux.W.IFSIGNALED(status));
+    try testing.expectEqual(linux.SIG.KILL, linux.W.TERMSIG(status));
+    try testing.expectError(error.Failed, waitStatus(child));
+}
+
+test "a failed execve returns its error" {
+    const argv = [_:null]?[*:0]const u8{"/nonexistent/tagline-uv"};
+    const envp = [_:null]?[*:0]const u8{};
+    try testing.expectError(error.Failed, execve(argv[0].?, &argv, &envp));
+}
+
+test "descriptors: open, duplicate, read and write" {
+    const fd = try openReadWrite("/dev/null");
+    defer close(fd);
+    try testing.expectEqual(@as(usize, 3), try write(fd, "abc"));
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqual(@as(usize, 0), try read(fd, &buffer));
+    try testing.expectError(error.Failed, read(-1, &buffer));
+
+    const other = try openReadOnly("/dev/null");
+    try duplicateTo(fd, other);
+    try testing.expectEqual(@as(usize, 0), linux.fcntl(other, linux.F.GETFD, 0) & linux.FD_CLOEXEC);
+    close(other);
+    try testing.expect(linux.fcntl(fd, linux.F.GETFD, 0) & linux.FD_CLOEXEC != 0);
+    try inheritOnExec(fd);
+    try testing.expectEqual(@as(usize, 0), linux.fcntl(fd, linux.F.GETFD, 0) & linux.FD_CLOEXEC);
+    try testing.expectError(error.Failed, inheritOnExec(-1));
+    try testing.expect(pid() > 0 and parentPid() > 0);
+}
+
+test "monotonicNs advances across sleepNs" {
+    const start = monotonicNs();
+    sleepNs(2 * std.time.ns_per_ms);
+    try testing.expect(monotonicNs() - start >= 2 * std.time.ns_per_ms);
+}

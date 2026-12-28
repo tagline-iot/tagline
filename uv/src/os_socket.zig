@@ -100,13 +100,6 @@ pub fn wait(fd: Descriptor, readiness: Readiness, timeout_ms: i32) error{PollFai
     };
 }
 
-/// Clears close-on-exec on `fd`, so a program that `execve` starts
-/// inherits it. Only async-signal-safe calls: a child may call it between
-/// `fork` and `execve`. False on a failure.
-pub fn inheritOnExec(fd: Descriptor) bool {
-    return c.fcntl(fd, c.F.SETFD, @as(c_int, 0)) == 0;
-}
-
 /// What a descriptor is: whether it is a datagram socket, and its bound
 /// address (`family` tells IPv4, IPv6 or Unix).
 pub const Inspection = struct {
@@ -229,16 +222,6 @@ test "wait sees a readable socket, a timeout and a hangup" {
     try testing.expect(try wait(pair[0], .readable, 1_000));
     _ = c.close(pair[1]);
     try testing.expect(try wait(pair[0], .readable, 1_000));
-}
-
-test "inheritOnExec clears close-on-exec" {
-    var failure: Failure = undefined;
-    const fd = openTcp(&failure) orelse return error.TestUnexpectedResult;
-    defer _ = c.close(fd);
-    try testing.expect(c.fcntl(fd, c.F.GETFD) & c.FD_CLOEXEC != 0);
-    try testing.expect(inheritOnExec(fd));
-    try testing.expectEqual(@as(c_int, 0), c.fcntl(fd, c.F.GETFD) & c.FD_CLOEXEC);
-    try testing.expect(!inheritOnExec(-1));
 }
 
 test "inspect names the call that failed" {

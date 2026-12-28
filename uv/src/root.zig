@@ -25,6 +25,8 @@ pub const Socket = @import("socket.zig").Socket;
 
 pub const os_socket = @import("os_socket.zig");
 
+pub const os_process = @import("os_process.zig");
+
 pub const Error = error{
     AddressInUse,
     ConnectionClosed,
@@ -1049,6 +1051,7 @@ test {
     _ = @import("blocking_tcp.zig");
     _ = @import("socket.zig");
     _ = @import("os_socket.zig");
+    _ = @import("os_process.zig");
 }
 
 test "a socket pair carries bytes and makes only the chosen end non-blocking" {
