@@ -293,13 +293,7 @@ pub fn tryReadFrame(allocator: std.mem.Allocator, fd: linux.fd_t) IoError!?Frame
 
 /// Whether `fd` has something to read within `timeout_ms`. Supervisor only.
 pub fn readable(fd: linux.fd_t, timeout_ms: i32) IoError!bool {
-    var fds = [_]linux.pollfd{.{ .fd = fd, .events = linux.POLL.IN, .revents = 0 }};
-    const rc = linux.poll(&fds, 1, timeout_ms);
-    return switch (linux.errno(rc)) {
-        .SUCCESS => rc > 0,
-        .INTR => false,
-        else => error.Io,
-    };
+    return uv.os_socket.wait(fd, .readable, timeout_ms) catch error.Io;
 }
 
 /// The supervisor's write: the socket is non-blocking, a dead peer is an
@@ -311,7 +305,7 @@ pub fn sendAll(fd: linux.fd_t, data: []const u8, deadline_ns: u64) IoError!void 
         written += uv.os_socket.sendNow(fd, data[written..]) catch |err| switch (err) {
             error.Interrupted => continue,
             error.WouldBlock => {
-                try waitReady(fd, linux.POLL.OUT, deadline_ns);
+                try waitReady(fd, .writable, deadline_ns);
                 continue;
             },
             error.SendFailed => return error.Io,
@@ -346,7 +340,7 @@ fn readExact(fd: linux.fd_t, buffer: []u8, deadline_ns: ?u64) IoError!void {
     var filled: usize = 0;
     var waits: u5 = 0;
     while (filled < buffer.len) {
-        if (deadline_ns) |deadline| try waitReady(fd, linux.POLL.IN, deadline);
+        if (deadline_ns) |deadline| try waitReady(fd, .readable, deadline);
         const rc = linux.read(fd, buffer[filled..].ptr, buffer.len - filled);
         switch (linux.errno(rc)) {
             .SUCCESS => {
@@ -361,19 +355,14 @@ fn readExact(fd: linux.fd_t, buffer: []u8, deadline_ns: ?u64) IoError!void {
     }
 }
 
-fn waitReady(fd: linux.fd_t, events: i16, deadline_ns: u64) IoError!void {
+fn waitReady(fd: linux.fd_t, readiness: uv.os_socket.Readiness, deadline_ns: u64) IoError!void {
     while (true) {
         const now = monotonicNs();
         if (now >= deadline_ns) return error.Timeout;
         const remaining_ms = @min((deadline_ns - now + std.time.ns_per_ms - 1) / std.time.ns_per_ms, std.math.maxInt(i32));
-        var fds = [_]linux.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
-        const rc = linux.poll(&fds, 1, @intCast(remaining_ms));
-        switch (linux.errno(rc)) {
-            // Readiness or a hangup: the read or write that follows reports which.
-            .SUCCESS => if (rc > 0) return,
-            .INTR => {},
-            else => return error.Io,
-        }
+        // Readiness or a hangup: the read or write that follows reports
+        // which. A timeout or a signal checks the deadline again.
+        if (uv.os_socket.wait(fd, readiness, @intCast(remaining_ms)) catch return error.Io) return;
     }
 }
 

@@ -81,6 +81,32 @@ pub fn sendNow(fd: Descriptor, bytes: []const u8) SendError!usize {
     };
 }
 
+pub const Readiness = enum { readable, writable };
+
+/// Waits up to `timeout_ms` (negative: without a limit) until `fd` is
+/// `readiness` or hung up: true then, false on a timeout or a signal. The
+/// read or write that follows tells readiness from a hangup.
+pub fn wait(fd: Descriptor, readiness: Readiness, timeout_ms: i32) error{PollFailed}!bool {
+    const events: i16 = switch (readiness) {
+        .readable => c.POLL.IN,
+        .writable => c.POLL.OUT,
+    };
+    var fds = [_]c.pollfd{.{ .fd = fd, .events = events, .revents = 0 }};
+    const rc = c.poll(&fds, 1, timeout_ms);
+    if (rc >= 0) return rc > 0;
+    return switch (c.errno(rc)) {
+        .INTR => false,
+        else => error.PollFailed,
+    };
+}
+
+/// Clears close-on-exec on `fd`, so a program that `execve` starts
+/// inherits it. Only async-signal-safe calls: a child may call it between
+/// `fork` and `execve`. False on a failure.
+pub fn inheritOnExec(fd: Descriptor) bool {
+    return c.fcntl(fd, c.F.SETFD, @as(c_int, 0)) == 0;
+}
+
 /// What a descriptor is: whether it is a datagram socket, and its bound
 /// address (`family` tells IPv4, IPv6 or Unix).
 pub const Inspection = struct {
@@ -191,6 +217,28 @@ test "sendNow reports a full buffer and a gone peer" {
     };
     _ = c.close(pair[1]);
     try testing.expectError(error.SendFailed, sendNow(pair[0], "late"));
+}
+
+test "wait sees a readable socket, a timeout and a hangup" {
+    var pair: [2]c.fd_t = undefined;
+    try testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF.UNIX, c.SOCK.STREAM | c.SOCK.CLOEXEC, 0, &pair));
+    defer _ = c.close(pair[0]);
+    try testing.expect(!try wait(pair[0], .readable, 0));
+    try testing.expect(try wait(pair[0], .writable, 0));
+    _ = try sendNow(pair[1], "x");
+    try testing.expect(try wait(pair[0], .readable, 1_000));
+    _ = c.close(pair[1]);
+    try testing.expect(try wait(pair[0], .readable, 1_000));
+}
+
+test "inheritOnExec clears close-on-exec" {
+    var failure: Failure = undefined;
+    const fd = openTcp(&failure) orelse return error.TestUnexpectedResult;
+    defer _ = c.close(fd);
+    try testing.expect(c.fcntl(fd, c.F.GETFD) & c.FD_CLOEXEC != 0);
+    try testing.expect(inheritOnExec(fd));
+    try testing.expectEqual(@as(c_int, 0), c.fcntl(fd, c.F.GETFD) & c.FD_CLOEXEC);
+    try testing.expect(!inheritOnExec(-1));
 }
 
 test "inspect names the call that failed" {

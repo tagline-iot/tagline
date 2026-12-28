@@ -502,7 +502,7 @@ fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool)
         }
         if (child_end == child_mod.socket_fd) {
             // dup2 onto itself keeps close-on-exec set.
-            if (linux.errno(linux.fcntl(child_end, linux.F.SETFD, 0)) != .SUCCESS) linux.exit_group(127);
+            if (!uv.os_socket.inheritOnExec(child_end)) linux.exit_group(127);
         } else if (linux.errno(linux.dup2(child_end, child_mod.socket_fd)) != .SUCCESS) linux.exit_group(127);
         // The parent may ignore SIGPIPE, and an ignored signal stays
         // ignored across execve: give the sandbox the default.
