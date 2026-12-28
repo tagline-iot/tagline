@@ -49,8 +49,6 @@ pub const Listener = struct {
         loop: uv_mod.Loop,
         address: [:0]const u8,
         port: u16,
-        tls_cert_path: ?[:0]const u8,
-        tls_key_path: ?[:0]const u8,
         comptime on_data: fn (*Connection, i64, []const u8) void,
     ) !*Listener {
         const Accept = struct {
@@ -74,7 +72,7 @@ pub const Listener = struct {
 
         self.* = .{
             .allocator = allocator,
-            .listener = try uv_mod.listenIp4Tls(loop, address, port, 128, tls_cert_path, tls_key_path, Accept.call),
+            .listener = try uv_mod.listenIp4(loop, address, port, 128, Accept.call),
         };
         self.listener.setData(self);
         return self;
@@ -115,16 +113,7 @@ fn testOnData(_: *Connection, _: i64, _: []const u8) void {}
 
 test "TCP listener binds and closes" {
     const loop = try uv_mod.Loop.default();
-    const listener = try Listener.init(std.testing.allocator, loop, "127.0.0.1", 0, null, null, testOnData);
+    const listener = try Listener.init(std.testing.allocator, loop, "127.0.0.1", 0, testOnData);
     listener.deinit();
     try loop.run(.nowait);
-}
-
-test "TLS listener rejects missing certificate files before binding" {
-    const loop = try uv_mod.Loop.default();
-    const expected_error = if (uv_mod.tlsAvailable()) error.Unexpected else error.TlsUnavailable;
-    try std.testing.expectError(
-        expected_error,
-        Listener.init(std.testing.allocator, loop, "127.0.0.1", 0, "missing.crt", "missing.key", testOnData),
-    );
 }

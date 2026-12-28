@@ -38,7 +38,7 @@ pub const Listener = struct {
         var text: [16]u8 = undefined;
         const host = std.fmt.bufPrintSentinel(&text, "{d}.{d}.{d}.{d}", .{ ip[0], ip[1], ip[2], ip[3] }, 0) catch unreachable;
         self.* = .{ .gpa = gpa, .render = render, .tcp = undefined };
-        self.tcp = try tcp.Listener.init(gpa, loop, host, endpoint.port, null, null, onData);
+        self.tcp = try tcp.Listener.init(gpa, loop, host, endpoint.port, onData);
         self.tcp.data = self;
     }
 

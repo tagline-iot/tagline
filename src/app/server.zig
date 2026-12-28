@@ -6,7 +6,6 @@ const mqtt_outbox_mod = @import("outbox/mqtt.zig");
 const relay_mod = @import("outbox/relay.zig");
 const functions = @import("functions");
 const functions_service_mod = @import("functions/service.zig");
-const tcp_mod = @import("../lib/tcp.zig");
 const routes_mod = @import("http/routes.zig");
 const uv_mod = @import("uv");
 const UvRuntime = @import("uv").runtime.Runtime;
