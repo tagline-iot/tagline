@@ -33,19 +33,17 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     sqlite_c.addIncludePath(sqlite_dep.path("."));
-    const sqlite_c_module = b.addModule("sqlite3_c", .{
-        .root_source_file = sqlite_c.getOutput(),
-        .target = target,
-        .optimize = optimize,
-    });
+    // The translated header is private: only this package calls SQLite's C
+    // API. Everything else uses the `dbstore` module.
+    const sqlite_c_module = sqlite_c.createModule();
 
-    const sqlite = b.addModule("sqlite", .{
+    const dbstore = b.addModule("dbstore", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
-    sqlite.addImport("sqlite3_c", sqlite_c_module);
+    dbstore.addImport("sqlite3_c", sqlite_c_module);
 
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
@@ -55,6 +53,6 @@ pub fn build(b: *std.Build) void {
     }) });
     tests.root_module.addImport("sqlite3_c", sqlite_c_module);
     tests.root_module.linkLibrary(sqlite_lib);
-    const test_step = b.step("test", "Run the shared SQLite layer tests");
+    const test_step = b.step("test", "Run the dbstore tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
 }

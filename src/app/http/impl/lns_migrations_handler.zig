@@ -1,7 +1,7 @@
 //! Secure intake for Tagline LNS migration bundles. Upload parts are staged
 //! with private permissions; the native migration runner consumes pending jobs.
 const std = @import("std");
-const sqlite = @import("sqlite");
+const dbstore = @import("dbstore");
 const context_mod = @import("../../../lib/http/context.zig");
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
@@ -26,7 +26,7 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     defer ctx.allocator.free(source_path);
     const source_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{source_path}, 0);
     defer ctx.allocator.free(source_z);
-    var source = sqlite.Connection.open(source_z) catch return ctx.res.setJsonStatus(.not_found, .{ .@"error" = "lns_database_not_found", .message = "The requested LNS database is not available" });
+    var source = dbstore.Connection.open(source_z) catch return ctx.res.setJsonStatus(.not_found, .{ .@"error" = "lns_database_not_found", .message = "The requested LNS database is not available" });
     defer source.close() catch {};
     source.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;") catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_database_unavailable", .message = "Could not prepare the source database for backup" });
     source.setBusyTimeout(5_000) catch {};
@@ -48,7 +48,7 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     defer if (!transferred) unlinkPath(ctx.allocator, snapshot_path);
     const snapshot_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{snapshot_path}, 0);
     defer ctx.allocator.free(snapshot_z);
-    var snapshot = sqlite.Connection.open(snapshot_z) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create the database backup" });
+    var snapshot = dbstore.Connection.open(snapshot_z) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create the database backup" });
     defer snapshot.close() catch {};
     snapshot.copyFrom(source) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create a consistent SQLite backup" });
     try ctx.res.setTemporaryFile(snapshot_path, "application/vnd.sqlite3");

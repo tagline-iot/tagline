@@ -18,10 +18,9 @@
 //! same function the query builder uses, so SQLite can match the two.
 
 const std = @import("std");
-const sqlite = @import("sqlite");
+const dbstore = @import("dbstore");
 const root = @import("root.zig");
 
-const c = sqlite.c;
 const Store = root.Store;
 const Transaction = root.Transaction;
 
@@ -243,7 +242,7 @@ pub fn writeIn(tx: *Transaction, op: WriteOp, limits: Limits) Error!?Write {
 }
 
 /// `tenant` is the outbox tenant for link action events.
-fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits, tenant: ?[]const u8) Error!?Write {
+fn applyWrite(conn: dbstore.Connection, op: WriteOp, limits: Limits, tenant: ?[]const u8) Error!?Write {
     const now = nowMs();
     switch (op) {
         .create => |create| {
@@ -309,7 +308,7 @@ fn applyWrite(conn: sqlite.Connection, op: WriteOp, limits: Limits, tenant: ?[]c
     }
 }
 
-fn checkObject(conn: sqlite.Connection, json: []const u8, limits: Limits) Error!void {
+fn checkObject(conn: dbstore.Connection, json: []const u8, limits: Limits) Error!void {
     if (json.len > limits.max_document_bytes) return error.DocumentTooLarge;
     // json_type raises on malformed input, so it only runs on valid JSON.
     const statement = try conn.prepare("SELECT CASE WHEN json_valid(?1) THEN json_type(?1) = 'object' ELSE 0 END;");
@@ -318,7 +317,7 @@ fn checkObject(conn: sqlite.Connection, json: []const u8, limits: Limits) Error!
     if (!try statement.next() or statement.readInt64(0) != 1) return error.InvalidDocument;
 }
 
-fn currentVersion(conn: sqlite.Connection, collection: []const u8, id: []const u8) Error!?i64 {
+fn currentVersion(conn: dbstore.Connection, collection: []const u8, id: []const u8) Error!?i64 {
     const statement = try conn.prepare("SELECT version FROM documents WHERE collection = ?1 AND id = ?2;");
     defer statement.deinit();
     try statement.bindText(1, collection);
@@ -327,7 +326,7 @@ fn currentVersion(conn: sqlite.Connection, collection: []const u8, id: []const u
     return statement.readInt64(0);
 }
 
-fn insertDocument(conn: sqlite.Connection, collection: []const u8, id: []const u8, data: []const u8, now: i64) Error!void {
+fn insertDocument(conn: dbstore.Connection, collection: []const u8, id: []const u8, data: []const u8, now: i64) Error!void {
     const statement = try conn.prepare("INSERT INTO documents(collection, id, data, version, created_at_ms, updated_at_ms) VALUES (?1, ?2, jsonb(?3), 1, ?4, ?4);");
     defer statement.deinit();
     try statement.bindText(1, collection);
@@ -337,7 +336,7 @@ fn insertDocument(conn: sqlite.Connection, collection: []const u8, id: []const u
     statement.run() catch |err| return if (err == error.Constraint) error.DuplicateKey else err;
 }
 
-fn replaceDocument(conn: sqlite.Connection, collection: []const u8, id: []const u8, data: []const u8, version: i64, now: i64) Error!void {
+fn replaceDocument(conn: dbstore.Connection, collection: []const u8, id: []const u8, data: []const u8, version: i64, now: i64) Error!void {
     const statement = try conn.prepare("UPDATE documents SET data = jsonb(?3), version = ?4, updated_at_ms = ?5 WHERE collection = ?1 AND id = ?2;");
     defer statement.deinit();
     try statement.bindText(1, collection);
@@ -349,7 +348,7 @@ fn replaceDocument(conn: sqlite.Connection, collection: []const u8, id: []const 
 }
 
 /// Insert the change row; the post-image is copied from the document row.
-fn recordChange(conn: sqlite.Connection, collection: []const u8, id: []const u8, op: ChangeOp, version: i64, now: i64) Error!Write {
+fn recordChange(conn: dbstore.Connection, collection: []const u8, id: []const u8, op: ChangeOp, version: i64, now: i64) Error!Write {
     const statement = try conn.prepare(
         "INSERT INTO changes(collection, id, op, version, data, committed_at_ms) " ++
             "VALUES (?1, ?2, ?3, ?4, (SELECT data FROM documents WHERE collection = ?1 AND id = ?2), ?5);",
@@ -398,7 +397,7 @@ pub fn getMany(store: *Store, allocator: std.mem.Allocator, collection: []const 
 
 /// Read `ids` (valid, at most the batch limit) into `documents`, one slot
 /// per id, with one statement.
-fn readBatch(conn: sqlite.Connection, allocator: std.mem.Allocator, collection: []const u8, ids: []const []const u8, documents: []?Document) Error!void {
+fn readBatch(conn: dbstore.Connection, allocator: std.mem.Allocator, collection: []const u8, ids: []const []const u8, documents: []?Document) Error!void {
     var sql: std.ArrayList(u8) = .empty;
     defer sql.deinit(allocator);
     try sql.appendSlice(allocator, "SELECT id, json(data), version, created_at_ms, updated_at_ms FROM documents WHERE collection = ?1 AND id IN (");
@@ -463,11 +462,11 @@ fn validateIncludesShape(include: []const Include, limits: Limits) Error!void {
 /// A read transaction, so a document and its references are one snapshot;
 /// nothing when a transaction is already open on the connection.
 const Snapshot = struct {
-    conn: sqlite.Connection,
+    conn: dbstore.Connection,
     began: bool,
 
-    fn begin(conn: sqlite.Connection) Error!Snapshot {
-        if (c.sqlite3_get_autocommit(conn.handle) == 0) return .{ .conn = conn, .began = false };
+    fn begin(conn: dbstore.Connection) Error!Snapshot {
+        if (conn.inTransaction()) return .{ .conn = conn, .began = false };
         try conn.exec("BEGIN;");
         return .{ .conn = conn, .began = true };
     }
@@ -482,7 +481,7 @@ const Snapshot = struct {
 /// The documents the `include` fields of `documents` name, grouped by
 /// collection. Ids that are not strings or not valid are skipped, as are
 /// documents that do not exist.
-fn resolveIncludes(conn: sqlite.Connection, allocator: std.mem.Allocator, documents: []const Document, include: []const Include, limits: Limits) Error![]Included {
+fn resolveIncludes(conn: dbstore.Connection, allocator: std.mem.Allocator, documents: []const Document, include: []const Include, limits: Limits) Error![]Included {
     var arena_state = std.heap.ArenaAllocator.init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -653,7 +652,7 @@ fn cloneDocument(allocator: std.mem.Allocator, document: Document) error{OutOfMe
     };
 }
 
-fn readDocument(allocator: std.mem.Allocator, statement: sqlite.Statement) Error!Document {
+fn readDocument(allocator: std.mem.Allocator, statement: dbstore.Statement) Error!Document {
     const id = try allocator.dupe(u8, statement.readText(0) orelse "");
     errdefer allocator.free(id);
     const data = try allocator.dupe(u8, statement.readText(1) orelse "{}");
@@ -676,7 +675,7 @@ pub const Scalar = union(enum) {
     float: f64,
     string: []const u8,
 
-    fn bind(self: Scalar, statement: sqlite.Statement, index: usize) Error!void {
+    fn bind(self: Scalar, statement: dbstore.Statement, index: usize) Error!void {
         switch (self) {
             .null => try statement.bindNull(index),
             // json_extract yields 1 and 0 for true and false.
@@ -855,8 +854,8 @@ pub fn query(store: *Store, allocator: std.mem.Allocator, collection: []const u8
     for (binds.items, 1..) |value, index| try value.bind(statement, index);
 
     var budget = Budget{ .remaining = limits.max_query_steps };
-    c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
-    defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
+    conn.setProgressHandler(Budget.granularity, Budget.check, &budget);
+    defer conn.setProgressHandler(0, null, null);
 
     var documents: std.ArrayList(Document) = .empty;
     errdefer {
@@ -904,7 +903,7 @@ const Budget = struct {
     }
 };
 
-fn orderValue(arena: std.mem.Allocator, statement: sqlite.Statement, column: usize) Error!Scalar {
+fn orderValue(arena: std.mem.Allocator, statement: dbstore.Statement, column: usize) Error!Scalar {
     return switch (statement.columnType(column)) {
         .integer => .{ .integer = statement.readInt64(column) },
         .float => .{ .float = statement.readDouble(column) },
@@ -1165,7 +1164,7 @@ pub fn ensureIndex(tx: *Transaction, collection: []const u8, field: []const u8, 
     };
 }
 
-fn ensureIndexIn(conn: sqlite.Connection, collection: []const u8, field: []const u8) Error!void {
+fn ensureIndexIn(conn: dbstore.Connection, collection: []const u8, field: []const u8) Error!void {
     var buffer: [1024]u8 = undefined;
     var fixed = std.heap.FixedBufferAllocator.init(&buffer);
     const allocator = fixed.allocator();
@@ -1197,7 +1196,7 @@ pub fn dropIndex(tx: *Transaction, collection: []const u8, field: []const u8, li
     };
 }
 
-fn dropIndexIn(conn: sqlite.Connection, collection: []const u8, field: []const u8) Error!bool {
+fn dropIndexIn(conn: dbstore.Connection, collection: []const u8, field: []const u8) Error!bool {
     if (!try isIndexed(conn, collection, field)) return false;
     var buffer: [512]u8 = undefined;
     const ddl = std.fmt.bufPrint(&buffer, "DROP INDEX IF EXISTS \"docidx:{s}:{s}\";", .{ collection, field }) catch return error.InvalidField;
@@ -1253,7 +1252,7 @@ pub fn ensureLink(tx: *Transaction, collection: []const u8, field: []const u8, t
     };
 }
 
-fn ensureLinkIn(conn: sqlite.Connection, collection: []const u8, field: []const u8, target: []const u8, on_delete: OnDelete) Error!void {
+fn ensureLinkIn(conn: dbstore.Connection, collection: []const u8, field: []const u8, target: []const u8, on_delete: OnDelete) Error!void {
     try ensureIndexIn(conn, collection, field);
     const statement = try conn.prepare("INSERT INTO document_links(collection, field, target, on_delete) VALUES (?1, ?2, ?3, ?4) " ++
         "ON CONFLICT(collection, field) DO UPDATE SET target = excluded.target, on_delete = excluded.on_delete;");
@@ -1269,14 +1268,14 @@ fn ensureLinkIn(conn: sqlite.Connection, collection: []const u8, field: []const 
 /// ADR-0015: a cascade deletes from the source collections of `cascade`
 /// links, whatever the chain that led there; none of them may be the
 /// target of a `restrict` link, or a batch could meet a refusal.
-fn cascadeMeetsRestrict(conn: sqlite.Connection) Error!bool {
+fn cascadeMeetsRestrict(conn: dbstore.Connection) Error!bool {
     const statement = try conn.prepare("SELECT 1 FROM document_links AS r WHERE r.on_delete = 'restrict' AND r.target IN " ++
         "(SELECT c.collection FROM document_links AS c WHERE c.on_delete = 'cascade') LIMIT 1;");
     defer statement.deinit();
     return statement.next();
 }
 
-fn hasLinkActions(conn: sqlite.Connection, collection: []const u8) Error!bool {
+fn hasLinkActions(conn: dbstore.Connection, collection: []const u8) Error!bool {
     const statement = try conn.prepare("SELECT 1 FROM document_links WHERE target = ?1 AND on_delete IN ('nullify', 'cascade') LIMIT 1;");
     defer statement.deinit();
     try statement.bindText(1, collection);
@@ -1331,7 +1330,7 @@ pub fn freeLinks(allocator: std.mem.Allocator, links: []Link) void {
     allocator.free(links);
 }
 
-fn readLink(allocator: std.mem.Allocator, statement: sqlite.Statement) Error!Link {
+fn readLink(allocator: std.mem.Allocator, statement: dbstore.Statement) Error!Link {
     const collection = try allocator.dupe(u8, statement.readText(0) orelse "");
     errdefer allocator.free(collection);
     const field = try allocator.dupe(u8, statement.readText(1) orelse "");
@@ -1373,7 +1372,7 @@ pub fn referencedBy(store: *Store, allocator: std.mem.Allocator, collection: []c
 /// document that refers to itself does not count. The string case is an
 /// index lookup; the array case reads the referring collection's documents
 /// whose field is an array, within the query step budget.
-fn findReference(conn: sqlite.Connection, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, limits: Limits) Error!?Reference {
+fn findReference(conn: dbstore.Connection, allocator: std.mem.Allocator, collection: []const u8, id: []const u8, limits: Limits) Error!?Reference {
     const links = try conn.prepare("SELECT collection, field FROM document_links WHERE target = ?1 AND on_delete = 'restrict' ORDER BY collection, field;");
     defer links.deinit();
     try links.bindText(1, collection);
@@ -1385,8 +1384,8 @@ fn findReference(conn: sqlite.Connection, allocator: std.mem.Allocator, collecti
         const statement = try prepareReferrers(conn, fixed.allocator(), from, field, collection, id, 1);
         defer statement.deinit();
         var budget = Budget{ .remaining = limits.max_query_steps };
-        c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
-        defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
+        conn.setProgressHandler(Budget.granularity, Budget.check, &budget);
+        defer conn.setProgressHandler(0, null, null);
         const found = statement.next() catch |err| {
             if (budget.exceeded) return error.QueryTooExpensive;
             return err;
@@ -1404,7 +1403,7 @@ fn findReference(conn: sqlite.Connection, allocator: std.mem.Allocator, collecti
 /// The ids of documents of `from` whose `field` refers to `collection`/`id`,
 /// at most `limit`: a string field holding the id (an index search) or an
 /// array holding it. A document does not refer to itself.
-fn prepareReferrers(conn: sqlite.Connection, scratch: std.mem.Allocator, from: []const u8, field: []const u8, collection: []const u8, id: []const u8, limit: usize) Error!sqlite.Statement {
+fn prepareReferrers(conn: dbstore.Connection, scratch: std.mem.Allocator, from: []const u8, field: []const u8, collection: []const u8, id: []const u8, limit: usize) Error!dbstore.Statement {
     // The literal collection and the shared field expression, so the
     // partial index on the field matches.
     var sql: std.ArrayList(u8) = .empty;
@@ -1456,7 +1455,7 @@ pub const LinkEvent = struct {
     }
 };
 
-fn enqueueLinkActions(conn: sqlite.Connection, tenant: []const u8, event: LinkEvent, now: i64) Error!void {
+fn enqueueLinkActions(conn: dbstore.Connection, tenant: []const u8, event: LinkEvent, now: i64) Error!void {
     var buffer: [1024]u8 = undefined;
     var memory = std.heap.BufferFirstAllocator.init(&buffer, std.heap.page_allocator);
     const allocator = memory.allocator();
@@ -1500,7 +1499,7 @@ pub fn applyLinkActions(tx: *Transaction, event: LinkEvent, max_writes: usize, l
     };
 }
 
-fn applyLinkActionsIn(conn: sqlite.Connection, tenant: ?[]const u8, event: LinkEvent, max_writes: usize, limits: Limits) Error!LinkBatch {
+fn applyLinkActionsIn(conn: dbstore.Connection, tenant: ?[]const u8, event: LinkEvent, max_writes: usize, limits: Limits) Error!LinkBatch {
     var batch: LinkBatch = .{};
     if (try currentVersion(conn, event.collection, event.id) != null) {
         batch.recreated = true;
@@ -1556,12 +1555,12 @@ fn applyLinkActionsIn(conn: sqlite.Connection, tenant: ?[]const u8, event: LinkE
     return batch;
 }
 
-fn referrerIds(conn: sqlite.Connection, arena: std.mem.Allocator, from: []const u8, field: []const u8, event: LinkEvent, limit: usize, limits: Limits) Error![]const []const u8 {
+fn referrerIds(conn: dbstore.Connection, arena: std.mem.Allocator, from: []const u8, field: []const u8, event: LinkEvent, limit: usize, limits: Limits) Error![]const []const u8 {
     const statement = try prepareReferrers(conn, arena, from, field, event.collection, event.id, limit);
     defer statement.deinit();
     var budget = Budget{ .remaining = limits.max_query_steps };
-    c.sqlite3_progress_handler(conn.handle, Budget.granularity, Budget.check, &budget);
-    defer c.sqlite3_progress_handler(conn.handle, 0, null, null);
+    conn.setProgressHandler(Budget.granularity, Budget.check, &budget);
+    defer conn.setProgressHandler(0, null, null);
     var ids: std.ArrayList([]const u8) = .empty;
     while (statement.next() catch |err| {
         if (budget.exceeded) return error.QueryTooExpensive;
@@ -1578,7 +1577,7 @@ fn referrerIds(conn: sqlite.Connection, arena: std.mem.Allocator, from: []const 
 
 /// Set `field` to null when it holds `target_id`, or remove `target_id`
 /// from it when it is an array, as a versioned update with a change row.
-fn nullifyReference(conn: sqlite.Connection, collection: []const u8, id: []const u8, field: []const u8, target_id: []const u8, now: i64) Error!void {
+fn nullifyReference(conn: dbstore.Connection, collection: []const u8, id: []const u8, field: []const u8, target_id: []const u8, now: i64) Error!void {
     const current = (try currentVersion(conn, collection, id)) orelse return;
     var path_buffer: [512]u8 = undefined;
     const path = std.fmt.bufPrint(&path_buffer, "$.{s}", .{field}) catch return error.InvalidField;
@@ -1651,7 +1650,7 @@ pub fn freeStrings(allocator: std.mem.Allocator, strings: []const []u8) void {
     allocator.free(strings);
 }
 
-fn isIndexed(conn: sqlite.Connection, collection: []const u8, field: []const u8) Error!bool {
+fn isIndexed(conn: dbstore.Connection, collection: []const u8, field: []const u8) Error!bool {
     const statement = try conn.prepare("SELECT 1 FROM document_indexes WHERE collection = ?1 AND field = ?2;");
     defer statement.deinit();
     try statement.bindText(1, collection);
@@ -1746,14 +1745,14 @@ pub fn headSeq(store: *Store) Error!i64 {
     return headIn(locked.conn);
 }
 
-fn headIn(conn: sqlite.Connection) Error!i64 {
+fn headIn(conn: dbstore.Connection) Error!i64 {
     const statement = try conn.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'changes';");
     defer statement.deinit();
     if (!try statement.next()) return 0;
     return statement.readInt64(0);
 }
 
-fn prunedThrough(conn: sqlite.Connection) Error!i64 {
+fn prunedThrough(conn: dbstore.Connection) Error!i64 {
     const statement = try conn.prepare("SELECT pruned_through FROM change_feed_state WHERE id = 1;");
     defer statement.deinit();
     if (!try statement.next()) return 0;
@@ -1783,7 +1782,7 @@ pub fn setCursor(tx: *Transaction, consumer: []const u8, seq: i64) Error!void {
     };
 }
 
-fn setCursorIn(conn: sqlite.Connection, consumer: []const u8, seq: i64) Error!void {
+fn setCursorIn(conn: dbstore.Connection, consumer: []const u8, seq: i64) Error!void {
     const statement = try conn.prepare("INSERT INTO change_cursors(consumer, seq) VALUES (?1, ?2) ON CONFLICT(consumer) DO UPDATE SET seq = excluded.seq;");
     defer statement.deinit();
     try statement.bindText(1, consumer);
@@ -1845,7 +1844,7 @@ pub fn prune(store: *Store, retention: Retention, now_ms: i64) Error!PruneResult
     return result;
 }
 
-fn pruneIn(conn: sqlite.Connection, retention: Retention, now_ms: i64) Error!PruneResult {
+fn pruneIn(conn: dbstore.Connection, retention: Retention, now_ms: i64) Error!PruneResult {
     const head = try headIn(conn);
     const previous = try prunedThrough(conn);
     var cutoff: i64 = 0;

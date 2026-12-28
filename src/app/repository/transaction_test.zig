@@ -130,7 +130,7 @@ test "attached KV store close preserves the owning SQLite connection" {
     var database = try sqlite.create(std.testing.allocator, path);
     defer database.destroy();
 
-    var store = try db_mod.KvStore.openWithHandle(std.testing.allocator, database.rawHandle(), &.{}, false);
+    var store = try db_mod.KvStore.openWithConnection(std.testing.allocator, database.connection(), &.{}, false);
     store.close();
 
     const check = try database.prepare("SELECT COUNT(*) FROM kvstore_records;");

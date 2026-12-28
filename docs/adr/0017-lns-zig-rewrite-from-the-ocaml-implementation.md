@@ -34,7 +34,7 @@ We will rewrite the LNS from the OCaml implementation, not from Lua.
   decisions D1–D8 and the file map `MODULES.tsv` govern layout, libraries and
   order. The tiers in `MODULES.tsv` replace the Z0–Z8 queue as the order of
   work; code already written under that queue is merge material (PORTING §3).
-- Persistence goes through the shared `sqlite` package, as kvstore does. The
+- Persistence goes through the shared `dbstore` package, as kvstore does. The
   LNS keeps its own database files and schema so that databases written by the
   OCaml build and the Zig build open in either (rollback).
 - Kept from ADR-0004: the storage, outbox, actor, join-isolation, codec and

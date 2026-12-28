@@ -1,6 +1,5 @@
 const std = @import("std");
-const sqlite = @import("sqlite");
-const c = sqlite.c;
+const dbstore = @import("dbstore");
 
 pub const package_name = "zig-kvstore";
 pub const package_version = "0.1.0";
@@ -152,7 +151,7 @@ pub const OutboxRecord = struct {
 };
 
 const StoreState = struct {
-    conn: ?sqlite.Connection,
+    conn: ?dbstore.Connection,
     owns_db: bool,
 };
 
@@ -176,13 +175,13 @@ pub const Store = struct {
         return openWithFaultHook(allocator, path, migrations, null, null);
     }
 
-    /// Attach the KV engine to an already-open SQLite connection. The caller
+    /// Attach the KV engine to an already-open connection. The caller
     /// retains ownership of the connection and must keep it alive until this
     /// store is closed. `create_outbox` is false for application compositions
     /// whose migration registry owns the outbox schema.
-    pub fn openWithHandle(
+    pub fn openWithConnection(
         allocator: std.mem.Allocator,
-        db: *sqlite.c.sqlite3,
+        conn: dbstore.Connection,
         migrations: []const Migration,
         create_outbox: bool,
     ) Error!Store {
@@ -190,7 +189,7 @@ pub const Store = struct {
         defer allocator.free(ordered_migrations);
 
         const state = allocator.create(StoreState) catch return error.Sqlite;
-        state.* = .{ .conn = sqlite.Connection.borrow(db), .owns_db = false };
+        state.* = .{ .conn = conn, .owns_db = false };
         var store = Store{ .allocator = allocator, .state = state };
         errdefer store.close();
         try store.initialize(create_outbox);
@@ -198,30 +197,30 @@ pub const Store = struct {
         return store;
     }
 
-    pub fn openWithHandleAndAccess(
+    pub fn openWithConnectionAndAccess(
         allocator: std.mem.Allocator,
-        db: *sqlite.c.sqlite3,
+        conn: dbstore.Connection,
         migrations: []const Migration,
         create_outbox: bool,
         access: Access,
     ) Error!Store {
-        var store = try openWithHandle(allocator, db, migrations, create_outbox);
+        var store = try openWithConnection(allocator, conn, migrations, create_outbox);
         store.access = access;
         // Initialization has already completed; subsequent operations use
         // the owner's serialization boundary.
         return store;
     }
 
-    /// Attach the KV engine to a shared `sqlite.Db`. Every store operation
+    /// Attach the KV engine to a shared `dbstore.Db`. Every store operation
     /// holds the Db's lock, so the store and the Db's other users never
     /// interleave statements on the connection. The Db must outlive the store.
     pub fn openShared(
         allocator: std.mem.Allocator,
-        db: *sqlite.Db,
+        db: *dbstore.Db,
         migrations: []const Migration,
         create_outbox: bool,
     ) Error!Store {
-        return openWithHandleAndAccess(allocator, db.rawHandle(), migrations, create_outbox, .{
+        return openWithConnectionAndAccess(allocator, db.connection(), migrations, create_outbox, .{
             .context = db,
             .lock = lockSharedDb,
             .unlock = unlockSharedDb,
@@ -229,12 +228,12 @@ pub const Store = struct {
     }
 
     fn lockSharedDb(context: ?*anyopaque) void {
-        const db: *sqlite.Db = @ptrCast(@alignCast(context.?));
+        const db: *dbstore.Db = @ptrCast(@alignCast(context.?));
         db.lock();
     }
 
     fn unlockSharedDb(context: ?*anyopaque) void {
-        const db: *sqlite.Db = @ptrCast(@alignCast(context.?));
+        const db: *dbstore.Db = @ptrCast(@alignCast(context.?));
         db.unlock();
     }
 
@@ -255,7 +254,7 @@ pub const Store = struct {
         const path_z = allocator.dupeSentinel(u8, path, 0) catch return error.Sqlite;
         defer allocator.free(path_z);
 
-        const conn = sqlite.Connection.open(path_z) catch |err| return switch (err) {
+        const conn = dbstore.Connection.open(path_z) catch |err| return switch (err) {
             error.CantOpen => error.InvalidPath,
             else => |other| other,
         };
@@ -279,7 +278,7 @@ pub const Store = struct {
     pub fn openSnapshot(allocator: std.mem.Allocator, path: []const u8, max_bytes: u64) (Error || error{TooLarge})!Store {
         const path_z = allocator.dupeSentinel(u8, path, 0) catch return error.Sqlite;
         defer allocator.free(path_z);
-        const source = sqlite.Connection.open(path_z) catch |err| return switch (err) {
+        const source = dbstore.Connection.open(path_z) catch |err| return switch (err) {
             error.CantOpen => error.InvalidPath,
             else => |other| other,
         };
@@ -287,7 +286,7 @@ pub const Store = struct {
         try source.setBusyTimeout(busy_timeout_ms);
         if (try source.databaseBytes() > max_bytes) return error.TooLarge;
 
-        const conn = sqlite.Connection.open(":memory:") catch return error.Sqlite;
+        const conn = dbstore.Connection.open(":memory:") catch return error.Sqlite;
         const state = allocator.create(StoreState) catch {
             conn.close() catch {};
             return error.Sqlite;
@@ -315,13 +314,6 @@ pub const Store = struct {
                 self.state = null;
             }
         }
-    }
-
-    /// Returns the underlying connection for a lib-level adapter. Application
-    /// code should use the Store API instead of issuing SQL through this
-    /// handle.
-    pub fn rawHandle(self: *Store) Error!*sqlite.c.sqlite3 {
-        return (try self.connection()).handle;
     }
 
     /// Begin a synchronous transaction on this store's private SQLite
@@ -676,7 +668,7 @@ pub const Store = struct {
     }
 
     pub fn sqliteVersion() [*:0]const u8 {
-        return sqlite.libVersion();
+        return dbstore.libVersion();
     }
 
     fn initialize(self: *Store, create_outbox: bool) Error!void {
@@ -864,7 +856,7 @@ pub const Store = struct {
         }
     }
 
-    fn prepare(self: *Store, sql: []const u8) Error!sqlite.Statement {
+    fn prepare(self: *Store, sql: []const u8) Error!dbstore.Statement {
         return (try self.connection()).prepare(sql);
     }
 
@@ -1015,7 +1007,7 @@ pub const Store = struct {
     pub const Locked = struct {
         store: *Store,
         held: bool,
-        conn: sqlite.Connection,
+        conn: dbstore.Connection,
 
         pub fn release(self: *Locked) void {
             self.store.releaseAccess(self.held);
@@ -1025,16 +1017,11 @@ pub const Store = struct {
 
     /// The store's connection, for lib-level adapters and tests that need
     /// SQL the Store API does not offer.
-    pub fn connection(self: *Store) Error!sqlite.Connection {
+    pub fn connection(self: *Store) Error!dbstore.Connection {
         self.checkThread();
         const opaque_state = self.state orelse return error.Sqlite;
         const state: *StoreState = @ptrCast(@alignCast(opaque_state));
         return state.conn orelse error.Sqlite;
-    }
-
-    /// Kept for in-package tests that inspect pragmas on the raw handle.
-    fn dbHandle(self: *Store) Error!*sqlite.c.sqlite3 {
-        return (try self.connection()).handle;
     }
 };
 
@@ -1050,7 +1037,7 @@ pub const Transaction = struct {
     /// The connection of an active transaction, for package modules that
     /// write with their own statements. On a failure that leaves the
     /// transaction inconsistent they call `abort`.
-    pub fn sqlConnection(self: *Transaction) Error!sqlite.Connection {
+    pub fn sqlConnection(self: *Transaction) Error!dbstore.Connection {
         try self.ensureActive();
         return self.store.connection();
     }
@@ -1198,15 +1185,15 @@ pub const Transaction = struct {
 };
 
 /// Copy a BLOB (or text) column. SQL NULL becomes an empty slice.
-fn copyBlob(allocator: std.mem.Allocator, statement: sqlite.Statement, column: usize) Error![]u8 {
+fn copyBlob(allocator: std.mem.Allocator, statement: dbstore.Statement, column: usize) Error![]u8 {
     return allocator.dupe(u8, statement.readBlob(column) orelse &.{}) catch error.Sqlite;
 }
 
-fn copyText(allocator: std.mem.Allocator, statement: sqlite.Statement, column: usize) Error![]u8 {
+fn copyText(allocator: std.mem.Allocator, statement: dbstore.Statement, column: usize) Error![]u8 {
     return allocator.dupe(u8, statement.readText(column) orelse &.{}) catch error.Sqlite;
 }
 
-fn copyRecord(allocator: std.mem.Allocator, statement: sqlite.Statement) Error!Record {
+fn copyRecord(allocator: std.mem.Allocator, statement: dbstore.Statement) Error!Record {
     const key = try copyText(allocator, statement, 0);
     errdefer allocator.free(key);
     const kind = try copyText(allocator, statement, 1);
@@ -1242,12 +1229,12 @@ fn encodeCounter(value: i64) [8]u8 {
 }
 
 pub fn mapSqliteCode(code: i32) Error {
-    if ((code & 0xff) == sqlite.c.SQLITE_CANTOPEN) return error.InvalidPath;
-    return sqlite.mapCode(code);
+    if (dbstore.ResultCode.primary(code) == .cantopen) return error.InvalidPath;
+    return dbstore.mapCode(code);
 }
 
 pub fn sqliteVersion() [*:0]const u8 {
-    return sqlite.libVersion();
+    return dbstore.libVersion();
 }
 
 fn sortMigrations(migrations: []Migration) void {
@@ -1291,10 +1278,10 @@ test "SQLite pragmas and close/reopen lifecycle" {
     defer std.testing.allocator.free(path);
 
     var store = try Store.open(std.testing.allocator, path, &.{});
-    try expectPragmaText(try store.dbHandle(), "journal_mode", "wal");
-    try std.testing.expectEqual(@as(i64, 2), try pragmaInt(try store.dbHandle(), "synchronous"));
-    try std.testing.expectEqual(@as(i64, 1), try pragmaInt(try store.dbHandle(), "foreign_keys"));
-    try std.testing.expectEqual(@as(i64, busy_timeout_ms), try pragmaInt(try store.dbHandle(), "busy_timeout"));
+    try expectPragmaText(try store.connection(), "journal_mode", "wal");
+    try std.testing.expectEqual(@as(i64, 2), try pragmaInt(try store.connection(), "synchronous"));
+    try std.testing.expectEqual(@as(i64, 1), try pragmaInt(try store.connection(), "foreign_keys"));
+    try std.testing.expectEqual(@as(i64, busy_timeout_ms), try pragmaInt(try store.connection(), "busy_timeout"));
     store.close();
     store.close();
     try std.testing.expectError(error.Sqlite, store.exec("SELECT 1;"));
@@ -1307,10 +1294,10 @@ test "SQLite pragmas and close/reopen lifecycle" {
 
     var reopened = try Store.open(std.testing.allocator, path, &.{});
     defer reopened.close();
-    try expectPragmaText(try reopened.dbHandle(), "journal_mode", "wal");
-    try std.testing.expectEqual(@as(i64, 2), try pragmaInt(try reopened.dbHandle(), "synchronous"));
-    try std.testing.expectEqual(@as(i64, 1), try pragmaInt(try reopened.dbHandle(), "foreign_keys"));
-    try std.testing.expectEqual(@as(i64, busy_timeout_ms), try pragmaInt(try reopened.dbHandle(), "busy_timeout"));
+    try expectPragmaText(try reopened.connection(), "journal_mode", "wal");
+    try std.testing.expectEqual(@as(i64, 2), try pragmaInt(try reopened.connection(), "synchronous"));
+    try std.testing.expectEqual(@as(i64, 1), try pragmaInt(try reopened.connection(), "foreign_keys"));
+    try std.testing.expectEqual(@as(i64, busy_timeout_ms), try pragmaInt(try reopened.connection(), "busy_timeout"));
 }
 
 test "CRUD preserves binary data, overwrite, deletion, and reopen" {
@@ -1686,7 +1673,7 @@ test "migrations are ordered, durable, and rollback on failure" {
         .{ .version = 1, .apply = migrationOne },
     });
     try std.testing.expectEqualSlices(u8, &.{2}, migration_order[0..migration_count]);
-    try std.testing.expectEqual(@as(i64, 2), try migrationVersionCount(try reopened.dbHandle()));
+    try std.testing.expectEqual(@as(i64, 2), try migrationVersionCount(try reopened.connection()));
     reopened.close();
     try std.testing.expectEqual(@as(usize, 1), migration_count);
 
@@ -1703,8 +1690,8 @@ test "migrations are ordered, durable, and rollback on failure" {
         .{ .version = 2, .apply = migrationTwo },
         .{ .version = 3, .apply = migrationFour },
     });
-    try expectTable(try afterFailure.dbHandle(), "third");
-    try std.testing.expectEqual(@as(i64, 3), try migrationVersionCount(try afterFailure.dbHandle()));
+    try expectTable(try afterFailure.connection(), "third");
+    try std.testing.expectEqual(@as(i64, 3), try migrationVersionCount(try afterFailure.connection()));
     afterFailure.close();
 
     migration_count = 0;
@@ -1715,7 +1702,7 @@ test "migrations are ordered, durable, and rollback on failure" {
     });
     defer final.close();
     try std.testing.expectEqual(@as(usize, 0), migration_count);
-    try std.testing.expectEqual(@as(i64, 3), try migrationVersionCount(try final.dbHandle()));
+    try std.testing.expectEqual(@as(i64, 3), try migrationVersionCount(try final.connection()));
 }
 
 test "migration registry rejects zero, duplicate, and gapped versions" {
@@ -1738,12 +1725,12 @@ test "migration registry rejects zero, duplicate, and gapped versions" {
 }
 
 test "SQLite result codes have stable public errors" {
-    try std.testing.expectEqual(error.InvalidPath, mapSqliteCode(c.SQLITE_CANTOPEN));
-    try std.testing.expectEqual(error.Busy, mapSqliteCode(c.SQLITE_BUSY));
-    try std.testing.expectEqual(error.Busy, mapSqliteCode(c.SQLITE_LOCKED));
-    try std.testing.expectEqual(error.Constraint, mapSqliteCode(c.SQLITE_CONSTRAINT));
-    try std.testing.expectEqual(error.Corrupt, mapSqliteCode(c.SQLITE_CORRUPT));
-    try std.testing.expectEqual(error.Sqlite, mapSqliteCode(c.SQLITE_ERROR));
+    try std.testing.expectEqual(error.InvalidPath, mapSqliteCode(dbstore.ResultCode.cantopen.code()));
+    try std.testing.expectEqual(error.Busy, mapSqliteCode(dbstore.ResultCode.busy.code()));
+    try std.testing.expectEqual(error.Busy, mapSqliteCode(dbstore.ResultCode.locked.code()));
+    try std.testing.expectEqual(error.Constraint, mapSqliteCode(dbstore.ResultCode.constraint.code()));
+    try std.testing.expectEqual(error.Corrupt, mapSqliteCode(dbstore.ResultCode.corrupt.code()));
+    try std.testing.expectEqual(error.Sqlite, mapSqliteCode(dbstore.ResultCode.@"error".code()));
 }
 
 test "invalid SQLite paths map to a stable error and do not leak" {
@@ -1753,15 +1740,13 @@ test "invalid SQLite paths map to a stable error and do not leak" {
     );
 }
 
-fn pragmaInt(db: *c.sqlite3, name: []const u8) Error!i64 {
+fn pragmaInt(conn: dbstore.Connection, name: []const u8) Error!i64 {
     var sql_buffer: [64]u8 = undefined;
     const sql = std.fmt.bufPrint(&sql_buffer, "PRAGMA {s};", .{name}) catch return error.Sqlite;
-    var statement: ?*c.sqlite3_stmt = null;
-    const result = c.sqlite3_prepare_v2(db, sql.ptr, @intCast(sql.len), &statement, null);
-    if (result != c.SQLITE_OK) return mapSqliteCode(result);
-    defer _ = c.sqlite3_finalize(statement.?);
-    if (c.sqlite3_step(statement.?) != c.SQLITE_ROW) return error.Sqlite;
-    return c.sqlite3_column_int64(statement.?, 0);
+    const statement = try conn.prepare(sql);
+    defer statement.deinit();
+    if (!try statement.next()) return error.Sqlite;
+    return statement.readInt64(0);
 }
 
 fn testDatabasePath(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
@@ -1773,57 +1758,36 @@ fn testDatabasePath(tmp: *std.testing.TmpDir, name: []const u8) ![]u8 {
 fn createLegacyDatabase(path: []const u8) Error!void {
     const path_z = std.testing.allocator.dupeSentinel(u8, path, 0) catch return error.Sqlite;
     defer std.testing.allocator.free(path_z);
-    var db: ?*c.sqlite3 = null;
-    var result = c.sqlite3_open(path_z.ptr, &db);
-    if (result != c.SQLITE_OK or db == null) {
-        if (db) |opened| _ = c.sqlite3_close(opened);
-        return mapSqliteCode(result);
-    }
-    defer _ = c.sqlite3_close(db.?);
-    const schema = "CREATE TABLE kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID; INSERT INTO kvstore_entries(key, value) VALUES (X'6C6567616379', X'6265666F7265');";
-    var message: [*c]u8 = null;
-    result = c.sqlite3_exec(db.?, schema, null, null, &message);
-    if (message != null) c.sqlite3_free(message);
-    if (result != c.SQLITE_OK) return mapSqliteCode(result);
+    const conn = dbstore.Connection.open(path_z) catch |err| return switch (err) {
+        error.CantOpen => error.InvalidPath,
+        else => |e| e,
+    };
+    defer conn.close() catch {};
+    try conn.exec("CREATE TABLE kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID; INSERT INTO kvstore_entries(key, value) VALUES (X'6C6567616379', X'6265666F7265');");
 }
 
-fn migrationVersionCount(db: *c.sqlite3) Error!i64 {
-    var statement: ?*c.sqlite3_stmt = null;
-    const sql = "SELECT COUNT(*) FROM kvstore_schema;";
-    var sql_z: [sql.len + 1]u8 = undefined;
-    @memcpy(sql_z[0..sql.len], sql);
-    sql_z[sql.len] = 0;
-    const result = c.sqlite3_prepare_v2(db, &sql_z, @intCast(sql.len), &statement, null);
-    if (result != c.SQLITE_OK) return mapSqliteCode(result);
-    defer _ = c.sqlite3_finalize(statement.?);
-    if (c.sqlite3_step(statement.?) != c.SQLITE_ROW) return error.Sqlite;
-    return c.sqlite3_column_int64(statement.?, 0);
+fn migrationVersionCount(conn: dbstore.Connection) Error!i64 {
+    const statement = try conn.prepare("SELECT COUNT(*) FROM kvstore_schema;");
+    defer statement.deinit();
+    if (!try statement.next()) return error.Sqlite;
+    return statement.readInt64(0);
 }
 
-fn expectPragmaText(db: *c.sqlite3, name: []const u8, expected: []const u8) Error!void {
+fn expectPragmaText(conn: dbstore.Connection, name: []const u8, expected: []const u8) Error!void {
     var sql_buffer: [64]u8 = undefined;
     const sql = std.fmt.bufPrint(&sql_buffer, "PRAGMA {s};", .{name}) catch return error.Sqlite;
-    var statement: ?*c.sqlite3_stmt = null;
-    const result = c.sqlite3_prepare_v2(db, sql.ptr, @intCast(sql.len), &statement, null);
-    if (result != c.SQLITE_OK) return mapSqliteCode(result);
-    defer _ = c.sqlite3_finalize(statement.?);
-    if (c.sqlite3_step(statement.?) != c.SQLITE_ROW) return error.Sqlite;
-    const text = c.sqlite3_column_text(statement.?, 0) orelse return error.Sqlite;
-    if (!std.mem.eql(u8, std.mem.span(text), expected)) return error.Sqlite;
+    const statement = try conn.prepare(sql);
+    defer statement.deinit();
+    if (!try statement.next()) return error.Sqlite;
+    const text = statement.readText(0) orelse return error.Sqlite;
+    if (!std.mem.eql(u8, text, expected)) return error.Sqlite;
 }
 
-fn expectTable(db: *c.sqlite3, name: []const u8) Error!void {
-    var statement: ?*c.sqlite3_stmt = null;
-    const sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1;";
-    var sql_z: [sql.len + 1]u8 = undefined;
-    @memcpy(sql_z[0..sql.len], sql);
-    sql_z[sql.len] = 0;
-    var result = c.sqlite3_prepare_v2(db, &sql_z, @intCast(sql.len), &statement, null);
-    if (result != c.SQLITE_OK) return mapSqliteCode(result);
-    defer _ = c.sqlite3_finalize(statement.?);
-    result = c.sqlite3_bind_text(statement.?, 1, name.ptr, @intCast(name.len), null);
-    if (result != c.SQLITE_OK) return mapSqliteCode(result);
-    if (c.sqlite3_step(statement.?) != c.SQLITE_ROW) return error.Sqlite;
+fn expectTable(conn: dbstore.Connection, name: []const u8) Error!void {
+    const statement = try conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1;");
+    defer statement.deinit();
+    try statement.bindText(1, name);
+    if (!try statement.next()) return error.Sqlite;
 }
 
 const CommitFault = struct {

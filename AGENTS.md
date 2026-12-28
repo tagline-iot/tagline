@@ -12,7 +12,7 @@ Keep protocol and business decisions out of `src/lib`. Lib owns resources
 and callbacks; application modules decide what a message means.
 
 Code that needs neither layer lives in packages at the repository root, each
-with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `sqlite`,
+with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `dbstore`,
 `kvstore`, `quickjs` and `functions`. Import them by name, such as
 `@import("lorawan")`.
 
@@ -43,11 +43,16 @@ caller needs data from the failure, such as the field that was invalid.
 
 ## Database and migrations
 
-Use `lib/db.zig` from repositories and migrations. Application code must not
-depend on SQLite C types or import the `sqlite` package directly. That package
-(`sqlite/` at the repository root) owns the SQLite build and the shared
-`Db`/`Statement` layer used by both the app and `kvstore`. Statement binds
-return errors: call them with `try`.
+The `dbstore` package (`dbstore/` at the repository root) owns the SQLite
+build and its C API, which stays private to it, as libuv's does in `uv`.
+Everything else uses `@import("dbstore")`: `Connection`, `Statement`,
+`ResultCode`, and the lockable `Db`/`Transaction` that the app, `kvstore` and
+the LNS storage share. Never call SQLite's C API elsewhere; if an operation is
+missing, add a wrapper to `dbstore`.
+
+Use `lib/db.zig` from repositories and migrations: it re-exports `Db`,
+`Statement` and `Transaction` and opens databases that log failed statements.
+Statement binds return errors: call them with `try`.
 
 ```zig
 const db_mod = @import("lib/db.zig");
@@ -238,7 +243,7 @@ Use these pairs consistently:
 
 | Resource | Construct | Release |
 | --- | --- | --- |
-| database | `sqlite.create(...)` | `db.destroy()` |
+| database | `dbstore.create(...)` | `db.destroy()` |
 | HTTP listener | `http.Listener.init(...)` | `listener.deinit()` |
 | UDP listener | `udp.Listener.init(...)` | `listener.deinit()` |
 | statement | `db.prepare(...)` | `stmt.deinit()` |

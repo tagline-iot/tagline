@@ -1,10 +1,10 @@
-const sqlite = @import("sqlite");
+const dbstore = @import("dbstore");
 const logger = @import("../logger.zig");
 
 /// Open a file-backed database whose failed statements are logged through
 /// the application logger.
-pub fn create(allocator: @import("std").mem.Allocator, path: []const u8) !*sqlite.Db {
-    return sqlite.createWithOptions(allocator, path, .{ .on_exec_error = logExecError });
+pub fn create(allocator: @import("std").mem.Allocator, path: []const u8) !*dbstore.Db {
+    return dbstore.createWithOptions(allocator, path, .{ .on_exec_error = logExecError });
 }
 
 fn logExecError(message: []const u8) void {

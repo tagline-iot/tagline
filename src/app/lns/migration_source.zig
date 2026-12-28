@@ -1,6 +1,6 @@
 //! Read-only inventory and integrity checks for a staged Tagline LNS/Join pair.
 const std = @import("std");
-const sqlite = @import("sqlite");
+const dbstore = @import("dbstore");
 
 pub const Inventory = struct {
     tenants: i64,
@@ -38,23 +38,23 @@ pub fn inspect(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []
     return inventory;
 }
 
-fn openReadOnly(allocator: std.mem.Allocator, path: []const u8) !sqlite.Connection {
+fn openReadOnly(allocator: std.mem.Allocator, path: []const u8) !dbstore.Connection {
     const zpath = try std.mem.concatWithSentinel(allocator, u8, &.{path}, 0);
     defer allocator.free(zpath);
-    const connection = try sqlite.Connection.open(zpath);
+    const connection = try dbstore.Connection.open(zpath);
     errdefer connection.close() catch {};
     try connection.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;");
     return connection;
 }
 
-fn quickCheck(connection: *sqlite.Connection) !void {
+fn quickCheck(connection: *dbstore.Connection) !void {
     const statement = try connection.prepare("PRAGMA quick_check(1);");
     defer statement.deinit();
     if (!(try statement.next())) return error.InvalidDatabase;
     if (!std.mem.eql(u8, statement.readText(0) orelse "", "ok")) return error.InvalidDatabase;
 }
 
-fn count(connection: *sqlite.Connection, table: []const u8) !i64 {
+fn count(connection: *dbstore.Connection, table: []const u8) !i64 {
     var sql: [96]u8 = undefined;
     const query = try std.fmt.bufPrint(&sql, "SELECT COUNT(*) FROM {s};", .{table});
     const statement = try connection.prepare(query);
@@ -63,11 +63,11 @@ fn count(connection: *sqlite.Connection, table: []const u8) !i64 {
     return statement.readInt64(0);
 }
 
-fn countInvalidKeys(connection: *sqlite.Connection) !i64 {
+fn countInvalidKeys(connection: *dbstore.Connection) !i64 {
     return scalar(connection, "SELECT COUNT(*) FROM join_credentials WHERE typeof(app_key) != 'blob' OR length(app_key) != 16;");
 }
 
-fn scalar(connection: *sqlite.Connection, query: []const u8) !i64 {
+fn scalar(connection: *dbstore.Connection, query: []const u8) !i64 {
     const statement = try connection.prepare(query);
     defer statement.deinit();
     if (!(try statement.next())) return error.InvalidDatabase;

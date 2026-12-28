@@ -3,10 +3,10 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    // SQLite and its Zig binding come from the shared `sqlite` package.
-    const sqlite_pkg = b.dependency("sqlite", .{ .target = target, .optimize = optimize });
-    const sqlite = sqlite_pkg.module("sqlite");
-    const sqlite_lib = sqlite_pkg.artifact("sqlite3");
+    // SQLite and its Zig wrapper come from the shared `dbstore` package.
+    const dbstore_pkg = b.dependency("dbstore", .{ .target = target, .optimize = optimize });
+    const dbstore = dbstore_pkg.module("dbstore");
+    const sqlite_lib = dbstore_pkg.artifact("sqlite3");
     // Re-export the library so dependents of kvstore can link it.
     b.installArtifact(sqlite_lib);
 
@@ -16,7 +16,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    kvstore.addImport("sqlite", sqlite);
+    kvstore.addImport("dbstore", dbstore);
 
     const async_kvstore = b.addModule("kvstore_async", .{
         .root_source_file = b.path("src/async.zig"),
@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    lifecycle_tests.root_module.addImport("sqlite", sqlite);
+    lifecycle_tests.root_module.addImport("dbstore", dbstore);
     lifecycle_tests.root_module.linkLibrary(sqlite_lib);
     test_step.dependOn(&b.addRunArtifact(lifecycle_tests).step);
 

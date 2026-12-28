@@ -29,10 +29,10 @@ caller owns successful results and must free them with the allocator passed to
 `false` when it removes nothing.
 
 The package deliberately has no host-runtime, application, or protocol
-dependencies. SQLite and its Zig binding come from the shared `sqlite`
-package (`../sqlite`), which the application uses too. `Store.openShared`
-attaches a store to an application-owned `sqlite.Db` and holds that Db's lock
-for every store operation.
+dependencies. SQLite comes from the shared `dbstore` package
+(`../dbstore`), which the application uses too; kvstore calls no SQLite C
+API itself. `Store.openShared` attaches a store to an application-owned
+`dbstore.Db` and holds that Db's lock for every store operation.
 
 ## Synchronous KV transactions and outbox
 

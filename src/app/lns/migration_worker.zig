@@ -5,7 +5,7 @@ const std = @import("std");
 const context_mod = @import("../../lib/http/context.zig");
 const rpc_client = @import("../lns_rpc_client.zig");
 const rpc = @import("../lns/rpc.zig");
-const sqlite = @import("sqlite");
+const dbstore = @import("dbstore");
 const functions_service_mod = @import("../functions/service.zig");
 const station_credentials_mod = @import("station_credentials.zig");
 const station_listener_mod = @import("listeners/station_listener.zig");
@@ -339,7 +339,7 @@ fn loadPlan(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []con
     var station_client_map = try readStationClientMap(a, station_client_map_path);
     defer if (station_client_map) |*value| value.deinit(a);
     const lns_z = try std.mem.concatWithSentinel(a, u8, &.{lns_path}, 0);
-    var db = try sqlite.Connection.open(lns_z);
+    var db = try dbstore.Connection.open(lns_z);
     defer db.close() catch {};
     const attach = try db.prepare("ATTACH DATABASE ?1 AS migration_join;");
     defer attach.deinit();
@@ -472,18 +472,18 @@ fn certificateMapHasGateway(credentials: *@import("station_server.zig").Certific
     return false;
 }
 
-fn dupeColumn(allocator: std.mem.Allocator, statement: *const sqlite.Statement, column: usize) ![]u8 {
+fn dupeColumn(allocator: std.mem.Allocator, statement: *const dbstore.Statement, column: usize) ![]u8 {
     return allocator.dupe(u8, statement.readText(column) orelse return error.InvalidDatabase);
 }
-fn dupeOptional(allocator: std.mem.Allocator, statement: *const sqlite.Statement, column: usize) !?[]u8 {
+fn dupeOptional(allocator: std.mem.Allocator, statement: *const dbstore.Statement, column: usize) !?[]u8 {
     const value = statement.readText(column) orelse return null;
     return try allocator.dupe(u8, value);
 }
-fn optionalDouble(statement: *const sqlite.Statement, column: usize) ?f64 {
+fn optionalDouble(statement: *const dbstore.Statement, column: usize) ?f64 {
     return if (statement.columnType(column) == .null) null else statement.readDouble(column);
 }
 
-fn defaultResources(db: *sqlite.Connection, tenant_id: []const u8, name: []const u8, net_id: []const u8) !bool {
+fn defaultResources(db: *dbstore.Connection, tenant_id: []const u8, name: []const u8, net_id: []const u8) !bool {
     const statement = try db.prepare(
         "SELECT " ++
             "(SELECT COUNT(*) FROM network_policies WHERE tenant_id=?1 AND name=?2 AND net_id=?3 AND region='EU868' AND rx1_delay=1 AND rx2_delay=2 AND rx2_frequency_hz=869525000 AND rx2_data_rate=0 AND enabled=1)=1 " ++

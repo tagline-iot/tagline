@@ -1,7 +1,7 @@
 .{
-    .name = .tagline_sqlite,
+    .name = .tagline_dbstore,
     .version = "0.1.0",
-    .fingerprint = 0xaa5a2161a17879d,
+    .fingerprint = 0x690cffca25f00969,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .sqlite = .{

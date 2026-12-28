@@ -4,8 +4,8 @@
     .fingerprint = 0x8343c08f09ea46b0,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
-        .sqlite = .{
-            .path = "../sqlite",
+        .dbstore = .{
+            .path = "../dbstore",
         },
     },
     .paths = .{

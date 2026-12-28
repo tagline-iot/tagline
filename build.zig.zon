@@ -16,8 +16,8 @@
         .uv = .{
             .path = "uv",
         },
-        .sqlite = .{
-            .path = "sqlite",
+        .dbstore = .{
+            .path = "dbstore",
         },
         .quickjs = .{
             .path = "quickjs",

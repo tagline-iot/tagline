@@ -148,7 +148,7 @@ test "application typed state and outbox share one connection across reopen" {
     defer std.testing.allocator.free(database_path);
 
     var app = try App.init(std.testing.allocator, database_path);
-    try std.testing.expectEqual(app.db().rawHandle(), try app.kv().rawHandle());
+    try std.testing.expect(app.db().connection().same(try app.kv().connection()));
     var transaction = try app_transaction.Transaction.begin(app.kv());
     try transaction.insert(.{
         .key = "tenant/tenant-a/fixture/device-a",

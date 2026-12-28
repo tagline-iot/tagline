@@ -16,7 +16,7 @@ const MemoryDb = struct {
         .prepare = prepare,
         .changes = changes,
         .destroy = destroy,
-        .rawHandle = rawHandle,
+        .connection = connection,
     };
 
     pub fn create(allocator: std.mem.Allocator) !*Db {
@@ -54,7 +54,7 @@ const MemoryDb = struct {
         self.allocator.destroy(self);
     }
 
-    fn rawHandle(_: *Db) *db_mod.SqliteHandle {
+    fn connection(_: *Db) db_mod.Connection {
         unreachable;
     }
 };

@@ -35,7 +35,7 @@ Much of the runtime already exists in this repository:
 | Need | What exists |
 |---|---|
 | Pinned toolchain | Zig 0.17.1, QuickJS-NG 0.18.0, libuv 1.53.0, SQLite 3.53.4, all fetched by hash in `build.zig.zon` files |
-| SQLite layer | The `sqlite` package: one SQLite build, checked `Connection`/`Statement`, the lockable `Db` |
+| SQLite layer | The `dbstore` package: one SQLite build, checked `Connection`/`Statement`, the lockable `Db` |
 | Durable state | `kvstore` (ADR-0002): binary KV, CAS, counters, expiry, typed records, async worker |
 | Durable delivery | Transactional outbox and relay (ADR-0003): leases, fencing tokens, backoff, dead letters, HTTP and MQTT-over-TLS transports |
 | Documents and change feed | Proposed in ADR-0005 |

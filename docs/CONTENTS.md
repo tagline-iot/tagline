@@ -5394,6 +5394,12 @@ Path: `docs/reference/workflows.md`
 
 Path: `compat/README.md`
 
+## dbstore
+
+### [dbstore](../dbstore/README.md)
+
+Path: `dbstore/README.md`
+
 ## kvstore
 
 ### [zig-kvstore](../kvstore/README.md)
@@ -5424,12 +5430,6 @@ Path: `lorawan/README.md`
 Path: `quickjs/README.md`
 
 - [Synchronous transactions and outbox](../quickjs/README.md#synchronous-transactions-and-outbox)
-
-## sqlite
-
-### [sqlite](../sqlite/README.md)
-
-Path: `sqlite/README.md`
 
 ## uv
 

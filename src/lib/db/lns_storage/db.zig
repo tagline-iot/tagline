@@ -6,9 +6,9 @@
 //! Private state guards against other users and symlink tricks; it is not
 //! isolation between processes of the same user.
 //!
-//! Built on the shared `sqlite` package (PORTING.md §3): the connection is a
-//! `sqlite.SQLiteDb`, statements are `sqlite.Statement` and transactions are
-//! `sqlite.Transaction`, as in the app and `kvstore`. This module adds only
+//! Built on the shared `dbstore` package (PORTING.md §3): the connection is a
+//! `dbstore.SQLiteDb`, statements are `dbstore.Statement` and transactions are
+//! `dbstore.Transaction`, as in the app and `kvstore`. This module adds only
 //! what the package lacks: the private-path checks, the WAL check, the
 //! `user_version` migration runner and the OCaml-shaped diagnostics.
 //! `sql()` hands repositories the package `Db` (`lib/db.zig`'s `Db`).
@@ -20,8 +20,7 @@
 //! `try db.begin(); errdefer db.rollback(); ...; try db.commit();`.
 
 const std = @import("std");
-const sqlite = @import("sqlite");
-const c = sqlite.c;
+const dbstore = @import("dbstore");
 const Result = @import("compat").Result;
 const filename = @import("compat").filename;
 
@@ -101,10 +100,10 @@ pub fn nowMs() i64 {
 
 const Db = @This();
 
-handle: ?*sqlite.Db = null,
+handle: ?*dbstore.Db = null,
 /// The open `BEGIN IMMEDIATE` transaction, if any. While it is open every
 /// statement goes through it: the connection lock is not reentrant.
-tx: ?sqlite.Transaction = null,
+tx: ?dbstore.Transaction = null,
 /// Set when a helper returns `error.Db`.
 failure: ?Error = null,
 
@@ -131,60 +130,25 @@ pub fn protect(db: *Db, comptime T: type, result: anyerror!T) Result(T, Error) {
     }
 }
 
-fn rcName(rc: c_int) []const u8 {
-    return switch (rc & 0xff) {
-        c.SQLITE_OK => "OK",
-        c.SQLITE_ERROR => "ERROR",
-        c.SQLITE_INTERNAL => "INTERNAL",
-        c.SQLITE_PERM => "PERM",
-        c.SQLITE_ABORT => "ABORT",
-        c.SQLITE_BUSY => "BUSY",
-        c.SQLITE_LOCKED => "LOCKED",
-        c.SQLITE_NOMEM => "NOMEM",
-        c.SQLITE_READONLY => "READONLY",
-        c.SQLITE_INTERRUPT => "INTERRUPT",
-        c.SQLITE_IOERR => "IOERR",
-        c.SQLITE_CORRUPT => "CORRUPT",
-        c.SQLITE_NOTFOUND => "NOTFOUND",
-        c.SQLITE_FULL => "FULL",
-        c.SQLITE_CANTOPEN => "CANTOPEN",
-        c.SQLITE_PROTOCOL => "PROTOCOL",
-        c.SQLITE_EMPTY => "EMPTY",
-        c.SQLITE_SCHEMA => "SCHEMA",
-        c.SQLITE_TOOBIG => "TOOBIG",
-        c.SQLITE_CONSTRAINT => "CONSTRAINT",
-        c.SQLITE_MISMATCH => "MISMATCH",
-        c.SQLITE_MISUSE => "MISUSE",
-        c.SQLITE_NOLFS => "NOLFS",
-        c.SQLITE_AUTH => "AUTH",
-        c.SQLITE_FORMAT => "FORMAT",
-        c.SQLITE_RANGE => "RANGE",
-        c.SQLITE_NOTADB => "NOTADB",
-        c.SQLITE_ROW => "ROW",
-        c.SQLITE_DONE => "DONE",
-        else => "UNKNOWN",
-    };
-}
-
 /// OCaml `check`: a package error becomes `storage "RC: errmsg"`, read
 /// from the connection right after the failing call.
 fn check(db: *Db, result: anyerror!void) Fail!void {
     result catch |e| {
         if (e == error.Db) return error.Db;
         const conn = db.connection();
-        return db.failStorage("{s}: {s}", .{ rcName(conn.errorCode()), conn.errorMessage() });
+        return db.failStorage("{s}: {s}", .{ dbstore.ResultCode.primary(conn.errorCode()).name(), conn.errorMessage() });
     };
 }
 
 /// The package `Db` statements go through: the open transaction, else the
 /// connection. Repositories may use it directly (`lib/db.zig`).
-pub fn sql(db: *Db) *sqlite.Db {
+pub fn sql(db: *Db) *dbstore.Db {
     if (db.tx) |*t| return t.db();
     return db.handle orelse @panic("Storage.Db: connection is closed");
 }
 
-fn connection(db: *Db) sqlite.Connection {
-    return sqlite.Connection.borrow(db.sql().rawHandle());
+fn connection(db: *Db) dbstore.Connection {
+    return db.sql().connection();
 }
 
 /// Execute SQL without parameters or results (may hold several statements).
@@ -196,7 +160,7 @@ pub fn exec(db: *Db, text_sql: []const u8) Fail!void {
 /// row; text and blob slices are valid until the next `next` or `deinit`.
 pub const Rows = struct {
     db: *Db,
-    stmt: sqlite.Statement,
+    stmt: dbstore.Statement,
 
     /// `true` for a row, `false` when done.
     pub fn next(self: *Rows) Fail!bool {
@@ -234,7 +198,7 @@ pub const Rows = struct {
 
     /// OCaml `Sqlite3.data_count`: columns in the current row, 0 when none.
     pub fn dataCount(self: *const Rows) usize {
-        return @intCast(c.sqlite3_data_count(self.stmt.raw));
+        return self.stmt.dataCount();
     }
 
     /// OCaml `Sqlite3.column`: the typed value of a column in the current
@@ -252,7 +216,7 @@ pub const Rows = struct {
 
 /// Bind `args` to `?1..?n`. The package binds without copying: the slices
 /// must outlive the statement (`Rows.deinit`).
-pub fn bind(stmt: sqlite.Statement, args: []const Data) sqlite.Error!void {
+pub fn bind(stmt: dbstore.Statement, args: []const Data) dbstore.Error!void {
     for (args, 1..) |arg, i| switch (arg) {
         .none, .null => try stmt.bindNull(i),
         .int => |n| try stmt.bindInt64(i, n),
@@ -281,7 +245,7 @@ pub fn run(db: *Db, text_sql: []const u8, args: []const Data) Fail!void {
     while (try rows.next()) {}
 }
 
-/// `tx`, part 1: `BEGIN IMMEDIATE` (`sqlite.Db.beginTransaction`).
+/// `tx`, part 1: `BEGIN IMMEDIATE` (`dbstore.Db.beginTransaction`).
 /// Transactions do not nest.
 pub fn begin(db: *Db) Fail!void {
     if (db.tx != null) return db.failStorage("{s}", .{"transaction already open"});
@@ -447,7 +411,7 @@ fn migrate(db: *Db, migrations: []const []const u8) Fail!void {
 
 fn openInner(db: *Db, gpa: std.mem.Allocator, path: []const u8, migrations: []const []const u8) Fail!void {
     try db.preparePath(path);
-    db.handle = sqlite.SQLiteDb.create(gpa, path) catch |e| return db.failStorage("open: {s}", .{@errorName(e)});
+    db.handle = dbstore.SQLiteDb.create(gpa, path) catch |e| return db.failStorage("open: {s}", .{@errorName(e)});
     errdefer db.close();
     try db.check(db.connection().applyDurability(.{}));
     {
@@ -481,6 +445,6 @@ pub fn open(gpa: std.mem.Allocator, path: []const u8, migrations: []const []cons
 // source: lib/storage/db.ml (+ .mli)
 // todos: 0    confidence: medium
 // note: statements, transactions and the connection come from the shared
-//       `sqlite` package (no direct sqlite3_* calls); Unix → libc (std.c);
+//       `dbstore` package (no direct sqlite3_* calls); Unix → libc (std.c);
 //       `query` row closure → Rows iterator; `protect` maps non-Db errors
 //       to @errorName instead of Printexc text; `open` takes an allocator
