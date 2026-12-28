@@ -16,7 +16,7 @@ const LnsRpcDispatcher = @import("functions/lns_rpc_dispatcher.zig").Dispatcher;
 const LnsRpcBridge = @import("functions/rpc_bridge.zig").Bridge;
 const OrchestratorRpcDispatcher = @import("functions/orchestrator_rpc_dispatcher.zig").Dispatcher;
 
-pub const StartupError = error{ ServerStartupFailed, TlsUnavailable };
+pub const StartupError = error{ServerStartupFailed};
 
 fn relayTenantId(configured_tenant_id: []const u8) ?[]const u8 {
     return if (configured_tenant_id.len == 0) null else configured_tenant_id;

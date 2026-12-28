@@ -4,8 +4,7 @@ const builtin = @import("builtin");
 const argv = @import("argv");
 const logger_mod = @import("../lib/logger.zig");
 
-pub const env_mqtt_port = "TAGLINE_MQTT_PORT";
-/// Outbound relay broker endpoint; TAGLINE_MQTT_PORT remains the inbound app listener.
+/// Outbound relay broker endpoint.
 pub const env_mqtt_broker_host = "TAGLINE_MQTT_BROKER_HOST";
 pub const env_mqtt_broker_port = "TAGLINE_MQTT_BROKER_PORT";
 /// Tenant whose durable events are serviced by the application relay. An
@@ -53,10 +52,7 @@ pub const env_log_level = "TAGLINE_LOG_LEVEL";
 pub const env_log_dir = "TAGLINE_LOG_DIR";
 pub const env_log_cleanup_period = "TAGLINE_LOG_CLEANUP_PERIOD";
 pub const env_metrics_cleanup_period = "TAGLINE_METRICS_CLEANUP_PERIOD";
-pub const env_tls_cert = "TAGLINE_TLS_CERT";
-pub const env_tls_key = "TAGLINE_TLS_KEY";
 
-pub const default_mqtt_port: u16 = 1883;
 pub const default_mqtt_broker_host = "127.0.0.1";
 pub const default_mqtt_broker_port: u16 = 1883;
 pub const default_http_port: u16 = 8080;
@@ -115,12 +111,9 @@ const serve_options = [_]argv.Opt{
     .{ .long = "metrics-cleanup-period", .kind = .opt, .docv = "DURATION", .absent = "5m", .env = env_metrics_cleanup_period, .doc = "How often old metrics are removed." },
     .{ .long = "mqtt-broker-host", .kind = .opt, .docv = "HOST", .absent = default_mqtt_broker_host, .env = env_mqtt_broker_host, .doc = "The broker the outbox relay publishes to." },
     .{ .long = "mqtt-broker-port", .kind = .opt, .docv = "PORT", .absent = "1883", .env = env_mqtt_broker_port, .doc = "The port of the outbox relay's broker." },
-    .{ .long = "mqtt-port", .kind = .opt, .docv = "PORT", .absent = "1883", .env = env_mqtt_port, .doc = "The inbound MQTT listener port." },
     .{ .long = "orchestrator-rpc-timeout", .kind = .opt, .docv = "DURATION", .absent = "65s", .env = env_orchestrator_rpc_timeout_ms, .doc = "OrchestratorService call timeout, 100 ms to 70 s." },
     .{ .long = "orchestrator-rpc-unix", .kind = .opt, .docv = "PATH", .env = env_orchestrator_rpc_unix, .doc = "The private OrchestratorService Unix socket. Needs the TAGLINE_ORCHESTRATOR_RPC_API_KEY environment variable." },
     .{ .long = "relay-tenant", .kind = .opt, .docv = "TENANT", .env = env_relay_tenant_id, .doc = "The tenant whose durable events the outbox relay publishes. Unset, the relay does not start." },
-    .{ .long = "tls-cert", .kind = .opt, .docv = "PATH", .env = env_tls_cert, .doc = "TLS certificate of the MQTT listener; give $(b,--tls-key) too." },
-    .{ .long = "tls-key", .kind = .opt, .docv = "PATH", .env = env_tls_key, .doc = "TLS private key of the MQTT listener; give $(b,--tls-cert) too." },
     .{ .long = "trusted-reverse-proxy", .kind = .flag_all, .env = env_trusted_reverse_proxy, .doc = "Listen for HTTP on every address, because a TLS reverse proxy is in front." },
 };
 
@@ -153,7 +146,6 @@ pub const Config = struct {
 
     allocator: std.mem.Allocator,
     bind_address: []const u8,
-    mqtt_port: u16 = default_mqtt_port,
     /// Endpoint used by the transactional outbox MQTT relay.
     mqtt_broker_host: []const u8 = default_mqtt_broker_host,
     mqtt_broker_port: u16 = default_mqtt_broker_port,
@@ -182,7 +174,6 @@ pub const Config = struct {
     admin: AdminConfig,
     trusted_reverse_proxy: bool = false,
     admin_credentials_owned: bool = false,
-    tls_paths_owned: bool = false,
     mqtt_broker_host_owned: bool = false,
     relay_tenant_id_owned: bool = false,
     lns_rpc_unix_owned: bool = false,
@@ -192,8 +183,6 @@ pub const Config = struct {
     orchestrator_rpc_unix_owned: bool = false,
     orchestrator_rpc_api_key_owned: bool = false,
     stream_secret: ?[]const u8 = null,
-    tls_cert_path: ?[:0]u8 = null,
-    tls_key_path: ?[:0]u8 = null,
 
     // TODO: rename to create
     pub fn init(
@@ -315,10 +304,6 @@ pub const Config = struct {
         errdefer if (orchestrator_rpc_api_key) |value| allocator.free(value);
         const stream_secret = try dupeOptional(allocator, m.envValue(env_stream_secret));
         errdefer if (stream_secret) |value| allocator.free(value);
-        const tls_cert_path = try dupeOptionalSentinel(allocator, try m.single(serveOpt("tls-cert"), {}, textConv));
-        errdefer if (tls_cert_path) |value| allocator.free(value);
-        const tls_key_path = try dupeOptionalSentinel(allocator, try m.single(serveOpt("tls-key"), {}, textConv));
-        errdefer if (tls_key_path) |value| allocator.free(value);
 
         var cfg = Config.init(
             allocator,
@@ -334,7 +319,6 @@ pub const Config = struct {
         );
         cfg.admin_credentials_owned = true;
         cfg.trusted_reverse_proxy = try m.flagCount(serveOpt("trusted-reverse-proxy")) > 0;
-        cfg.mqtt_port = try m.single(serveOpt("mqtt-port"), {}, portConv) orelse default_mqtt_port;
         cfg.mqtt_broker_host = mqtt_broker_host;
         cfg.mqtt_broker_host_owned = true;
         cfg.mqtt_broker_port = try m.single(serveOpt("mqtt-broker-port"), {}, portConv) orelse default_mqtt_broker_port;
@@ -363,9 +347,6 @@ pub const Config = struct {
         cfg.debug_idle_timeout_ms = try m.single(serveOpt("debug-idle-timeout"), {}, durationConv) orelse default_debug_idle_timeout_ms;
         cfg.debug_session_timeout_ms = try m.single(serveOpt("debug-session-timeout"), {}, durationConv) orelse default_debug_session_timeout_ms;
         cfg.stream_secret = stream_secret;
-        cfg.tls_cert_path = tls_cert_path;
-        cfg.tls_key_path = tls_key_path;
-        cfg.tls_paths_owned = true;
 
         try cfg.validate();
         return cfg;
@@ -378,10 +359,6 @@ pub const Config = struct {
         if (self.admin_credentials_owned) {
             if (self.admin.user) |value| self.allocator.free(value);
             if (self.admin.pass) |value| self.allocator.free(value);
-        }
-        if (self.tls_paths_owned) {
-            if (self.tls_cert_path) |value| self.allocator.free(value);
-            if (self.tls_key_path) |value| self.allocator.free(value);
         }
         if (self.mqtt_broker_host_owned) self.allocator.free(self.mqtt_broker_host);
         if (self.relay_tenant_id_owned) self.allocator.free(self.relay_tenant_id);
@@ -402,9 +379,6 @@ pub const Config = struct {
             return error.AdminAuthenticationRequired;
         }
         if (self.debug_max_sessions == 0 or self.debug_max_sessions > 64) return error.InvalidDebugMaxSessions;
-        if ((self.tls_cert_path == null) != (self.tls_key_path == null)) {
-            return error.TlsCertificateAndKeyRequiredTogether;
-        }
         if (self.lns_rpc_unix) |path| {
             if (path.len == 0 or path.len >= 108 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidLnsRpcSocket;
         }
@@ -541,10 +515,6 @@ fn EnumConv(comptime E: type) type {
 
 fn dupeOptional(allocator: std.mem.Allocator, value: ?[]const u8) !?[]u8 {
     return if (value) |v| try allocator.dupe(u8, v) else null;
-}
-
-fn dupeOptionalSentinel(allocator: std.mem.Allocator, value: ?[]const u8) !?[:0]u8 {
-    return if (value) |v| try allocator.dupeSentinel(u8, v, 0) else null;
 }
 
 fn parseDurationMs(value: []const u8) !i64 {
@@ -731,7 +701,7 @@ test "trusted reverse proxy mode must be explicitly enabled" {
     try std.testing.expectEqualStrings(default_public_bind_address, cfg.httpBindAddress());
 }
 
-test "TLS is disabled by default and keeps the MQTT default port" {
+test "the outbound MQTT broker endpoint has defaults" {
     var env_map = std.process.Environ.Map.init(std.testing.allocator);
     defer env_map.deinit();
     try env_map.put(env_admin_user, "test-admin");
@@ -739,25 +709,20 @@ test "TLS is disabled by default and keeps the MQTT default port" {
 
     var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
     defer cfg.deinit();
-    try std.testing.expectEqual(default_mqtt_port, cfg.mqtt_port);
     try std.testing.expectEqualStrings(default_mqtt_broker_host, cfg.mqtt_broker_host);
     try std.testing.expectEqual(default_mqtt_broker_port, cfg.mqtt_broker_port);
-    try std.testing.expect(cfg.tls_cert_path == null);
-    try std.testing.expect(cfg.tls_key_path == null);
 }
 
-test "outbound MQTT broker endpoint is configurable independently from inbound listener" {
+test "the outbound MQTT broker endpoint is configurable" {
     var env_map = std.process.Environ.Map.init(std.testing.allocator);
     defer env_map.deinit();
     try env_map.put(env_admin_user, "test-admin");
     try env_map.put(env_admin_pass, "test-password");
-    try env_map.put(env_mqtt_port, "1884");
     try env_map.put(env_mqtt_broker_host, "broker.internal");
     try env_map.put(env_mqtt_broker_port, "2883");
 
     var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
     defer cfg.deinit();
-    try std.testing.expectEqual(@as(u16, 1884), cfg.mqtt_port);
     try std.testing.expectEqualStrings("broker.internal", cfg.mqtt_broker_host);
     try std.testing.expectEqual(@as(u16, 2883), cfg.mqtt_broker_port);
 }
@@ -804,45 +769,4 @@ test "private OrchestratorService RPC rejects an unpaired socket or key" {
     try env_map.put(env_admin_pass, "test-password");
     try env_map.put(env_orchestrator_rpc_unix, "/run/tagline-reconciler/admin.sock");
     try std.testing.expectError(error.OrchestratorRpcSocketAndApiKeyRequiredTogether, Config.loadFromEnvMap(std.testing.allocator, &env_map));
-}
-
-test "TLS requires certificate and key together" {
-    var env_map = std.process.Environ.Map.init(std.testing.allocator);
-    defer env_map.deinit();
-    try env_map.put(env_admin_user, "test-admin");
-    try env_map.put(env_admin_pass, "test-password");
-    try env_map.put(env_tls_cert, "server.crt");
-
-    try std.testing.expectError(error.TlsCertificateAndKeyRequiredTogether, Config.loadFromEnvMap(std.testing.allocator, &env_map));
-}
-
-test "TLS paths are NUL terminated for the C transport boundary" {
-    var env_map = std.process.Environ.Map.init(std.testing.allocator);
-    defer env_map.deinit();
-
-    try env_map.put(env_admin_user, "test-admin");
-    try env_map.put(env_admin_pass, "test-password");
-    try env_map.put(env_tls_cert, "/tmp/nontrivial/server-certificate.pem");
-    try env_map.put(env_tls_key, "/tmp/nontrivial/server-private-key.pem");
-
-    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
-    defer cfg.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), cfg.tls_cert_path.?[cfg.tls_cert_path.?.len]);
-    try std.testing.expectEqual(@as(u8, 0), cfg.tls_key_path.?[cfg.tls_key_path.?.len]);
-}
-
-test "TLS keeps both configured paths owned by the runtime config" {
-    var env_map = std.process.Environ.Map.init(std.testing.allocator);
-    defer env_map.deinit();
-    try env_map.put(env_admin_user, "test-admin");
-    try env_map.put(env_admin_pass, "test-password");
-    try env_map.put(env_tls_cert, "server.crt");
-    try env_map.put(env_tls_key, "server.key");
-
-    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
-    defer cfg.deinit();
-    try std.testing.expectEqualStrings("server.crt", cfg.tls_cert_path.?);
-    try std.testing.expectEqualStrings("server.key", cfg.tls_key_path.?);
-    try std.testing.expect(cfg.tls_paths_owned);
 }

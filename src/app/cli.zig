@@ -94,10 +94,6 @@ fn serve(allocator: Allocator, cfg: config.Config) !u8 {
     defer app.deinit();
     server.run(&app, &runtime_config) catch |err| switch (err) {
         error.ServerStartupFailed => return 1,
-        error.TlsUnavailable => {
-            logger.err("server", "tls_unavailable", "TLS was requested but OpenSSL is unavailable in this build", .{});
-            return 1;
-        },
         else => {
             logger.err("server", "server_failed", "server terminated with an unrecoverable error", .{
                 .error_name = @errorName(err),

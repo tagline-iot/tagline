@@ -34,8 +34,8 @@ resource "google_compute_firewall" "ssh" {
 }
 
 # Public gateway and web ingress. 8080 is the systemd TCP proxy in front of
-# the loopback-only platform host; 9080 (platform HTTP), 1883 and the
-# LNS RPC socket stay private.
+# the loopback-only platform host; 9080 (platform HTTP) and the LNS RPC
+# socket stay private.
 resource "google_compute_firewall" "public" {
   name          = "${var.name}-allow-public"
   network       = google_compute_network.vpc.name

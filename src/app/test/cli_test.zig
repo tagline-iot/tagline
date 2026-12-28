@@ -149,7 +149,7 @@ test "cli: validation errors are returned" {
     var env = try adminEnv();
     defer env.deinit();
 
-    try testing.expectError(error.TlsCertificateAndKeyRequiredTogether, run(arena_state.allocator(), &.{ "serve", "--tls-cert", "/tmp/cert.pem" }, &env));
+    try testing.expectError(error.LnsRpcSocketAndApiKeyRequiredTogether, run(arena_state.allocator(), &.{ "serve", "--lns-rpc-unix", "/run/tagline/lns.sock" }, &env));
     var no_admin = Env.init(testing.allocator);
     defer no_admin.deinit();
     try testing.expectError(error.AdminAuthenticationRequired, run(arena_state.allocator(), &.{}, &no_admin));

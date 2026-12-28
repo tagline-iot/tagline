@@ -57,8 +57,8 @@ make tagline-host-run
 
 You should see `http listener started` with `"port":9080`.
 
-**Terminal 2: an MQTT broker** for the worker to read from. The server
-itself listens for MQTT on 1883, so run the broker on 1884:
+**Terminal 2: an MQTT broker** for the worker to read from. The examples
+expect it on 1884:
 
 ```sh
 mosquitto -p 1884 -v
@@ -661,7 +661,7 @@ that folder to start from an empty database. Stop mosquitto with Ctrl-C.
 | Symptom | Cause |
 |---|---|
 | `401` from the CLI or `curl` | `TAGLINE_ADMIN_USER`/`TAGLINE_ADMIN_PASS` not exported in that terminal |
-| `make tagline-host-run` exits at once with "is the port in use?" or "failed to bind HTTP socket" | Another server holds 9080 or 1883; find it with `ss -ltnp 'sport = :9080'` and stop it |
+| `make tagline-host-run` exits at once with "is the port in use?" or "failed to bind HTTP socket" | Another server holds 9080; find it with `ss -ltnp 'sport = :9080'` and stop it |
 | `deploy.sh` says "no functions API", or deploy fails with `405 Method Not Allowed` | The server on 9080 is an old build started before functions existed; stop it and run `make tagline-host-run` again |
 | `401` on `/stream/...` | Token expired, for another tenant or channel, or issued before a server restart |
 | Worker `ingest` stays `connecting` with a `lastError` | The broker is not on 1884, or the `--mqtt` URL given to `deploy.sh` is wrong |

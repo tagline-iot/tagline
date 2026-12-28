@@ -11,7 +11,7 @@
 #   functions/examples/deploy.sh --tenant demo cron
 #   functions/examples/deploy.sh --list             # the cases
 #
-# --mqtt defaults to mqtt://127.0.0.1:1884 (the server itself listens on 1883).
+# --mqtt defaults to mqtt://127.0.0.1:1884.
 # --idp is the token issuer for the auth case (default http://127.0.0.1:8000/,
 # where functions/examples/fake-idp.py serve listens).
 set -euo pipefail

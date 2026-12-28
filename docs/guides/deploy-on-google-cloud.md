@@ -87,8 +87,8 @@ Allow inbound traffic only for:
 | 1700 | UDP | Semtech UDP gateways |
 | 8443 | TCP | Basic Station WSS |
 
-Do not open **9080** (platform HTTP), **1883**
-(MQTT), the LNS RPC socket, or any LNS metrics listener to the internet. The
+Do not open **9080** (platform HTTP), the LNS RPC socket, or any LNS
+metrics listener to the internet. The
 VM's service account should not have project-wide editor permissions.
 
 Store Terraform state in a separate, versioned Cloud Storage bucket. Create
