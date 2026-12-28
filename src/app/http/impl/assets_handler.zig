@@ -125,8 +125,8 @@ fn header(ctx: *const Context, name: []const u8) ?[]const u8 {
 }
 
 test "assets upload, serve with ETags and types, and delete" {
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
 

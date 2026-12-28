@@ -26,18 +26,6 @@ pub fn build(b: *std.Build) void {
     async_kvstore.addImport("kvstore", kvstore);
     const test_step = b.step("test", "Run the kvstore core tests");
 
-    const root_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/root_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    root_tests.root_module.addImport("kvstore", kvstore);
-    root_tests.root_module.linkLibrary(sqlite_lib);
-
-    test_step.dependOn(&b.addRunArtifact(root_tests).step);
-
     const lifecycle_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/root.zig"),
@@ -51,17 +39,15 @@ pub fn build(b: *std.Build) void {
 
     const async_tests = b.addTest(.{
         .root_module = b.createModule(.{
-            .root_source_file = b.path("src/async_test.zig"),
+            .root_source_file = b.path("src/async.zig"),
             .target = target,
             .optimize = optimize,
         }),
     });
-    async_tests.root_module.addImport("kvstore_async", async_kvstore);
     async_tests.root_module.addImport("kvstore", kvstore);
     async_tests.root_module.linkLibrary(sqlite_lib);
     test_step.dependOn(&b.addRunArtifact(async_tests).step);
     const core_test_step = b.step("core-test", "Run kvstore core tests without QuickJS");
-    core_test_step.dependOn(&b.addRunArtifact(root_tests).step);
     core_test_step.dependOn(&b.addRunArtifact(lifecycle_tests).step);
     core_test_step.dependOn(&b.addRunArtifact(async_tests).step);
 

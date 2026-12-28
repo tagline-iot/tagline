@@ -170,8 +170,8 @@ fn testContext(fixture: anytype, target: []const u8, params: []const context_mod
 }
 
 test "invocation records are listed, paged and read with their logs" {
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "pay", "{}",

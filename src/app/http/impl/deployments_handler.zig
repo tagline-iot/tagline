@@ -100,9 +100,9 @@ fn expectReply(reply: Reply, status: u16, part: []const u8) !void {
 }
 
 test "deployments are listed, rolled back and removed; a function in use stays" {
-    const service_test = @import("../../functions/service_test.zig");
+    const fn_support = @import("../../functions/test/support.zig");
     const definition = @import("../../workflows/definition.zig");
-    var fixture: service_test.Fixture = undefined;
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     const service = fixture.service;

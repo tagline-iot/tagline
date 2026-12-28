@@ -52,7 +52,6 @@ test {
     std.testing.refAllDecls(@import("app/lns/domain/test/class_c_acceptance.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/test/dedup_resolution_test.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/test/downlink_test.zig"));
-    std.testing.refAllDecls(@import("app/lns/domain/test/fcnt_up_test.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/test/identifiers_test.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/test/join_allocation_test.zig"));
     std.testing.refAllDecls(@import("app/lns/domain/test/payload_acceptance.zig"));
@@ -65,9 +64,7 @@ test {
     std.testing.refAllDecls(@import("app/lns/join/schema.zig"));
     std.testing.refAllDecls(@import("app/lns/join/service.zig"));
     std.testing.refAllDecls(@import("app/lns/join/test/client_test.zig"));
-    std.testing.refAllDecls(@import("app/lns/join/test/commissioning_test.zig"));
     std.testing.refAllDecls(@import("app/lns/join/test/join_transaction_test.zig"));
-    std.testing.refAllDecls(@import("app/lns/join/test/service_test.zig"));
     std.testing.refAllDecls(@import("app/lns/join_client.zig"));
     std.testing.refAllDecls(@import("app/lns/join_main/main.zig"));
     std.testing.refAllDecls(@import("app/lns/lorawan_cli.zig"));
@@ -75,7 +72,6 @@ test {
     std.testing.refAllDecls(@import("app/lns/lorawan_cli/handover.zig"));
     std.testing.refAllDecls(@import("app/lns/lorawan_cli/systemd.zig"));
     std.testing.refAllDecls(@import("app/lns/lorawan_cli/test/listen_test.zig"));
-    std.testing.refAllDecls(@import("app/lns/lorawan_cli/test/systemd_test.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/api_error.zig"));
     std.testing.refAllDecls(@import("app/lns/rpc/api_key.zig"));
@@ -119,12 +115,8 @@ test {
     std.testing.refAllDecls(@import("app/lns/store/rows.zig"));
     std.testing.refAllDecls(@import("app/lns/store/schema.zig"));
     std.testing.refAllDecls(@import("app/lns/store/service.zig"));
-    std.testing.refAllDecls(@import("app/lns/store/test/management_test.zig"));
-    std.testing.refAllDecls(@import("app/lns/store/test/schema_test.zig"));
-    std.testing.refAllDecls(@import("app/lns/store/test/service_test.zig"));
     std.testing.refAllDecls(@import("lib/db/lns_storage.zig"));
     std.testing.refAllDecls(@import("lib/db/lns_storage/db.zig"));
-    std.testing.refAllDecls(@import("lib/db/lns_storage/test/db_test.zig"));
     std.testing.refAllDecls(@import("lib/actor.zig"));
     std.testing.refAllDecls(@import("lib/actor/actor.zig"));
     std.testing.refAllDecls(@import("lib/actor/actor_ref.zig"));
@@ -137,25 +129,16 @@ test {
     std.testing.refAllDecls(@import("lib/actor/mailbox.zig"));
     std.testing.refAllDecls(@import("lib/actor/registry.zig"));
     std.testing.refAllDecls(@import("lib/actor/supervisor.zig"));
-    std.testing.refAllDecls(@import("lib/actor/test/actor_test.zig"));
-    std.testing.refAllDecls(@import("lib/actor/test/ask_test.zig"));
-    std.testing.refAllDecls(@import("lib/actor/test/behavior_test.zig"));
-    std.testing.refAllDecls(@import("lib/actor/test/mailbox_test.zig"));
     std.testing.refAllDecls(@import("lib/actor/test/monitor_test.zig"));
-    std.testing.refAllDecls(@import("lib/actor/test/registry_test.zig"));
-    std.testing.refAllDecls(@import("lib/actor/test/supervisor_test.zig"));
     std.testing.refAllDecls(@import("lib/actor/test/system_test.zig"));
     std.testing.refAllDecls(@import("lib/actor/test/timer_test.zig"));
     std.testing.refAllDecls(@import("lib/sd_daemon.zig"));
     std.testing.refAllDecls(@import("lib/sd_daemon/test/sd_daemon_test.zig"));
-    std.testing.refAllDecls(@import("lib/gwmp/test/udp_listener_test.zig"));
     std.testing.refAllDecls(@import("lib/gwmp/udp_listener.zig"));
     std.testing.refAllDecls(@import("lib/observability.zig"));
     std.testing.refAllDecls(@import("lib/observability/logs.zig"));
     std.testing.refAllDecls(@import("lib/observability/metrics.zig"));
-    std.testing.refAllDecls(@import("lib/observability/test/metrics_test.zig"));
     std.testing.refAllDecls(@import("lib/observability/test/observability_test.zig"));
-    std.testing.refAllDecls(@import("lib/observability/test/trace_context_test.zig"));
     std.testing.refAllDecls(@import("lib/observability/trace_context.zig"));
     std.testing.refAllDecls(@import("lib/thrift/idl.zig"));
     std.testing.refAllDecls(@import("lib/thrift/idl/ast.zig"));
@@ -195,6 +178,5 @@ test {
     std.testing.refAllDecls(@import("tools/thrift_gen/emitter.zig"));
     std.testing.refAllDecls(@import("tools/thrift_gen/test/fixture_values.zig"));
     std.testing.refAllDecls(@import("tools/thrift_gen/test/interop_server.zig"));
-    std.testing.refAllDecls(@import("tools/thrift_gen/test/thrift_gen_test.zig"));
     std.testing.refAllDecls(@import("tools/thrift_gen/thrift_gen.zig"));
 }

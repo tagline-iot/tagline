@@ -252,6 +252,16 @@ Use these pairs consistently:
 Always establish cleanup with `defer` or `errdefer` immediately after a
 successful allocation or initialization.
 
+## Tests
+
+Put unit tests in the file they test, after its code: they can reach its
+private declarations and move with it. Keep a separate file only for tests
+that span several modules or a whole process, such as the LNS startup tests
+that spawn the binary, the `*_acceptance.zig` vector suites and the kvstore
+crash-recovery check, and for fixtures that several test files share (for
+example `test/support.zig`). Those live in a `test/` directory next to the
+code; register a new one in `src/test_root.zig` or the package's root.
+
 ## Verification
 
 Use the Makefile target for the complete local check. It runs formatting,

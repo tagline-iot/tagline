@@ -326,7 +326,7 @@ rolled back before a reopen. The async suite injects a failure immediately
 after dequeue and verifies terminal admission shutdown, request cleanup, and
 an error completion; it also covers worker startup failure, queue shutdown,
 rejected host posts, allocation failure, and queued or in-flight completion
-cleanup (see the corresponding tests in `src/async_test.zig`). These hooks are
+cleanup (see the corresponding tests in `src/async.zig`). These hooks are
 deterministic test seams; normal callers use `Store.open` and the standard
 async initializer without fault injection.
 

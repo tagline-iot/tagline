@@ -275,8 +275,8 @@ fn invocationError(ctx: *Context, err: anyerror) !void {
 
 test "a deployed version is returned with its manifest and source" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "pay", "{\"debug\":{\"capture_events\":true}}", "export const handler = () => 1;");
@@ -302,8 +302,8 @@ test "a deployed version is returned with its manifest and source" {
 
 test "a function of several files: deployed with its modules, run, and returned by file" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     var services: @import("../../../lib/http/services.zig").Services = undefined;

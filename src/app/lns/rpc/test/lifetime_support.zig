@@ -12,7 +12,7 @@ const ServiceEnv = @import("../service_env.zig").ServiceEnv;
 const Store = @import("../../store.zig");
 const join_support = @import("../../join/test/support.zig");
 const observability = @import("../../../../lib/observability.zig");
-const schema_test = @import("../../store/test/schema_test.zig");
+const schema_support = @import("../../store/test/schema_support.zig");
 const store_support = @import("../../store/test/support.zig");
 const uv = @import("uv");
 const uv_runtime = @import("uv").runtime;
@@ -34,7 +34,7 @@ pub const Call = struct {
 pub const tenant = store_support.tenant("alpha");
 
 /// The store and join services over temporary databases. The store holds the
-/// rows of `schema_test.fixture`.
+/// rows of `schema_support.fixture`.
 pub const Backend = struct {
     loop_storage: uv.Loop.Storage = undefined,
     loop: uv.Loop = undefined,
@@ -53,7 +53,7 @@ pub const Backend = struct {
         var db = try store_support.openDb(self.store_path.path);
         {
             defer db.close();
-            try db.exec(schema_test.fixture);
+            try db.exec(schema_support.fixture);
         }
         self.store = try Store.Service.Service.start(testing.allocator, self.loop, .{
             .path = self.store_path.path,

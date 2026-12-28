@@ -33,19 +33,15 @@ test {
         gwmp,        gwmp_json,        udp_session,      udp_uplink,     gateway_snapshot,
     }) |module| std.testing.refAllDecls(module);
     _ = @import("basic_station/test/basic_station_test.zig");
-    _ = @import("codec/test/mac_command_test.zig");
-    _ = @import("codec/test/phy_payload_test.zig");
-    _ = @import("crypto/test/cmac_test.zig");
-    _ = @import("crypto/test/join_test.zig");
-    _ = @import("crypto/test/mic_test.zig");
-    _ = @import("crypto/test/payload_test.zig");
+    _ = @import("codec/mac_command.zig");
+    _ = @import("codec/phy_payload.zig");
+    _ = @import("crypto/cmac.zig");
+    _ = @import("crypto/join.zig");
+    _ = @import("crypto/mic.zig");
+    _ = @import("crypto/payload.zig");
     _ = @import("crypto/test/ping_slot_acceptance.zig");
     _ = @import("gateway_core/test/gateway_core_test.zig");
-    _ = @import("gwmp/test/gateway_snapshot_test.zig");
-    _ = @import("gwmp/test/gwmp_json_test.zig");
-    _ = @import("gwmp/test/gwmp_test.zig");
-    _ = @import("gwmp/test/udp_session_test.zig");
     _ = @import("region/test/airtime_acceptance.zig");
-    _ = @import("region/test/eu868_test.zig");
+    _ = @import("region/eu868.zig");
     _ = @import("test/codec_crypto_test.zig");
 }

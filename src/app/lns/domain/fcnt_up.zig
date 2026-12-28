@@ -61,3 +61,70 @@ pub fn decide(state: State, received: i64, fingerprint: []const u8) Decision {
 // source: lib/lns_domain/fcnt_up.ml (+ .mli)
 // status: complete
 // divergences: `state` → `State` (the fingerprint borrows).
+
+// Port of test/lns_domain/fcnt_up_test.ml.
+const testing = std.testing;
+const FcntUp = @import("../domain.zig").FcntUp;
+const test_State = FcntUp.State;
+const test_Decision = FcntUp.Decision;
+const Case = struct { []const u8, test_State, i64, []const u8, test_Decision };
+
+fn test_accepted(fcnt: i64) test_State {
+    return .{ .accepted = .{ .fcnt = fcnt, .fingerprint = "accepted" } };
+}
+
+fn check(label: []const u8, state: test_State, received: i64, fingerprint: []const u8, expected: test_Decision) !void {
+    const actual = FcntUp.decide(state, received, fingerprint);
+    if (!std.meta.eql(actual, expected)) {
+        std.debug.print("{s}, wire={x}: expected {any}, got {any}\n", .{ label, received, expected, actual });
+        return error.TestUnexpectedResult;
+    }
+}
+
+const cases = [_]Case{
+    .{ "first zero", .uninitialized, 0, "new", .{ .fresh = 0 } },
+    .{ "first max wire", .uninitialized, 0xffff, "new", .{ .fresh = 0xffff } },
+    .{ "accepted zero", test_accepted(0), 0, "accepted", .retransmission },
+    .{ "zero conflict", test_accepted(0), 0, "new", .conflict },
+    .{ "same epoch", test_accepted(0x2_0000), 7, "new", .{ .fresh = 0x2_0007 } },
+    .{ "max gap", test_accepted(1), 16_385, "new", .{ .fresh = 16_385 } },
+    .{ "over max gap", test_accepted(1), 16_386, "new", .gap_too_large },
+    .{ "lower wire far away", test_accepted(5), 4, "new", .gap_too_large },
+    .{ "rollover", test_accepted(0xffff), 0, "new", .{ .fresh = 0x1_0000 } },
+    .{ "max gap at rollover", test_accepted(0xc000), 0, "new", .{ .fresh = 0x1_0000 } },
+    .{ "over max gap at rollover", test_accepted(0xbfff), 0, "new", .gap_too_large },
+    .{ "last fresh", test_accepted(0xffff_fffe), 0xffff, "new", .{ .fresh = 0xffff_ffff } },
+    .{ "exhausted rollover", test_accepted(0xffff_ffff), 0, "new", .exhausted },
+    .{ "exhaustion before gap", test_accepted(0xffff_8000), 0, "new", .exhausted },
+    .{ "last retry", test_accepted(0xffff_ffff), 0xffff, "accepted", .retransmission },
+    .{ "last conflict", test_accepted(0xffff_ffff), 0xffff, "new", .conflict },
+    .{ "negative wire", .uninitialized, -1, "new", .replay },
+    .{ "oversized wire", test_accepted(0), 0x1_0000, "new", .replay },
+    .{ "negative stored counter", test_accepted(-1), 0, "new", .replay },
+    .{ "oversized stored counter", test_accepted(0x1_0000_0000), 0, "new", .exhausted },
+};
+
+test "fcnt up cases" {
+    for (cases) |case| {
+        const label, const state, const received, const fingerprint, const expected = case;
+        try check(label, state, received, fingerprint, expected);
+    }
+}
+
+test "fcnt up increasing sequences" {
+    // Same seed as the OCaml test, but std.Random, not OCaml's generator.
+    var prng: std.Random.DefaultPrng = .init(0x4fc7);
+    const random = prng.random();
+    for ([_]i64{ 0, 0xfffe, 0x7fff_ffff, 0xfeff_ffff }) |start| {
+        var fcnt = start;
+        for (0..1024) |_| {
+            const step: i64 = 1 + random.intRangeLessThan(i64, 0, 16_384);
+            const next = fcnt + step;
+            const received = next & 0xffff;
+            try check("increasing", test_accepted(fcnt), received, "new", .{ .fresh = next });
+            try check("increasing", test_accepted(next), received, "accepted", .retransmission);
+            try check("increasing", test_accepted(next), received, "new", .conflict);
+            fcnt = next;
+        }
+    }
+}

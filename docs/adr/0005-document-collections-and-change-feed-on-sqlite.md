@@ -181,7 +181,7 @@ declared indexes; the QuickJS document capability; and an HTTP REST surface.
 ## Implementation status
 
 Implemented in `kvstore/src/documents.zig` as kvstore internal schema
-version 2, with tests in `kvstore/src/documents_test.zig`. Where the build
+version 2, with its tests in the same file. Where the build
 differs from, or adds to, the text above:
 
 - Tables also include `change_feed_state` (the highest pruned sequence, so

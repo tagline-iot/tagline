@@ -3,12 +3,12 @@
 //! and pausing, resuming, failures and deletion behave.
 
 const std = @import("std");
-const service_test = @import("../functions/service_test.zig");
+const fn_support = @import("../functions/test/support.zig");
 const service_mod = @import("../functions/service.zig");
 const source_mod = @import("source.zig");
 
 const testing = std.testing;
-const Fixture = service_test.Fixture;
+const Fixture = fn_support.Fixture;
 
 /// Shared state of every source the fake factory creates.
 const Fake = struct {
@@ -108,7 +108,7 @@ const FakeSource = struct {
         const item = if (self.shared.queue.items.len > 0) self.shared.queue.orderedRemove(0) else null;
         self.shared.mutex.unlock();
         const value = item orelse {
-            service_test.sleepMs(@min(timeout_ms, 2));
+            fn_support.sleepMs(@min(timeout_ms, 2));
             return null;
         };
         self.held = value;
@@ -210,7 +210,7 @@ test "workers feed batches to their function and acknowledge after storing" {
     try fake.push("sensors/b", "late");
     for (0..30) |_| {
         try fixture.loop.run(.nowait);
-        service_test.sleepMs(1);
+        fn_support.sleepMs(1);
     }
     {
         var view = try service.getWorker(testing.allocator, "acme", "feed");
@@ -281,7 +281,7 @@ test "redeploying a fixed function delivers batches queued behind a failing one"
     try fixture.runUntil(&stored, Stored.done);
     for (0..20) |_| {
         try fixture.loop.run(.nowait);
-        service_test.sleepMs(2);
+        fn_support.sleepMs(2);
     }
     try testing.expectEqual(@as(?[]u8, null), try fixture.kvGet("acme", "count"));
     // Each failed batch is an invocation record (ADR-0012).

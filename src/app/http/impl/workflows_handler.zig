@@ -311,8 +311,8 @@ fn notFound(ctx: *Context, err: anyerror) !void {
 
 test "workflows: put, get, list, versions and delete with their errors" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "check", "{}", "export function handler(e) { return e; }");
@@ -370,8 +370,8 @@ test "workflows: put, get, list, versions and delete with their errors" {
 
 test "runs: start, idempotent start, list and read over HTTP" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "double", "{}", "export function handler(e) { return e.n * 2; }");
@@ -408,7 +408,7 @@ test "runs: start, idempotent start, list and read over HTTP" {
     try Call.run(services, startRun, "other", "", "/x", "", .accepted, "\"created\":true");
 
     const Ended = struct {
-        fixture: *service_test.Fixture,
+        fixture: *fn_support.Fixture,
         fn done(self: @This()) bool {
             var arena = std.heap.ArenaAllocator.init(testing.allocator);
             defer arena.deinit();

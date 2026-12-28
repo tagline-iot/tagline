@@ -3,14 +3,14 @@
 
 const std = @import("std");
 
-const service_test = @import("../functions/service_test.zig");
+const fn_support = @import("../functions/test/support.zig");
 const service_mod = @import("../functions/service.zig");
 const definition = @import("definition.zig");
 const runs_repo = @import("../repository/impl/workflow_runs_repository.zig");
 const dbstore = @import("../../lib/db/dbstore.zig");
 
 const testing = std.testing;
-const Fixture = service_test.Fixture;
+const Fixture = fn_support.Fixture;
 
 const add_source =
     \\export function handler(e, ctx) {

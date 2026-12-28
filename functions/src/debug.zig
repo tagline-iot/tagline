@@ -20,5 +20,4 @@ test {
     _ = session;
     _ = channel;
     _ = run;
-    _ = @import("debug/session_test.zig");
 }

@@ -418,8 +418,8 @@ pub fn requeueLinkActions(ctx: *Context) !void {
 
 test "batch-get reads documents by id in order, null for a missing one" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     const store = try fixture.service.documentStore("acme", true);
@@ -469,8 +469,8 @@ test "batch-get reads documents by id in order, null for a missing one" {
 
 test "include: get, query and batch-get answer the referenced documents beside the result" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     const store = try fixture.service.documentStore("acme", true);
@@ -509,8 +509,8 @@ test "include: get, query and batch-get answer the referenced documents beside t
 
 test "links: declared over HTTP, a restricted delete is 409 naming the referring document" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     const store = try fixture.service.documentStore("acme", true);
@@ -555,8 +555,8 @@ test "links: declared over HTTP, a restricted delete is 409 naming the referring
 
 test "link actions over HTTP: dead batches listed, queued again by id or all" {
     const testing = std.testing;
-    const service_test = @import("../../functions/service_test.zig");
-    var fixture: service_test.Fixture = undefined;
+    const fn_support = @import("../../functions/test/support.zig");
+    var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
     const store = try fixture.service.documentStore("acme", true);
