@@ -254,9 +254,11 @@ pub fn build(b: *std.Build) void {
     configureNativeDeps(lns_join_exe, native);
     lns_join_exe.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
     b.installArtifact(lns_join_exe);
-    // test/lns_join/service_test runs the executable (dune `%{exe:...}`).
+    // test/lns_join/service_test runs the executable (dune `%{exe:...}`);
+    // the LNS startup tests run both executables.
     const lns_test_paths = b.addOptions();
     lns_test_paths.addOptionPath("lns_join_exe", lns_join_exe.getEmittedBin());
+    lns_test_paths.addOptionPath("tagline_exe", exe.getEmittedBin());
     unit_tests.root_module.addOptions("lns_test_paths", lns_test_paths);
     port_check.root_module.addOptions("lns_test_paths", lns_test_paths);
 
