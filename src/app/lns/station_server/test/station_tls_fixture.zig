@@ -75,6 +75,7 @@ pub const Loop = struct {
     /// Must not move after `init`.
     pub fn init(self: *Loop) !void {
         self.loop = try uv.Loop.init(&self.loop_storage);
+        errdefer self.loop.close() catch {};
         try self.runtime.init(self.loop);
         self.mock = .init(&self.runtime.queue);
     }
@@ -691,17 +692,23 @@ pub const Fixture = struct {
     /// Must not move after `init`.
     pub fn init(self: *Fixture, gpa: Allocator, options: Options) !void {
         const rc = try routerConfigFixture(gpa);
+        errdefer rc.deinit(gpa);
         self.* = .{
             .gpa = gpa,
             .router_config = rc,
             .recorder = .{ .gpa = gpa, .setup = options.setup orelse .{ .config = rc, .data_rates = &unavailable_rates } },
         };
+        errdefer self.recorder.deinit();
         try self.loop.init();
+        errdefer self.loop.deinit();
         var security: Service.Security = .loopback_plaintext;
         if (options.tls) {
+            // Skips the test (error.SkipZigTest) in builds without OpenSSL.
             const id = try serverIdentity();
+            errdefer id.deinit();
             self.identity = id;
             const server = try uv.TlsServer.init(.{ .cert_pem = id.cert, .key_pem = id.key });
+            errdefer server.deinit();
             self.tls = server;
             security = .{ .wss = server };
         }
