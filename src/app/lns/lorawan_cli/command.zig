@@ -618,34 +618,23 @@ const Server = struct {
 /// reuse). On failure, `failure` holds the failed call and its errno.
 fn bindSocket(l: Listen, failure: *unix.Error) ?c_int {
     var storage: std.c.sockaddr.storage = std.mem.zeroes(std.c.sockaddr.storage);
-    var len: std.c.socklen_t = undefined;
-    const family: c_uint = switch (l.ip) {
-        .v4 => |a| blk: {
+    switch (l.ip) {
+        .v4 => |a| {
             const sin: *std.c.sockaddr.in = @ptrCast(@alignCast(&storage));
             sin.* = .{ .port = std.mem.nativeToBig(u16, l.port), .addr = @bitCast(a) };
-            len = @sizeOf(std.c.sockaddr.in);
-            break :blk std.c.AF.INET;
         },
-        .v6 => blk: {
+        .v6 => {
             const sin6: *std.c.sockaddr.in6 = @ptrCast(@alignCast(&storage));
             var bytes: [16]u8 = undefined;
             _ = l.ip.octets(&bytes);
             sin6.* = .{ .port = std.mem.nativeToBig(u16, l.port), .flowinfo = 0, .addr = bytes, .scope_id = 0 };
-            len = @sizeOf(std.c.sockaddr.in6);
-            break :blk std.c.AF.INET6;
         },
+    }
+    var os_failure: uv.os_socket.Failure = undefined;
+    return uv.os_socket.bindDatagram(&storage, &os_failure) orelse {
+        failure.* = .{ .code = os_failure.errno, .function = os_failure.call };
+        return null;
     };
-    const fd = std.c.socket(family, std.c.SOCK.DGRAM | std.c.SOCK.CLOEXEC, 0);
-    if (fd < 0) {
-        failure.* = unix.Error.last("socket", "");
-        return null;
-    }
-    if (std.c.bind(fd, @ptrCast(&storage), len) != 0) {
-        failure.* = unix.Error.last("bind", "");
-        _ = std.c.close(fd);
-        return null;
-    }
-    return fd;
 }
 
 /// The listening address in the listener log events: a bound address and

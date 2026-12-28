@@ -11,6 +11,7 @@
 const std = @import("std");
 const unix = @import("unix.zig");
 const uv = @import("uv");
+const UnixDatagram = uv.os_socket.UnixDatagram;
 const sd = @import("../../../lib/sd_daemon.zig");
 const logger = @import("../../../lib/logger.zig");
 const parse = @import("compat").parse;
@@ -82,22 +83,17 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
     };
     const n = found.fd;
     const q = parse.quoted(name);
-    var so_type: c_int = 0;
-    var len: std.c.socklen_t = @sizeOf(c_int);
-    if (std.c.getsockopt(n, std.c.SOL.SOCKET, std.c.SO.TYPE, &so_type, &len) != 0) {
-        msg.set("socket activation: descriptor {d} ({f}): {s}: {s}", .{ n, q, "getsockopt", unix.Error.last("", "").message() });
+    var failure: uv.os_socket.Failure = undefined;
+    const seen = uv.os_socket.inspect(n, &failure) orelse {
+        const e: unix.Error = .{ .code = failure.errno, .function = failure.call };
+        msg.set("socket activation: descriptor {d} ({f}): {s}: {s}", .{ n, q, failure.call, e.message() });
         return .{ .err = msg };
-    }
-    if (so_type != std.c.SOCK.DGRAM) {
+    };
+    if (!seen.datagram) {
         msg.set("socket activation: descriptor {d} ({f}) is not a datagram socket", .{ n, q });
         return .{ .err = msg };
     }
-    var storage: std.c.sockaddr.storage = undefined;
-    var alen: std.c.socklen_t = @sizeOf(std.c.sockaddr.storage);
-    if (std.c.getsockname(n, @ptrCast(&storage), &alen) != 0) {
-        msg.set("socket activation: descriptor {d} ({f}): {s}: {s}", .{ n, q, "getsockname", unix.Error.last("", "").message() });
-        return .{ .err = msg };
-    }
+    const storage = seen.address;
     if (storage.family != std.c.AF.INET and storage.family != std.c.AF.INET6) {
         msg.set("socket activation: descriptor {d} ({f}) is not an inet socket", .{ n, q });
         return .{ .err = msg };
@@ -108,9 +104,10 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
 /// `notifier`: the target of `NOTIFY_SOCKET` (removed from the
 /// environment), and a socket opened on first use.
 pub const Notifier = struct {
-    target: ?std.c.sockaddr.un = null,
-    target_len: std.c.socklen_t = 0,
-    socket: ?c_int = null,
+    /// The `sun_path` bytes of the target.
+    target: ?[UnixDatagram.max_path]u8 = null,
+    target_len: usize = 0,
+    socket: ?UnixDatagram = null,
 
     pub fn init() Notifier {
         return initWithEnvironmentCleanup(true);
@@ -136,10 +133,10 @@ pub const Notifier = struct {
             .ok => |a| {
                 var path: [sd.max_notify_address_bytes + 1]u8 = undefined;
                 const sun = a.sunPath(&path);
-                var addr: std.c.sockaddr.un = .{ .path = @splat(0) };
-                @memcpy(addr.path[0..sun.len], sun);
-                self.target = addr;
-                self.target_len = @intCast(@offsetOf(std.c.sockaddr.un, "path") + sun.len);
+                var target: [UnixDatagram.max_path]u8 = @splat(0);
+                @memcpy(target[0..sun.len], sun);
+                self.target = target;
+                self.target_len = sun.len;
             },
             .err => |e| {
                 var buf: [256]u8 = undefined;
@@ -150,37 +147,38 @@ pub const Notifier = struct {
     }
 
     pub fn deinit(self: *Notifier) void {
-        if (self.socket) |s| _ = std.c.close(s);
+        if (self.socket) |s| s.close();
         self.socket = null;
     }
 
-    fn openSocket(self: *Notifier) ?c_int {
+    fn openSocket(self: *Notifier, failure: *uv.os_socket.Failure) ?UnixDatagram {
         if (self.socket) |s| return s;
         // Never block the server on a slow or full notify socket.
-        const s = std.c.socket(std.c.AF.UNIX, std.c.SOCK.DGRAM | std.c.SOCK.CLOEXEC | std.c.SOCK.NONBLOCK, 0);
-        if (s < 0) return null;
+        const s = UnixDatagram.open(failure) orelse return null;
         self.socket = s;
         return s;
     }
 
     /// `notify`.
     pub fn notify(self: *Notifier, messages: []const sd.Message) void {
-        const dst = self.target orelse return;
+        const dst = &(self.target orelse return);
         var buf: [1024]u8 = undefined;
         var w: std.Io.Writer = .fixed(&buf);
         sd.render(&w, messages) catch {};
         const payload = w.buffered();
         var text: [1200]u8 = undefined;
-        const s = self.openSocket() orelse {
-            const e = unix.Error.last("socket", "");
+        var failure: uv.os_socket.Failure = undefined;
+        const s = self.openSocket(&failure) orelse {
+            const e: unix.Error = .{ .code = failure.errno, .function = failure.call };
             logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: socket: {s}", .{ parse.quoted(payload), e.message() }) catch "notify failed", .{});
             return;
         };
-        const sent = std.c.sendto(s, payload.ptr, payload.len, 0, @ptrCast(&dst), self.target_len);
-        if (sent < 0) {
-            const e = unix.Error.last("sendto", "");
+        const sent = s.sendTo(dst[0..self.target_len], payload, &failure) orelse {
+            const e: unix.Error = .{ .code = failure.errno, .function = failure.call };
             logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: sendto: {s}", .{ parse.quoted(payload), e.message() }) catch "notify failed", .{});
-        } else if (@as(usize, @intCast(sent)) != payload.len) {
+            return;
+        };
+        if (sent != payload.len) {
             logger.warn(log_source, "notify_short", std.fmt.bufPrint(&text, "notify: short send ({d} bytes)", .{sent}) catch "notify: short send", .{});
         } else {
             logger.debug(log_source, "notify", std.fmt.bufPrint(&text, "notify: {f}", .{parse.quoted(payload)}) catch "notify", .{});

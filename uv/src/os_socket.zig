@@ -1,0 +1,168 @@
+//! The socket calls libuv has no operation for: a datagram socket bound
+//! and kept as a bare descriptor (several loops adopt dups of it), what an
+//! inherited descriptor is, and Unix datagram sockets. Everything else
+//! opens its sockets through libuv handles.
+//!
+//! A failure names the call and its errno in `Failure`, for messages that
+//! quote both.
+
+const std = @import("std");
+
+const c = std.c;
+
+pub const Descriptor = c.fd_t;
+
+/// The call that failed and its errno.
+pub const Failure = struct {
+    call: []const u8,
+    errno: c_int,
+
+    fn last(call: []const u8) Failure {
+        return .{ .call = call, .errno = c._errno().* };
+    }
+};
+
+/// A socket address in the system's layout.
+pub const Address = c.sockaddr.storage;
+
+/// A blocking, close-on-exec datagram socket bound to `address`
+/// (IPv4 or IPv6), without address reuse. The caller closes it.
+pub fn bindDatagram(address: *const Address, failure: *Failure) ?Descriptor {
+    const len: c.socklen_t = switch (address.family) {
+        c.AF.INET => @sizeOf(c.sockaddr.in),
+        c.AF.INET6 => @sizeOf(c.sockaddr.in6),
+        else => {
+            failure.* = .{ .call = "socket", .errno = @backingInt(c.E.AFNOSUPPORT) };
+            return null;
+        },
+    };
+    const fd = c.socket(address.family, c.SOCK.DGRAM | c.SOCK.CLOEXEC, 0);
+    if (fd < 0) {
+        failure.* = .last("socket");
+        return null;
+    }
+    if (c.bind(fd, @ptrCast(address), len) != 0) {
+        failure.* = .last("bind");
+        _ = c.close(fd);
+        return null;
+    }
+    return fd;
+}
+
+/// What a descriptor is: whether it is a datagram socket, and its bound
+/// address (`family` tells IPv4, IPv6 or Unix).
+pub const Inspection = struct {
+    datagram: bool,
+    address: Address,
+};
+
+/// `getsockopt(SO_TYPE)` then `getsockname`, as socket activation checks an
+/// inherited descriptor.
+pub fn inspect(fd: Descriptor, failure: *Failure) ?Inspection {
+    var so_type: c_int = 0;
+    var len: c.socklen_t = @sizeOf(c_int);
+    if (c.getsockopt(fd, c.SOL.SOCKET, c.SO.TYPE, &so_type, &len) != 0) {
+        failure.* = .last("getsockopt");
+        return null;
+    }
+    var result: Inspection = .{ .datagram = so_type == c.SOCK.DGRAM, .address = undefined };
+    var address_len: c.socklen_t = @sizeOf(Address);
+    if (c.getsockname(fd, @ptrCast(&result.address), &address_len) != 0) {
+        failure.* = .last("getsockname");
+        return null;
+    }
+    return result;
+}
+
+/// A non-blocking, close-on-exec Unix datagram socket, for messages such
+/// as systemd notifications: a send never waits.
+pub const UnixDatagram = struct {
+    fd: Descriptor,
+
+    /// The longest `sendTo` path.
+    pub const max_path = @sizeOf(@FieldType(c.sockaddr.un, "path"));
+
+    pub fn open(failure: *Failure) ?UnixDatagram {
+        const fd = c.socket(c.AF.UNIX, c.SOCK.DGRAM | c.SOCK.CLOEXEC | c.SOCK.NONBLOCK, 0);
+        if (fd < 0) {
+            failure.* = .last("socket");
+            return null;
+        }
+        return .{ .fd = fd };
+    }
+
+    pub fn close(self: UnixDatagram) void {
+        _ = c.close(self.fd);
+    }
+
+    /// Sends `payload` to the socket at `path`, the `sun_path` bytes
+    /// (a leading NUL names an abstract socket; no terminating NUL): the
+    /// byte count sent.
+    pub fn sendTo(self: UnixDatagram, path: []const u8, payload: []const u8, failure: *Failure) ?usize {
+        std.debug.assert(path.len <= max_path);
+        var address: c.sockaddr.un = .{ .path = @splat(0) };
+        @memcpy(address.path[0..path.len], path);
+        const len: c.socklen_t = @intCast(@offsetOf(c.sockaddr.un, "path") + path.len);
+        const sent = c.sendto(self.fd, payload.ptr, payload.len, 0, @ptrCast(&address), len);
+        if (sent < 0) {
+            failure.* = .last("sendto");
+            return null;
+        }
+        return @intCast(sent);
+    }
+};
+
+// ---------------------------------------------------------------- tests
+
+const testing = std.testing;
+
+fn loopback(port: u16) Address {
+    var address: Address = std.mem.zeroes(Address);
+    const in: *c.sockaddr.in = @ptrCast(@alignCast(&address));
+    in.* = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7f00_0001) };
+    return address;
+}
+
+test "a bound datagram socket inspects as datagram with its address" {
+    var failure: Failure = undefined;
+    const fd = bindDatagram(&loopback(0), &failure) orelse return error.TestUnexpectedResult;
+    defer _ = c.close(fd);
+    const seen = inspect(fd, &failure) orelse return error.TestUnexpectedResult;
+    try testing.expect(seen.datagram);
+    try testing.expectEqual(@as(c.sa_family_t, c.AF.INET), seen.address.family);
+    const in: *const c.sockaddr.in = @ptrCast(@alignCast(&seen.address));
+    try testing.expect(in.port != 0);
+
+    // The port is taken: no address reuse.
+    try testing.expectEqual(@as(?Descriptor, null), bindDatagram(&seen.address, &failure));
+    try testing.expectEqualStrings("bind", failure.call);
+    try testing.expectEqual(@as(c_int, @backingInt(c.E.ADDRINUSE)), failure.errno);
+}
+
+test "inspect names the call that failed" {
+    var failure: Failure = undefined;
+    try testing.expectEqual(@as(?Inspection, null), inspect(-1, &failure));
+    try testing.expectEqualStrings("getsockopt", failure.call);
+    try testing.expectEqual(@as(c_int, @backingInt(c.E.BADF)), failure.errno);
+}
+
+test "a unix datagram reaches its abstract address" {
+    var failure: Failure = undefined;
+    const receiver = c.socket(c.AF.UNIX, c.SOCK.DGRAM | c.SOCK.CLOEXEC, 0);
+    try testing.expect(receiver >= 0);
+    defer _ = c.close(receiver);
+    const name = "\x00tagline-uv-os-socket-test";
+    var address: c.sockaddr.un = .{ .path = @splat(0) };
+    @memcpy(address.path[0..name.len], name);
+    try testing.expectEqual(@as(c_int, 0), c.bind(receiver, @ptrCast(&address), @intCast(@offsetOf(c.sockaddr.un, "path") + name.len)));
+
+    const sender = UnixDatagram.open(&failure) orelse return error.TestUnexpectedResult;
+    defer sender.close();
+    try testing.expectEqual(@as(?usize, 5), sender.sendTo(name, "READY", &failure));
+    var buffer: [16]u8 = undefined;
+    const n = c.recv(receiver, &buffer, buffer.len, 0);
+    try testing.expectEqualStrings("READY", buffer[0..@intCast(n)]);
+
+    try testing.expectEqual(@as(?usize, null), sender.sendTo("\x00tagline-uv-nobody-listens", "x", &failure));
+    try testing.expectEqualStrings("sendto", failure.call);
+}

@@ -172,7 +172,10 @@ only code that can call libuv; its C headers are private. Everything else uses
 (Unix sockets, stdin), `Udp`, `Timer`, `Async`, `Signal`, `Idle`. If an
 operation is missing, add it there. Code without a loop of its own uses
 `uv.BlockingTcp` (a client that waits for each call) or `uv.Socket` (a
-socket read and written without waiting, as test peers do).
+socket read and written without waiting, as test peers do). What libuv
+cannot do (a bound descriptor kept for several loops, inspecting an
+inherited socket, Unix datagrams) is in `uv.os_socket`; open no socket with
+`std.c` elsewhere.
 
 The package also has `uv.async_core` (task queue, promises, streams, clocks)
 and `uv.runtime`, which runs them on a loop. The actors and the LNS build on

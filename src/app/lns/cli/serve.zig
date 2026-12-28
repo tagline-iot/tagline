@@ -282,7 +282,7 @@ const Serve = struct {
         self.join_ready = true;
         switch (self.config.join) {
             .socket => |path| {
-                if (!joinSocketReady(path)) {
+                if (!joinSocketReady(self.gpa, path)) {
                     logger.err("lns.join", "unavailable", "the join service is not reachable; is tagline-lns-join running?", .{ .socket = path });
                     return error.StartupReported;
                 }
@@ -408,15 +408,14 @@ const Serve = struct {
         self.ready_notified = true;
     }
 
-    fn joinSocketReady(path: []const u8) bool {
-        if (path.len == 0 or path.len >= 108) return false;
-        const fd = std.c.socket(std.c.AF.UNIX, std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC, 0);
-        if (fd < 0) return false;
-        defer _ = std.c.close(fd);
-        var address: std.c.sockaddr.un = .{ .family = std.c.AF.UNIX, .path = @splat(0) };
-        @memcpy(address.path[0..path.len], path);
-        const length: std.c.socklen_t = @intCast(@offsetOf(std.c.sockaddr.un, "path") + path.len + 1);
-        return std.c.connect(fd, @ptrCast(&address), length) == 0;
+    /// Whether the join service accepts a connection on `path`.
+    fn joinSocketReady(gpa: Allocator, path: []const u8) bool {
+        var buffer: [108]u8 = undefined;
+        if (path.len == 0) return false;
+        const path_z = std.fmt.bufPrintSentinel(&buffer, "{s}", .{path}, 0) catch return false;
+        const socket = uv.Socket.connectPath(gpa, path_z) catch return false;
+        socket.close();
+        return true;
     }
 
     fn hostString(buf: *[64]u8, host: CliConfig.IpAddress) []const u8 {

@@ -23,6 +23,8 @@ pub const BlockingTcp = @import("blocking_tcp.zig").BlockingTcp;
 
 pub const Socket = @import("socket.zig").Socket;
 
+pub const os_socket = @import("os_socket.zig");
+
 pub const Error = error{
     AddressInUse,
     ConnectionClosed,
@@ -1033,6 +1035,7 @@ test {
     std.testing.refAllDecls(stdin);
     _ = @import("blocking_tcp.zig");
     _ = @import("socket.zig");
+    _ = @import("os_socket.zig");
 }
 
 test "a timer fires once and the loop then ends" {

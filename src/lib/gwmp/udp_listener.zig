@@ -256,11 +256,7 @@ pub const Listener = struct {
 
     /// The bound local port (for `create` on port 0).
     pub fn localPort(self: *const Listener) !u16 {
-        const fd = try self.socket.state.handle.fileno();
-        var storage: posix.sockaddr.storage = undefined;
-        var len: posix.socklen_t = @sizeOf(posix.sockaddr.storage);
-        if (std.c.getsockname(fd, @ptrCast(&storage), &len) != 0) return error.Unexpected;
-        return (fromSockaddr(@ptrCast(&storage)) orelse return error.Unexpected).port;
+        return self.socket.state.handle.localPort();
     }
 
     pub fn counters(self: *const Listener) S.Counters {
