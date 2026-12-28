@@ -416,16 +416,16 @@ pub const Config = struct {
         });
     }
 
-    /// This server does not terminate TLS itself. HTTP is therefore private by
-    /// default. Set TAGLINE_TRUSTED_REVERSE_PROXY=true only when a TLS
-    /// reverse proxy and network policy prevent direct public access to this
-    /// listener.
     /// Tenant databases live next to the control database, in `tenants/`.
     pub fn tenantDirectoryAlloc(self: Self, allocator: std.mem.Allocator) ![]u8 {
         const parent = std.fs.path.dirname(self.db_path) orelse ".";
         return std.fs.path.join(allocator, &.{ parent, "tenants" });
     }
 
+    /// This server does not terminate TLS itself. HTTP is therefore private by
+    /// default. Set TAGLINE_TRUSTED_REVERSE_PROXY=true only when a TLS
+    /// reverse proxy and network policy prevent direct public access to this
+    /// listener.
     pub fn httpBindAddress(self: Self) []const u8 {
         return if (self.trusted_reverse_proxy) self.bind_address else default_http_bind_address;
     }
