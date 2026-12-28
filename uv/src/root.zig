@@ -21,6 +21,8 @@ pub const stdin = @import("stdin.zig");
 /// A TCP client for a thread that waits for each call.
 pub const BlockingTcp = @import("blocking_tcp.zig").BlockingTcp;
 
+pub const Socket = @import("socket.zig").Socket;
+
 pub const Error = error{
     AddressInUse,
     ConnectionClosed,
@@ -96,7 +98,27 @@ pub fn resolveTcp(loop: Loop, host: [:0]const u8, port: u16, out: []Address) err
     return out[0..count];
 }
 
+/// The IPv4 address `address`:`port`, from a dotted literal.
+pub fn ip4(address: [:0]const u8, port: u16) !Address {
+    var result: Address = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
+    try check(c.uv_ip4_addr(address.ptr, port, @ptrCast(&result.storage)));
+    return result;
+}
+
 pub const SocketAddress = c.sockaddr;
+
+/// The port of a socket's local address, from libuv's getsockname.
+fn localPortOf(comptime getsockname: anytype, handle: anytype) !u16 {
+    var storage: c.sockaddr_storage = undefined;
+    var len: c_int = @sizeOf(c.sockaddr_storage);
+    try check(getsockname(handle, @ptrCast(&storage), &len));
+    const raw: *const c.sockaddr = @ptrCast(&storage);
+    return switch (raw.sa_family) {
+        c.AF_INET => std.mem.bigToNative(u16, @as(*const c.sockaddr_in, @ptrCast(&storage)).sin_port),
+        c.AF_INET6 => std.mem.bigToNative(u16, @as(*const c.sockaddr_in6, @ptrCast(&storage)).sin6_port),
+        else => error.Unexpected,
+    };
+}
 
 /// Monotonic nanoseconds.
 pub fn hrtime() u64 {
@@ -570,6 +592,25 @@ pub const Stream = struct {
         _ = c.uv_read_stop(self.handle);
     }
 
+    /// Writes what the socket takes now, without waiting: the byte count,
+    /// 0 when it would block, or a negative libuv status.
+    pub fn tryWrite(self: Stream, data: []const u8) isize {
+        const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
+        const written = c.uv_try_write(self.handle, &buf, 1);
+        return if (written == c.UV_EAGAIN) 0 else written;
+    }
+
+    pub fn fileno(self: Stream) !std.posix.fd_t {
+        var fd: c.uv_os_fd_t = undefined;
+        try check(c.uv_fileno(@ptrCast(self.handle), &fd));
+        return @intCast(fd);
+    }
+
+    /// The local port of a bound or connected `.tcp` stream.
+    pub fn localPort(self: Stream) !u16 {
+        return localPortOf(c.uv_tcp_getsockname, @as(*const c.uv_tcp_t, @ptrCast(self.handle)));
+    }
+
     /// Writes `data`, which must stay valid with `request` until
     /// `on_written(stream, status)` runs. Returns the libuv status; on a
     /// failure the callback does not run.
@@ -639,6 +680,10 @@ pub const Udp = struct {
         var fd: c.uv_os_fd_t = undefined;
         try check(c.uv_fileno(@ptrCast(self.handle), &fd));
         return @intCast(fd);
+    }
+
+    pub fn localPort(self: Udp) !u16 {
+        return localPortOf(c.uv_udp_getsockname, self.handle);
     }
 
     pub fn recvStart(
@@ -987,6 +1032,7 @@ test {
     std.testing.refAllDecls(runtime);
     std.testing.refAllDecls(stdin);
     _ = @import("blocking_tcp.zig");
+    _ = @import("socket.zig");
 }
 
 test "a timer fires once and the loop then ends" {

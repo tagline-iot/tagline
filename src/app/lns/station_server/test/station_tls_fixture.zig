@@ -318,7 +318,7 @@ pub const Frame = struct { opcode: u4, final: bool, content: []const u8 };
 pub const Client = struct {
     gpa: Allocator,
     loop: *Loop,
-    fd: c_int,
+    socket: *uv.Socket,
     tls: ?*FixtureClient = null,
     input: std.ArrayList(u8) = .empty,
     eof: bool = false,
@@ -333,21 +333,14 @@ pub const Client = struct {
     /// Connects to 127.0.0.1:`port` (TLS when `tls` is given) without
     /// sending anything.
     pub fn open(gpa: Allocator, loop: *Loop, port: u16, tls: ?TlsOptions) !*Client {
-        const fd = std.c.socket(std.c.AF.INET, std.c.SOCK.STREAM, 0);
-        if (fd < 0) return error.Socket;
-        errdefer _ = std.c.close(fd);
-        var addr: std.c.sockaddr.in = .{
-            .port = std.mem.nativeToBig(u16, port),
-            .addr = std.mem.nativeToBig(u32, 0x7f000001),
-        };
-        if (std.c.connect(fd, @ptrCast(&addr), @sizeOf(std.c.sockaddr.in)) != 0) return error.Connect;
-        const flags = std.c.fcntl(fd, std.c.F.GETFL, @as(c_int, 0));
-        _ = std.c.fcntl(fd, std.c.F.SETFL, flags | @as(c_int, @bitCast(std.c.O{ .NONBLOCK = true })));
+        const socket = try uv.Socket.connectLoopback(gpa, port);
+        errdefer socket.close();
         const self = try gpa.create(Client);
-        self.* = .{ .gpa = gpa, .loop = loop, .fd = fd };
+        errdefer gpa.destroy(self);
+        self.* = .{ .gpa = gpa, .loop = loop, .socket = socket };
         if (tls) |options| {
             self.tls = lw_tls_fixture_client_new(
-                fd,
+                socket.descriptor(),
                 if (options.cert) |c| c.ptr else null,
                 if (options.cert) |c| c.len else 0,
                 if (options.key) |k| k.ptr else null,
@@ -384,7 +377,7 @@ pub const Client = struct {
 
     pub fn close(self: *Client) void {
         if (self.tls) |t| lw_tls_fixture_client_free(t);
-        _ = std.c.close(self.fd);
+        self.socket.close();
         self.input.deinit(self.gpa);
         self.last.deinit(self.gpa);
         self.gpa.destroy(self);
@@ -398,9 +391,9 @@ pub const Client = struct {
         const n: i64 = if (self.tls) |t|
             lw_tls_fixture_client_read(t, &buf, buf.len)
         else blk: {
-            const r = std.c.read(self.fd, &buf, buf.len);
-            if (r < 0) break :blk if (std.c._errno().* == @backingInt(std.c.E.AGAIN)) 0 else -2;
-            break :blk if (r == 0) -1 else r;
+            const r = self.socket.read(&buf) catch break :blk -2;
+            const count = r orelse break :blk 0;
+            break :blk if (count == 0) -1 else @intCast(count);
         };
         if (n > 0) {
             try self.input.appendSlice(self.gpa, buf[0..@intCast(n)]);
@@ -443,9 +436,8 @@ pub const Client = struct {
             const n: i64 = if (self.tls) |t|
                 lw_tls_fixture_client_write(t, rest.ptr, rest.len)
             else blk: {
-                const r = std.c.write(self.fd, rest.ptr, rest.len);
-                if (r < 0) break :blk if (std.c._errno().* == @backingInt(std.c.E.AGAIN)) 0 else -1;
-                break :blk r;
+                const count = self.socket.write(rest) catch break :blk -1;
+                break :blk @intCast(count);
             };
             if (n < 0) return error.WriteFailed;
             rest = rest[@intCast(n)..];

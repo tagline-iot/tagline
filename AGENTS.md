@@ -170,7 +170,9 @@ TCP/TLS shim and the wrapper, [uv/src/root.zig](uv/src/root.zig). It is the
 only code that can call libuv; its C headers are private. Everything else uses
 `@import("uv")`, takes a `uv.Loop` and uses its types: `Tcp`/`TcpListener` (`listenTcp`, TLS included), `Stream`
 (Unix sockets, stdin), `Udp`, `Timer`, `Async`, `Signal`, `Idle`. If an
-operation is missing, add it there.
+operation is missing, add it there. Code without a loop of its own uses
+`uv.BlockingTcp` (a client that waits for each call) or `uv.Socket` (a
+socket read and written without waiting, as test peers do).
 
 The package also has `uv.async_core` (task queue, promises, streams, clocks)
 and `uv.runtime`, which runs them on a loop. The actors and the LNS build on

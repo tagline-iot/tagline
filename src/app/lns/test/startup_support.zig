@@ -8,6 +8,7 @@ const Allocator = std.mem.Allocator;
 
 const paths = @import("lns_test_paths");
 const fs = @import("../../../lib/fs.zig");
+const uv = @import("uv");
 
 pub const tagline_exe: []const u8 = paths.tagline_exe;
 pub const lns_join_exe: []const u8 = paths.lns_join_exe;
@@ -40,30 +41,20 @@ pub const TempDir = struct {
     }
 };
 
-pub const Kind = enum { udp, tcp };
+pub const Kind = uv.Socket.Kind;
 
 /// A socket bound to an ephemeral loopback port.
 pub const Bound = struct {
-    fd: c_int,
+    socket: *uv.Socket,
     port: u16,
 
     pub fn loopback(kind: Kind) !Bound {
-        const sock_type: c_uint = switch (kind) {
-            .udp => std.c.SOCK.DGRAM,
-            .tcp => std.c.SOCK.STREAM,
-        };
-        const fd = std.c.socket(std.c.AF.INET, sock_type | std.c.SOCK.CLOEXEC, 0);
-        if (fd < 0) return error.SocketFailed;
-        errdefer _ = std.c.close(fd);
-        var address: std.c.sockaddr.in = .{ .port = 0, .addr = std.mem.nativeToBig(u32, 0x7f00_0001) };
-        if (std.c.bind(fd, @ptrCast(&address), @sizeOf(std.c.sockaddr.in)) != 0) return error.BindFailed;
-        var len: std.c.socklen_t = @sizeOf(std.c.sockaddr.in);
-        if (std.c.getsockname(fd, @ptrCast(&address), &len) != 0) return error.GetSockNameFailed;
-        return .{ .fd = fd, .port = std.mem.bigToNative(u16, address.port) };
+        const socket = try uv.Socket.bindLoopback(testing.allocator, kind);
+        return .{ .socket = socket, .port = socket.localPort() };
     }
 
     pub fn close(self: Bound) void {
-        _ = std.c.close(self.fd);
+        self.socket.close();
     }
 };
 

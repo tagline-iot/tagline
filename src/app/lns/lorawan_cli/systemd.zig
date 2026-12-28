@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const unix = @import("unix.zig");
+const uv = @import("uv");
 const sd = @import("../../../lib/sd_daemon.zig");
 const logger = @import("../../../lib/logger.zig");
 const parse = @import("compat").parse;
@@ -239,15 +240,16 @@ test "socket activation and notify variables are consumed" {
     try std.testing.expect(takeListenFd("gwmp") == .err);
     try std.testing.expect(unset());
     try std.testing.expect(takeListenFd("gwmp") == .err);
+    // Socket activation passes descriptors from 3 on. A copy of the bound
+    // socket outlives the private loop that made it, and the check for a
+    // free 3 follows: libuv keeps descriptors open after its first loop.
+    const bound = try uv.Socket.bindLoopback(std.testing.allocator, .udp);
+    const copy = std.c.dup(bound.descriptor());
+    bound.close();
+    try std.testing.expect(copy >= 0);
+    defer _ = std.c.close(copy);
     if (fd3Free()) {
-        const s = std.c.socket(std.c.AF.INET, std.c.SOCK.DGRAM, 0);
-        try std.testing.expect(s >= 0);
-        var addr: std.c.sockaddr.in = .{ .port = 0, .addr = std.mem.nativeToBig(u32, 0x7f000001) };
-        try std.testing.expectEqual(@as(c_int, 0), std.c.bind(s, @ptrCast(&addr), @sizeOf(std.c.sockaddr.in)));
-        if (s != 3) {
-            try std.testing.expectEqual(@as(c_int, 3), std.c.dup2(s, 3));
-            _ = std.c.close(s);
-        }
+        try std.testing.expectEqual(@as(c_int, 3), std.c.dup2(copy, 3));
         defer _ = std.c.close(3);
         setListen(pid);
         switch (takeListenFd("gwmp")) {

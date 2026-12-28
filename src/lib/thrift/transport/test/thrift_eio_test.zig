@@ -232,34 +232,28 @@ const Sync = struct {
     }
 };
 
-/// A raw peer: a non-blocking libc socket.
+/// A raw peer: a socket this thread reads and writes without waiting.
 const Raw = struct {
-    fd: c_int,
+    socket: *uv.Socket,
     env: *Env,
     inbox: std.ArrayList(u8) = .empty,
 
-    fn connect(env: *Env, path: []const u8) !Raw {
-        const fd = std.c.socket(std.c.AF.UNIX, std.c.SOCK.STREAM | std.c.SOCK.NONBLOCK | std.c.SOCK.CLOEXEC, 0);
-        if (fd < 0) return error.Socket;
-        errdefer _ = std.c.close(fd);
-        var addr: std.c.sockaddr.un = .{ .family = std.c.AF.UNIX, .path = @splat(0) };
-        @memcpy(addr.path[0..path.len], path);
-        if (std.c.connect(fd, @ptrCast(&addr), @sizeOf(std.c.sockaddr.un)) != 0) return error.Connect;
-        return .{ .fd = fd, .env = env };
+    fn connect(env: *Env, path: [:0]const u8) !Raw {
+        return .{ .socket = try uv.Socket.connectPath(gpa, path), .env = env };
     }
 
     fn close(self: *Raw) void {
         self.inbox.deinit(gpa);
-        _ = std.c.close(self.fd);
+        self.socket.close();
     }
 
     fn send(self: *Raw, bytes: []const u8) !void {
         var rest = bytes;
         var tries: usize = 0;
         while (rest.len != 0) {
-            const n = std.c.write(self.fd, rest.ptr, rest.len);
+            const n = try self.socket.write(rest);
             if (n > 0) {
-                rest = rest[@intCast(n)..];
+                rest = rest[n..];
                 continue;
             }
             tries += 1;
@@ -275,15 +269,19 @@ const Raw = struct {
         try self.send(payload);
     }
 
-    /// Reads until `need` bytes are buffered; false at end of stream.
+    /// Reads until `need` bytes are buffered; false at end of stream or
+    /// when the server reset the connection.
     fn fill(self: *Raw, need: usize) !bool {
         var buf: [4096]u8 = undefined;
         var tries: usize = 0;
         while (self.inbox.items.len < need) {
-            const n = std.c.read(self.fd, &buf, buf.len);
-            if (n == 0) return false;
-            if (n > 0) {
-                try self.inbox.appendSlice(gpa, buf[0..@intCast(n)]);
+            const read = self.socket.read(&buf) catch |err| switch (err) {
+                error.ConnectionClosed => return false,
+                else => return err,
+            };
+            if (read) |n| {
+                if (n == 0) return false;
+                try self.inbox.appendSlice(gpa, buf[0..n]);
                 continue;
             }
             tries += 1;
