@@ -1,6 +1,8 @@
 //! Secure intake for Tagline LNS migration bundles. Upload parts are staged
 //! with private permissions; the native migration runner consumes pending jobs.
 const std = @import("std");
+const os = @import("uv").os_process;
+const uv = @import("uv");
 const dbstore = @import("dbstore");
 const context_mod = @import("../../../lib/http/context.zig");
 const fs = @import("../../../lib/fs.zig");
@@ -22,8 +24,8 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     defer ctx.allocator.free(kind);
     const file_name = if (std.mem.eql(u8, kind, "lns")) "lns.sqlite3" else if (std.mem.eql(u8, kind, "join")) "join.sqlite3" else return invalidDatabaseDownload(ctx);
     const source_dir = ctx.services.lns_station_cert_dir orelse return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_storage_unavailable", .message = "LNS storage directory is not configured on this host" });
-    const configured_path = if (std.mem.eql(u8, kind, "lns")) std.c.getenv("TAGLINE_LNS_DB_PATH") else std.c.getenv("TAGLINE_LNS_JOIN_DB_PATH");
-    const source_path = if (configured_path) |path| try ctx.allocator.dupe(u8, std.mem.span(path)) else try std.fs.path.join(ctx.allocator, &.{ source_dir, file_name });
+    const configured_path = if (std.mem.eql(u8, kind, "lns")) os.getenv("TAGLINE_LNS_DB_PATH") else os.getenv("TAGLINE_LNS_JOIN_DB_PATH");
+    const source_path = if (configured_path) |path| try ctx.allocator.dupe(u8, path) else try std.fs.path.join(ctx.allocator, &.{ source_dir, file_name });
     defer ctx.allocator.free(source_path);
     const source_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{source_path}, 0);
     defer ctx.allocator.free(source_z);
@@ -220,7 +222,7 @@ fn isSqlite(bytes: []const u8) bool {
 
 fn randomId() [32]u8 {
     var bytes: [16]u8 = undefined;
-    std.c.arc4random_buf(&bytes, bytes.len);
+    uv.randomBytes(&bytes);
     return std.fmt.bytesToHex(bytes, .lower);
 }
 

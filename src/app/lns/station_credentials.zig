@@ -2,6 +2,7 @@
 //! Port of `bin/lns/station_credentials.ml`.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const Domain = @import("domain.zig");
 const fs = @import("../../lib/fs.zig");
@@ -90,7 +91,7 @@ pub fn readFile(gpa: Allocator, path: []const u8, private_file: bool, max_size: 
     defer file.close();
     const stat = file.stat() catch return .{ .err = "cannot read file" };
     if (!stat.isReg()) return .{ .err = "expected a regular file" };
-    if (private_file and (stat.uid != std.c.geteuid() or stat.mode & 0o077 != 0)) return .{ .err = "must be owned by the effective user and private (mode 0600 or stricter)" };
+    if (private_file and (stat.uid != os.effectiveUid() or stat.mode & 0o077 != 0)) return .{ .err = "must be owned by the effective user and private (mode 0600 or stricter)" };
     if (stat.size > max_size) return .{ .err = "file is too large" };
     const bytes = try gpa.alloc(u8, max_size + 1);
     var transferred = false;

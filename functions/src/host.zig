@@ -12,6 +12,7 @@
 //! access.
 
 const std = @import("std");
+const uv = @import("uv");
 const unixMs = @import("clock.zig").unixMs;
 const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
@@ -989,7 +990,7 @@ var event_counter = std.atomic.Value(u32).init(0);
 /// Milliseconds (12), a process-wide counter (8), then randomness (12).
 fn orderedEventId(now_ms: i64) [32]u8 {
     var random: [6]u8 = undefined;
-    std.c.arc4random_buf(&random, random.len);
+    uv.randomBytes(&random);
     var id: [32]u8 = undefined;
     const counter = event_counter.fetchAdd(1, .monotonic);
     _ = std.fmt.bufPrint(&id, "{x:0>12}{x:0>8}{s}", .{ @as(u48, @truncate(@as(u64, @bitCast(now_ms)))), counter, std.fmt.bytesToHex(random, .lower) }) catch unreachable;

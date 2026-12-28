@@ -183,16 +183,20 @@ pub const OwnedRuntime = struct {
 /// Monotonic wall-clock time in nanoseconds, the clock `setDeadline` uses.
 /// Returns maxInt on clock failure so deadlines fail closed.
 pub fn monotonicNs() u64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(std.c.CLOCK.MONOTONIC, &ts) != 0) return std.math.maxInt(u64);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return clockNs(.awake);
 }
 
 /// CPU time consumed by the calling thread, in nanoseconds.
 pub fn threadCpuNs() u64 {
-    var ts: std.c.timespec = undefined;
-    if (std.c.clock_gettime(std.c.CLOCK.THREAD_CPUTIME_ID, &ts) != 0) return std.math.maxInt(u64);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
+    return clockNs(.cpu_thread);
+}
+
+/// A clock read through std's global `Io`, which keeps no state for it;
+/// maxInt when the clock fails.
+fn clockNs(clock: std.Io.Clock) u64 {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const ns = clock.now(io).nanoseconds;
+    return if (ns < 0) std.math.maxInt(u64) else @intCast(ns);
 }
 
 /// Keeps a QuickJS value rooted until the owner explicitly releases it.

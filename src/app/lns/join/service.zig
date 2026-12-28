@@ -9,6 +9,7 @@
 //! traced. Spans carry no request fields or key material.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const wire = @import("../../../lib/thrift/wire.zig");
 const observability = @import("../../../lib/observability.zig");
@@ -831,40 +832,35 @@ fn oneHandoff(page: Join.PendingHandoffPage) !Join.PendingHandoff {
 // ------------------------------------------------------------ processes
 
 const Process = struct {
-    pid: std.c.pid_t,
+    pid: os.Pid,
 
     /// fork + execve; everything the child touches is prepared first.
     fn spawn(argv: [*:null]const ?[*:0]const u8, quiet: bool) !Process {
-        const pid = std.c.fork();
-        if (pid < 0) return error.Fork;
-        if (pid == 0) {
+        const pid = os.fork() catch return error.Fork;
+        if (pid == null) {
             if (quiet) {
                 // `dup2` clears close-on-exec on the copy.
                 if (fs.open("/dev/null", .{ .access = .write_only })) |null_file| {
-                    _ = std.c.dup2(null_file.fd, std.posix.STDERR_FILENO);
+                    os.duplicateTo(null_file.fd, os.stderr) catch {};
                 } else |_| {}
             }
-            _ = std.c.execve(argv[0].?, argv, std.c.environ);
-            std.c._exit(127);
+            os.execve(argv[0].?, argv, os.environ()) catch {};
+            os.exitNow(127);
         }
-        return .{ .pid = pid };
+        return .{ .pid = pid.? };
     }
 
-    fn exitCode(status: c_int) ?u8 {
-        const s: u32 = @bitCast(status);
-        return if (s & 0x7f == 0) @intCast((s >> 8) & 0xff) else null;
+    fn exitCode(status: u32) ?u8 {
+        return if (status & 0x7f == 0) @intCast((status >> 8) & 0xff) else null;
     }
 
     /// `Eio.Process.await`: the exit code, or null when signalled.
     fn wait(self: Process) ?u8 {
-        var status: c_int = 0;
-        while (std.c.waitpid(self.pid, &status, 0) < 0) {}
-        return exitCode(status);
+        return exitCode(os.waitStatus(self.pid) catch return null);
     }
 
     fn exited(self: Process) bool {
-        var status: c_int = 0;
-        return std.c.waitpid(self.pid, &status, std.c.W.NOHANG) == self.pid;
+        return (os.waitStatusNow(self.pid) catch return false) != null;
     }
 };
 
@@ -899,7 +895,7 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
     while (permissions(paths.socket) != 0o600) : (waited += 1) {
         if (process.exited()) return error.JoinServiceExitedBeforeBindingItsSocket;
         if (waited > 10_000) {
-            _ = std.c.kill(process.pid, std.posix.SIG.KILL);
+            os.kill(process.pid, .KILL) catch {};
             _ = process.wait();
             return error.TestTimeout;
         }
@@ -909,7 +905,7 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
     const calls: Calls = .{ .arena = arena, .sync = .{ .env = env, .client = client } };
     const result = body(body_ctx, calls);
     // Leave the RPC connection open when sending SIGTERM.
-    _ = std.c.kill(process.pid, std.posix.SIG.TERM);
+    os.kill(process.pid, .TERM) catch {};
     const code = process.wait();
     client.destroy();
     env.settle();

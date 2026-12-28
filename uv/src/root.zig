@@ -111,6 +111,22 @@ pub fn ip4(address: [:0]const u8, port: u16) !Address {
 
 pub const SocketAddress = c.sockaddr;
 
+/// Fills `buffer` from the system's random generator (`getrandom`, else
+/// /dev/urandom), on the calling thread. A system without one cannot keep
+/// secrets: it panics.
+pub fn randomBytes(buffer: []u8) void {
+    if (buffer.len == 0) return;
+    if (c.uv_random(null, null, buffer.ptr, buffer.len, 0, null) != 0) @panic("the system random generator failed");
+}
+
+/// The current working directory, written into `buffer` (which also holds
+/// a terminating NUL).
+pub fn cwd(buffer: []u8) ![]u8 {
+    var size: usize = buffer.len;
+    try check(c.uv_cwd(buffer.ptr, &size));
+    return buffer[0..size];
+}
+
 /// A connected pair of Unix stream sockets, both close-on-exec, for a
 /// process and the child it starts. `nonblocking[i]` makes end `i`
 /// non-blocking; the flag belongs to that end only.
@@ -1052,6 +1068,23 @@ test {
     _ = @import("socket.zig");
     _ = @import("os_socket.zig");
     _ = @import("os_process.zig");
+}
+
+test "randomBytes fills the buffer" {
+    var a: [32]u8 = @splat(0);
+    var b: [32]u8 = @splat(0);
+    randomBytes(&a);
+    randomBytes(&b);
+    try std.testing.expect(!std.mem.eql(u8, &a, &b));
+    randomBytes(&.{});
+}
+
+test "cwd is an absolute path" {
+    var buffer: [4096]u8 = undefined;
+    const path = try cwd(&buffer);
+    try std.testing.expect(path.len > 0 and path[0] == '/');
+    var small: [1]u8 = undefined;
+    try std.testing.expectError(error.Unexpected, cwd(&small));
 }
 
 test "a socket pair carries bytes and makes only the chosen end non-blocking" {

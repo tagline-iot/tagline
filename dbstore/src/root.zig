@@ -693,11 +693,11 @@ fn ensureDbDir(path: []const u8) !void {
     try restrictPathMode(std.heap.page_allocator, dir_path, 0o700);
 }
 
-fn restrictPathMode(allocator: std.mem.Allocator, path: []const u8, mode: std.c.mode_t) !void {
+fn restrictPathMode(allocator: std.mem.Allocator, path: []const u8, mode: std.posix.mode_t) !void {
+    _ = allocator;
     if (builtin.os.tag == .windows) return;
-    const path_z = try allocator.dupeSentinel(u8, path, 0);
-    defer allocator.free(path_z);
-    if (std.c.chmod(path_z.ptr, mode) != 0) return error.FilePermissionsFailed;
+    const io = std.Io.Threaded.global_single_threaded.io();
+    std.Io.Dir.cwd().setFilePermissions(io, path, .fromMode(mode), .{}) catch return error.FilePermissionsFailed;
 }
 
 test "result codes map to stable errors" {

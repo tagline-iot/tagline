@@ -3,6 +3,7 @@
 //! `lorawan_cli` modules (PORTING §5: `unix` → `std.posix`/libc here only).
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const fs = @import("../../../lib/fs.zig");
 
 pub extern "c" fn strerror(errnum: c_int) [*:0]const u8;
@@ -13,19 +14,11 @@ pub extern "c" fn unsetenv(name: [*:0]const u8) c_int;
 pub const F_ULOCK = 0;
 pub const F_TLOCK = 2;
 
-pub fn errno() c_int {
-    return std.c._errno().*;
-}
-
 /// `Unix_error (code, function, arg)`; `arg` is borrowed.
 pub const Error = struct {
     code: c_int,
     function: []const u8,
     arg: []const u8 = "",
-
-    pub fn last(function: []const u8, arg: []const u8) Error {
-        return .{ .code = errno(), .function = function, .arg = arg };
-    }
 
     /// The failure of an `fs` call.
     pub fn of(err: fs.Error, function: []const u8, arg: []const u8) Error {
@@ -48,7 +41,7 @@ pub const Error = struct {
 
 /// `Unix.getenv`, borrowing the environment.
 pub fn getenv(name: [*:0]const u8) ?[]const u8 {
-    return if (std.c.getenv(name)) |v| std.mem.span(v) else null;
+    return os.getenv(std.mem.span(name));
 }
 
 /// `Unix.unsetenv`, ignoring failures.

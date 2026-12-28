@@ -15,6 +15,7 @@
 //! sizes are logged at debug level; raw payloads at debug level only.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const posix = std.posix;
 const Result = @import("compat").Result;
@@ -195,9 +196,8 @@ pub const Listener = struct {
         }
         // Frees the session only if this call created it.
         errdefer if (session == null) initial.deinit();
-        const copy = std.c.dup(fd);
-        if (copy < 0) return error.Unexpected;
-        errdefer _ = std.c.close(copy);
+        const copy = os.duplicate(fd) catch return error.Unexpected;
+        errdefer os.close(copy);
         const self = try make(gpa, loop, config, o, initial);
         self.socket.open(copy) catch |e| {
             self.release(false);

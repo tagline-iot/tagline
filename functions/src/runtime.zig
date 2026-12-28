@@ -33,6 +33,7 @@
 //! runtime is freed immediately.
 
 const std = @import("std");
+const uv = @import("uv");
 const unixMs = @import("clock.zig").unixMs;
 const quickjs = @import("quickjs");
 const builtin_modules = @import("builtin_modules");
@@ -1327,7 +1328,7 @@ fn workflowStart(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     var generated: [32]u8 = undefined;
     const run_id: []const u8 = if (given.len > 0) given else blk: {
         var bytes: [16]u8 = undefined;
-        std.c.arc4random_buf(&bytes, bytes.len);
+        uv.randomBytes(&bytes);
         generated = std.fmt.bytesToHex(bytes, .lower);
         break :blk &generated;
     };
@@ -1432,7 +1433,7 @@ fn cryptoRandom(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
         return throwRange(self.ctx(), "randomBytes(n) takes 0 to 65536");
     const bytes = self.allocator.alloc(u8, @intCast(length)) catch return qjs.JS_ThrowOutOfMemory(self.ctx());
     defer self.allocator.free(bytes);
-    std.c.arc4random_buf(bytes.ptr, bytes.len);
+    uv.randomBytes(bytes);
     return newBytes(self, bytes);
 }
 
@@ -1525,7 +1526,7 @@ fn cryptoSign(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     const data = bytesArgument(self, args[2]) catch |err| return bytesError(self, err, "data");
     defer self.allocator.free(data);
     var noise: [64]u8 = undefined;
-    std.c.arc4random_buf(&noise, noise.len);
+    uv.randomBytes(&noise);
     var out: [crypto_mod.max_signature_length]u8 = undefined;
     const signature = crypto_mod.sign(self.allocator, algorithm, jwk, data, noise, &out) catch |err| return jwkError(self.ctx(), err);
     return newBytes(self, signature);

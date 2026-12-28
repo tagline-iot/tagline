@@ -1,5 +1,7 @@
 //! `lns init`: safely create or verify the local operator credential.
 const std = @import("std");
+const os = @import("uv").os_process;
+const uv = @import("uv");
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const api_key = @import("../rpc/api_key.zig");
@@ -25,7 +27,7 @@ pub fn message(err: anyerror) []const u8 {
 const Random = struct {
     pub fn bytes(_: @This(), arena: Allocator, n: usize) Allocator.Error![]u8 {
         const out = try arena.alloc(u8, n);
-        std.c.arc4random_buf(out.ptr, out.len);
+        uv.randomBytes(out);
         return out;
     }
 };
@@ -37,7 +39,7 @@ fn lstat(path: []const u8) ?fs.Stat {
 
 /// A regular file of this user with mode 0600 and no other links.
 fn isPrivateFile(st: fs.Stat) bool {
-    return st.isReg() and st.uid == std.c.getuid() and st.permissions() == 0o600 and st.nlink == 1;
+    return st.isReg() and st.uid == os.uid() and st.permissions() == 0o600 and st.nlink == 1;
 }
 
 fn checkAncestors(path: []const u8) anyerror!void {
@@ -54,7 +56,7 @@ fn prepareDirectory(dir: []const u8) anyerror!void {
         else => return error.KeyDirectoryCreate,
     };
     const st = lstat(dir) orelse return error.UnsafeKeyDirectory;
-    if (!st.isDir() or st.uid != std.c.getuid() or st.permissions() != 0o700) return error.UnsafeKeyDirectory;
+    if (!st.isDir() or st.uid != os.uid() or st.permissions() != 0o700) return error.UnsafeKeyDirectory;
 }
 
 fn lockInitialization(arena: Allocator, dir: []const u8) !fs.File {
@@ -111,7 +113,7 @@ fn publish(arena: Allocator, path: []const u8, token: []const u8) !void {
     var attempts: usize = 0;
     while (attempts < 16) : (attempts += 1) {
         var nonce: [8]u8 = undefined;
-        std.c.arc4random_buf(&nonce, nonce.len);
+        uv.randomBytes(&nonce);
         const tmp_name = try std.fmt.allocPrint(arena, ".operator-key-{x}.tmp", .{nonce});
         const tmp_path = try std.mem.concat(arena, u8, &.{ dir, "/", tmp_name });
         const file = fs.open(tmp_path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 }) catch continue;
@@ -169,7 +171,7 @@ pub fn run(gpa: Allocator, db_path: []const u8, key_path: []const u8) !void {
     const random = Random{};
     const key = try api_key.generate(arena, random, id);
     var salt: [SecretHash.salt_bytes]u8 = undefined;
-    std.c.arc4random_buf(&salt, salt.len);
+    uv.randomBytes(&salt);
     const digest = try SecretHash.derive(SecretHash.default_iterations, &salt, key.token);
     const verifier = try SecretHash.Verifier.make(.api_key, SecretHash.default_iterations, &salt, &digest);
     const encoded_new = try verifier.encode(arena);

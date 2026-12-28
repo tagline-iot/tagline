@@ -9,6 +9,7 @@
 //!   datagram on a non-blocking socket and only ever logs failures.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const unix = @import("unix.zig");
 const uv = @import("uv");
 const UnixDatagram = uv.os_socket.UnixDatagram;
@@ -55,7 +56,7 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
     if (clear_environment) for (env_names) |n| unix.unset(n);
     var msg: Message = .{};
     var out: [sd.max_listen_fds]sd.ListenFd = undefined;
-    const fds = switch (sd.listenFds(.{ .pid = std.c.getpid(), .listen_pid = values[0], .listen_fds = values[1], .listen_fdnames = values[2] }, &out)) {
+    const fds = switch (sd.listenFds(.{ .pid = os.pid(), .listen_pid = values[0], .listen_fds = values[1], .listen_fdnames = values[2] }, &out)) {
         .ok => |l| l,
         .err => |e| {
             msg.set("socket activation: {f}", .{e});
@@ -67,7 +68,7 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
         return .{ .err = msg };
     }
     // Like sd_listen_fds(3): none of them leaks into child processes.
-    for (fds) |f| _ = std.c.fcntl(f.fd, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
+    for (fds) |f| os.closeOnExec(f.fd) catch {};
     const found = for (fds) |f| {
         if (std.mem.eql(u8, f.name, name)) break f;
     } else {
@@ -228,11 +229,11 @@ fn unset() bool {
 }
 
 fn fd3Free() bool {
-    return std.c.fcntl(3, std.c.F.GETFD) < 0;
+    return !os.isOpen(3);
 }
 
 test "socket activation and notify variables are consumed" {
-    const pid: i64 = std.c.getpid();
+    const pid: i64 = os.pid();
     // A PID mismatch is an error, and the variables are still removed.
     setListen(pid + 1);
     try std.testing.expect(takeListenFd("gwmp") == .err);
@@ -242,13 +243,12 @@ test "socket activation and notify variables are consumed" {
     // socket outlives the private loop that made it, and the check for a
     // free 3 follows: libuv keeps descriptors open after its first loop.
     const bound = try uv.Socket.bindLoopback(std.testing.allocator, .udp);
-    const copy = std.c.dup(bound.descriptor());
+    const copy = try os.duplicate(bound.descriptor());
     bound.close();
-    try std.testing.expect(copy >= 0);
-    defer _ = std.c.close(copy);
+    defer os.close(copy);
     if (fd3Free()) {
-        try std.testing.expectEqual(@as(c_int, 3), std.c.dup2(copy, 3));
-        defer _ = std.c.close(3);
+        try os.duplicateTo(copy, 3);
+        defer os.close(3);
         setListen(pid);
         switch (takeListenFd("gwmp")) {
             .ok => |i| {

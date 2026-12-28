@@ -30,6 +30,7 @@
 //! reads of a missing tenant are 404.
 
 const std = @import("std");
+const uv = @import("uv");
 const functions = @import("functions");
 
 const context_mod = @import("../../../lib/http/context.zig");
@@ -211,7 +212,7 @@ pub fn create(ctx: *Context) !void {
     const t = (try target(ctx, true)) orelse return;
     const collection = ctx.param("collection") orelse return error.BadRequest;
     var bytes: [16]u8 = undefined;
-    std.c.arc4random_buf(&bytes, bytes.len);
+    uv.randomBytes(&bytes);
     const id = std.fmt.bytesToHex(bytes, .lower);
     const result = documents.write(t.store, .{ .create = .{ .collection = collection, .id = &id, .data = ctx.req.body } }, t.service.documentLimits()) catch |err| return documentError(ctx, err);
     try writeResult(ctx, t, &id, result, .created);

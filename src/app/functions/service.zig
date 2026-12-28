@@ -30,6 +30,7 @@
 //! `stream` trigger, like any asynchronous invocation.
 
 const std = @import("std");
+const uv = @import("uv");
 const functions = @import("functions");
 
 const db_mod = @import("../../lib/db.zig");
@@ -1458,7 +1459,7 @@ const TenantRuntime = struct {
             const service = self.service;
             service.client_event_counter +%= 1;
             var random: [6]u8 = undefined;
-            std.c.arc4random_buf(&random, random.len);
+            uv.randomBytes(&random);
             var id: [32]u8 = undefined;
             _ = std.fmt.bufPrint(&id, "{x:0>12}{x:0>8}{s}", .{ @as(u48, @truncate(@as(u64, @bitCast(event.at_ms)))), service.client_event_counter, std.fmt.bytesToHex(random, .lower) }) catch unreachable;
             try self.enqueue(&id, listener.name, listener.version, "stream", event_json.?, .{});
@@ -2246,7 +2247,7 @@ pub const DebugRun = struct {
         self.manifest = try functions.manifest.parse(service.allocator, self.version.?.manifest);
         self.filename = try std.fmt.allocPrint(a, "{s}.js", .{name});
         var random: [16]u8 = undefined;
-        std.c.arc4random_buf(&random, random.len);
+        uv.randomBytes(&random);
         _ = std.fmt.bufPrint(&self.invocation_id, "debug:{s}", .{std.fmt.bytesToHex(random, .lower)}) catch unreachable;
     }
 
@@ -2340,7 +2341,7 @@ fn logOutcome(context: *const functions.runtime.Context, outcome: *const functio
 
 fn randomId(out: *[32]u8) void {
     var bytes: [16]u8 = undefined;
-    std.c.arc4random_buf(&bytes, bytes.len);
+    uv.randomBytes(&bytes);
     out.* = std.fmt.bytesToHex(bytes, .lower);
 }
 

@@ -70,6 +70,31 @@ pub fn parentPid() Pid {
     return linux.getppid();
 }
 
+pub fn uid() linux.uid_t {
+    return linux.getuid();
+}
+
+pub fn effectiveUid() linux.uid_t {
+    return linux.geteuid();
+}
+
+/// The process environment, as `execve` takes it. It is libc's `environ`:
+/// read it before `setenv` or `unsetenv` can change it.
+pub fn environ() [*:null]const ?[*:0]const u8 {
+    return @ptrCast(std.c.environ);
+}
+
+/// The value of the environment variable `name`, borrowed from the
+/// environment; null when it is not set.
+pub fn getenv(name: []const u8) ?[:0]const u8 {
+    var entry = environ();
+    while (entry[0]) |item| : (entry += 1) {
+        const text = std.mem.span(item);
+        if (text.len > name.len and text[name.len] == '=' and std.mem.eql(u8, text[0..name.len], name)) return text[name.len + 1 ..];
+    }
+    return null;
+}
+
 pub fn kill(target: Pid, signal: Signal) Error!void {
     _ = try check(linux.kill(target, signal));
 }
@@ -83,6 +108,19 @@ pub fn waitStatus(child: Pid) Error!u32 {
             else => return err,
         };
         return @bitCast(status);
+    }
+}
+
+/// The raw wait status of `child` if it has ended (and reaps it), else null
+/// at once.
+pub fn waitStatusNow(child: Pid) Error!?u32 {
+    while (true) {
+        var status: i32 = 0;
+        const rc = check(linux.waitpid(child, &status, linux.W.NOHANG)) catch |err| switch (err) {
+            error.Interrupted => continue,
+            else => return err,
+        };
+        return if (rc == 0) null else @bitCast(status);
     }
 }
 
@@ -121,6 +159,22 @@ pub fn close(fd: Descriptor) void {
 /// filter refuses sockets. The caller closes it.
 pub fn openTcp() Error!Descriptor {
     return @intCast(try check(linux.socket(linux.AF.INET, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0)));
+}
+
+/// A copy of `fd` on the lowest free descriptor, with close-on-exec set.
+pub fn duplicate(fd: Descriptor) Error!Descriptor {
+    return @intCast(try check(linux.fcntl(fd, linux.F.DUPFD_CLOEXEC, 0)));
+}
+
+/// Sets close-on-exec on `fd`.
+pub fn closeOnExec(fd: Descriptor) Error!void {
+    _ = try check(linux.fcntl(fd, linux.F.SETFD, linux.FD_CLOEXEC));
+}
+
+/// Whether `fd` is an open descriptor.
+pub fn isOpen(fd: Descriptor) bool {
+    _ = check(linux.fcntl(fd, linux.F.GETFD, 0)) catch return false;
+    return true;
 }
 
 /// Closes every descriptor from `first` on.
@@ -272,6 +326,36 @@ test "writeAll writes everything and reports a bad descriptor" {
     defer close(fd);
     try writeAll(fd, "a line\n");
     try testing.expectError(error.Failed, writeAll(-1, "x"));
+}
+
+test "waitStatusNow returns null while the child runs" {
+    const child = try fork() orelse {
+        sleepNs(10 * std.time.ns_per_s);
+        exitNow(0);
+    };
+    try testing.expectEqual(@as(?u32, null), try waitStatusNow(child));
+    try kill(child, .KILL);
+    while (try waitStatusNow(child) == null) sleepNs(std.time.ns_per_ms);
+}
+
+test "duplicate, closeOnExec and isOpen" {
+    const fd = try openReadWrite("/dev/null");
+    const copy = try duplicate(fd);
+    try testing.expect(copy != fd and isOpen(copy));
+    try testing.expect(linux.fcntl(copy, linux.F.GETFD, 0) & linux.FD_CLOEXEC != 0);
+    try inheritOnExec(copy);
+    try closeOnExec(copy);
+    try testing.expect(linux.fcntl(copy, linux.F.GETFD, 0) & linux.FD_CLOEXEC != 0);
+    close(copy);
+    close(fd);
+    try testing.expect(!isOpen(copy));
+}
+
+test "getenv finds a set variable and nothing else" {
+    try testing.expect(getenv("PATH") != null);
+    try testing.expectEqual(@as(?[:0]const u8, null), getenv("TAGLINE_UV_SURELY_UNSET"));
+    try testing.expectEqual(@as(?[:0]const u8, null), getenv("PAT"));
+    try testing.expect(uid() == linux.getuid() and effectiveUid() == linux.geteuid());
 }
 
 test "monotonicNs advances across sleepNs" {

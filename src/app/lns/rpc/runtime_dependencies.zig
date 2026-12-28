@@ -97,7 +97,7 @@ pub const Runtime = struct {
             config.auth_retry_after_ms,
         );
         errdefer self.authenticator.deinit();
-        std.c.arc4random_buf(&self.cursor_key, self.cursor_key.len);
+        uv.randomBytes(&self.cursor_key);
         self.cursor = try TrafficCursor.init(&self.cursor_key);
         self.request_env = try Request.Env.init(
             gpa,
@@ -204,12 +204,12 @@ pub const Runtime = struct {
     }
 
     fn randomFill(_: *anyopaque, out: []u8) void {
-        std.c.arc4random_buf(out.ptr, out.len);
+        uv.randomBytes(out);
     }
 
     fn generateRequestId(context: *anyopaque) []const u8 {
         const self: *Runtime = @ptrCast(@alignCast(context));
-        std.c.arc4random_buf(&self.request_id, self.request_id.len);
+        uv.randomBytes(&self.request_id);
         return &self.request_id;
     }
 };

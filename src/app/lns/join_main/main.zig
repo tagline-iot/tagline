@@ -144,7 +144,7 @@ const SystemSource = struct {
         return @intCast(uv.hrtime());
     }
     fn randomBytes(_: *anyopaque, out: []u8) void {
-        std.c.arc4random_buf(out.ptr, out.len);
+        uv.randomBytes(out);
     }
     const vtable: O.Observer.VTable = .{ .enabled = enabled, .emit = emit, .now_ns = nowNs, .random_bytes = randomBytes };
     const observer: O.Observer = .{ .ctx = &dummy, .vtable = &vtable };

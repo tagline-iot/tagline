@@ -20,6 +20,7 @@
 //! `try db.begin(); errdefer db.rollback(); ...; try db.commit();`.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const time_mod = @import("../../time.zig");
 const dbstore = @import("dbstore");
 const Result = @import("compat").Result;
@@ -304,7 +305,7 @@ fn privateFile(db: *Db, path: []const u8) Fail!void {
         error.FileNotFound => return,
         else => return db.unixError(err, "lstat", path),
     };
-    if (st.isReg() and st.uid == std.c.getuid() and st.nlink == 1) {
+    if (st.isReg() and st.uid == os.uid() and st.nlink == 1) {
         fs.chmod(path, 0o600) catch |err| return db.unixError(err, "chmod", path);
         return;
     }
@@ -322,7 +323,7 @@ fn preparePath(db: *Db, path: []const u8) Fail!void {
     };
     try db.checkParents(parent);
     const st = fs.stat(parent, .{}) catch |err| return db.unixError(err, "stat", parent);
-    if (st.uid != std.c.getuid()) return db.failStorage("{s}", .{"state directory belongs to another user"});
+    if (st.uid != os.uid()) return db.failStorage("{s}", .{"state directory belongs to another user"});
     fs.chmod(parent, 0o700) catch |err| return db.unixError(err, "chmod", parent);
     var sidecar: [fs.max_path_bytes + 16]u8 = undefined;
     for ([_][]const u8{ "", "-wal", "-shm", "-journal" }) |suffix| {

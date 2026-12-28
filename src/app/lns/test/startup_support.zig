@@ -2,6 +2,7 @@
 //! as child processes and reads the JSON log records they write to stderr.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const time_mod = @import("../../../lib/time.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
@@ -68,44 +69,41 @@ pub fn freePort(kind: Kind) !u16 {
 /// A child process with stdin and stdout on /dev/null and stderr in a log
 /// file.
 pub const Process = struct {
-    pid: std.c.pid_t,
+    pid: os.Pid,
     log_path: [:0]const u8,
-    status: ?c_int = null,
+    status: ?u32 = null,
 
     /// `argv[0]` is the executable's path. Everything the child touches is
     /// prepared before `fork`.
     pub fn spawn(arena: Allocator, argv: []const []const u8, log_path: [:0]const u8) !Process {
         const args = try arena.allocSentinel(?[*:0]const u8, argv.len, null);
         for (argv, 0..) |arg, i| args[i] = (try arena.dupeSentinel(u8, arg, 0)).ptr;
-        const pid = std.c.fork();
-        if (pid < 0) return error.ForkFailed;
-        if (pid == 0) {
+        const pid = os.fork() catch return error.ForkFailed;
+        if (pid == null) {
             // `dup2` clears close-on-exec on the copies.
             if (fs.open(log_path, .{ .access = .write_only, .create = true, .truncate = true, .mode = 0o600 })) |log_file| {
-                _ = std.c.dup2(log_file.fd, std.posix.STDERR_FILENO);
+                os.duplicateTo(log_file.fd, os.stderr) catch {};
             } else |_| {}
             if (fs.open("/dev/null", .{ .access = .read_write })) |null_file| {
-                _ = std.c.dup2(null_file.fd, std.posix.STDIN_FILENO);
-                _ = std.c.dup2(null_file.fd, std.posix.STDOUT_FILENO);
+                os.duplicateTo(null_file.fd, os.stdin) catch {};
+                os.duplicateTo(null_file.fd, os.stdout) catch {};
             } else |_| {}
-            _ = std.c.execve(args[0].?, args.ptr, std.c.environ);
-            std.c._exit(127);
+            os.execve(args[0].?, args.ptr, os.environ()) catch {};
+            os.exitNow(127);
         }
-        return .{ .pid = pid, .log_path = log_path };
+        return .{ .pid = pid.?, .log_path = log_path };
     }
 
     /// True once the process has exited (and been reaped).
     fn ended(self: *Process) bool {
         if (self.status != null) return true;
-        var status: c_int = 0;
-        if (std.c.waitpid(self.pid, &status, std.c.W.NOHANG) != self.pid) return false;
-        self.status = status;
+        self.status = (os.waitStatusNow(self.pid) catch return false) orelse return false;
         return true;
     }
 
     /// The exit code, or null when a signal ended the process.
     fn exitCode(self: *const Process) ?u8 {
-        const s: u32 = @bitCast(self.status.?);
+        const s = self.status.?;
         return if (s & 0x7f == 0) @intCast((s >> 8) & 0xff) else null;
     }
 
@@ -124,17 +122,15 @@ pub const Process = struct {
 
     /// SIGTERM, then `wait`.
     pub fn stop(self: *Process) !?u8 {
-        if (self.status == null) _ = std.c.kill(self.pid, std.posix.SIG.TERM);
+        if (self.status == null) os.kill(self.pid, .TERM) catch {};
         return self.wait();
     }
 
     /// Ends the process if it still runs; for `defer`.
     pub fn kill(self: *Process) void {
         if (self.ended()) return;
-        _ = std.c.kill(self.pid, std.posix.SIG.KILL);
-        var status: c_int = 0;
-        _ = std.c.waitpid(self.pid, &status, 0);
-        self.status = status;
+        os.kill(self.pid, .KILL) catch {};
+        self.status = os.waitStatus(self.pid) catch null;
     }
 
     /// The log written so far.

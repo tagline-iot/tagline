@@ -23,6 +23,7 @@
 //! callbacks fire.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const core = @import("uv").async_core;
@@ -275,7 +276,7 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_in
         fs.chmod(dir, 0o700) catch return error.SystemError;
     } else |err| if (err != error.PathAlreadyExists) return error.SystemError;
     const info = fs.stat(dir, .{ .follow_symlinks = false }) catch return error.SystemError;
-    if (!info.isDir() or info.uid != std.c.geteuid() or info.permissions() != 0o700)
+    if (!info.isDir() or info.uid != os.effectiveUid() or info.permissions() != 0o700)
         return error.UnsafeDirectory;
 
     const self = try gpa.create(Listener);

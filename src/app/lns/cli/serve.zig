@@ -1,6 +1,7 @@
 //! Foreground `lns serve` coordinator for the currently ported runtime layers.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
@@ -532,7 +533,7 @@ const Serve = struct {
                     .ok => |value| value,
                     .err => return error.InheritedSocketUnavailable,
                 };
-                defer _ = std.c.close(inherited.fd);
+                defer os.close(inherited.fd);
                 try self.lns.?.attachUdpSocket(listener_config, @intCast(inherited.fd), callbacks);
             },
         }
@@ -642,7 +643,7 @@ const Serve = struct {
         _ = self;
         var random: u64 = 0;
         while (random == 0) {
-            std.c.arc4random_buf(@ptrCast(&random), @sizeOf(u64));
+            uv.randomBytes(std.mem.asBytes(&random));
             random &= std.math.maxInt(i64);
         }
         const correlation = try Domain.CorrelationId.ofInt64(@intCast(random));

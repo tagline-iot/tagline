@@ -1,5 +1,6 @@
 const builtin = @import("builtin");
 const std = @import("std");
+const os = @import("uv").os_process;
 
 const app_mod = @import("../../app.zig");
 const db_mod = @import("../../lib/db.zig");
@@ -322,7 +323,7 @@ pub fn main(init: std.process.Init) !void {
     defer allocator.free(payload);
     @memset(payload, 'x');
 
-    const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ std.c.getpid(), time_mod.monotonicNs() });
+    const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ os.pid(), time_mod.monotonicNs() });
     defer allocator.free(database_path);
     defer {
         fs.unlink(database_path) catch {};

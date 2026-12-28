@@ -2,6 +2,7 @@
 //! The RPC client is event-loop owned; source records are loaded before the
 //! first call and callbacks advance one idempotent write at a time.
 const std = @import("std");
+const os = @import("uv").os_process;
 const context_mod = @import("../../lib/http/context.zig");
 const fs = @import("../../lib/fs.zig");
 const rpc_client = @import("../lns_rpc_client.zig");
@@ -314,7 +315,7 @@ fn failJob(job: *Job) void {
 
 fn writeStatus(job: *Job, status: []const u8) void {
     var pid: ?[]u8 = null;
-    if (std.mem.eql(u8, status, "running")) pid = std.fmt.allocPrint(job.allocator, ",\"pid\":{d}", .{std.c.getpid()}) catch return;
+    if (std.mem.eql(u8, status, "running")) pid = std.fmt.allocPrint(job.allocator, ",\"pid\":{d}", .{os.pid()}) catch return;
     defer if (pid) |value| job.allocator.free(value);
     const content = std.fmt.allocPrint(job.allocator, "{{\"id\":\"{s}\",\"status\":\"{s}\"{s}}}\n", .{ job.id, status, pid orelse "" }) catch return;
     defer job.allocator.free(content);
@@ -493,7 +494,7 @@ fn isPending(allocator: std.mem.Allocator, path: []const u8) !bool {
     const ManifestState = struct { status: []const u8, pid: ?i32 = null };
     const parsed = std.json.parseFromSlice(ManifestState, allocator, buffer[0..n], .{ .ignore_unknown_fields = true }) catch return false;
     defer parsed.deinit();
-    return if (std.mem.eql(u8, parsed.value.status, "pending") or std.mem.eql(u8, parsed.value.status, "failed")) true else if (std.mem.eql(u8, parsed.value.status, "running")) parsed.value.pid != std.c.getpid() else false;
+    return if (std.mem.eql(u8, parsed.value.status, "pending") or std.mem.eql(u8, parsed.value.status, "failed")) true else if (std.mem.eql(u8, parsed.value.status, "running")) parsed.value.pid != os.pid() else false;
 }
 fn validId(value: []const u8) bool {
     if (value.len != 32) return false;

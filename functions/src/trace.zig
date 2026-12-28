@@ -5,6 +5,7 @@
 //! `traceparent` is the first 16 hex digits of its invocation ID.
 
 const std = @import("std");
+const uv = @import("uv");
 
 pub const trace_id_len = 32;
 /// Parent IDs are invocation IDs, which may be longer than 32 characters
@@ -19,7 +20,7 @@ pub const Trace = struct {
 
 pub fn newTraceId() [trace_id_len]u8 {
     var bytes: [16]u8 = undefined;
-    std.c.arc4random_buf(&bytes, bytes.len);
+    uv.randomBytes(&bytes);
     // All zeros is invalid in W3C trace context.
     if (std.mem.allEqual(u8, &bytes, 0)) bytes[15] = 1;
     return std.fmt.bytesToHex(bytes, .lower);

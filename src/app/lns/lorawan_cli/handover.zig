@@ -16,6 +16,7 @@
 //! with OCaml's `Unix.Unix_error` wording.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const unix = @import("unix.zig");
 const fs = @import("../../../lib/fs.zig");
@@ -147,7 +148,7 @@ pub fn readSnapshot(gpa: Allocator, dir: []const u8) Allocator.Error!ReadResult 
 /// `write_snapshot`: true when written, otherwise false with `msg` set.
 pub fn writeSnapshot(dir: []const u8, contents: []const u8, msg: *Message) bool {
     var tmp_name: [64]u8 = undefined;
-    const name = std.fmt.bufPrint(&tmp_name, ".{s}.{d}.tmp", .{ snapshot_name, std.c.getpid() }) catch unreachable;
+    const name = std.fmt.bufPrint(&tmp_name, ".{s}.{d}.tmp", .{ snapshot_name, os.pid() }) catch unreachable;
     var tmp_buf: [std.fs.max_path_bytes]u8 = undefined;
     var final_buf: [std.fs.max_path_bytes]u8 = undefined;
     const tmp = unix.joinZ(&tmp_buf, dir, name) catch {

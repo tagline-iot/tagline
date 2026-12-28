@@ -3,6 +3,7 @@
 //! temporary PEM buffers are released.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const Cli = @import("../cli/config.zig");
 const Server = @import("../rpc/server.zig");
@@ -14,7 +15,7 @@ const max_pem_bytes = 1_048_576;
 
 fn readPrivateKey(io: std.Io, gpa: Allocator, path: []const u8) ![]u8 {
     const st = fs.stat(path, .{ .follow_symlinks = false }) catch return error.PrivateKeyPermissions;
-    if (!st.isReg() or st.uid != std.c.geteuid() or st.mode & 0o077 != 0) return error.PrivateKeyPermissions;
+    if (!st.isReg() or st.uid != os.effectiveUid() or st.mode & 0o077 != 0) return error.PrivateKeyPermissions;
     return std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(max_pem_bytes));
 }
 

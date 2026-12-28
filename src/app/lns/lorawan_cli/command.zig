@@ -16,6 +16,7 @@
 //! logs them (scope `lorawan.serve`), with the OCaml wording.
 
 const std = @import("std");
+const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const argv = @import("argv");
 const handover = @import("handover.zig");
@@ -737,7 +738,7 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
         },
     };
     // The process owns the socket (systemd keeps its own copy).
-    defer _ = std.c.close(fd);
+    defer os.close(fd);
     logAllowlist(args.config);
 
     var loop_storage: uv.Loop.Storage = undefined;

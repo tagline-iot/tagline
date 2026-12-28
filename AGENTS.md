@@ -177,7 +177,10 @@ cannot do (a bound descriptor kept for several loops, inspecting an
 inherited socket, Unix datagrams) is in `uv.os_socket`; open no socket with
 `std.c` elsewhere. `uv.os_process` has the raw Linux calls the functions
 sandbox makes (fork and exec, limits, namespaces, seccomp): no libc, so
-they are safe after `fork` and are the calls a seccomp filter sees.
+they are safe after `fork` and are the calls a seccomp filter sees. It
+also has the process identity (`pid`, `uid`, `getenv`, `environ`), child
+processes and descriptor copies the rest of the code uses. Random bytes
+come from `uv.randomBytes`, the working directory from `uv.cwd`.
 
 The package also has `uv.async_core` (task queue, promises, streams, clocks)
 and `uv.runtime`, which runs them on a loop. The actors and the LNS build on

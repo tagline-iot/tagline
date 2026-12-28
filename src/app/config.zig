@@ -1,4 +1,5 @@
 const std = @import("std");
+const os = @import("uv").os_process;
 const builtin = @import("builtin");
 
 const argv = @import("argv");
@@ -457,7 +458,7 @@ fn defaultLogDir() []const u8 {
 pub fn currentEnvMap(allocator: std.mem.Allocator) !std.process.Environ.Map {
     const environ = switch (builtin.os.tag) {
         .windows => std.process.Environ{ .block = .global },
-        else => std.process.Environ{ .block = .{ .slice = std.mem.span(std.c.environ) } },
+        else => std.process.Environ{ .block = .{ .slice = std.mem.span(os.environ()) } },
     };
     return std.process.Environ.createMap(environ, allocator);
 }
@@ -555,8 +556,7 @@ fn resolveAbsolutePathValue(allocator: std.mem.Allocator, path: []const u8) ![]u
 
 fn currentPathAlloc(allocator: std.mem.Allocator) ![]u8 {
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    const raw = std.c.getcwd(&buffer, buffer.len) orelse return error.Unexpected;
-    return allocator.dupe(u8, std.mem.sliceTo(raw, 0));
+    return allocator.dupe(u8, try @import("uv").cwd(&buffer));
 }
 
 test "validate accepts config even when frontend root is missing" {
