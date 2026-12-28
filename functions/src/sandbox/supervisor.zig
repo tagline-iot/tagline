@@ -10,6 +10,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const uv = @import("uv");
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
@@ -468,17 +469,15 @@ const Started = struct { pid: linux.pid_t, fd: linux.fd_t };
 /// child gets the socket as descriptor 3, /dev/null as stdio, and no other
 /// descriptors, and dies with this thread.
 fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool) SpawnError!Started {
-    var pair: [2]linux.fd_t = undefined;
-    if (linux.errno(linux.socketpair(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0, &pair)) != .SUCCESS) return error.SpawnFailed;
+    // A debug sandbox must look for messages without waiting, and may not
+    // call `poll`: its end reads without blocking instead. The flag
+    // belongs to its end only, and survives dup2 and exec.
+    const pair = uv.socketPair(.{ false, nonblocking_child }) catch return error.SpawnFailed;
     var parent_end_open = true;
     defer if (parent_end_open) {
         _ = linux.close(pair[0]);
     };
     defer _ = linux.close(pair[1]);
-    // A debug sandbox must look for messages without waiting, and may not
-    // call `poll`: its end reads without blocking instead. The flag
-    // belongs to its end only, and survives dup2 and exec.
-    if (nonblocking_child and linux.errno(linux.fcntl(pair[1], linux.F.SETFL, linux.SOCK.NONBLOCK)) != .SUCCESS) return error.SpawnFailed;
     const null_rc = linux.openat(linux.AT.FDCWD, "/dev/null", .{ .ACCMODE = .RDWR, .CLOEXEC = true }, 0);
     if (linux.errno(null_rc) != .SUCCESS) return error.SpawnFailed;
     const dev_null: linux.fd_t = @intCast(null_rc);

@@ -109,6 +109,19 @@ pub fn ip4(address: [:0]const u8, port: u16) !Address {
 
 pub const SocketAddress = c.sockaddr;
 
+/// A connected pair of Unix stream sockets, both close-on-exec, for a
+/// process and the child it starts. `nonblocking[i]` makes end `i`
+/// non-blocking; the flag belongs to that end only.
+pub fn socketPair(nonblocking: [2]bool) ![2]std.posix.fd_t {
+    var fds: [2]c.uv_os_sock_t = undefined;
+    const flags = [2]c_int{
+        if (nonblocking[0]) c.UV_NONBLOCK_PIPE else 0,
+        if (nonblocking[1]) c.UV_NONBLOCK_PIPE else 0,
+    };
+    try check(c.uv_socketpair(c.SOCK_STREAM, 0, &fds, flags[0], flags[1]));
+    return .{ @intCast(fds[0]), @intCast(fds[1]) };
+}
+
 /// The port of a socket's local address, from libuv's getsockname.
 fn localPortOf(comptime getsockname: anytype, handle: anytype) !u16 {
     var storage: c.sockaddr_storage = undefined;
@@ -1036,6 +1049,17 @@ test {
     _ = @import("blocking_tcp.zig");
     _ = @import("socket.zig");
     _ = @import("os_socket.zig");
+}
+
+test "a socket pair carries bytes and makes only the chosen end non-blocking" {
+    const pair = try socketPair(.{ false, true });
+    defer for (pair) |fd| {
+        _ = std.c.close(fd);
+    };
+    try std.testing.expectEqual(@as(isize, 2), std.c.write(pair[0], "hi", 2));
+    var buffer: [4]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 2), try std.posix.read(pair[1], &buffer));
+    try std.testing.expectError(error.WouldBlock, std.posix.read(pair[1], &buffer));
 }
 
 test "a timer fires once and the loop then ends" {

@@ -59,6 +59,8 @@ pub fn build(b: *std.Build) void {
     const quickjs_lib = quickjs_dep.artifact("quickjs");
     const kvstore = kvstore_dep.module("kvstore");
     const sqlite_lib = kvstore_dep.artifact("sqlite3");
+    // The sandbox opens its sockets through the uv package.
+    const uv = b.dependency("uv", .{ .target = target, .optimize = optimize }).module("uv");
 
     const functions = b.addModule("functions", .{
         .root_source_file = b.path("src/root.zig"),
@@ -68,6 +70,7 @@ pub fn build(b: *std.Build) void {
     });
     functions.addImport("quickjs", quickjs);
     functions.addImport("kvstore", kvstore);
+    functions.addImport("uv", uv);
     const quickjs_host = b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe });
     addBuiltinModules(b, functions, b.path("."), quickjs_host);
 
@@ -98,6 +101,7 @@ pub fn build(b: *std.Build) void {
     }) });
     tests.root_module.addImport("quickjs", quickjs);
     tests.root_module.addImport("kvstore", kvstore);
+    tests.root_module.addImport("uv", uv);
     addBuiltinModules(b, tests.root_module, b.path("."), quickjs_host);
     tests.root_module.linkLibrary(quickjs_lib);
     tests.root_module.linkLibrary(sqlite_lib);

@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const linux = std.os.linux;
+const uv = @import("uv");
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 
@@ -307,13 +308,14 @@ pub fn readable(fd: linux.fd_t, timeout_ms: i32) IoError!bool {
 pub fn sendAll(fd: linux.fd_t, data: []const u8, deadline_ns: u64) IoError!void {
     var written: usize = 0;
     while (written < data.len) {
-        const rc = linux.sendto(fd, data[written..].ptr, data.len - written, linux.MSG.NOSIGNAL | linux.MSG.DONTWAIT, null, 0);
-        switch (linux.errno(rc)) {
-            .SUCCESS => written += rc,
-            .INTR => continue,
-            .AGAIN => try waitReady(fd, linux.POLL.OUT, deadline_ns),
-            else => return error.Io,
-        }
+        written += uv.os_socket.sendNow(fd, data[written..]) catch |err| switch (err) {
+            error.Interrupted => continue,
+            error.WouldBlock => {
+                try waitReady(fd, linux.POLL.OUT, deadline_ns);
+                continue;
+            },
+            error.SendFailed => return error.Io,
+        };
     }
 }
 

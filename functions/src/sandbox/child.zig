@@ -6,6 +6,7 @@
 const std = @import("std");
 const linux = std.os.linux;
 const kvstore = @import("kvstore");
+const uv = @import("uv");
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
@@ -55,7 +56,9 @@ pub fn selftest(args: []const [*:0]const u8) u8 {
     if (linux.getppid() != parsed.parent) return exit_orphaned;
     _ = confine.apply(parsed.options) catch return exit_confinement_failed;
     if (linux.errno(linux.openat(linux.AT.FDCWD, "/etc/hostname", .{}, 0)) != .ACCES) return exit_open_allowed;
-    if (linux.errno(linux.socket(linux.AF.INET, linux.SOCK.STREAM, 0)) != .ACCES) return exit_socket_allowed;
+    var socket_failure: uv.os_socket.Failure = undefined;
+    if (uv.os_socket.openTcp(&socket_failure) != null) return exit_socket_allowed;
+    if (socket_failure.errno != @backingInt(linux.E.ACCES)) return exit_socket_allowed;
     _ = linux.fork();
     return exit_fork_survived;
 }
