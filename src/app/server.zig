@@ -2,7 +2,6 @@ const std = @import("std");
 const app_mod = @import("../app.zig");
 const http_mod = @import("../lib/http/server.zig");
 const logger_mod = @import("../lib/logger.zig");
-const mqtt_mod = @import("mqtt/handler.zig");
 const mqtt_outbox_mod = @import("outbox/mqtt.zig");
 const relay_mod = @import("outbox/relay.zig");
 const functions = @import("functions");
@@ -16,10 +15,6 @@ const LnsEventRelay = @import("lns/event_relay.zig").Relay;
 const LnsRpcDispatcher = @import("functions/lns_rpc_dispatcher.zig").Dispatcher;
 const LnsRpcBridge = @import("functions/rpc_bridge.zig").Bridge;
 const OrchestratorRpcDispatcher = @import("functions/orchestrator_rpc_dispatcher.zig").Dispatcher;
-
-fn handleMqttData(connection: *tcp_mod.Connection, status: i64, data: []const u8) void {
-    mqtt_mod.handle(connection, status, data);
-}
 
 pub const StartupError = error{ ServerStartupFailed, TlsUnavailable };
 
@@ -61,10 +56,12 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     var orchestrator_rpc_dispatcher: OrchestratorRpcDispatcher = undefined;
     var orchestrator_rpc_bridge: ?*LnsRpcBridge = null;
     defer if (orchestrator_rpc_bridge) |bridge| bridge.deinit();
+
     if (runtime_config.lns_rpc_unix != null or runtime_config.orchestrator_rpc_unix != null) {
         lns_uv_runtime.init(loop) catch return error.ServerStartupFailed;
         lns_uv_runtime_initialized = true;
     }
+
     if (runtime_config.lns_rpc_unix) |socket_path| {
         lns_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
             app.allocator,
@@ -77,7 +74,9 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
             logger_mod.err("lns_rpc", "client_start_failed", "could not initialize the LNS RPC client", .{ .error_name = @errorName(err) });
             return error.ServerStartupFailed;
         };
+
         app.lns_rpc = lns_rpc_connection;
+
         if (runtime_config.function_isolation == .thread) {
             lns_rpc_dispatcher = .{ .allocator = app.allocator, .connection = lns_rpc_connection.?, .api_key = runtime_config.lns_rpc_api_key.? };
             lns_rpc_bridge = LnsRpcBridge.init(app.allocator, loop, .{ .context = &lns_rpc_dispatcher, .dispatch = LnsRpcDispatcher.dispatch }) catch |err| {
@@ -91,6 +90,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
             return error.ServerStartupFailed;
         };
     }
+
     if (runtime_config.orchestrator_rpc_unix) |socket_path| {
         orchestrator_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
             app.allocator,
@@ -105,6 +105,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
         };
         logger_mod.info("orchestrator_rpc", "client_configured", "private OrchestratorService client configured", .{});
     }
+
     // The Lambda admin bridge also carries cross-tenant LNS operations. Keep
     // it available when LNS RPC is configured even if the optional
     // OrchestratorService socket is absent.
@@ -136,30 +137,6 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
         relay = relay_mod.Relay.init(app.allocator, loop, app.db(), publisher.transport(), .{ .tenant_id = tenant_id }) catch return error.ServerStartupFailed;
         relay.?.start() catch return error.ServerStartupFailed;
     }
-
-    const mqtt_listener = tcp_mod.Listener.init(
-        app.allocator,
-        loop,
-        "0.0.0.0",
-        runtime_config.mqtt_port,
-        runtime_config.tls_cert_path,
-        runtime_config.tls_key_path,
-        handleMqttData,
-    ) catch |err| switch (err) {
-        error.TlsUnavailable => return error.TlsUnavailable,
-        else => {
-            logger_mod.err("mqtt", "listener_failed", "could not start the mqtt tcp listener; is the port in use?", .{
-                .port = runtime_config.mqtt_port,
-                .error_name = @errorName(err),
-            });
-            return error.ServerStartupFailed;
-        },
-    };
-    defer mqtt_listener.deinit();
-    logger_mod.info("mqtt", "listener_started", "mqtt tcp listener started", .{
-        .bind_address = "0.0.0.0",
-        .port = runtime_config.mqtt_port,
-    });
 
     // Declared before the HTTP listener so it is torn down after the
     // listener has detached pending responses from closed connections.
