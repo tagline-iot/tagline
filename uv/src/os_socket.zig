@@ -107,6 +107,54 @@ pub fn sendNow(fd: Descriptor, bytes: []const u8) SendError!usize {
     };
 }
 
+/// Sends one datagram to `address` without waiting: the byte count.
+pub fn sendTo(fd: Descriptor, address: *const Address, bytes: []const u8) SendError!usize {
+    const len: c.socklen_t = if (address.family == c.AF.INET6) @sizeOf(c.sockaddr.in6) else @sizeOf(c.sockaddr.in);
+    const sent = c.sendto(fd, bytes.ptr, bytes.len, c.MSG.NOSIGNAL | c.MSG.DONTWAIT, @ptrCast(address), len);
+    if (sent >= 0) return @intCast(sent);
+    return switch (c.errno(sent)) {
+        .AGAIN => error.WouldBlock,
+        .INTR => error.Interrupted,
+        else => error.SendFailed,
+    };
+}
+
+pub const ReceiveError = error{
+    /// Nothing has arrived.
+    WouldBlock,
+    /// A signal came first: receive again.
+    Interrupted,
+    ReceiveFailed,
+};
+
+/// Receives one datagram (or what a stream has) into `buffer` without
+/// waiting: the byte count.
+pub fn receiveNow(fd: Descriptor, buffer: []u8) ReceiveError!usize {
+    const n = c.recv(fd, buffer.ptr, buffer.len, c.MSG.DONTWAIT);
+    if (n >= 0) return @intCast(n);
+    return switch (c.errno(n)) {
+        .AGAIN => error.WouldBlock,
+        .INTR => error.Interrupted,
+        else => error.ReceiveFailed,
+    };
+}
+
+/// Asks the kernel for a receive buffer of `bytes` (`SO_RCVBUF`; the
+/// kernel may cap or double it).
+pub fn setReceiveBufferSize(fd: Descriptor, bytes: u31) error{SetOptionFailed}!void {
+    const size: c_int = bytes;
+    if (c.setsockopt(fd, c.SOL.SOCKET, c.SO.RCVBUF, std.mem.asBytes(&size), @sizeOf(c_int)) != 0) return error.SetOptionFailed;
+}
+
+/// The port an IPv4 or IPv6 socket is bound to.
+pub fn localPort(fd: Descriptor) error{ NotInet, InspectFailed }!u16 {
+    var failure: Failure = undefined;
+    const seen = inspect(fd, &failure) orelse return error.InspectFailed;
+    return switch (endpointOf(&seen.address) orelse return error.NotInet) {
+        inline else => |endpoint| endpoint.port,
+    };
+}
+
 pub const Readiness = enum { readable, writable };
 
 /// Waits up to `timeout_ms` (negative: without a limit) until `fd` is
@@ -206,6 +254,21 @@ test "addresses round-trip through endpointOf" {
     var unix_address: Address = std.mem.zeroes(Address);
     unix_address.family = c.AF.UNIX;
     try testing.expectEqual(@as(?Endpoint, null), endpointOf(&unix_address));
+}
+
+test "datagrams between two loopback sockets" {
+    var failure: Failure = undefined;
+    const a = bindDatagram(&loopback(0), &failure) orelse return error.TestUnexpectedResult;
+    defer _ = c.close(a);
+    const b = bindDatagram(&loopback(0), &failure) orelse return error.TestUnexpectedResult;
+    defer _ = c.close(b);
+    try setReceiveBufferSize(b, 1 << 20);
+    var buffer: [16]u8 = undefined;
+    try testing.expectError(error.WouldBlock, receiveNow(b, &buffer));
+    try testing.expectEqual(@as(usize, 4), try sendTo(a, &loopback(try localPort(b)), "ping"));
+    try testing.expect(try wait(b, .readable, 1_000));
+    try testing.expectEqualStrings("ping", buffer[0..try receiveNow(b, &buffer)]);
+    try testing.expectError(error.InspectFailed, localPort(-1));
 }
 
 test "a bound datagram socket inspects as datagram with its address" {

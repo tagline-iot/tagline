@@ -457,7 +457,7 @@ fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const uv.So
 // Port of test/lorawan/udp_listener_test.ml: loopback integration tests.
 // Binds 127.0.0.1 on a port chosen by the OS; never uses 1700.
 const testing = std.testing;
-const C = std.c;
+const os_socket = uv.os_socket;
 const uv_runtime = @import("uv").runtime;
 const gw = Gwmp.GatewayEui.ofHex("aa555a0000000101").?;
 const rxpk = "{\"rxpk\":[{\"tmst\":1,\"data\":\"QAE=\"}]}";
@@ -473,23 +473,33 @@ fn encode(buf: []u8, p: Gwmp.Packet) []const u8 {
     return w.buffered();
 }
 
-fn sockaddrIn(port: u16) C.sockaddr.in {
-    return .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7f000001) };
+fn loopbackTo(port: u16) os_socket.Address {
+    return os_socket.ipv4Address(.{ 127, 0, 0, 1 }, port);
 }
 
-/// A loopback datagram socket bound to a free port (non-blocking when
-/// `nonblock`), with room for a whole client window.
-fn loopbackSocket(nonblock: bool) !struct { fd: c_int, port: u16 } {
-    const fd = C.socket(C.AF.INET, C.SOCK.DGRAM | @as(c_uint, if (nonblock) C.SOCK.NONBLOCK else 0), 0);
-    if (fd < 0) return error.Socket;
-    errdefer _ = C.close(fd);
-    const size: c_int = 4 * 1024 * 1024;
-    _ = C.setsockopt(fd, C.SOL.SOCKET, C.SO.RCVBUF, std.mem.asBytes(&size), @sizeOf(c_int));
-    var addr = sockaddrIn(0);
-    if (C.bind(fd, @ptrCast(&addr), @sizeOf(C.sockaddr.in)) != 0) return error.Bind;
-    var len: C.socklen_t = @sizeOf(C.sockaddr.in);
-    if (C.getsockname(fd, @ptrCast(&addr), &len) != 0) return error.Name;
-    return .{ .fd = fd, .port = std.mem.bigToNative(u16, addr.port) };
+/// A loopback datagram socket bound to a free port, with room for a whole
+/// client window. Receives never wait (`receiveNow`).
+fn loopbackSocket() !struct { fd: os.Descriptor, port: u16 } {
+    var failure: os_socket.Failure = undefined;
+    const fd = os_socket.bindDatagram(&loopbackTo(0), &failure) orelse return error.Bind;
+    errdefer os.close(fd);
+    os_socket.setReceiveBufferSize(fd, 4 * 1024 * 1024) catch {};
+    return .{ .fd = fd, .port = try os_socket.localPort(fd) };
+}
+
+/// Sends `d` to 127.0.0.1:`port`, waiting out a full send buffer as a
+/// blocking `sendto` would; another failure shows as a missing reply.
+fn sendTo(fd: os.Descriptor, port: u16, d: []const u8) void {
+    while (true) {
+        _ = os_socket.sendTo(fd, &loopbackTo(port), d) catch |err| switch (err) {
+            error.WouldBlock, error.Interrupted => {
+                os.sleepNs(100 * std.time.ns_per_us);
+                continue;
+            },
+            error.SendFailed => return,
+        };
+        return;
+    }
 }
 
 /// A libuv loop with the run queue and clock of the port's runtime.
@@ -524,7 +534,7 @@ const Loop = struct {
 const Harness = struct {
     l: Loop,
     listener: *Listener,
-    client: c_int,
+    client: os.Descriptor,
     port: u16,
     buf: [Gwmp.max_datagram_bytes]u8 = undefined,
 
@@ -532,20 +542,19 @@ const Harness = struct {
         try self.l.init();
         self.listener = try Listener.create(testing.allocator, self.l.loop, config, self.l.options(notify), loopback);
         self.port = try self.listener.localPort();
-        const client = try loopbackSocket(true);
+        const client = try loopbackSocket();
         self.client = client.fd;
         try self.listener.run();
     }
 
     fn deinit(self: *Harness) !void {
-        _ = C.close(self.client);
+        os.close(self.client);
         self.listener.destroy();
         try self.l.deinit();
     }
 
     fn send(self: *Harness, d: []const u8) void {
-        const dst = sockaddrIn(self.port);
-        _ = C.sendto(self.client, d.ptr, d.len, 0, @ptrCast(&dst), @sizeOf(C.sockaddr.in));
+        sendTo(self.client, self.port, d);
     }
 
     fn sendPacket(self: *Harness, p: Gwmp.Packet) void {
@@ -559,12 +568,11 @@ const Harness = struct {
     }
 };
 
-fn recvOn(l: *Loop, fd: c_int, buf: []u8) ![]const u8 {
+fn recvOn(l: *Loop, fd: os.Descriptor, buf: []u8) ![]const u8 {
     for (0..50_000) |_| {
         l.pump();
-        const n = C.recvfrom(fd, buf.ptr, buf.len, 0, null, null);
-        if (n >= 0) return buf[0..@intCast(n)];
-        _ = C.nanosleep(&.{ .sec = 0, .nsec = 100_000 }, null);
+        if (os_socket.receiveNow(fd, buf)) |n| return buf[0..n] else |_| {}
+        os.sleepNs(100 * std.time.ns_per_us);
     }
     return error.TestTimeout;
 }
@@ -691,22 +699,20 @@ test "udp listener config rejects" {
 
 // Tests on an existing socket (`Listener.ofSocket`).
 
-fn exchange(l: *Loop, client: c_int, port: u16, p: Gwmp.Packet, buf: []u8) !Gwmp.Packet {
+fn exchange(l: *Loop, client: os.Descriptor, port: u16, p: Gwmp.Packet, buf: []u8) !Gwmp.Packet {
     var b: [256]u8 = undefined;
-    const d = encode(&b, p);
-    const dst = sockaddrIn(port);
-    _ = C.sendto(client, d.ptr, d.len, 0, @ptrCast(&dst), @sizeOf(C.sockaddr.in));
+    sendTo(client, port, encode(&b, p));
     return Gwmp.decode(try recvOn(l, client, buf)).ok;
 }
 
 test "udp listener of socket" {
     var l: Loop = undefined;
     try l.init();
-    const raw = try loopbackSocket(false);
-    defer _ = C.close(raw.fd);
+    const raw = try loopbackSocket();
+    defer os.close(raw.fd);
     const listener = try Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd);
-    const client = try loopbackSocket(true);
-    defer _ = C.close(client.fd);
+    const client = try loopbackSocket();
+    defer os.close(client.fd);
     var buf: [1024]u8 = undefined;
     try listener.run();
     try testing.expect((try exchange(&l, client.fd, raw.port, .{ .push_data = .{ .token = 0x0A01, .gateway = gw, .json = rxpk } }, &buf)).eql(.{ .push_ack = .{ .token = 0x0A01 } }));
@@ -724,8 +730,8 @@ test "udp listener of socket" {
 test "udp listener of socket session" {
     var l: Loop = undefined;
     try l.init();
-    const raw = try loopbackSocket(false);
-    defer _ = C.close(raw.fd);
+    const raw = try loopbackSocket();
+    defer os.close(raw.fd);
     const gpa = testing.allocator;
     const d = default_config;
     var bad = d;
@@ -770,9 +776,8 @@ const HandoverClient = struct {
 
     fn run(self: *HandoverClient) void {
         defer self.done.store(true, .release);
-        const sock = loopbackSocket(false) catch return;
-        defer _ = C.close(sock.fd);
-        const dst = sockaddrIn(self.port);
+        const sock = loopbackSocket() catch return;
+        defer os.close(sock.fd);
         var received: usize = 0;
         var next: usize = 0;
         var buf: [64]u8 = undefined;
@@ -780,7 +785,7 @@ const HandoverClient = struct {
             if (next < count and next - received < window) {
                 var b: [64]u8 = undefined;
                 const d = encode(&b, .{ .push_data = .{ .token = @intCast(next), .gateway = gw, .json = "{}" } });
-                _ = C.sendto(sock.fd, d.ptr, d.len, 0, @ptrCast(&dst), @sizeOf(C.sockaddr.in));
+                sendTo(sock.fd, self.port, d);
                 next += 1;
                 self.sent.store(next, .release);
                 _ = drain(sock.fd, 0, &buf, &self.acks, &received);
@@ -790,12 +795,10 @@ const HandoverClient = struct {
         }
     }
 
-    fn drain(fd: c_int, timeout_ms: c_int, buf: []u8, acks: *[count]u16, received: *usize) bool {
-        var pfd = [_]C.pollfd{.{ .fd = fd, .events = C.POLL.IN, .revents = 0 }};
-        if (C.poll(&pfd, 1, timeout_ms) <= 0) return false;
-        const n = C.recvfrom(fd, buf.ptr, buf.len, 0, null, null);
-        if (n < 0) return false;
-        switch (Gwmp.decode(buf[0..@intCast(n)])) {
+    fn drain(fd: os.Descriptor, timeout_ms: i32, buf: []u8, acks: *[count]u16, received: *usize) bool {
+        if (!(os_socket.wait(fd, .readable, timeout_ms) catch false)) return false;
+        const n = os_socket.receiveNow(fd, buf) catch return false;
+        switch (Gwmp.decode(buf[0..n])) {
             .ok => |p| if (p == .push_ack) {
                 if (p.push_ack.token < count) acks[p.push_ack.token] += 1;
                 received.* += 1;
@@ -809,8 +812,8 @@ const HandoverClient = struct {
 test "udp listener handover" {
     var l: Loop = undefined;
     try l.init();
-    const raw = try loopbackSocket(false);
-    defer _ = C.close(raw.fd);
+    const raw = try loopbackSocket();
+    defer os.close(raw.fd);
     const listeners = [2]*Listener{
         try Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd),
         try Listener.ofSocket(testing.allocator, l.loop, default_config, l.options(null), null, raw.fd),
@@ -826,7 +829,7 @@ test "udp listener handover" {
         try listeners[i].run();
         while (client.sent.load(.acquire) < threshold and !client.done.load(.acquire)) {
             l.pump();
-            _ = C.nanosleep(&.{ .sec = 0, .nsec = 200_000 }, null);
+            os.sleepNs(200 * std.time.ns_per_us);
         }
         listeners[i].stop();
         handovers += 1;
@@ -835,7 +838,7 @@ test "udp listener handover" {
     try listeners[i].run();
     while (!client.done.load(.acquire)) {
         l.pump();
-        _ = C.nanosleep(&.{ .sec = 0, .nsec = 200_000 }, null);
+        os.sleepNs(200 * std.time.ns_per_us);
     }
     thread.join();
     var missing: usize = 0;
