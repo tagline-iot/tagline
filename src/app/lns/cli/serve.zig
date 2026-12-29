@@ -160,7 +160,7 @@ const Serve = struct {
     }
 
     fn setupLoopHandles(self: *Serve) !void {
-        for (&self.signals, &self.signal_storage, [_]c_int{ @backingInt(std.posix.SIG.INT), @backingInt(std.posix.SIG.TERM) }) |*signal, *storage, signum| {
+        for (&self.signals, &self.signal_storage, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *storage, signum| {
             signal.* = try uv.Signal.init(storage, self.loop);
             self.signals_initialized += 1;
             signal.setData(self);

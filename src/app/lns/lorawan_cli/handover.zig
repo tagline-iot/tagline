@@ -56,7 +56,7 @@ pub const Lock = struct {
     /// `open_lock`: `DIR/active.lock`, created with mode 0600.
     pub fn open(dir: []const u8, failure: *unix.Error, path_buf: *[std.fs.max_path_bytes]u8) ?Lock {
         const path = unix.joinZ(path_buf, dir, lock_name) catch {
-            failure.* = .{ .code = @backingInt(std.c.E.NAMETOOLONG), .function = "open", .arg = dir };
+            failure.* = unix.Error.of(error.NameTooLong, "open", dir);
             return null;
         };
         const file = fs.open(path, .{ .access = .read_write, .create = true, .mode = 0o600 }) catch |err| {

@@ -961,14 +961,15 @@ pub const Signal = struct {
         return .{ .handle = handle };
     }
 
-    pub fn start(self: Signal, comptime cb: fn (*Signal, c_int) void, signum: c_int) !void {
+    /// Watches for `signal`; `cb` gets the signal's number.
+    pub fn start(self: Signal, comptime cb: fn (*Signal, c_int) void, signal_name: std.posix.SIG) !void {
         const Wrapper = struct {
             fn callback(raw_handle: ?*c.uv_signal_t, received: c_int) callconv(.c) void {
                 var signal = Signal{ .handle = raw_handle.? };
                 cb(&signal, received);
             }
         };
-        try check(c.uv_signal_start(self.handle, Wrapper.callback, signum));
+        try check(c.uv_signal_start(self.handle, Wrapper.callback, @intCast(@backingInt(signal_name))));
     }
 
     pub fn stop(self: Signal) void {
@@ -1116,6 +1117,28 @@ test "a socket pair carries bytes and makes only the chosen end non-blocking" {
     var buffer: [4]u8 = undefined;
     try std.testing.expectEqual(@as(usize, 2), try std.posix.read(pair[1], &buffer));
     try std.testing.expectError(error.WouldBlock, std.posix.read(pair[1], &buffer));
+}
+
+test "a signal reaches its watcher by name" {
+    const State = struct {
+        var received: c_int = 0;
+        fn onSignal(signal: *Signal, signum: c_int) void {
+            received = signum;
+            signal.stop();
+        }
+    };
+    State.received = 0;
+    var loop_storage: Loop.Storage = undefined;
+    const loop = try Loop.init(&loop_storage);
+    var storage: Signal.Storage = undefined;
+    const signal = try Signal.init(&storage, loop);
+    try signal.start(State.onSignal, .USR1);
+    try std.posix.raise(.USR1);
+    while (State.received == 0) try loop.run(.once);
+    try std.testing.expectEqual(@as(c_int, @intCast(@backingInt(std.posix.SIG.USR1))), State.received);
+    signal.close(null);
+    try loop.run(.default);
+    try loop.close();
 }
 
 test "a timer fires once and the loop then ends" {

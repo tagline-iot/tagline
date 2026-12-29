@@ -25,6 +25,43 @@ pub const Failure = struct {
 /// A socket address in the system's layout.
 pub const Address = c.sockaddr.storage;
 
+/// The IPv4 address `octets`:`port`.
+pub fn ipv4Address(octets: [4]u8, port: u16) Address {
+    var address: Address = std.mem.zeroes(Address);
+    const in: *c.sockaddr.in = @ptrCast(@alignCast(&address));
+    in.* = .{ .port = std.mem.nativeToBig(u16, port), .addr = @bitCast(octets) };
+    return address;
+}
+
+/// The IPv6 address `octets`:`port`.
+pub fn ipv6Address(octets: [16]u8, port: u16) Address {
+    var address: Address = std.mem.zeroes(Address);
+    const in6: *c.sockaddr.in6 = @ptrCast(@alignCast(&address));
+    in6.* = .{ .port = std.mem.nativeToBig(u16, port), .flowinfo = 0, .addr = octets, .scope_id = 0 };
+    return address;
+}
+
+/// An IP address and port, read out of an `Address`.
+pub const Endpoint = union(enum) {
+    v4: struct { octets: [4]u8, port: u16 },
+    v6: struct { octets: [16]u8, port: u16 },
+};
+
+/// The IP address and port of `address`; null when it is not IPv4 or IPv6.
+pub fn endpointOf(address: *const Address) ?Endpoint {
+    switch (address.family) {
+        c.AF.INET => {
+            const in: *const c.sockaddr.in = @ptrCast(@alignCast(address));
+            return .{ .v4 = .{ .octets = @bitCast(in.addr), .port = std.mem.bigToNative(u16, in.port) } };
+        },
+        c.AF.INET6 => {
+            const in6: *const c.sockaddr.in6 = @ptrCast(@alignCast(address));
+            return .{ .v6 = .{ .octets = in6.addr, .port = std.mem.bigToNative(u16, in6.port) } };
+        },
+        else => return null,
+    }
+}
+
 /// A blocking, close-on-exec datagram socket bound to `address`
 /// (IPv4 or IPv6), without address reuse. The caller closes it.
 pub fn bindDatagram(address: *const Address, failure: *Failure) ?Descriptor {
@@ -157,10 +194,18 @@ pub const UnixDatagram = struct {
 const testing = std.testing;
 
 fn loopback(port: u16) Address {
-    var address: Address = std.mem.zeroes(Address);
-    const in: *c.sockaddr.in = @ptrCast(@alignCast(&address));
-    in.* = .{ .port = std.mem.nativeToBig(u16, port), .addr = std.mem.nativeToBig(u32, 0x7f00_0001) };
-    return address;
+    return ipv4Address(.{ 127, 0, 0, 1 }, port);
+}
+
+test "addresses round-trip through endpointOf" {
+    const v4 = ipv4Address(.{ 192, 0, 2, 7 }, 1700);
+    try testing.expectEqualDeep(Endpoint{ .v4 = .{ .octets = .{ 192, 0, 2, 7 }, .port = 1700 } }, endpointOf(&v4).?);
+    const octets: [16]u8 = .{ 0x20, 0x01, 0x0d, 0xb8 } ++ @as([11]u8, @splat(0)) ++ .{1};
+    const v6 = ipv6Address(octets, 443);
+    try testing.expectEqualDeep(Endpoint{ .v6 = .{ .octets = octets, .port = 443 } }, endpointOf(&v6).?);
+    var unix_address: Address = std.mem.zeroes(Address);
+    unix_address.family = c.AF.UNIX;
+    try testing.expectEqual(@as(?Endpoint, null), endpointOf(&unix_address));
 }
 
 test "a bound datagram socket inspects as datagram with its address" {

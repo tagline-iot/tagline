@@ -75,20 +75,15 @@ pub fn listenToString(buf: []u8, l: Listen) []const u8 {
     return w.buffered();
 }
 
-fn listenOfSockaddr(storage: *const std.c.sockaddr.storage) ?Listen {
-    switch (storage.family) {
-        std.c.AF.INET => {
-            const a: *const std.c.sockaddr.in = @ptrCast(@alignCast(storage));
-            return .{ .ip = .{ .v4 = @bitCast(a.addr) }, .port = std.mem.bigToNative(u16, a.port) };
-        },
-        std.c.AF.INET6 => {
-            const a: *const std.c.sockaddr.in6 = @ptrCast(@alignCast(storage));
+fn listenOfSockaddr(address: *const uv.os_socket.Address) ?Listen {
+    return switch (uv.os_socket.endpointOf(address) orelse return null) {
+        .v4 => |a| .{ .ip = .{ .v4 = a.octets }, .port = a.port },
+        .v6 => |a| blk: {
             var groups: [8]u16 = undefined;
-            for (&groups, 0..) |*g, i| g.* = std.mem.readInt(u16, a.addr[i * 2 ..][0..2], .big);
-            return .{ .ip = .{ .v6 = groups }, .port = std.mem.bigToNative(u16, a.port) };
+            for (&groups, 0..) |*g, i| g.* = std.mem.readInt(u16, a.octets[i * 2 ..][0..2], .big);
+            break :blk .{ .ip = .{ .v6 = groups }, .port = a.port };
         },
-        else => return null,
-    }
+    };
 }
 
 // ------------------------------------------------------------ conversions
@@ -362,7 +357,7 @@ const Server = struct {
     }
 
     fn startSignals(self: *Server) !void {
-        for (&self.signals, &self.signal_storage, [_]c_int{ @backingInt(std.c.SIG.INT), @backingInt(std.c.SIG.TERM) }) |*signal, *storage, signum| {
+        for (&self.signals, &self.signal_storage, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *storage, signum| {
             const s = try uv.Signal.init(storage, self.loop);
             signal.* = s;
             s.setData(self);
@@ -612,19 +607,14 @@ const Server = struct {
 /// Binds a datagram socket like `Eio.Net.datagram_socket` (no address
 /// reuse). On failure, `failure` holds the failed call and its errno.
 fn bindSocket(l: Listen, failure: *unix.Error) ?c_int {
-    var storage: std.c.sockaddr.storage = std.mem.zeroes(std.c.sockaddr.storage);
-    switch (l.ip) {
-        .v4 => |a| {
-            const sin: *std.c.sockaddr.in = @ptrCast(@alignCast(&storage));
-            sin.* = .{ .port = std.mem.nativeToBig(u16, l.port), .addr = @bitCast(a) };
-        },
-        .v6 => {
-            const sin6: *std.c.sockaddr.in6 = @ptrCast(@alignCast(&storage));
+    const storage = switch (l.ip) {
+        .v4 => |octets| uv.os_socket.ipv4Address(octets, l.port),
+        .v6 => blk: {
             var bytes: [16]u8 = undefined;
             _ = l.ip.octets(&bytes);
-            sin6.* = .{ .port = std.mem.nativeToBig(u16, l.port), .flowinfo = 0, .addr = bytes, .scope_id = 0 };
+            break :blk uv.os_socket.ipv6Address(bytes, l.port);
         },
-    }
+    };
     var os_failure: uv.os_socket.Failure = undefined;
     return uv.os_socket.bindDatagram(&storage, &os_failure) orelse {
         failure.* = .{ .code = os_failure.errno, .function = os_failure.call };

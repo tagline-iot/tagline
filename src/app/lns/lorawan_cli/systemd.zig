@@ -22,7 +22,7 @@ pub const log_source = "lorawan.systemd";
 /// An inherited socket: the descriptor and its bound address.
 pub const Inherited = struct {
     fd: c_int,
-    address: std.c.sockaddr.storage,
+    address: uv.os_socket.Address,
 };
 
 pub const Message = @import("handover.zig").Message;
@@ -95,7 +95,7 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
         return .{ .err = msg };
     }
     const storage = seen.address;
-    if (storage.family != std.c.AF.INET and storage.family != std.c.AF.INET6) {
+    if (uv.os_socket.endpointOf(&storage) == null) {
         msg.set("socket activation: descriptor {d} ({f}) is not an inet socket", .{ n, q });
         return .{ .err = msg };
     }
@@ -253,9 +253,8 @@ test "socket activation and notify variables are consumed" {
         switch (takeListenFd("gwmp")) {
             .ok => |i| {
                 try std.testing.expectEqual(@as(c_int, 3), i.fd);
-                try std.testing.expectEqual(@as(c_uint, std.c.AF.INET), @as(c_uint, i.address.family));
-                const in: *const std.c.sockaddr.in = @ptrCast(@alignCast(&i.address));
-                try std.testing.expectEqual(std.mem.nativeToBig(u32, 0x7f000001), in.addr);
+                const endpoint = uv.os_socket.endpointOf(&i.address).?;
+                try std.testing.expectEqual([4]u8{ 127, 0, 0, 1 }, endpoint.v4.octets);
             },
             .err => |m| {
                 std.debug.print("takeListenFd: {s}\n", .{m.text()});

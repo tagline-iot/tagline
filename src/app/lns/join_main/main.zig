@@ -312,7 +312,7 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
 
     app.expire();
     app.expiry.start(App.onExpiry, 1_000, 1_000) catch {};
-    app.sigterm.start(App.onSigterm, @backingInt(std.posix.SIG.TERM)) catch |err| {
+    app.sigterm.start(App.onSigterm, .TERM) catch |err| {
         startupFailed("cannot install the SIGTERM handler", @errorName(err));
         app.finish();
         app.loop.run(.default) catch {};
