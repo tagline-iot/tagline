@@ -106,6 +106,19 @@ fn fileMatches(path: []const u8, encoded: []const u8) !bool {
     return verifier.matches(&digest);
 }
 
+/// Removes `path`, a file that holds the operator key. One already gone is
+/// fine. Any other failure leaves the key in a place it should not be, so
+/// it is reported on stderr for the operator to remove by hand.
+fn removeKeyCopy(path: []const u8) void {
+    fs.unlink(path) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            var buffer: [512]u8 = undefined;
+            os.writeBestEffort(os.stderr, std.fmt.bufPrint(&buffer, "lns init: warning: cannot remove {s}, which holds the operator key ({s}); remove it by hand\n", .{ path, @errorName(err) }) catch "lns init: warning: cannot remove a file that holds the operator key; check the key directory\n");
+        },
+    };
+}
+
 fn publish(arena: Allocator, path: []const u8, token: []const u8) !void {
     const dir = filename.dirname(path);
     var attempts: usize = 0;
@@ -118,18 +131,18 @@ fn publish(arena: Allocator, path: []const u8, token: []const u8) !void {
         defer file.close();
         var linked = false;
         defer {
-            if (!linked) fs.unlink(tmp_path) catch {};
+            if (!linked) removeKeyCopy(tmp_path);
         }
         file.writeAll(token) catch return error.KeyFileWrite;
         file.writeAll("\n") catch return error.KeyFileWrite;
         file.sync() catch return error.KeyFileSync;
         fs.link(tmp_path, path) catch return error.KeyFilePublish;
         linked = true;
-        fs.unlink(tmp_path) catch {};
+        removeKeyCopy(tmp_path);
         if (fs.open(dir, .{ .directory = true })) |dir_file| {
             defer dir_file.close();
             dir_file.sync() catch {
-                fs.unlink(path) catch {};
+                removeKeyCopy(path);
                 return error.KeyDirectorySync;
             };
         } else |_| {}

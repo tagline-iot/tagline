@@ -156,13 +156,13 @@ const usage =
 ;
 
 /// Runs one command; on failure the message for stderr is in `message`.
-pub fn run(arena: Allocator, io: Io, args: []const []const u8, stdout: *Io.Writer, message: *[]const u8) Allocator.Error!bool {
+pub fn run(arena: Allocator, io: Io, args: []const []const u8, stdout: *Io.Writer, message: *[]const u8) (Allocator.Error || Io.Writer.Error)!bool {
     var l: Loader = .{ .arena = arena, .io = io };
     const ok = blk: {
         if (args.len == 2 and std.mem.eql(u8, args[1], "--help") or
             args.len == 3 and std.mem.eql(u8, args[2], "--help") and (std.mem.eql(u8, args[1], "zig") or std.mem.eql(u8, args[1], "compat")))
         {
-            stdout.print("{s}\n", .{usage}) catch {};
+            try stdout.print("{s}\n", .{usage});
             break :blk true;
         }
         if (args.len >= 5 and std.mem.eql(u8, args[1], "zig") and std.mem.eql(u8, args[2], "--out")) {
@@ -211,12 +211,14 @@ pub fn main(init: std.process.Init) !u8 {
     const plain = try arena.alloc([]const u8, args.len);
     for (args, plain) |a, *p| p.* = a;
     const ok = try run(arena, init.io, plain, &stdout.interface, &message);
-    stdout.interface.flush() catch {};
+    // A build tool whose output cannot be written fails, so the build
+    // notices: main returning an error exits with status 1.
+    try stdout.interface.flush();
     if (ok) return 0;
     var err_buf: [512]u8 = undefined;
     var stderr = Io.File.stderr().writer(init.io, &err_buf);
-    stderr.interface.print("{s}\n", .{message}) catch {};
-    stderr.interface.flush() catch {};
+    try stderr.interface.print("{s}\n", .{message});
+    try stderr.interface.flush();
     return 1;
 }
 
