@@ -209,7 +209,7 @@ test "workers feed batches to their function and acknowledge after storing" {
     try testing.expectEqual(@as(u32, 0), fake.liveSources());
     try fake.push("sensors/b", "late");
     for (0..30) |_| {
-        try fixture.loop.run(.nowait);
+        fixture.loop.run(.nowait);
         fn_support.sleepMs(1);
     }
     {
@@ -280,7 +280,7 @@ test "redeploying a fixed function delivers batches queued behind a failing one"
     var stored = Stored{ .fake = &fake };
     try fixture.runUntil(&stored, Stored.done);
     for (0..20) |_| {
-        try fixture.loop.run(.nowait);
+        fixture.loop.run(.nowait);
         fn_support.sleepMs(2);
     }
     try testing.expectEqual(@as(?[]u8, null), try fixture.kvGet("acme", "count"));

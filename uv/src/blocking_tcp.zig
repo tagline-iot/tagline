@@ -143,7 +143,7 @@ pub const BlockingTcp = struct {
     fn wait(self: *BlockingTcp, timeout_ms: u64) Error!void {
         self.timer.start(onExpired, timeout_ms, 0) catch return error.SocketFailed;
         defer self.timer.stop();
-        while (!self.finished and !self.expired) self.loop.run(.once) catch return error.SocketFailed;
+        while (!self.finished and !self.expired) self.loop.run(.once);
     }
 
     /// Closes the stream; a pending connect or write ends with a failure.
@@ -156,7 +156,7 @@ pub const BlockingTcp = struct {
 
     /// Turns the loop until closing handles and cancelled requests are done.
     fn drain(self: *BlockingTcp) void {
-        while (self.loop.alive()) self.loop.run(.once) catch return;
+        while (self.loop.alive()) self.loop.run(.once);
     }
 
     fn onExpired(timer: *uv.Timer) void {

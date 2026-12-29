@@ -351,7 +351,7 @@ pub const Service = struct {
         self.schedules.deinit(self.allocator);
         if (self.timer) |timer| timer.destroy();
         if (self.async_handle) |handle| handle.destroy();
-        if (self.loop) |loop| loop.run(.nowait) catch {};
+        if (self.loop) |loop| loop.run(.nowait);
         // The pool has stopped, so no invocation reads the cache any more.
         self.key_sets.deinit();
         self.log_budget.deinit();
@@ -2885,7 +2885,7 @@ test "schedules enqueue one invocation per slot" {
     );
     try fixture.service.runSchedules(101 * minute + 1);
     for (0..50) |_| {
-        try fixture.loop.run(.nowait);
+        fixture.loop.run(.nowait);
         sleepMs(2);
     }
     const ticks = (try fixture.kvGet("acme", "ticks")).?;
@@ -2937,7 +2937,7 @@ test "document triggers invoke functions for changes after their deploy" {
     // o0 predates the trigger, and the delete is not a subscribed op: three
     // invocations in all (o1 create, o1 update, o2 create).
     for (0..50) |_| {
-        try fixture.loop.run(.nowait);
+        fixture.loop.run(.nowait);
         sleepMs(2);
     }
     const seen = (try fixture.kvGet("acme", "seen")).?;
@@ -3099,7 +3099,7 @@ test "document triggers can watch one document or an id prefix" {
     var last = KvCheck{ .fixture = &fixture, .key = "last", .expected = "{\"n\":3,\"key\":\"settings/global:delete\"}" };
     try fixture.runUntil(&last, KvCheck.done);
     for (0..50) |_| {
-        try fixture.loop.run(.nowait);
+        fixture.loop.run(.nowait);
         sleepMs(2);
     }
     const seen = (try fixture.kvGet("acme", "seen")).?;
@@ -3169,7 +3169,7 @@ test "a debug run reads real data and keeps none of its writes; its record says 
 
     // The real count is unchanged, and the published event never ran.
     sleepMs(200);
-    try fixture.loop.run(.nowait);
+    fixture.loop.run(.nowait);
     const count = (try fixture.kvGet("acme", "hello-count")).?;
     defer testing.allocator.free(count);
     try testing.expectEqualStrings("1", count);

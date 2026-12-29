@@ -32,6 +32,18 @@ pub const Taken = union(enum) { ok: Inherited, err: Message };
 
 const env_names = [_][*:0]const u8{ "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES" };
 
+/// The names of `fds`, quoted and separated by commas.
+const QuotedNames = struct {
+    fds: []const sd.ListenFd,
+
+    pub fn format(self: QuotedNames, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        for (self.fds, 0..) |f, i| {
+            if (i > 0) try w.writeAll(", ");
+            try w.print("{f}", .{parse.quoted(f.name)});
+        }
+    }
+};
+
 /// `take_listen_fd`.
 pub fn takeListenFd(name: []const u8) Taken {
     return takeListenFdImpl(name, true);
@@ -68,19 +80,14 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
         msg.set("socket activation: no inherited sockets (LISTEN_FDS and LISTEN_PID are not set)", .{});
         return .{ .err = msg };
     }
-    // Like sd_listen_fds(3): none of them leaks into child processes.
+    // Like sd_listen_fds(3): none of them leaks into child processes. It
+    // fails only on a descriptor that is not open, which cannot leak; the
+    // one taken is checked below.
     for (fds) |f| os.closeOnExec(f.fd) catch {};
     const found = for (fds) |f| {
         if (std.mem.eql(u8, f.name, name)) break f;
     } else {
-        var w: std.Io.Writer = .fixed(&msg.buf);
-        w.print("socket activation: no inherited socket named {f} (LISTEN_FDNAMES has ", .{parse.quoted(name)}) catch {};
-        for (fds, 0..) |f, i| {
-            if (i > 0) w.writeAll(", ") catch {};
-            w.print("{f}", .{parse.quoted(f.name)}) catch {};
-        }
-        w.writeAll(")") catch {};
-        msg.len = w.end;
+        msg.set("socket activation: no inherited socket named {f} (LISTEN_FDNAMES has {f})", .{ parse.quoted(name), QuotedNames{ .fds = fds } });
         return .{ .err = msg };
     };
     const n = found.fd;
@@ -166,9 +173,13 @@ pub const Notifier = struct {
         const dst = &(self.target orelse return);
         var buf: [1024]u8 = undefined;
         var w: std.Io.Writer = .fixed(&buf);
-        sd.render(&w, messages) catch {};
-        const payload = w.buffered();
         var text: [1200]u8 = undefined;
+        // A cut payload would tell systemd something else: send nothing.
+        sd.render(&w, messages) catch {
+            logger.warn(log_source, "notify_too_long", std.fmt.bufPrint(&text, "notify: the message is longer than {d} bytes; not sent", .{buf.len}) catch "notify: message too long", .{});
+            return;
+        };
+        const payload = w.buffered();
         var failure: os_socket.Failure = undefined;
         const s = self.openSocket(&failure) orelse {
             const e: unix.Error = .{ .code = failure.errno, .function = failure.call };
@@ -217,12 +228,12 @@ pub const Notifier = struct {
 // socket-activation variables whatever the outcome, and `Notifier` removes
 // `NOTIFY_SOCKET`. Descriptor 3 is used only when it is free in this
 // process; otherwise that part is skipped.
-fn setListen(pid: i64) void {
+fn setListen(pid: i64) !void {
     var buf: [32]u8 = undefined;
-    const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{pid}, 0) catch unreachable;
-    os.setenv("LISTEN_PID", text) catch {};
-    os.setenv("LISTEN_FDS", "1") catch {};
-    os.setenv("LISTEN_FDNAMES", "gwmp") catch {};
+    const text = try std.fmt.bufPrintSentinel(&buf, "{d}", .{pid}, 0);
+    try os.setenv("LISTEN_PID", text);
+    try os.setenv("LISTEN_FDS", "1");
+    try os.setenv("LISTEN_FDNAMES", "gwmp");
 }
 
 fn unset() bool {
@@ -236,7 +247,7 @@ fn fd3Free() bool {
 test "socket activation and notify variables are consumed" {
     const pid: i64 = os.pid();
     // A PID mismatch is an error, and the variables are still removed.
-    setListen(pid + 1);
+    try setListen(pid + 1);
     try std.testing.expect(takeListenFd("gwmp") == .err);
     try std.testing.expect(unset());
     try std.testing.expect(takeListenFd("gwmp") == .err);
@@ -250,7 +261,7 @@ test "socket activation and notify variables are consumed" {
     if (fd3Free()) {
         try os.duplicateTo(copy, 3);
         defer os.close(3);
-        setListen(pid);
+        try setListen(pid);
         switch (takeListenFd("gwmp")) {
             .ok => |i| {
                 try std.testing.expectEqual(@as(c_int, 3), i.fd);
@@ -268,7 +279,7 @@ test "socket activation and notify variables are consumed" {
     } else {
         std.debug.print("systemd_test: descriptor 3 in use; success case skipped\n", .{});
     }
-    os.setenv("NOTIFY_SOCKET", "@lorawan-systemd-test") catch {};
+    try os.setenv("NOTIFY_SOCKET", "@lorawan-systemd-test");
     var n = Notifier.init();
     defer n.deinit();
     try std.testing.expect(unix.getenv("NOTIFY_SOCKET") == null);
@@ -278,13 +289,26 @@ test "socket activation and notify variables are consumed" {
 }
 
 test "takeListenFd error wording" {
-    os.setenv("LISTEN_PID", "1") catch {};
-    os.setenv("LISTEN_FDS", "1") catch {};
-    os.unsetenv("LISTEN_FDNAMES") catch {};
+    try os.setenv("LISTEN_PID", "1");
+    try os.setenv("LISTEN_FDS", "1");
+    try os.unsetenv("LISTEN_FDNAMES");
     const got = takeListenFd("gwmp");
     try std.testing.expect(got == .err);
     try std.testing.expect(std.mem.startsWith(u8, got.err.text(), "socket activation: "));
     try std.testing.expect(unset());
     const none = takeListenFd("gwmp");
     try std.testing.expectEqualStrings("socket activation: no inherited sockets (LISTEN_FDS and LISTEN_PID are not set)", none.err.text());
+}
+
+test "takeListenFd names the sockets it found when the wanted one is missing" {
+    var buf: [32]u8 = undefined;
+    try os.setenv("LISTEN_PID", try std.fmt.bufPrintSentinel(&buf, "{d}", .{os.pid()}, 0));
+    try os.setenv("LISTEN_FDS", "2");
+    try os.setenv("LISTEN_FDNAMES", "web:metrics");
+    const got = takeListenFd("gwmp");
+    try std.testing.expectEqualStrings(
+        "socket activation: no inherited socket named \"gwmp\" (LISTEN_FDNAMES has \"web\", \"metrics\")",
+        got.err.text(),
+    );
+    try std.testing.expect(unset());
 }

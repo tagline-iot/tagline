@@ -199,7 +199,7 @@ const Fixture = struct {
     fn deinit(self: *Fixture) void {
         self.service.destroy();
         self.recorder.deinit();
-        self.loop.run(.default) catch {};
+        self.loop.run(.default);
         self.loop.close() catch {};
         self.db.close();
         self.tmp.deinit();
@@ -207,7 +207,7 @@ const Fixture = struct {
 
     fn settle(self: *Fixture) !void {
         for (0..5000) |_| {
-            self.loop.run(.nowait) catch {};
+            self.loop.run(.nowait);
             if (!self.recorder.pending) return;
             time_mod.sleepMs(1);
         }

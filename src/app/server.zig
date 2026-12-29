@@ -202,11 +202,11 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     http_listener.start(app.allocator) catch return error.ServerStartupFailed;
     defer if (http_listener.serverSocket) |socket| socket.close();
 
-    try loop.run(.default);
+    loop.run(.default);
 }
 
 fn drainClosedHandles(loop: uv_mod.Loop) void {
-    loop.run(.nowait) catch {};
+    loop.run(.nowait);
 }
 
 test "relay composition defers startup without an explicit tenant" {

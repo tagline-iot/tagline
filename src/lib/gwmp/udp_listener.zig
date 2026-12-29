@@ -518,14 +518,14 @@ const Loop = struct {
     }
 
     fn pump(self: *Loop) void {
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
         _ = self.rt.queue.drain();
     }
 
     /// Runs every close callback, then closes the loop.
     fn deinit(self: *Loop) !void {
         self.rt.close(null);
-        self.loop.run(.default) catch {};
+        self.loop.run(.default);
         try self.loop.close();
     }
 };

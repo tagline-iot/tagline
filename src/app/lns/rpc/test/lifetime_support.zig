@@ -81,14 +81,14 @@ pub const Backend = struct {
         self.join_db.close();
         self.store.destroy();
         self.runtime.close(null);
-        self.loop.run(.default) catch {};
+        self.loop.run(.default);
         self.loop.close() catch {};
         self.join_path.deinit();
         self.store_path.deinit();
     }
 
     fn turn(self: *Backend) void {
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
         _ = self.runtime.queue.drain();
         time_mod.sleepNs(100 * std.time.ns_per_us);
     }

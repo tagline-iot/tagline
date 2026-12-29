@@ -167,8 +167,10 @@ pub const Loop = struct {
         return .{ .handle = c.uv_default_loop() orelse return error.LoopUnavailable };
     }
 
-    pub fn run(self: Loop, mode: RunMode) !void {
-        try check(c.uv_run(self.handle, @backingInt(mode)));
+    /// Runs the loop in `mode`. libuv's `uv_run` cannot fail: it returns
+    /// whether handles are still active, which `alive` also tells.
+    pub fn run(self: Loop, mode: RunMode) void {
+        _ = c.uv_run(self.handle, @backingInt(mode));
     }
 };
 
@@ -1047,10 +1049,10 @@ test "a signal reaches its watcher by name" {
     const signal = try Signal.init(&storage, loop);
     try signal.start(State.onSignal, .USR1);
     try std.posix.raise(.USR1);
-    while (State.received == 0) try loop.run(.once);
+    while (State.received == 0) loop.run(.once);
     try std.testing.expectEqual(@as(c_int, @intCast(@backingInt(std.posix.SIG.USR1))), State.received);
     signal.close(null);
-    try loop.run(.default);
+    loop.run(.default);
     try loop.close();
 }
 
@@ -1067,9 +1069,9 @@ test "a timer fires once and the loop then ends" {
     var storage: Timer.Storage = undefined;
     const timer = try Timer.init(&storage, loop);
     try timer.start(State.onTimer, 1, 0);
-    try loop.run(.default);
+    loop.run(.default);
     try std.testing.expectEqual(@as(usize, 1), State.fired);
     timer.close(null);
-    try loop.run(.default);
+    loop.run(.default);
     try loop.close();
 }

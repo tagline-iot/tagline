@@ -56,7 +56,7 @@ pub const Fixture = struct {
     pub fn restartService(fixture: *Fixture) !void {
         fixture.service.deinit();
         // Let the loop close the old service's handles.
-        try fixture.loop.run(.nowait);
+        fixture.loop.run(.nowait);
         try fixture.createService();
     }
 
@@ -91,7 +91,7 @@ pub const Fixture = struct {
     /// Run the loop until `done` or about five seconds pass.
     pub fn runUntil(fixture: *Fixture, context: anytype, comptime done: fn (@TypeOf(context)) bool) !void {
         for (0..5000) |_| {
-            try fixture.loop.run(.nowait);
+            fixture.loop.run(.nowait);
             if (done(context)) return;
             sleepMs(1);
         }
@@ -101,7 +101,7 @@ pub const Fixture = struct {
     /// Run the loop for about `ms` milliseconds.
     pub fn runFor(fixture: *Fixture, ms: usize) !void {
         for (0..ms) |_| {
-            try fixture.loop.run(.nowait);
+            fixture.loop.run(.nowait);
             sleepMs(1);
         }
     }

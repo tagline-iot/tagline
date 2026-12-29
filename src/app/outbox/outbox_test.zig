@@ -127,7 +127,7 @@ test "application outbox relay delivers a committed MQTT event after PUBACK" {
     relay.wake();
 
     for (0..200) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         var delivered = false;
         {
             const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-integration-event';");
@@ -187,7 +187,7 @@ test "MQTT relay retry preserves event payload and identity" {
     relay.wake();
 
     for (0..500) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-retry-event';");
         defer state.deinit();
         try state.expectRow();
@@ -241,7 +241,7 @@ test "MQTT relay permanently dead-letters an invalid destination before opening 
     relay.wake();
 
     for (0..200) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         const state = try app.db().prepare("SELECT state FROM outbox WHERE event_id = 'mqtt-invalid-event';");
         defer state.deinit();
         try state.expectRow();

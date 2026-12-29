@@ -147,12 +147,12 @@ test "Runtime drains the queue and fires timers on a real loop" {
     };
     var f: Fiber = .{ .clock = clock, .queue = &rt.queue };
     rt.queue.post(&f.step);
-    try loop.run(.default); // returns when nothing is pending
+    loop.run(.default); // returns when nothing is pending
     try std.testing.expectEqual(@as(u32, 1), f.steps);
     try std.testing.expect(f.elapsed_ns >= 3 * std.time.ns_per_ms);
 
     rt.close(null);
-    try loop.run(.default);
+    loop.run(.default);
     try std.testing.expectEqual(@as(u8, 0), rt.open_handles);
     try loop.close();
 }

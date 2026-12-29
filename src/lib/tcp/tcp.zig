@@ -115,5 +115,5 @@ test "TCP listener binds and closes" {
     const loop = try uv_mod.Loop.default();
     const listener = try Listener.init(std.testing.allocator, loop, "127.0.0.1", 0, testOnData);
     listener.deinit();
-    try loop.run(.nowait);
+    loop.run(.nowait);
 }

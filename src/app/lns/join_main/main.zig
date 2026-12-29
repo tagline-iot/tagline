@@ -196,8 +196,12 @@ const App = struct {
         self.sigterm.stop();
         self.stdin.stop();
         const server = self.server orelse return self.finish();
-        // Bound the drain even if a peer holds a connection open.
-        self.drain.start(onDrainTimeout, 2_000, 0) catch {};
+        // Bound the drain even if a peer holds a connection open. Without
+        // the timer there is no bound: cancel the requests at once.
+        self.drain.start(onDrainTimeout, 2_000, 0) catch |err| {
+            logger.warn(log_source, "drain_unbounded", "cannot start the drain timer; cancelling open requests", .{ .error_name = @errorName(err) });
+            return server.cancel(onServerDone);
+        };
         server.stop(onServerDone);
     }
 
@@ -252,7 +256,9 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
         startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
     };
-    defer app.loop.close() catch {};
+    // The loop closes only once every handle is closed: a failure here is
+    // a handle left open, worth a line in the log.
+    defer app.loop.close() catch |err| logger.warn(log_source, "loop_close_failed", "event loop still has open handles at exit", .{ .error_name = @errorName(err) });
     app.rt.init(app.loop) catch |err| {
         startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
@@ -260,7 +266,7 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     var started = false;
     defer if (!started) {
         app.rt.close(null);
-        app.loop.run(.default) catch {};
+        app.loop.run(.default);
     };
 
     // Validate the socket directory before opening the database, which may
@@ -311,11 +317,17 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     listening = false;
 
     app.expire();
-    app.expiry.start(App.onExpiry, 1_000, 1_000) catch {};
+    // Without the expiry timer, handoffs would never expire.
+    app.expiry.start(App.onExpiry, 1_000, 1_000) catch |err| {
+        startupFailed("cannot start the expiry timer", @errorName(err));
+        app.finish();
+        app.loop.run(.default);
+        return exit_failure;
+    };
     app.sigterm.start(App.onSigterm, .TERM) catch |err| {
         startupFailed("cannot install the SIGTERM handler", @errorName(err));
         app.finish();
-        app.loop.run(.default) catch {};
+        app.loop.run(.default);
         return exit_failure;
     };
     const server = transport.Server.start(gpa, app.loop, app.rt.clock(), .{ .limits = limits }, app.listener, .fromSync(&app.sync)) catch |err| {
@@ -324,14 +336,14 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
             .error_name = @errorName(err),
         });
         app.requestStop();
-        app.loop.run(.default) catch {};
+        app.loop.run(.default);
         return exit_failure;
     };
     server.on_ended = App.onServerEnded;
     app.server = server;
     logger.info(log_source, "listener_started", "join listener started", .{ .socket = options.socket });
     if (options.stop_on_stdin_eof) app.watchStdin();
-    app.loop.run(.default) catch {};
+    app.loop.run(.default);
     return 0;
 }
 
@@ -341,6 +353,8 @@ pub fn main(init: std.process.Init) !u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
     const prepared = prepare(arena, args[1..], &out.writer, &err.writer) catch return argv.exit_internal;
+    // Help and usage text is best effort: a closed stdout (`| head`) must
+    // not turn `--help` into a failure.
     os.writeAll(os.stdout, out.written()) catch {};
     os.writeAll(os.stderr, err.written()) catch {};
     const parsed = switch (prepared) {

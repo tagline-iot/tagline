@@ -135,7 +135,7 @@ pub const Relay = struct {
         self.async_handle = try uv_mod.Async.create(allocator, loop, onAsync);
         errdefer {
             self.async_handle.?.destroy();
-            loop.run(.nowait) catch {};
+            loop.run(.nowait);
         }
         self.timer = try uv_mod.Timer.create(allocator, loop);
         return self;
@@ -221,7 +221,7 @@ pub const Relay = struct {
             async_handle.destroy();
             self.async_handle = null;
         }
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
         self.io_backend.deinit();
         self.deinitialized = true;
     }
@@ -361,10 +361,10 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     try heartbeat_timer.start(Heartbeat.tick, 1, 1);
     defer {
         heartbeat_timer.destroy();
-        loop.run(.nowait) catch {};
+        loop.run(.nowait);
     }
     for (0..100) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (publisher.published.load(.acquire) != 0) break;
         time_mod.sleepNs(1 * std.time.ns_per_ms);
     }
@@ -376,7 +376,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     defer second.deinit();
     try second.expectDone();
     for (0..100) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (publisher.published.load(.acquire) == 2) break;
         time_mod.sleepNs(1 * std.time.ns_per_ms);
     }
@@ -479,7 +479,7 @@ fn insertBinaryEvent(app: *app_mod.App, id: []const u8, payload: []const u8) !vo
 
 fn waitFor(loop: uv_mod.Loop, publisher: *Publisher, expected: usize) !void {
     for (0..200) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (publisher.published.load(.acquire) >= expected) return;
         time_mod.sleepMs(1);
     }
@@ -623,7 +623,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     relay.wake();
 
     for (0..200) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (publisher.attempts.load(.acquire) >= 1) break;
         time_mod.sleepMs(1);
     }
@@ -634,7 +634,7 @@ test "relay does not acknowledge a failed publish and recovers it after lease ex
     // bumps its metric; wait for the relay's side too.
     for (0..200) |_| {
         if (relay.metrics().acknowledgements >= 1) break;
-        try loop.run(.nowait);
+        loop.run(.nowait);
         time_mod.sleepNs(std.time.ns_per_ms);
     }
 
@@ -688,7 +688,7 @@ test "relay schedules the first retry from the persisted attempt count" {
     relay.wake();
 
     for (0..100) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (relay.metrics().retryable_failures == 1) break;
         time_mod.sleepNs(std.time.ns_per_ms);
     }
@@ -774,7 +774,7 @@ test "relay records permanent failures and queue backpressure" {
     try relay.start();
     relay.wake();
     for (0..100) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         // dead_letters is recorded after permanent_failures, on the relay thread.
         if (relay.metrics().dead_letters == 1) break;
         time_mod.sleepNs(std.time.ns_per_ms);
@@ -793,7 +793,7 @@ test "relay records permanent failures and queue backpressure" {
     try blocked.start();
     blocked.wake();
     for (0..20) |_| {
-        try blocked_loop.run(.nowait);
+        blocked_loop.run(.nowait);
         if (blocked.metrics().queue_limit_rejections != 0) break;
         time_mod.sleepNs(std.time.ns_per_ms);
     }
@@ -844,7 +844,7 @@ test "relay counts a fenced delivery result as a stale update" {
     try relay.start();
     relay.wake();
     for (0..100) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (relay.metrics().stale_updates == 1) break;
         time_mod.sleepNs(std.time.ns_per_ms);
     }
@@ -880,7 +880,7 @@ test "relay dead-letters a retryable result at the attempt limit" {
     try relay.start();
     relay.wake();
     for (0..100) |_| {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         if (relay.metrics().dead_letters == 1) break;
         time_mod.sleepNs(std.time.ns_per_ms);
     }

@@ -60,7 +60,7 @@ fn serve(gpa: Allocator, io: Io, path: []const u8) !void {
     const dispatcher: Example.Dispatcher(Handler) = .{ .limits = limits, .handler = &handler };
     const sync = dispatcher.dispatch();
     _ = try transport.Server.start(gpa, loop, rt.clock(), .{ .limits = limits }, listener, .fromSync(&sync));
-    try loop.run(.default);
+    loop.run(.default);
 }
 
 pub fn main(init: std.process.Init) !u8 {

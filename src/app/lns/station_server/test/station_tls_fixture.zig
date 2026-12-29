@@ -82,7 +82,7 @@ pub const Loop = struct {
     }
 
     pub fn pump(self: *Loop) void {
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
     }
 
     /// Mono time in milliseconds (`Eio_mock.Clock.Mono.set_time`).

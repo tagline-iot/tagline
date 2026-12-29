@@ -64,7 +64,7 @@ pub const Bridge = struct {
             request.done.set(self.io_backend.io());
         }
         self.async.destroy();
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
         self.io_backend.deinit();
         self.allocator.destroy(self);
     }

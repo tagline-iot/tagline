@@ -94,12 +94,6 @@ fn serve(allocator: Allocator, cfg: config.Config) !u8 {
     defer app.deinit();
     server.run(&app, &runtime_config) catch |err| switch (err) {
         error.ServerStartupFailed => return 1,
-        else => {
-            logger.err("server", "server_failed", "server terminated with an unrecoverable error", .{
-                .error_name = @errorName(err),
-            });
-            return err;
-        },
     };
     return 0;
 }

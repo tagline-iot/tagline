@@ -80,7 +80,7 @@ pub const Socket = struct {
             .stream => |stream| stream.close(null),
             .udp => |udp| udp.close(null),
         }
-        while (self.loop.alive()) self.loop.run(.once) catch break;
+        while (self.loop.alive()) self.loop.run(.once);
         if (self.handle == .udp) self.handle.udp.destroy(self.allocator);
         self.loop.close() catch {};
         self.allocator.destroy(self);
@@ -113,7 +113,7 @@ pub const Socket = struct {
         self.finished = false;
         self.read_buffer = buffer;
         if (stream.readStart(readBuffer, onRead) < 0) return error.ConnectionClosed;
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
         stream.readStop();
         if (!self.finished) return null;
         if (self.status == uv.eof) return 0;
@@ -147,7 +147,7 @@ pub const Socket = struct {
     }
 
     fn awaitConnect(self: *Socket) Error!void {
-        while (!self.finished) self.loop.run(.once) catch return error.SocketFailed;
+        while (!self.finished) self.loop.run(.once);
         if (self.status == uv.econnrefused) return error.ConnectionRefused;
         if (self.status < 0) return error.SocketFailed;
     }

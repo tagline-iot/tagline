@@ -752,7 +752,7 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
         logger.err(log_source, "startup_failed", "could not start serving", .{ .error_name = @errorName(err) });
         server.fail();
     };
-    loop.run(.default) catch {};
+    loop.run(.default);
     return if (server.failed) 1 else 0;
 }
 

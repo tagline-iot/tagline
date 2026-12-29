@@ -142,7 +142,7 @@ const Serve = struct {
         self.uv_runtime_initialized = true;
         self.setupLoopHandles() catch {
             self.closeLoopHandles();
-            self.loop.run(.default) catch {};
+            self.loop.run(.default);
             return 1;
         };
         if (!self.stopping) self.startServices() catch |err| {
@@ -151,7 +151,7 @@ const Serve = struct {
             self.requestStop();
         };
         if (!self.stopping and self.config.stop_on_stdin_eof) self.watchStdin();
-        self.loop.run(.default) catch {};
+        self.loop.run(.default);
         if (!self.released) {
             // A loop exit with live owners is a lifecycle bug; clean up only
             // resources whose callbacks have already drained.

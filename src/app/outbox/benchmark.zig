@@ -369,7 +369,7 @@ pub fn main(init: std.process.Init) !void {
         relay.wake();
     }
     const warmup_deadline = try checkedDeadline(time_mod.monotonicNs(), try checkedDurationNs(config.warmup_ms));
-    while (time_mod.monotonicNs() < warmup_deadline) try loop.run(.nowait);
+    while (time_mod.monotonicNs() < warmup_deadline) loop.run(.nowait);
 
     var writers = try allocator.alloc(std.Thread, config.writers);
     defer allocator.free(writers);
@@ -392,7 +392,7 @@ pub fn main(init: std.process.Init) !void {
     const measurement_start_generated = metrics.generated.load(.acquire);
     const measurement_start_delivered = relayAcknowledgements(relays);
     while (time_mod.monotonicNs() < measurement_deadline) {
-        try loop.run(.nowait);
+        loop.run(.nowait);
         const depth = try queueDepth(outbox.Repository.init(app.db()), config.tenants);
         try queue_samples.append(allocator, depth);
         peak_memory = @max(peak_memory, gpa.total_requested_bytes);
@@ -404,7 +404,7 @@ pub fn main(init: std.process.Init) !void {
     writers_joined = true;
     const drain_deadline = try checkedDeadline(time_mod.monotonicNs(), 5 * std.time.ns_per_s);
     while (metrics.generated.load(.acquire) > relayAcknowledgements(relays) and time_mod.monotonicNs() < drain_deadline) {
-        try loop.run(.nowait);
+        loop.run(.nowait);
     }
     for (relays) |*relay| relay.stop();
     const generated = metrics.generated.load(.acquire);

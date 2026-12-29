@@ -430,7 +430,7 @@ const Loop = struct {
     }
 
     fn turn(self: *Loop) void {
-        self.handle().run(.nowait) catch {};
+        self.handle().run(.nowait);
     }
 
     /// Run until `flag` is set, delivering completions.
@@ -444,7 +444,7 @@ const Loop = struct {
     }
 
     fn deinit(self: *Loop) void {
-        self.handle().run(.default) catch {};
+        self.handle().run(.default);
         self.loop.close() catch {};
     }
 };

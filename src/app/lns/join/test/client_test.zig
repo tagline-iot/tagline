@@ -46,7 +46,7 @@ const Env = struct {
     }
 
     fn turn(self: *Env) void {
-        self.loop.run(.nowait) catch {};
+        self.loop.run(.nowait);
         _ = self.rt.queue.drain();
     }
 
@@ -68,7 +68,7 @@ const Env = struct {
 
     fn deinit(self: *Env) void {
         self.rt.close(null);
-        self.loop.run(.default) catch {};
+        self.loop.run(.default);
         self.loop.close() catch {};
     }
 };
