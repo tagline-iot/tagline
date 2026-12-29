@@ -311,9 +311,12 @@ test "outbox migration is idempotent and persists after reopen" {
     var db = try dbstore.create(std.testing.allocator, path);
     try run(db);
     try run(db);
-    const insert = try db.prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event-1', 'mqtt', 'updated', 'aggregate-1', X'0102', 10, 10);");
-    defer insert.deinit();
-    try insert.expectDone();
+    {
+        // Finalized before the database closes below.
+        const insert = try db.prepare("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'event-1', 'mqtt', 'updated', 'aggregate-1', X'0102', 10, 10);");
+        defer insert.deinit();
+        try insert.expectDone();
+    }
     db.destroy();
 
     db = try dbstore.create(std.testing.allocator, path);

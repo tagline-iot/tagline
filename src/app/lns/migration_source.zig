@@ -14,9 +14,9 @@ pub const Inventory = struct {
 
 pub fn inspect(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []const u8) !Inventory {
     var lns = try openReadOnly(allocator, lns_path);
-    defer lns.close() catch {};
+    defer lns.close();
     var join = try openReadOnly(allocator, join_path);
-    defer join.close() catch {};
+    defer join.close();
     try quickCheck(&lns);
     try quickCheck(&join);
     const attach = try lns.prepare("ATTACH DATABASE ?1 AS migration_join;");
@@ -42,7 +42,7 @@ fn openReadOnly(allocator: std.mem.Allocator, path: []const u8) !dbstore.Connect
     const zpath = try std.mem.concatWithSentinel(allocator, u8, &.{path}, 0);
     defer allocator.free(zpath);
     const connection = try dbstore.Connection.open(zpath);
-    errdefer connection.close() catch {};
+    errdefer connection.close();
     try connection.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;");
     return connection;
 }

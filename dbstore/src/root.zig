@@ -152,10 +152,14 @@ pub const Connection = struct {
         return .{ .handle = @ptrCast(handle.?) };
     }
 
-    /// Close the connection. Fails, leaving it open, while statements remain
-    /// unfinalized.
-    pub fn close(self: Connection) Error!void {
-        try check(c.sqlite3_close(self.sqlite()));
+    /// Close the connection. Every statement and backup on it must be
+    /// finished first: one still open is a bug, which a test build reports
+    /// by panicking. Other builds then let SQLite close the connection once
+    /// the last of them is finished (`sqlite3_close_v2`), so nothing leaks.
+    pub fn close(self: Connection) void {
+        if (c.sqlite3_close(self.sqlite()) == c.SQLITE_OK) return;
+        if (builtin.is_test) @panic("dbstore: connection closed while a statement or backup is still open");
+        _ = c.sqlite3_close_v2(self.sqlite());
     }
 
     /// Prepare exactly one statement. `sql` need not be NUL-terminated.
@@ -613,7 +617,7 @@ pub const SQLiteDb = struct {
         defer allocator.free(path_z);
 
         const conn = Connection.open(path_z) catch return error.SqliteOpenFailed;
-        errdefer conn.close() catch {};
+        errdefer conn.close();
         conn.setBusyTimeout(options.busy_timeout_ms) catch return error.SqliteOpenFailed;
         try restrictPathMode(allocator, path, 0o600);
 
@@ -662,7 +666,7 @@ pub const SQLiteDb = struct {
 
     fn destroy(db: *Db) void {
         const self = fromDb(db);
-        self.conn.close() catch {};
+        self.conn.close();
         self.allocator.destroy(self);
     }
 
@@ -727,7 +731,7 @@ test "result codes have names and drop extended bits" {
 
 test "dataCount counts the columns of the current row only" {
     const conn = try Connection.open(":memory:");
-    defer conn.close() catch {};
+    defer conn.close();
     const statement = try conn.prepare("SELECT 1, 'two', NULL;");
     defer statement.deinit();
     try std.testing.expectEqual(@as(usize, 0), statement.dataCount());
@@ -746,7 +750,7 @@ test "handles are opaque outside this file" {
 
 test "inTransaction follows BEGIN and COMMIT" {
     const conn = try Connection.open(":memory:");
-    defer conn.close() catch {};
+    defer conn.close();
     try std.testing.expect(!conn.inTransaction());
     try conn.exec("BEGIN;");
     try std.testing.expect(conn.inTransaction());
@@ -756,7 +760,7 @@ test "inTransaction follows BEGIN and COMMIT" {
 
 test "a progress handler interrupts a long statement until it is removed" {
     const conn = try Connection.open(":memory:");
-    defer conn.close() catch {};
+    defer conn.close();
     const Calls = struct {
         count: usize = 0,
         fn interrupt(context: ?*anyopaque) callconv(.c) c_int {
@@ -780,7 +784,7 @@ test "a progress handler interrupts a long statement until it is removed" {
 
 test "exec runs several statements without a terminator and checked steps map errors" {
     const conn = try Connection.open(":memory:");
-    defer conn.close() catch unreachable;
+    defer conn.close();
 
     const script = "CREATE TABLE t (k TEXT PRIMARY KEY, v BLOB); -- comment\n INSERT INTO t VALUES ('a', x'00ff');   ";
     try conn.exec(script[0..script.len]);
@@ -796,10 +800,10 @@ test "exec runs several statements without a terminator and checked steps map er
 
 test "copyFrom copies a database and databaseBytes measures it" {
     const source = try Connection.open(":memory:");
-    defer source.close() catch unreachable;
+    defer source.close();
     try source.exec("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('kept');");
     const copy = try Connection.open(":memory:");
-    defer copy.close() catch unreachable;
+    defer copy.close();
     try copy.copyFrom(source);
     try source.exec("DELETE FROM t;");
     const read = try copy.prepare("SELECT v FROM t;");
@@ -811,7 +815,7 @@ test "copyFrom copies a database and databaseBytes measures it" {
 
 test "binary-safe reads keep empty values distinct from NULL" {
     const conn = try Connection.open(":memory:");
-    defer conn.close() catch unreachable;
+    defer conn.close();
     try conn.exec("CREATE TABLE t (id INTEGER, text_value TEXT, blob_value BLOB);");
 
     const insert = try conn.prepare("INSERT INTO t VALUES (?1, ?2, ?3);");
@@ -847,7 +851,7 @@ test "durability defaults apply WAL, full sync, foreign keys, and busy timeout" 
     defer std.testing.allocator.free(path);
 
     const conn = try Connection.open(path);
-    defer conn.close() catch unreachable;
+    defer conn.close();
     try conn.applyDurability(.{});
 
     inline for (.{ .{ "PRAGMA journal_mode;", "wal" }, .{ "PRAGMA synchronous;", "2" }, .{ "PRAGMA foreign_keys;", "1" }, .{ "PRAGMA busy_timeout;", "5000" } }) |case| {

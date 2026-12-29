@@ -706,7 +706,10 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
             return null;
         }
         // Shown in a debugger's stacks; never stepped into.
-        if (invocationOf(context).request.debug) |session| _ = session.addScript(module.name, module.source, true) catch {};
+        if (invocationOf(context).request.debug) |session| _ = session.addScript(module.name, module.source, true) catch {
+            _ = qjs.JS_ThrowOutOfMemory(context);
+            return null;
+        };
         return builtinModule(context, module, name_ptr);
     }
     for (modules) |module| {
@@ -735,8 +738,12 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
 
 /// Compile one of the function's files; what it imports loads in turn.
 fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const u8, name_ptr: [*c]const u8, source: []const u8) ?*qjs.JSModuleDef {
-    // Registered before it is parsed, so that its breakpoints apply.
-    if (invocation.request.debug) |session| _ = session.addModule(name, source) catch {};
+    // Registered before it is parsed, so that its breakpoints apply: a
+    // debug run that cannot register it stops rather than skip them.
+    if (invocation.request.debug) |session| _ = session.addModule(name, source) catch {
+        _ = qjs.JS_ThrowOutOfMemory(context);
+        return null;
+    };
     const source_z = invocation.allocator.dupeSentinel(u8, source, 0) catch {
         _ = qjs.JS_ThrowOutOfMemory(context);
         return null;
@@ -1071,7 +1078,10 @@ fn installConsole(context: *qjs.JSContext) bool {
 /// does not step into them, and a log line's place is its caller's.
 fn callWrapper(context: *qjs.JSContext, comptime source: [:0]const u8, argument: qjs.JSValue) ?qjs.JSValue {
     defer qjs.JS_FreeValue(context, argument);
-    if (invocationOf(context).request.debug) |session| _ = session.addScript("<tagline>", source, true) catch {};
+    if (invocationOf(context).request.debug) |session| _ = session.addScript("<tagline>", source, true) catch {
+        _ = qjs.JS_ThrowOutOfMemory(context);
+        return null;
+    };
     const factory = qjs.JS_Eval(context, source.ptr, source.len, "<tagline>", qjs.JS_EVAL_TYPE_GLOBAL);
     if (qjs.JS_IsException(factory)) return null;
     defer qjs.JS_FreeValue(context, factory);
@@ -2036,9 +2046,13 @@ const CapturedLog = struct {
 
     fn write(context: ?*anyopaque, level: LogLevel, _: *const Context, message: []const u8, fields: []const u8) void {
         const self: *CapturedLog = @ptrCast(@alignCast(context.?));
-        self.lines.print(testing.allocator, "{s}:{s}", .{ @tagName(level), message }) catch {};
-        if (fields.len != 0) self.lines.print(testing.allocator, " {s}", .{fields}) catch {};
-        self.lines.append(testing.allocator, '\n') catch {};
+        self.capture(level, message, fields) catch @panic("out of memory capturing a log line");
+    }
+
+    fn capture(self: *CapturedLog, level: LogLevel, message: []const u8, fields: []const u8) !void {
+        try self.lines.print(testing.allocator, "{s}:{s}", .{ @tagName(level), message });
+        if (fields.len != 0) try self.lines.print(testing.allocator, " {s}", .{fields});
+        try self.lines.append(testing.allocator, '\n');
     }
 
     fn deinit(self: *CapturedLog) void {

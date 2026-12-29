@@ -334,7 +334,7 @@ fn loadPlan(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []con
     defer if (station_client_map) |*value| value.deinit(a);
     const lns_z = try std.mem.concatWithSentinel(a, u8, &.{lns_path}, 0);
     var db = try dbstore.Connection.open(lns_z);
-    defer db.close() catch {};
+    defer db.close();
     const attach = try db.prepare("ATTACH DATABASE ?1 AS migration_join;");
     defer attach.deinit();
     try attach.bindText(1, join_path);

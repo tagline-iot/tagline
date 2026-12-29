@@ -261,7 +261,7 @@ pub const Store = struct {
         };
 
         const state = allocator.create(StoreState) catch {
-            conn.close() catch {};
+            conn.close();
             return error.Sqlite;
         };
         state.* = .{ .conn = conn, .owns_db = true };
@@ -283,13 +283,13 @@ pub const Store = struct {
             error.CantOpen => error.InvalidPath,
             else => |other| other,
         };
-        defer source.close() catch {};
+        defer source.close();
         try source.setBusyTimeout(busy_timeout_ms);
         if (try source.databaseBytes() > max_bytes) return error.TooLarge;
 
         const conn = dbstore.Connection.open(":memory:") catch return error.Sqlite;
         const state = allocator.create(StoreState) catch {
-            conn.close() catch {};
+            conn.close();
             return error.Sqlite;
         };
         state.* = .{ .conn = conn, .owns_db = true };
@@ -304,16 +304,11 @@ pub const Store = struct {
         if (self.state) |opaque_state| {
             const state: *StoreState = @ptrCast(@alignCast(opaque_state));
             if (state.conn) |conn| {
-                const closed = if (state.owns_db) conn.close() else {};
-                if (closed) |_| {
-                    state.conn = null;
-                    self.allocator.destroy(state);
-                    self.state = null;
-                } else |_| {}
-            } else {
-                self.allocator.destroy(state);
-                self.state = null;
+                if (state.owns_db) conn.close();
+                state.conn = null;
             }
+            self.allocator.destroy(state);
+            self.state = null;
         }
     }
 
@@ -811,9 +806,17 @@ pub const Store = struct {
     }
 
     fn rollbackWrite(self: *Store) void {
-        self.exec("ROLLBACK;") catch {};
+        self.rollbackOpen();
         self.transaction_active = false;
         self.releaseAccess(true);
+    }
+
+    /// Ends the open SQL transaction. ROLLBACK fails when SQLite already
+    /// rolled back on its own (after a failed COMMIT, a full disk or an I/O
+    /// error), and then there is nothing to undo. Were the transaction
+    /// still open, the next BEGIN would fail and report it.
+    fn rollbackOpen(self: *Store) void {
+        self.exec("ROLLBACK;") catch {};
     }
 
     /// A store is used by one thread at a time. Its bookkeeping, such as
@@ -975,7 +978,7 @@ pub const Store = struct {
         try self.exec("CREATE TABLE IF NOT EXISTS kvstore_schema (version INTEGER PRIMARY KEY CHECK(version > 0));");
         try self.exec("BEGIN IMMEDIATE;");
         var committed = false;
-        defer if (!committed) self.exec("ROLLBACK;") catch {};
+        defer if (!committed) self.rollbackOpen();
 
         for (migrations) |migration| {
             if (try self.hasMigration(migration.version)) continue;
@@ -1767,7 +1770,7 @@ fn createLegacyDatabase(path: []const u8) Error!void {
         error.CantOpen => error.InvalidPath,
         else => |e| e,
     };
-    defer conn.close() catch {};
+    defer conn.close();
     try conn.exec("CREATE TABLE kvstore_entries (key BLOB PRIMARY KEY NOT NULL, value BLOB NOT NULL) WITHOUT ROWID; INSERT INTO kvstore_entries(key, value) VALUES (X'6C6567616379', X'6265666F7265');");
 }
 

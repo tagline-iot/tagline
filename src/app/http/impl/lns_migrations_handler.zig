@@ -32,7 +32,7 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     const source_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{source_path}, 0);
     defer ctx.allocator.free(source_z);
     var source = dbstore.Connection.open(source_z) catch return ctx.res.setJsonStatus(.not_found, .{ .@"error" = "lns_database_not_found", .message = "The requested LNS database is not available" });
-    defer closeDatabase(source, "source");
+    defer source.close();
     source.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;") catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_database_unavailable", .message = "Could not prepare the source database for backup" });
     // Without it the backup fails at once while the LNS is writing.
     source.setBusyTimeout(5_000) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_database_unavailable", .message = "Could not prepare the source database for backup" });
@@ -55,7 +55,7 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     const snapshot_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{snapshot_path}, 0);
     defer ctx.allocator.free(snapshot_z);
     var snapshot = dbstore.Connection.open(snapshot_z) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create the database backup" });
-    defer closeDatabase(snapshot, "snapshot");
+    defer snapshot.close();
     snapshot.copyFrom(source) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create a consistent SQLite backup" });
     try ctx.res.setTemporaryFile(snapshot_path, "application/vnd.sqlite3");
     try ctx.res.setHeader("Content-Disposition", try std.fmt.allocPrint(ctx.allocator, "attachment; filename=\"{s}\"", .{file_name}));
@@ -278,12 +278,6 @@ fn removeFile(path: []const u8) void {
         error.FileNotFound => {},
         else => logger.warn(log_scope, "cleanup_failed", "cannot remove a migration file", .{ .path = path, .error_name = @errorName(err) }),
     };
-}
-
-/// Closes a connection after a backup. It fails only while statements are
-/// still open on it, which leaves the connection and its file open.
-fn closeDatabase(connection: dbstore.Connection, role: []const u8) void {
-    connection.close() catch |err| logger.warn(log_scope, "database_close_failed", "cannot close a backup database connection", .{ .role = role, .error_name = @errorName(err) });
 }
 
 fn badRequest(ctx: *context_mod.Context) !void {
