@@ -31,7 +31,7 @@ fn reject(s: []const u8) !void {
 
 fn show(buf: []u8, s: []const u8) []const u8 {
     return switch (command.parseListen(s)) {
-        .ok => |l| command.listenToString(buf, l),
+        .ok => |l| command.listenToString(buf, l) catch "too long",
         .err => "error",
     };
 }

@@ -16,7 +16,9 @@ pub const DownlinkReason = enum { scheduled, no_window, gateway_unavailable, sto
 pub const MacStopReason = enum { unknown_cid, proprietary_cid, truncated };
 pub const MacSource = enum { fopts, port0 };
 pub const Signal = enum { logs, metrics, traces };
-pub const DropReason = enum { queue_full, deadline, export_error };
+/// `out_of_memory`: a metric update that needed a new series and could not
+/// allocate it.
+pub const DropReason = enum { queue_full, deadline, export_error, out_of_memory };
 /// `telemetry`: records pending remote export.
 pub const Queue = enum { uplink, downlink, rpc, telemetry };
 

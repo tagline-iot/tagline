@@ -70,9 +70,11 @@ pub fn formatListen(l: Listen, w: *std.Io.Writer) std.Io.Writer.Error!void {
     }
 }
 
-pub fn listenToString(buf: []u8, l: Listen) []const u8 {
+/// `l` as `formatListen` writes it, in `buf`; `error.WriteFailed` when it
+/// does not fit.
+pub fn listenToString(buf: []u8, l: Listen) std.Io.Writer.Error![]const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    formatListen(l, &w) catch {};
+    try formatListen(l, &w);
     return w.buffered();
 }
 
@@ -674,11 +676,13 @@ fn logAllowlist(config: udp_listener.Config) void {
             return std.mem.order(u8, &a.toHex(), &b.toHex()) == .lt;
         }
     }.lt);
-    var text: [256 * 18]u8 = undefined;
+    // Room for every EUI `sorted` holds, 16 hex digits and a separator
+    // each, so the writes below cannot run out of space.
+    var text: [sorted.len * (@sizeOf(@TypeOf(sorted[0].toHex())) + ", ".len)]u8 = undefined;
     var w: std.Io.Writer = .fixed(&text);
     for (sorted[0..n], 0..) |e, i| {
-        if (i > 0) w.writeAll(", ") catch {};
-        w.writeAll(&e.toHex()) catch {};
+        if (i > 0) w.writeAll(", ") catch unreachable;
+        w.writeAll(&e.toHex()) catch unreachable;
     }
     logf(.info, "allowlist", "accepting {d} gateway(s): {s}", .{ n, w.buffered() });
 }
@@ -731,7 +735,9 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
         logger.err(log_source, "startup_failed", "event loop setup failed", .{ .error_name = @errorName(err) });
         return 1;
     };
-    defer loop.close() catch {};
+    // The loop closes only once every handle is closed: a failure here is
+    // a handle left open, worth a line in the log.
+    defer loop.close() catch |err| logger.warn(log_source, "loop_close_failed", "event loop still has open handles at exit", .{ .error_name = @errorName(err) });
     var runtime: uv_runtime.Runtime = undefined;
     runtime.init(loop) catch |err| {
         logger.err(log_source, "startup_failed", "event loop setup failed", .{ .error_name = @errorName(err) });

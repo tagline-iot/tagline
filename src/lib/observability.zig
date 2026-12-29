@@ -276,6 +276,15 @@ pub const MetricsObserver = struct {
         return true;
     }
 
+    /// An observer must not fail the operation it observes, so a metric
+    /// that cannot be recorded is counted as dropped telemetry instead. The
+    /// only failure is out of memory for a new series; a duration from
+    /// `duration_ns` is never negative or infinite. Should counting the
+    /// drop need a new series too, nothing more can be done.
+    fn record(m: *Metrics, result: (Allocator.Error || error{InvalidArgument})!void) void {
+        result catch m.telemetryDropped(.metrics, .out_of_memory) catch {};
+    }
+
     fn emit(ctx: *anyopaque, entry: *const Entry) void {
         const m: *Metrics = @as(*MetricsObserver, @ptrCast(@alignCast(ctx))).metrics;
         const outcome: Metrics.Result = switch (entry.fields.outcome) {
@@ -284,16 +293,16 @@ pub const MetricsObserver = struct {
             .raised => .failure,
         };
         switch (entry.event) {
-            .gateway_receive => m.gatewayReception(.semtech_udp, outcome) catch {},
+            .gateway_receive => record(m, m.gatewayReception(.semtech_udp, outcome)),
             .uplink_route => {
-                m.uplink(outcome, .v1_0_4) catch {};
+                record(m, m.uplink(outcome, .v1_0_4));
                 if (entry.fields.duration_ns) |ns| {
-                    m.uplinkDuration(outcome, @as(f64, @floatFromInt(ns)) / 1_000_000_000.0) catch {};
+                    record(m, m.uplinkDuration(outcome, @as(f64, @floatFromInt(ns)) / 1_000_000_000.0));
                 }
             },
-            .join => m.join(outcome, .v1_0_4) catch {},
+            .join => record(m, m.join(outcome, .v1_0_4)),
             .mac_commands_stopped => |s| switch (entry.level) {
-                .debug => m.macCommandsStopped(s.reason, s.source) catch {},
+                .debug => record(m, m.macCommandsStopped(s.reason, s.source)),
                 .warning, .info, .err => {},
             },
             .gateway_resolve, .uplink_deduplicate, .phy_decode, .device_lookup, .uplink_authenticate, .frame_counter_validate, .uplink_commit, .downlink_schedule, .join_exchange, .join_handle, .join_commission, .join_service, .rpc_request, .storage_read, .storage_write => {},
@@ -465,3 +474,18 @@ pub const Memory = struct {
 //   an error union of one (a Zig error is `Raised` and propagates, as the
 //   OCaml reraise); `Memory.entries` → `snapshot()`, emitted entries are
 //   dropped on allocation failure; contexts borrow their tracestate.
+
+test "a metric that cannot get memory for its series is counted as dropped" {
+    var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{});
+    var m = Metrics.init(failing.allocator());
+    defer m.deinit();
+    // The drop counter's series exists before memory runs out.
+    try m.telemetryDropped(.metrics, .out_of_memory);
+    failing.fail_index = failing.alloc_index;
+    MetricsObserver.record(&m, m.uplink(.success, .v1_0_4));
+
+    const text = try m.render(std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "lorawan_observability_dropped_total{signal=\"metrics\",reason=\"out_of_memory\"} 2") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "lorawan_uplinks_total{") == null);
+}
