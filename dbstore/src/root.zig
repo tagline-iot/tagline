@@ -113,7 +113,9 @@ pub fn libVersion() [*:0]const u8 {
 /// Connection settings for state that must survive crashes. These are the
 /// defaults both the application and `kvstore` use.
 pub const Durability = struct {
-    busy_timeout_ms: u32 = 5_000,
+    pub const default_busy_timeout_ms: u32 = 5_000;
+
+    busy_timeout_ms: u32 = default_busy_timeout_ms,
     wal: bool = true,
     synchronous_full: bool = true,
     foreign_keys: bool = true,
@@ -583,6 +585,9 @@ pub const SQLiteDb = struct {
     pub const Options = struct {
         /// Called with SQLite's message when `Db.exec` fails.
         on_exec_error: ?*const fn (message: []const u8) void = null,
+        /// How long a statement waits for another connection's lock
+        /// before it fails with "database is locked".
+        busy_timeout_ms: u32 = Durability.default_busy_timeout_ms,
     };
 
     const vtable = Db.VTable{
@@ -609,6 +614,7 @@ pub const SQLiteDb = struct {
 
         const conn = Connection.open(path_z) catch return error.SqliteOpenFailed;
         errdefer conn.close() catch {};
+        conn.setBusyTimeout(options.busy_timeout_ms) catch return error.SqliteOpenFailed;
         try restrictPathMode(allocator, path, 0o600);
 
         const self = try allocator.create(SQLiteDb);
@@ -887,6 +893,30 @@ test "Db transactions commit, roll back, and report exec failures" {
 
     try std.testing.expectError(error.SqliteExecFailed, db.exec("INSERT INTO t VALUES (NULL);"));
     try std.testing.expect(std.mem.find(u8, last_exec_error[0..last_exec_error_len], "NOT NULL") != null);
+}
+
+test "create waits for another connection's lock" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "app.db" });
+    defer std.testing.allocator.free(path);
+
+    const db = try create(std.testing.allocator, path);
+    defer db.destroy();
+    const timeout = try db.prepare("PRAGMA busy_timeout;");
+    defer timeout.deinit();
+    try timeout.expectRow();
+    try std.testing.expectEqual(@as(i64, 5000), timeout.readInt64(0));
+
+    const quick = try createWithOptions(std.testing.allocator, path, .{ .busy_timeout_ms = 20 });
+    defer quick.destroy();
+    try db.exec("CREATE TABLE t (v INTEGER); BEGIN IMMEDIATE;");
+    // The other connection holds the write lock: wait 20 ms, then fail.
+    try std.testing.expectError(error.SqliteExecFailed, quick.exec("INSERT INTO t VALUES (1);"));
+    try db.exec("COMMIT;");
+    try quick.exec("INSERT INTO t VALUES (1);");
 }
 
 test "failed SQLite commit rolls back and releases the Db lock" {

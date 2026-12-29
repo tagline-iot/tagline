@@ -162,15 +162,11 @@ test "a failing task fails the run with its error code; starts are checked and i
 }
 
 /// A second connection to the tenant's database. The relay thread writes
-/// the outbox on its own connection: wait for its lock as the service's
-/// connection does, instead of failing at once with "database is locked".
+/// the outbox on its own connection; `dbstore.create` waits for its lock.
 fn tenantDb(fixture: *Fixture) !*@import("../../lib/db.zig").Db {
     const path = try std.fs.path.join(testing.allocator, &.{ fixture.tenant_directory, "acme.db" });
     defer testing.allocator.free(path);
-    const db = try dbstore.create(testing.allocator, path);
-    errdefer db.destroy();
-    try db.exec("PRAGMA busy_timeout = 5000;");
-    return db;
+    return dbstore.create(testing.allocator, path);
 }
 
 const Delivered = struct {
