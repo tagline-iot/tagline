@@ -24,6 +24,8 @@ const systemd = @import("systemd.zig");
 const unix = @import("unix.zig");
 const ipaddr = @import("compat").ipaddr;
 const parse = @import("compat").parse;
+/// OCaml's `Printf` float conversions, byte for byte.
+const float_fmt = @import("compat").fmt;
 const logger = @import("../../../lib/logger.zig");
 const core = @import("uv").async_core;
 const uv_runtime = @import("uv").runtime;
@@ -37,14 +39,6 @@ const gateway_snapshot = @import("lorawan").gateway_snapshot;
 
 pub const log_source = "lorawan.serve";
 pub const default_port = 1700;
-
-extern "c" fn snprintf(buf: [*]u8, size: usize, fmt: [*:0]const u8, ...) c_int;
-
-/// C `printf` of one double (OCaml's `Printf` float conversions).
-fn cfloat(buf: []u8, comptime fmt: [:0]const u8, x: f64) []const u8 {
-    const n = snprintf(buf.ptr, buf.len, fmt, x);
-    return buf[0..@min(@as(usize, @intCast(@max(n, 0))), buf.len - 1)];
-}
 
 // ------------------------------------------------------------- addresses
 
@@ -260,7 +254,7 @@ fn writeModulation(w: *std.Io.Writer, m: Json.RxModulation) std.Io.Writer.Error!
     switch (m) {
         .rx_lora => |l| {
             var b: [64]u8 = undefined;
-            try w.print("{f} {s} SNR {s} dB", .{ l.data_rate, l.coding_rate.toString(), cfloat(&b, "%.1f", l.lsnr) });
+            try w.print("{f} {s} SNR {s} dB", .{ l.data_rate, l.coding_rate.toString(), float_fmt.formatF(&b, l.lsnr, 1) });
         },
         .rx_fsk => |f| try w.print("FSK {d} bit/s", .{f.bitrate}),
     }
@@ -277,7 +271,7 @@ fn crcString(s: Json.CrcStatus) []const u8 {
 /// One rxpk line: "gateway EUI rxpk[i]: F MHz MOD RSSI R dBm CRC, N bytes".
 pub fn writeRxpk(w: *std.Io.Writer, eui: []const u8, i: usize, r: Json.Rxpk) std.Io.Writer.Error!void {
     var b: [64]u8 = undefined;
-    try w.print("gateway {s} rxpk[{d}]: {s} MHz ", .{ eui, i, cfloat(&b, "%.9g", r.freq) });
+    try w.print("gateway {s} rxpk[{d}]: {s} MHz ", .{ eui, i, float_fmt.formatG(&b, r.freq, 9) });
     try writeModulation(w, r.modulation);
     try w.print(" RSSI {d} dBm {s}, {d} bytes", .{ r.rssi, crcString(r.stat), r.data.len });
 }
@@ -517,7 +511,7 @@ const Server = struct {
         const left = self.queued();
         if (left > 0) {
             var b: [64]u8 = undefined;
-            logf(.warn, "drain_timeout", "drain timeout ({s}s): {d} queued uplink(s) dropped", .{ cfloat(&b, "%g", self.drain_timeout_s), left });
+            logf(.warn, "drain_timeout", "drain timeout ({s}s): {d} queued uplink(s) dropped", .{ float_fmt.formatG(&b, self.drain_timeout_s, 6), left });
         }
         if (self.listener.?.uplinks.withdrawTaker(&self.taker)) |item| item.deinit(self.gpa);
         if (self.handover_dir) |dir| {

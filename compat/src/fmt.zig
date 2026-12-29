@@ -139,6 +139,59 @@ pub fn writeG(w: *std.Io.Writer, x: f64, precision_in: usize) std.Io.Writer.Erro
     }
 }
 
+/// `Printf.sprintf "%.<decimals>f" x`, into `buf`; like `snprintf`, the
+/// text is cut at `buf.len` (64 bytes suffice below 1e40).
+pub fn formatF(buf: []u8, x: f64, decimals: usize) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    writeF(&w, x, decimals) catch {};
+    return w.buffered();
+}
+
+/// `%.<decimals>f`: the exact binary value rounded half-to-even to
+/// `decimals` fraction digits, as glibc does.
+pub fn writeF(w: *std.Io.Writer, x: f64, decimals: usize) std.Io.Writer.Error!void {
+    if (std.math.isNan(x)) return w.writeAll(if (std.math.signbit(x)) "-nan" else "nan");
+    if (std.math.isInf(x)) return w.writeAll(if (x < 0) "-inf" else "inf");
+    if (std.math.signbit(x)) try w.writeByte('-');
+    var stack: [16 * 1024]u8 = undefined;
+    var fba = std.heap.FixedBufferAllocator.init(&stack);
+    const gpa = fba.allocator();
+
+    // |x| = mantissa × 2^e2; q = round(|x| × 10^decimals).
+    const bits: u64 = @bitCast(@abs(x));
+    const raw_exp: i32 = @intCast((bits >> 52) & 0x7ff);
+    const frac: u64 = bits & ((@as(u64, 1) << 52) - 1);
+    const mantissa: u64 = if (raw_exp == 0) frac else frac | (@as(u64, 1) << 52);
+    const e2: i32 = (if (raw_exp == 0) @as(i32, 1) else raw_exp) - 1075;
+    var num = big.initSet(gpa, mantissa) catch unreachable;
+    var den = big.initSet(gpa, 1) catch unreachable;
+    if (e2 > 0) num.shiftLeft(&num, @intCast(e2)) catch unreachable;
+    if (e2 < 0) den.shiftLeft(&den, @intCast(-e2)) catch unreachable;
+    if (decimals > 0) {
+        var ten = big.initSet(gpa, 10) catch unreachable;
+        var pow = big.init(gpa) catch unreachable;
+        pow.pow(&ten, @intCast(decimals)) catch unreachable;
+        num.mul(&num, &pow) catch unreachable;
+    }
+    var q = big.init(gpa) catch unreachable;
+    var r = big.init(gpa) catch unreachable;
+    q.divFloor(&r, &num, &den) catch unreachable;
+    r.shiftLeft(&r, 1) catch unreachable;
+    const cmp = r.order(den);
+    if (cmp == .gt or (cmp == .eq and q.isOdd())) q.addScalar(&q, 1) catch unreachable;
+
+    const text = q.toString(gpa, 10, .lower) catch unreachable;
+    if (decimals == 0) return w.writeAll(text);
+    if (text.len <= decimals) {
+        try w.writeAll("0.");
+        for (0..decimals - text.len) |_| try w.writeByte('0');
+        return w.writeAll(text);
+    }
+    try w.writeAll(text[0 .. text.len - decimals]);
+    try w.writeByte('.');
+    try w.writeAll(text[text.len - decimals ..]);
+}
+
 /// `Stdlib.string_of_float`: `%.12g`, plus "." when the text has no '.',
 /// 'e' or letters (nan/inf).
 pub fn writeStringOfFloat(w: *std.Io.Writer, x: f64) std.Io.Writer.Error!void {
@@ -206,6 +259,32 @@ test "formatG matches glibc %.16g and %.17g (captured from OCaml)" {
     try std.testing.expectEqualStrings("2", formatG(&buf, 2.5, 1));
     try std.testing.expectEqualStrings("4", formatG(&buf, 3.5, 1));
     try std.testing.expectEqualStrings("0.1", formatG(&buf, 0.125, 1));
+}
+
+test "formatF matches glibc %.Nf" {
+    const cases = [_]struct { f64, usize, []const u8 }{
+        .{ 0.15, 1, "0.1" },
+        .{ 0.25, 1, "0.2" },
+        .{ 0.35, 1, "0.3" },
+        .{ -0.04, 1, "-0.0" },
+        .{ 2.5, 0, "2" },
+        .{ 3.5, 0, "4" },
+        .{ 7.25, 1, "7.2" },
+        .{ -12.75, 1, "-12.8" },
+        .{ 1e21, 1, "1000000000000000000000.0" },
+        .{ 0.0, 1, "0.0" },
+        .{ -0.0, 1, "-0.0" },
+        .{ -9.5, 1, "-9.5" },
+        .{ 123.456, 2, "123.46" },
+        .{ 0.005, 2, "0.01" },
+        .{ 1e-7, 3, "0.000" },
+        .{ std.math.nan(f64), 1, "nan" },
+        .{ -std.math.inf(f64), 1, "-inf" },
+    };
+    var buf: [64]u8 = undefined;
+    for (cases) |c| try std.testing.expectEqualStrings(c[2], formatF(&buf, c[0], c[1]));
+    var small: [4]u8 = undefined;
+    try std.testing.expectEqualStrings("123.", formatF(&small, 123.456, 2));
 }
 
 test "string_of_float" {

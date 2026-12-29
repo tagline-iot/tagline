@@ -9,8 +9,6 @@ const SecretHash = @import("../rpc/secret_hash.zig");
 const filename = @import("compat").filename;
 const fs = @import("../../../lib/fs.zig");
 const Allocator = std.mem.Allocator;
-extern "c" fn flock(fd: c_int, operation: c_int) c_int;
-const lock_exclusive = 2;
 
 pub fn message(err: anyerror) []const u8 {
     return switch (err) {
@@ -65,7 +63,7 @@ fn lockInitialization(arena: Allocator, dir: []const u8) !fs.File {
     errdefer file.close();
     const st = lstat(path) orelse return error.UnsafeInitLock;
     if (!isPrivateFile(st)) return error.UnsafeInitLock;
-    if (flock(file.fd, lock_exclusive) != 0) return error.InitLockAcquire;
+    os.flockExclusive(file.fd) catch return error.InitLockAcquire;
     return file;
 }
 

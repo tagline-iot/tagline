@@ -196,6 +196,18 @@ pub fn unlockFile(fd: Descriptor) void {
     _ = linux.fcntl(fd, linux.F.SETLK, @intFromPtr(&lock));
 }
 
+/// Takes the BSD `flock` lock on `fd`'s open file exclusively, waiting
+/// while another holds it. It lasts until the file description closes.
+pub fn flockExclusive(fd: Descriptor) Error!void {
+    while (true) {
+        _ = check(linux.flock(fd, std.posix.LOCK.EX)) catch |err| switch (err) {
+            error.Interrupted => continue,
+            else => return err,
+        };
+        return;
+    }
+}
+
 /// The system's message for `errno`, as `strerror` gives it (libc: not
 /// for a child between `fork` and `execve`).
 pub fn errorMessage(errno: c_int) [:0]const u8 {
@@ -406,6 +418,19 @@ test "a file lock excludes another process until it is released" {
         exitNow(if (locked) 0 else 1);
     };
     try testing.expectEqual(@as(u32, 0), linux.W.EXITSTATUS(try waitStatus(again)));
+}
+
+test "flockExclusive excludes another open file description" {
+    var path_buffer: [64]u8 = undefined;
+    const path = try std.fmt.bufPrintSentinel(&path_buffer, "/tmp/tagline-uv-flock-{d}", .{pid()}, 0);
+    const fd = @as(Descriptor, @intCast(try check(linux.openat(linux.AT.FDCWD, path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o600))));
+    defer _ = linux.unlinkat(linux.AT.FDCWD, path, 0);
+    try flockExclusive(fd);
+    const other = try openReadWrite(path);
+    defer close(other);
+    try testing.expectEqual(linux.E.AGAIN, linux.errno(linux.flock(other, std.posix.LOCK.EX | std.posix.LOCK.NB)));
+    close(fd);
+    try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(other, std.posix.LOCK.EX | std.posix.LOCK.NB)));
 }
 
 test "errorMessage gives the system's text" {
