@@ -340,16 +340,19 @@ fn monoMs(self: *const Service) i64 {
     return @intCast(self.clock.now() / std.time.ns_per_ms);
 }
 
+/// Counts a close by `reason`, most recent reason first. A reason already
+/// listed is counted in place, without allocating. One seen for the first
+/// time needs room in the list: without memory that one close goes
+/// uncounted, as the metrics text has no line for it.
 fn recordClose(self: *Service, router: ?u64, reason: Termination) void {
-    var previous: u62 = 0;
-    for (self.closures.items, 0..) |entry, i| {
+    const items = self.closures.items;
+    for (items, 0..) |*entry, i| {
         if (entry.termination.eql(reason)) {
-            previous = entry.value;
-            _ = self.closures.orderedRemove(i);
+            entry.value = count(entry.value);
+            std.mem.rotate(@TypeOf(items[0]), items[0 .. i + 1], i);
             break;
         }
-    }
-    self.closures.insert(self.gpa, 0, .{ .termination = reason, .value = count(previous) }) catch {};
+    } else self.closures.insert(self.gpa, 0, .{ .termination = reason, .value = count(0) }) catch {};
     self.callbacks.on_close(self.callbacks.context, router, reason);
 }
 
@@ -597,6 +600,11 @@ pub const Connection = struct {
         const gpa = service.gpa;
         const conn = try gpa.create(Connection);
         errdefer gpa.destroy(conn);
+        var pending = try Policy.Pending(*PendingEntry).empty(gpa, @intCast(service.config.pending_capacity));
+        errdefer pending.deinit(gpa);
+        // Full size now, so that `remember` never needs memory.
+        var history: @FieldType(Connection, "history") = try .initCapacity(gpa, service.config.pending_capacity);
+        errdefer history.deinit(gpa);
         conn.* = .{
             .service = service,
             .transport = transport,
@@ -604,7 +612,8 @@ pub const Connection = struct {
             .arena = .init(gpa),
             .timer = .{ .task = .{ .run = onTimeout } },
             .writer_task = .{ .run = onWriterTask },
-            .pending = try Policy.Pending(*PendingEntry).empty(gpa, @intCast(service.config.pending_capacity)),
+            .pending = pending,
+            .history = history,
         };
         service.next_serial += 1;
         return conn;
@@ -1122,9 +1131,8 @@ pub const Connection = struct {
     }
 
     fn remember(self: *Connection, diid: i64, reason: Retired) void {
-        const gpa = self.service.gpa;
         if (self.history.items.len >= self.service.config.pending_capacity) _ = self.history.orderedRemove(0);
-        self.history.append(gpa, .{ .diid = diid, .reason = reason }) catch {};
+        self.history.appendAssumeCapacity(.{ .diid = diid, .reason = reason });
     }
 
     fn expire(self: *Connection, now: i64) void {
@@ -2368,4 +2376,21 @@ test "service metrics" {
         \\lns_station_confirmations_total{result="cross_gateway"} 0
         \\
     , out.written());
+}
+
+test "a close is counted in place and its reason moves to the front" {
+    var f: H.Fixture = undefined;
+    try f.init(testing.allocator, .{});
+    defer f.deinit();
+    const unauthorized: Termination = .{ .rejected = .unauthorized };
+    f.service.recordClose(null, .closed);
+    f.service.recordClose(null, unauthorized);
+    f.service.recordClose(null, .closed);
+
+    const items = f.service.closures.items;
+    try testing.expectEqual(@as(usize, 2), items.len);
+    try testing.expect(items[0].termination.eql(.closed));
+    try testing.expectEqual(@as(u62, 2), items[0].value);
+    try testing.expect(items[1].termination.eql(unauthorized));
+    try testing.expectEqual(@as(u62, 1), items[1].value);
 }
