@@ -44,6 +44,7 @@ const host_mod = @import("host.zig");
 const crypto_mod = @import("crypto.zig");
 const debug = @import("debug.zig");
 const bundle_mod = @import("bundle.zig");
+const module_cache_mod = @import("module_cache.zig");
 const qjs = quickjs.c_api;
 
 const documents = kvstore.documents;
@@ -57,6 +58,7 @@ pub const validSecretName = host_mod.validSecretName;
 pub const max_secret_value_bytes = host_mod.max_secret_value_bytes;
 pub const KeySetSource = host_mod.KeySetSource;
 pub const StreamTokenSource = host_mod.StreamTokenSource;
+pub const StreamSubscriberSource = host_mod.StreamSubscriberSource;
 pub const WorkflowSource = host_mod.WorkflowSource;
 pub const Host = host_mod.Host;
 
@@ -133,6 +135,8 @@ pub const Request = struct {
     key_sets: ?KeySetSource = null,
     /// Where `streamToken` in `tagline:events` gets tokens; null throws.
     stream_tokens: ?StreamTokenSource = null,
+    /// Where `streamSubscribers` in `tagline:events` looks; null throws.
+    stream_subscribers: ?StreamSubscriberSource = null,
     /// Where `tagline:workflow` checks that a workflow exists; null throws.
     workflows: ?WorkflowSource = null,
     /// Optional host-mediated LNS RPC. The tenant comes from `context`, never
@@ -144,6 +148,9 @@ pub const Request = struct {
     /// first statement until the client starts it; its time limits stop
     /// while it is paused. Borrowed for the invocation.
     debug: ?*debug.Session = null,
+    /// Compiled modules of earlier invocations. Null compiles the source,
+    /// as a debug run always does.
+    module_cache: ?*module_cache_mod.ModuleCache = null,
 };
 
 pub const FailureKind = enum {
@@ -270,13 +277,19 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
     if (request.event_json.len > request.limits.max_event_bytes) return Outcome.fail(allocator, .invalid_input, "event is too large");
     // A function of several files: its entry runs, the others load when
     // imported (ADR-0006 Bundles).
-    var bundle: ?bundle_mod.Bundle = if (bundle_mod.isBundle(request.source)) bundle_mod.parse(allocator, request.source) catch |err| return switch (err) {
+    // Compiled by an earlier invocation, it need not even be parsed.
+    const cache = if (request.debug == null) request.module_cache else null;
+    const cached = if (cache) |modules| modules.acquire(request.filename, request.source) else null;
+    defer if (cached) |entry| cache.?.release(entry);
+    var bundle: ?bundle_mod.Bundle = if (cached == null and bundle_mod.isBundle(request.source)) bundle_mod.parse(allocator, request.source) catch |err| return switch (err) {
         error.OutOfMemory => oom(allocator),
         else => Outcome.fail(allocator, .load_failed, "the bundle is malformed"),
     } else null;
-    defer if (bundle) |*parsed| parsed.deinit();
-    const entry_name = if (bundle) |*parsed| parsed.entry else request.filename;
-    const entry_source = if (bundle) |*parsed| parsed.entrySource() else request.source;
+    // The invocation frees it, once there is one.
+    var bundle_handed_over = false;
+    defer if (!bundle_handed_over) if (bundle) |*parsed| parsed.deinit();
+    const entry_name = if (cached) |entry| entry.main else if (bundle) |*parsed| parsed.entry else request.filename;
+    const entry_source = if (cached != null) "" else if (bundle) |*parsed| parsed.entrySource() else request.source;
     const handler_z = allocator.dupeSentinel(u8, request.handler, 0) catch return oom(allocator);
     defer allocator.free(handler_z);
     const filename_z = allocator.dupeSentinel(u8, entry_name, 0) catch return oom(allocator);
@@ -306,6 +319,7 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
         .secrets = request.secrets,
         .key_sets = request.key_sets,
         .stream_tokens = request.stream_tokens,
+        .stream_subscribers = request.stream_subscribers,
         .workflows = request.workflows,
     };
     defer local.finish();
@@ -316,8 +330,11 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
         .request = &request,
         .owner = &owner,
         .host = host,
-        .bundle = if (bundle) |*parsed| parsed else null,
+        .bundle = bundle,
+        .cached = cached,
+        .recording = if (cache != null and cached == null) .{ .cache = cache.? } else null,
     };
+    bundle_handed_over = true;
     defer invocation.finish();
     const ctx = owner.context();
     qjs.JS_SetContextOpaque(ctx, &invocation);
@@ -334,8 +351,10 @@ fn invokeInner(allocator: std.mem.Allocator, request: Request, host_calls: *host
     invocation.startClock();
 
     // Compile and evaluate the module, then resolve the handler export.
-    const compiled = qjs.JS_Eval(ctx, source_z.ptr, entry_source.len, filename_z.ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+    const compiled = invocation.compile(ctx, entry_name, filename_z, source_z[0..entry_source.len :0]);
     if (qjs.JS_IsException(compiled)) return invocation.failFromException(.load_failed);
+    // Everything the function imports statically has been loaded by now.
+    if (invocation.recording) |*recording| recording.cache.insert(request.filename, request.source, recording);
     const module = quickjs.moduleDef(compiled) orelse {
         qjs.JS_FreeValue(ctx, compiled);
         return Outcome.fail(allocator, .load_failed, "bundle is not an ES module");
@@ -384,8 +403,12 @@ const Invocation = struct {
     allocator: std.mem.Allocator,
     request: *const Request,
     owner: *quickjs.OwnedRuntime,
-    /// The function's files, when it has several.
-    bundle: ?*const bundle_mod.Bundle = null,
+    /// The function's files, when it has several; see `files`.
+    bundle: ?bundle_mod.Bundle = null,
+    /// The function's modules as an earlier invocation compiled them, or
+    /// what this one compiles, for later ones.
+    cached: ?*module_cache_mod.Entry = null,
+    recording: ?module_cache_mod.Recording = null,
     /// The wall-clock deadline, as `monotonicNs` and as Unix milliseconds
     /// for the context object; set by `startClock`.
     deadline_ns: u64 = std.math.maxInt(u64),
@@ -402,6 +425,42 @@ const Invocation = struct {
     fn finish(self: *Invocation) void {
         if (self.tx_open) self.host.rollback();
         self.tx_open = false;
+        if (self.recording) |*recording| recording.deinit();
+        if (self.bundle) |*parsed| parsed.deinit();
+    }
+
+    /// The function's files, or null when it is a single one. After a cached
+    /// start they are parsed when a file is asked for that was not loaded
+    /// then: by `import()`.
+    fn files(self: *Invocation) error{OutOfMemory}!?*const bundle_mod.Bundle {
+        if (self.bundle == null and self.cached != null and bundle_mod.isBundle(self.request.source))
+            self.bundle = bundle_mod.parse(self.allocator, self.request.source) catch return error.OutOfMemory;
+        return if (self.bundle) |*parsed| parsed else null;
+    }
+
+    /// A module of the function, with what it imports: read from the cache,
+    /// or compiled from source. An exception when it cannot be loaded.
+    fn compile(self: *Invocation, context: *qjs.JSContext, name: []const u8, name_z: [*c]const u8, source: [:0]const u8) qjs.JSValue {
+        if (self.cached) |entry| if (entry.find(name)) |bytecode| {
+            // Reading a module loads what it imports, as compiling does. Do
+            // not call `JS_ResolveModule` here: when files import each other,
+            // it would walk into one that is only partly read.
+            return qjs.JS_ReadObject(context, bytecode.ptr, bytecode.len, qjs.JS_READ_OBJ_BYTECODE);
+        };
+        const compiled = qjs.JS_Eval(context, source.ptr, source.len, name_z, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+        if (qjs.JS_IsException(compiled)) return compiled;
+        if (self.recording) |*recording| {
+            var len: usize = 0;
+            if (qjs.JS_WriteObject(context, &len, compiled, qjs.JS_WRITE_OBJ_BYTECODE)) |bytecode| {
+                defer qjs.js_free(context, bytecode);
+                recording.add(name, bytecode[0..len]);
+            } else {
+                // Such as no memory left for it: this run goes on without.
+                clearException(context);
+                recording.failed = true;
+            }
+        }
+        return compiled;
     }
 
     fn startClock(self: *Invocation) void {
@@ -688,7 +747,7 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     const Module = struct { name: []const u8, init: *const fn (?*qjs.JSContext, ?*qjs.JSModuleDef) callconv(.c) c_int, exports: []const [*:0]const u8 };
     const modules = [_]Module{
         .{ .name = "tagline:data", .init = &initDataModule, .exports = &.{ "kv", "db", "transaction" } },
-        .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{ "publish", "streamToken" } },
+        .{ .name = "tagline:events", .init = &initEventsModule, .exports = &.{ "publish", "streamToken", "streamSubscribers" } },
         .{ .name = "tagline:log", .init = &initLogModule, .exports = &.{ "log", "debug", "info", "warn", "error" } },
         .{ .name = "tagline:secrets", .init = &initSecretsModule, .exports = &.{"secrets"} },
         .{ .name = "tagline:workflow", .init = &initWorkflowModule, .exports = &.{"start"} },
@@ -725,7 +784,12 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
         return definition;
     }
     const invocation = invocationOf(context);
-    if (invocation.bundle) |bundle| {
+    if (invocation.cached) |entry| if (entry.find(name) != null) return bundleModule(context, invocation, name, name_ptr, "");
+    const files = invocation.files() catch {
+        _ = qjs.JS_ThrowOutOfMemory(context);
+        return null;
+    };
+    if (files) |bundle| {
         if (bundle.get(name)) |source| return bundleModule(context, invocation, name, name_ptr, source);
     }
     if (bundle_mod.validPath(name)) {
@@ -736,7 +800,8 @@ fn loadModule(maybe_context: ?*qjs.JSContext, name_ptr: [*c]const u8, _: ?*anyop
     return null;
 }
 
-/// Compile one of the function's files; what it imports loads in turn.
+/// Load one of the function's files, with what it imports in turn. `source`
+/// is not used when the cache has the module.
 fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const u8, name_ptr: [*c]const u8, source: []const u8) ?*qjs.JSModuleDef {
     // Registered before it is parsed, so that its breakpoints apply: a
     // debug run that cannot register it stops rather than skip them.
@@ -749,7 +814,7 @@ fn bundleModule(context: *qjs.JSContext, invocation: *Invocation, name: []const 
         return null;
     };
     defer invocation.allocator.free(source_z);
-    const compiled = qjs.JS_Eval(context, source_z.ptr, source.len, name_ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
+    const compiled = invocation.compile(context, name, name_ptr, source_z);
     if (qjs.JS_IsException(compiled)) return null;
     const definition = quickjs.moduleDef(compiled);
     // The context keeps the module; only this reference goes.
@@ -841,6 +906,7 @@ const Op = enum(c_int) {
     workflow_start,
     key_set,
     stream_token,
+    stream_subscribers,
     crypto_random,
     crypto_digest,
     crypto_hmac,
@@ -1001,7 +1067,10 @@ fn initEventsModule(maybe_context: ?*qjs.JSContext, module: ?*qjs.JSModuleDef) c
     const native_token = nativeFunction(context, .stream_token, "streamToken", 3, null);
     if (qjs.JS_IsException(native_token)) return -1;
     const stream_token = callWrapper(context, stream_token_wrapper_source, native_token) orelse return -1;
-    return qjs.JS_SetModuleExport(context, module, "streamToken", stream_token);
+    if (qjs.JS_SetModuleExport(context, module, "streamToken", stream_token) < 0) return -1;
+    const subscribers = nativeFunction(context, .stream_subscribers, "streamSubscribers", 1, null);
+    if (qjs.JS_IsException(subscribers)) return -1;
+    return qjs.JS_SetModuleExport(context, module, "streamSubscribers", subscribers);
 }
 
 const log_entries = [_]Entry{
@@ -1118,6 +1187,7 @@ fn native(maybe_context: ?*qjs.JSContext, _: qjs.JSValue, argc: c_int, argv: [*c
         .secret_get => secretGet(self, args),
         .key_set => keySet(self, args),
         .stream_token => streamToken(self, args),
+        .stream_subscribers => streamSubscribers(self, args),
         .workflow_start => workflowStart(self, args),
         .crypto_random => cryptoRandom(self, args),
         .crypto_digest => cryptoDigest(self, args, false),
@@ -1306,6 +1376,8 @@ fn throwHost(context: *qjs.JSContext, err: host_mod.Error) qjs.JSValue {
         error.KeySetDenied => throwCoded(context, "permission-denied", "the function has no grant for this JWKS URL"),
         error.KeySetUnavailable => throwCoded(context, "unavailable", "the JWKS could not be fetched or is not a JSON Web Key Set"),
         error.InvalidStreamToken => throwRange(context, "streamToken needs 1-16 channel names and a lifetime of 1 s to 24 h"),
+        error.InvalidStreamPattern => throwRange(context, "streamSubscribers needs a channel name, or a prefix followed by *"),
+        error.StreamSubscribersUnavailable => throwCoded(context, "unavailable", "stream subscribers are not known here"),
         error.StreamTokensUnavailable => throwCoded(context, "unavailable", "stream tokens are not available here"),
         error.WorkflowDenied => throwCoded(context, "permission-denied", "the function has no grant to start this workflow"),
         error.WorkflowNotFound => throwCoded(context, "not-found", "the workflow does not exist"),
@@ -1391,6 +1463,22 @@ fn streamToken(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
     };
     defer self.allocator.free(token);
     return qjs.JS_NewStringLen(context, token.ptr, token.len);
+}
+
+fn streamSubscribers(self: *Invocation, args: []const qjs.JSValue) qjs.JSValue {
+    const context = self.ctx();
+    if (args.len < 1) return throwType(context, "streamSubscribers(channel) needs a channel name");
+    const pattern = stringArgument(self, args[0]) catch |err| return switch (err) {
+        error.NotString => throwType(context, "streamSubscribers(channel) needs a channel name"),
+        error.OutOfMemory => qjs.JS_ThrowOutOfMemory(context),
+    };
+    defer self.allocator.free(pattern);
+    const json = self.host.streamSubscribers(self.allocator, pattern) catch |err| return switch (err) {
+        error.PublishDenied => throwCoded(context, "permission-denied", "streamSubscribers needs a publish grant for the channels"),
+        else => throwHost(context, err),
+    };
+    defer self.allocator.free(json);
+    return parseJson(self, json, "streamSubscribers");
 }
 
 const max_crypto_input = 4 * 1024 * 1024;
@@ -2422,6 +2510,18 @@ test "tagline:events streamToken issues tokens for granted channels" {
     try expectSuccess(&outcome, "[\"" ++ "acme|board|3600000|false\",\"acme|board+chat|60000|true\"," ++
         "\"permission-denied\",\"RangeError\",\"RangeError\",\"TypeError\",\"TypeError\",\"RangeError\",\"RangeError\",\"RangeError\"]");
 
+    // A stream:<prefix>* grant gives each user's page a token for its own channel.
+    var by_prefix = testRequest(
+        \\import { publish, streamToken } from "tagline:events";
+        \\export function handler() {
+        \\  try { publish("stream:other-7", "point", 1); } catch (e) { return [streamToken("player-7"), e.name]; }
+        \\}
+    );
+    by_prefix.grants = .{ .publish = &.{"stream:player-*"} };
+    by_prefix.stream_tokens = .{ .issue = testStreamToken };
+    var prefixed = invoke(testing.allocator, by_prefix);
+    try expectSuccess(&prefixed, "[\"acme|player-7|3600000|false\",\"TypeError\"]");
+
     var unconfigured = testRequest(
         \\import { streamToken } from "tagline:events";
         \\export function handler() { try { streamToken("board"); } catch (e) { return e.code; } }
@@ -2429,6 +2529,32 @@ test "tagline:events streamToken issues tokens for granted channels" {
     unconfigured.grants = .{ .publish = &.{"stream:board"} };
     var no_source = invoke(testing.allocator, unconfigured);
     try expectSuccess(&no_source, "\"unavailable\"");
+}
+
+fn testStreamSubscribers(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, pattern: []const u8) error{OutOfMemory}![]u8 {
+    _ = context;
+    return std.fmt.allocPrint(allocator, "{{\"{s}/{s}\":2}}", .{ tenant, pattern });
+}
+
+test "tagline:events streamSubscribers answers for granted channels" {
+    const source =
+        \\import { streamSubscribers } from "tagline:events";
+        \\const code = (f) => { try { return f(); } catch (e) { return e.code ?? e.name; } };
+        \\export function handler() {
+        \\  return ["player-*", "player-a*", "player-ann", "board", "*", "boa*", "world", "Bad", 7].map((c) => code(() => streamSubscribers(c)));
+        \\}
+    ;
+    var request = testRequest(source);
+    request.grants = .{ .publish = &.{ "stream:player-*", "stream:board" } };
+    request.stream_subscribers = .{ .list = testStreamSubscribers };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[{\"acme/player-*\":2},{\"acme/player-a*\":2},{\"acme/player-ann\":2},{\"acme/board\":2}," ++
+        "\"RangeError\",\"permission-denied\",\"permission-denied\",\"RangeError\",\"TypeError\"]");
+
+    request.stream_subscribers = null;
+    var no_source = invoke(testing.allocator, request);
+    try expectSuccess(&no_source, "[\"unavailable\",\"unavailable\",\"unavailable\",\"unavailable\"," ++
+        "\"RangeError\",\"permission-denied\",\"permission-denied\",\"RangeError\",\"TypeError\"]");
 }
 
 test "tagline:http authenticates and authorizes requests" {
@@ -3525,4 +3651,79 @@ test "tagline:redux: entity stores keep state across invocations and refuse atom
     var second = invoke(testing.allocator, request);
     try expectSuccess(&second, "[\"invalid-transition\",\"draft\",\"conflict\",\"paid\",2,2,{\"value\":\"draft\",\"context\":{\"items\":[]}},true,0]");
     try testing.expectEqual(@as(i64, 4), try fixture.outboxCount());
+}
+
+test "a function's modules are compiled once, and behave the same from the cache" {
+    var cache = module_cache_mod.ModuleCache.init(testing.allocator, 1024 * 1024);
+    defer cache.deinit();
+    const files = [_]bundle_mod.File{
+        .{ .path = "./app.js", .source =
+        \\import { log } from "tagline:log";
+        \\import { count, fail } from "./lib/count.js";
+        \\export async function handler(event) {
+        \\  if (event === "fail") fail();
+        \\  const { late } = await import("./lib/late.js");
+        \\  return [count(), count(), late, typeof log, handler.toString().slice(0, 14)];
+        \\}
+        },
+        .{ .path = "./lib/count.js", .source =
+        \\import { step } from "./step.js";
+        \\import { handler } from "../app.js";
+        \\export const back = () => handler;
+        \\let total = 0;
+        \\export const count = () => (total += step);
+        \\export function fail() {
+        \\  throw new Error("boom");
+        \\}
+        },
+        .{ .path = "./lib/step.js", .source = "import { back } from \"./count.js\"; export const step = 2; export const again = () => back();" },
+        .{ .path = "./lib/late.js", .source = "export const late = import.meta.url ?? \"late\";" },
+    };
+    const source = try bundle_mod.encode(testing.allocator, "./app.js", &files);
+    defer testing.allocator.free(source);
+    var request = Request{
+        .source = source,
+        .context = .{ .invocation_id = "i", .function_name = "app", .tenant = "acme", .trigger = "test" },
+        .module_cache = &cache,
+    };
+    // State does not leak from one invocation to the next: both count from 0.
+    var bodies: [2]Outcome = undefined;
+    for (&bodies) |*body| {
+        body.* = invoke(testing.allocator, request);
+        try testing.expect(body.failure == null);
+    }
+    defer for (&bodies) |*body| body.deinit();
+    try testing.expect(std.mem.startsWith(u8, bodies[0].body, "[2,4,"));
+    try testing.expectEqualStrings(bodies[0].body, bodies[1].body);
+    try testing.expectEqual(@as(u64, 1), cache.hits.load(.monotonic));
+
+    // The stack still names files and lines.
+    request.event_json = "\"fail\"";
+    var failed = invoke(testing.allocator, request);
+    defer failed.deinit();
+    try testing.expectEqual(FailureKind.exception, failed.failure.?);
+    try testing.expect(std.mem.indexOf(u8, failed.body, "./lib/count.js:7:") != null);
+    try testing.expectEqual(@as(u64, 2), cache.hits.load(.monotonic));
+
+    // Out of memory at any point of loading is an error like any other.
+    request.event_json = "null";
+    var succeeded = false;
+    var limit: usize = 64 * 1024;
+    while (!succeeded) : (limit += 4 * 1024) {
+        request.limits.memory_bytes = limit;
+        var outcome = invoke(testing.allocator, request);
+        defer outcome.deinit();
+        succeeded = outcome.failure == null;
+        try testing.expect(limit < 4 * 1024 * 1024);
+    }
+    request.limits = .{};
+
+    // A function that does not compile leaves nothing behind.
+    request.source = "export const = 1;";
+    for (0..2) |_| {
+        var broken = invoke(testing.allocator, request);
+        defer broken.deinit();
+        try testing.expectEqual(FailureKind.load_failed, broken.failure.?);
+    }
+    try testing.expectEqual(@as(usize, 1), cache.entries.items.len);
 }

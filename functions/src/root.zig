@@ -15,6 +15,7 @@
 //! - `trace` links invocations into traces (W3C `traceparent`).
 //! - `debug` debugs one run over the DevTools protocol (ADR-0013).
 //! - `bundle` holds a function made of several files (ADR-0006 Bundles).
+//! - `module_cache` keeps the compiled modules of functions that ran.
 
 pub const runtime = @import("runtime.zig");
 pub const pool = @import("pool.zig");
@@ -32,6 +33,7 @@ pub const redact = @import("redact.zig");
 pub const trace_host = @import("trace_host.zig");
 pub const debug = @import("debug.zig");
 pub const bundle = @import("bundle.zig");
+pub const module_cache = @import("module_cache.zig");
 
 pub const Request = runtime.Request;
 pub const Outcome = runtime.Outcome;
@@ -57,4 +59,5 @@ test {
     _ = trace_host;
     _ = debug;
     _ = bundle;
+    _ = module_cache;
 }

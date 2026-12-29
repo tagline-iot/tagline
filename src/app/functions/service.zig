@@ -7,8 +7,9 @@
 //!   scheduler, and finishes deferred HTTP responses.
 //! - Pool workers run JavaScript; a finished HTTP invocation is handed back
 //!   to the loop through a uv_async.
-//! - Each tenant's relay thread delivers `function:<name>` outbox events by
-//!   running the invocation on the pool and waiting for it.
+//! - Each tenant's relay threads deliver `function:<name>` outbox events by
+//!   running the invocation on the pool and waiting for it. What is
+//!   delivered in order, and what side by side, is `lane_sql`.
 //!
 //! Documents (ADR-0005): each tenant runtime holds a document store over
 //! its connection. On the loop thread, after a write through the data API
@@ -82,6 +83,8 @@ const documents = kv.documents;
 
 pub const Config = struct {
     workers: usize = 2,
+    /// HTTP invocations a tenant may have running or queued.
+    tenant_limit: usize = 16,
     /// Directory for tenant databases created by deploy.
     tenant_directory: []const u8,
     scheduler_interval_ms: u64 = 1_000,
@@ -91,6 +94,8 @@ pub const Config = struct {
     relay_lease_ms: i64 = 120_000,
     relay_max_attempts: i64 = 5,
     relay_retry_base_delay_ms: i64 = 1_000,
+    /// Lanes of each tenant's outbox delivered at the same time (`lane_sql`).
+    relay_lanes: usize = 4,
     /// How long ended workflow runs are kept (ADR-0016 Runs). Each start
     /// deletes a bounded batch of older ones.
     workflow_run_retention_ms: i64 = 30 * 24 * 60 * 60 * 1000,
@@ -282,7 +287,14 @@ pub const Service = struct {
         self.debug_sessions = try debug_sessions_mod.Manager.create(allocator, self, config.debug_sessions);
         errdefer self.debug_sessions.destroy();
         std.Io.Dir.cwd().createDirPath(self.io(), config.tenant_directory) catch return error.TenantDirectoryUnavailable;
-        self.pool = try functions.Pool.init(allocator, .{ .workers = config.workers, .isolation = config.isolation, .sandbox = config.sandbox });
+        self.pool = try functions.Pool.init(allocator, .{
+            .workers = config.workers,
+            .max_per_tenant = config.tenant_limit,
+            // Room for several tenants at their limit.
+            .queue_capacity = @max(64, 4 * config.tenant_limit),
+            .isolation = config.isolation,
+            .sandbox = config.sandbox,
+        });
         return self;
     }
 
@@ -562,6 +574,7 @@ pub const Service = struct {
                 .secrets = .{ .context = self, .get = readSecret },
                 .key_sets = self.key_sets.source(),
                 .stream_tokens = .{ .context = self, .issue = issueStreamToken },
+                .stream_subscribers = .{ .context = self, .list = listStreamSubscribers },
                 .workflows = .{ .context = self, .exists = workflowExists },
                 .lns_rpc = if (self.config.lns_rpc_bridge) |bridge| .{ .context = bridge, .call = callLnsRpc } else null,
                 .admin_rpc = if (self.config.admin_rpc_bridge) |bridge| .{ .context = bridge, .call = callLnsRpc } else null,
@@ -834,6 +847,12 @@ pub const Service = struct {
             error.OutOfMemory => error.OutOfMemory,
             error.InvalidChannel, error.TooManyChannels, error.InvalidTtl => error.InvalidStreamToken,
         };
+    }
+
+    /// `streamSubscribers` in `tagline:events`. The host has checked the grant.
+    fn listStreamSubscribers(context: ?*anyopaque, allocator: std.mem.Allocator, tenant_id: []const u8, pattern: []const u8) error{OutOfMemory}![]u8 {
+        const self: *Service = @ptrCast(@alignCast(context.?));
+        return self.hub.subscribersJson(allocator, tenant_id, pattern);
     }
 
     pub fn putWorker(self: *Service, tenant_id: []const u8, name: []const u8, spec_json: []const u8) !i64 {
@@ -1310,6 +1329,20 @@ fn encodeClientEvent(allocator: std.mem.Allocator, event: hub_mod.ClientEvent) !
     return out.toOwnedSlice();
 }
 
+/// What is delivered in order in a tenant's outbox, and what side by side:
+/// the events of all streams, the steps of one workflow run, and the
+/// invocations of one function are each a lane.
+const lane_sql =
+    "CASE WHEN destination LIKE 'stream:%' THEN 'stream:' " ++
+    "WHEN destination LIKE 'workflow:%' THEN 'workflow:' || aggregate_id " ++
+    "ELSE destination END";
+
+/// Passing an event to the hub takes no time; an invocation can take as long
+/// as its timeout, and is claimed only when it is about to run.
+fn laneBatches(lane: []const u8) bool {
+    return std.mem.eql(u8, lane, functions.manifest.stream_destination_prefix);
+}
+
 /// A tenant's connection, with its relay and document store. Heap-allocated:
 /// the relay's uv handles and its transport point at it.
 const TenantRuntime = struct {
@@ -1319,7 +1352,8 @@ const TenantRuntime = struct {
     db: *Db,
     /// Documents and the change feed over `db`'s connection (loop thread).
     store: kv.Store,
-    /// Opened by the relay thread for link actions (ADR-0015); used only there.
+    /// Opened by the relay for link actions (ADR-0015); used only in their
+    /// lane, by one thread at a time.
     link_store: ?kv.Store = null,
     relay: relay_mod.Relay,
     stopped: bool = false,
@@ -1364,7 +1398,17 @@ const TenantRuntime = struct {
             .max_attempts = config.relay_max_attempts,
             .retry_base_delay_ms = config.relay_retry_base_delay_ms,
             .retry_max_delay_ms = @max(config.relay_retry_base_delay_ms, 60_000),
+            .lanes = config.relay_lanes,
+            .lane_sql = lane_sql,
+            .lane_batches = laneBatches,
         });
+        // Only this process relays the tenant's outbox: events claimed by a
+        // server that was killed need not wait for their leases to expire.
+        const released = outbox.Repository.init(db).releaseLeases(owned_id) catch |err| blk: {
+            logger_mod.warn("functions", "lease_release_failed", "events claimed before the restart wait for their leases to expire", .{ .tenant_id = owned_id, .error_name = @errorName(err) });
+            break :blk 0;
+        };
+        if (released > 0) logger_mod.info("functions", "leases_released", "events claimed before the restart will be delivered again", .{ .tenant_id = owned_id, .count = released });
         return self;
     }
 
@@ -1728,6 +1772,8 @@ const TenantRuntime = struct {
         };
         const batch = blk: {
             const store = self.linkStore() catch |err| break :blk err;
+            // Another thread of the relay may deliver the next batch.
+            defer store.disown();
             var transaction = store.beginTransaction() catch |err| break :blk err;
             const batch = documents.applyLinkActions(&transaction, link_event, service.config.link_batch, service.config.document_limits) catch |err| {
                 transaction.discard();
@@ -1754,8 +1800,8 @@ const TenantRuntime = struct {
         return .acknowledged;
     }
 
-    /// The relay thread's own store on the tenant database: a store is used
-    /// by one thread, as each pool worker has its own.
+    /// The store of the link actions lane on the tenant database: a store is
+    /// used by one thread at a time, as each pool worker has its own.
     fn linkStore(self: *TenantRuntime) !*kv.Store {
         if (self.link_store == null) {
             self.link_store = try kv.Store.open(self.service.allocator, self.database_path, &.{});
@@ -1808,9 +1854,13 @@ const TenantRuntime = struct {
             .trace_id = invocation.trace.trace_id orelse &fresh_trace,
             .parent_id = invocation.trace.parent_id,
         }, invocation.event_json, filename, capture.sink());
+        // The relay has few lanes; a tenant's web traffic must not hold up
+        // the work it has queued.
+        job.exempt_from_tenant_limit = true;
         var outcome = service.pool.invokeBlocking(&job) catch |err| {
-            logger_mod.warn("functions", "invocation_deferred", "the worker pool is busy; the invocation will be retried", .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id, .error_name = @errorName(err) });
-            return .retryable;
+            // It did not run, so it is no attempt: load must not use them up.
+            logger_mod.debug("functions", "invocation_deferred", "the worker pool is busy; the invocation will be tried again", .{ .tenant_id = self.tenant_id, .function = name, .invocation_id = event.event_id, .error_name = @errorName(err) });
+            return .deferred;
         };
         defer outcome.deinit();
         // Events the function published are ready now; scan again at once.
@@ -1925,6 +1975,7 @@ const TenantRuntime = struct {
         if (run.status != .running or run.transition != step.transition) return .acknowledged;
         const started_at_ms = time_mod.milliTimestamp();
         const step_result = self.applyState(arena, run, event) catch |err| {
+            if (err == error.Busy) return .deferred;
             if (err != error.Retry) logger_mod.warn("workflows", "step_failed", "a workflow step failed; it will be retried", .{ .tenant_id = self.tenant_id, .run_id = run.run_id, .error_name = @errorName(err) });
             return .retryable;
         };
@@ -1994,8 +2045,9 @@ const TenantRuntime = struct {
         waiting,
     };
 
-    /// Run the run's current state. `error.Retry` leaves the run as it is,
-    /// for the step to be delivered again.
+    /// Run the run's current state. `error.Retry` and `error.Busy` leave the
+    /// run as it is, for the step to be delivered again; a busy pool does not
+    /// count as an attempt.
     fn applyState(self: *TenantRuntime, arena: std.mem.Allocator, run: workflow_runs.Run, event: outbox.Event) !StepResult {
         const limits: workflow_engine.Limits = .{};
         const state_name = run.state orelse return error.InvalidRun;
@@ -2102,9 +2154,12 @@ const TenantRuntime = struct {
             .trace_id = run.trace_id,
             .workflow_json = workflow_json,
         }, input_json, filename, capture.sink());
+        // The relay has few lanes; a tenant's web traffic must not hold up
+        // the work it has queued.
+        job.exempt_from_tenant_limit = true;
         var outcome = service.pool.invokeBlocking(&job) catch |err| {
-            logger_mod.warn("workflows", "task_deferred", "the worker pool is busy; the workflow step will be retried", .{ .tenant_id = self.tenant_id, .function = function_name, .run_id = run.run_id, .error_name = @errorName(err) });
-            return error.Retry;
+            logger_mod.debug("workflows", "task_deferred", "the worker pool is busy; the workflow step will be tried again", .{ .tenant_id = self.tenant_id, .function = function_name, .run_id = run.run_id, .error_name = @errorName(err) });
+            return error.Busy;
         };
         defer outcome.deinit();
         // Events the function published are ready now.
@@ -2840,6 +2895,65 @@ test "asynchronous invocations run from the tenant outbox, including chained fun
     var audit = KvCheck{ .fixture = &fixture, .key = "audit/o-1", .expected = "{\"trigger\":\"event\",\"attempt\":1}" };
     try fixture.runUntil(&audit, KvCheck.done);
     try testing.expectError(error.FunctionNotFound, fixture.service.enqueue("acme", "missing", "http", "{}", null));
+}
+
+test "an invocation that takes long holds back neither other functions nor streams" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const grants = "{\"triggers\":[],\"limits\":{\"cpu_ms\":4000,\"timeout_ms\":4000},\"grants\":{\"kv\":{\"write\":true},\"publish\":[\"stream:news\"]}}";
+    _ = try fixture.service.deploy("acme", "slow", grants,
+        \\import { kv } from "tagline:data";
+        \\export async function handler() {
+        \\  for (const end = Date.now() + 1500; Date.now() < end; );
+        \\  await kv.put("slow", "done");
+        \\}
+    );
+    _ = try fixture.service.deploy("acme", "quick", grants,
+        \\import { kv } from "tagline:data";
+        \\import { publish } from "tagline:events";
+        \\export async function handler() {
+        \\  await kv.put("quick", "done");
+        \\  publish("stream:news", "news", "1");
+        \\}
+    );
+    _ = try fixture.service.enqueue("acme", "slow", "http", "{}", null);
+    try fixture.runFor(50);
+    _ = try fixture.service.enqueue("acme", "quick", "http", "{}", null);
+    var quick = KvCheck{ .fixture = &fixture, .key = "quick", .expected = "\"done\"" };
+    try fixture.runUntil(&quick, KvCheck.done);
+    const Published = struct {
+        fn done(service: *Service) bool {
+            const infos = service.hub.listChannels(testing.allocator, "acme") catch return false;
+            defer hub_mod.freeChannelInfos(testing.allocator, infos);
+            return infos.len == 1 and infos[0].buffered == 1;
+        }
+    };
+    try fixture.runUntil(fixture.service, Published.done);
+    try testing.expect(try fixture.kvGet("acme", "slow") == null);
+    var slow = KvCheck{ .fixture = &fixture, .key = "slow", .expected = "\"done\"" };
+    try fixture.runUntil(&slow, KvCheck.done);
+}
+
+test "an invocation claimed by a server that was killed runs right after the restart" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    _ = try fixture.service.deploy("acme", "note", "{\"triggers\":[],\"grants\":{\"kv\":{\"write\":true}}}",
+        \\import { kv } from "tagline:data";
+        \\export const handler = (event, context) => kv.put("note", context.attempt);
+    );
+    _ = try fixture.service.enqueue("acme", "note", "http", "{}", null);
+    var first = KvCheck{ .fixture = &fixture, .key = "note", .expected = "1" };
+    try fixture.runUntil(&first, KvCheck.done);
+    // As a power cut leaves it: claimed, for two more minutes.
+    var transaction = try fixture.service.tenants.get("acme").?.db.beginTransaction();
+    errdefer transaction.rollback();
+    try transaction.db().exec("UPDATE outbox SET state = 'processing', lease_token = 'gone', lease_expires_at_ms = 9999999999999, delivered_at_ms = NULL;");
+    try transaction.commit();
+    try fixture.restartService();
+    var second = KvCheck{ .fixture = &fixture, .key = "note", .expected = "2" };
+    try fixture.runUntil(&second, KvCheck.done);
 }
 
 test "failed asynchronous invocations are retried with the same invocation ID" {

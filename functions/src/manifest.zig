@@ -89,14 +89,19 @@ pub const HttpTrigger = struct {
 pub const StreamEventKind = enum { message, connect, disconnect };
 
 pub const StreamTrigger = struct {
-    /// A channel name, or `*` for every channel.
+    /// A channel name, `<prefix>*` for every channel whose name starts with
+    /// the prefix, or `*` for every channel.
     channel: []const u8,
     message: bool = true,
     connect: bool = false,
     disconnect: bool = false,
 
     pub fn matches(self: StreamTrigger, channel: []const u8, kind: StreamEventKind) bool {
-        if (!std.mem.eql(u8, self.channel, "*") and !std.mem.eql(u8, self.channel, channel)) return false;
+        const covered = if (std.mem.endsWith(u8, self.channel, "*"))
+            std.mem.startsWith(u8, channel, self.channel[0 .. self.channel.len - 1])
+        else
+            std.mem.eql(u8, self.channel, channel);
+        if (!covered) return false;
         return switch (kind) {
             .message => self.message,
             .connect => self.connect,
@@ -416,7 +421,7 @@ pub fn parse(allocator: std.mem.Allocator, json: []const u8) Error!Manifest {
     const publish = raw.grants.publish;
     if (publish.len > max_publish_grants) return error.InvalidGrant;
     for (publish, 0..) |destination, index| {
-        if (!validDestination(destination)) return error.InvalidGrant;
+        if (!validPublishGrant(destination)) return error.InvalidGrant;
         for (publish[0..index]) |earlier| if (std.mem.eql(u8, earlier, destination)) return error.InvalidGrant;
     }
 
@@ -520,7 +525,7 @@ fn parseDocumentTrigger(raw: RawTrigger) Error!DocumentTrigger {
 
 fn parseStreamTrigger(raw: RawTrigger) Error!StreamTrigger {
     const channel = raw.channel orelse return error.InvalidTrigger;
-    if (!std.mem.eql(u8, channel, "*") and !validStreamChannel(channel)) return error.InvalidTrigger;
+    if (!std.mem.eql(u8, channel, "*") and !validStreamPattern(channel)) return error.InvalidTrigger;
     var trigger = StreamTrigger{ .channel = channel };
     const events = raw.events orelse return trigger;
     if (events.len == 0) return error.InvalidTrigger;
@@ -595,6 +600,35 @@ pub fn validDestination(destination: []const u8) bool {
         return validStreamChannel(target.channel);
     }
     return true;
+}
+
+/// A publish grant: a destination, or `stream:<prefix>*` for every channel
+/// whose name starts with the prefix, such as one channel per user. The
+/// prefix is never empty: no function may reach every channel of its tenant.
+pub fn validPublishGrant(grant: []const u8) bool {
+    const prefix = streamGrantPrefix(grant) orelse return validDestination(grant);
+    return validStreamChannel(prefix);
+}
+
+/// A channel name, or `<prefix>*` with a prefix that is not empty.
+pub fn validStreamPattern(pattern: []const u8) bool {
+    return validStreamChannel(if (std.mem.endsWith(u8, pattern, "*")) pattern[0 .. pattern.len - 1] else pattern);
+}
+
+/// The channel prefix of a `stream:<prefix>*` grant, else null.
+fn streamGrantPrefix(grant: []const u8) ?[]const u8 {
+    if (!std.mem.startsWith(u8, grant, stream_destination_prefix) or grant[grant.len - 1] != '*') return null;
+    return grant[stream_destination_prefix.len .. grant.len - 1];
+}
+
+/// Whether a publish grant covers a destination. A `stream:<channel>` grant
+/// also covers replies to one of the channel's connections,
+/// `stream:<channel>@<connection>`.
+pub fn publishGrantCovers(grant: []const u8, destination: []const u8) bool {
+    if (std.mem.eql(u8, grant, destination)) return true;
+    const target = streamTarget(destination) orelse return false;
+    if (streamGrantPrefix(grant)) |prefix| return std.mem.startsWith(u8, target.channel, prefix);
+    return std.mem.eql(u8, grant, StreamTarget.channelDestination(destination));
 }
 
 pub const StreamTarget = struct {
@@ -846,6 +880,42 @@ test "stream triggers and per-connection destinations" {
     try std.testing.expect(streamTarget("stream:chat").?.connection == null);
     try std.testing.expectEqualStrings("stream:chat", StreamTarget.channelDestination("stream:chat@a1b2"));
     try std.testing.expect(validDestination("stream:chat@a1b2") and !validDestination("stream:chat@") and !validDestination("stream:chat@a-b"));
+}
+
+test "a stream trigger for a channel prefix" {
+    var manifest = try parse(std.testing.allocator,
+        \\{"triggers":[{"type":"stream","channel":"player-*","events":["connect"]}]}
+    );
+    defer manifest.deinit();
+    const trigger = manifest.triggers[0].stream;
+    try std.testing.expect(trigger.matches("player-ann", .connect));
+    try std.testing.expect(!trigger.matches("player-ann", .disconnect));
+    try std.testing.expect(!trigger.matches("world", .connect));
+    try std.testing.expect(!trigger.matches("player", .connect));
+    for ([_][]const u8{ "Player-*", "a*b", "a**", "-*" }) |pattern| try std.testing.expect(!validStreamPattern(pattern));
+}
+
+test "publish grants: a stream channel prefix covers its channels and their connections" {
+    var manifest = try parse(std.testing.allocator,
+        \\{"grants": {"publish": ["stream:player-*", "stream:world"]}}
+    );
+    defer manifest.deinit();
+    const canonical = try manifest.canonicalJson(std.testing.allocator);
+    defer std.testing.allocator.free(canonical);
+    try std.testing.expect(std.mem.find(u8, canonical, "\"publish\":[\"stream:player-*\",\"stream:world\"]") != null);
+    const grants = manifest.grants();
+    for ([_][]const u8{ "stream:player-7", "stream:player-7@a1b2", "stream:world", "stream:world@a1b2" }) |allowed| {
+        try std.testing.expect(grants.allowsPublish(allowed));
+    }
+    for ([_][]const u8{ "stream:player", "stream:other", "stream:world2", "function:player-7", "player-7" }) |denied| {
+        try std.testing.expect(!grants.allowsPublish(denied));
+    }
+
+    // A pattern is a grant, never a destination; only channels have one, and
+    // no pattern covers every channel.
+    try std.testing.expect(!validDestination("stream:player-*"));
+    const refused = [_][]const u8{ "stream:*", "stream:", "stream:-*", "stream:a*b*", "stream:a@*", "function:job-*" };
+    for (refused) |grant| try std.testing.expect(!validPublishGrant(grant));
 }
 
 test "workflow grants are names, without repeats, and round-trip" {

@@ -1,0 +1,11 @@
+{
+  "name": "@tagline/game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test test/",
+    "test:e2e": "bun test e2e/",
+    "bench": "bun bench/load.js",
+    "sprites": "bun tools/sprites.js"
+  }
+}

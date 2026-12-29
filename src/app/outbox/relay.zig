@@ -1,3 +1,14 @@
+//! Delivers a tenant's outbox on threads of its own.
+//!
+//! Events are delivered in the order they became available, by lane
+//! (`Config.lane_sql`): one after the other within a lane, and up to
+//! `Config.lanes` lanes at the same time, so an event that takes long holds
+//! back its own lane only. By default everything is one lane.
+//!
+//! A relay looks for events when woken, when the next waiting event is due,
+//! and every `scan_interval_ms`, for rows other connections added. It goes on
+//! until nothing is ready.
+
 const std = @import("std");
 const os = @import("os");
 
@@ -33,12 +44,27 @@ pub const Config = struct {
     retry_max_delay_ms: i64 = 60_000,
     retry_jitter_ms: i64 = 250,
     max_attempts: i64 = 5,
+    /// How soon an event is tried again whose transport had no room for it.
+    deferred_delay_ms: i64 = 100,
+    /// Lanes delivered at the same time, each on a thread that is started
+    /// when it is first needed.
+    lanes: usize = 1,
+    /// Names the lane of an event, as an SQL expression over its columns.
+    lane_sql: []const u8 = "''",
+    /// Whether a lane's events are claimed `batch_limit` at a time, or one
+    /// by one: a batch has to be delivered within one lease.
+    lane_batches: *const fn (lane: []const u8) bool = allLanesBatch,
+    /// Events claimed at the same time, over all relays of the tenant.
     max_queue_depth: usize = 10_000,
     clock: *const fn (?*anyopaque) i64 = defaultClock,
     clock_context: ?*anyopaque = null,
     jitter: *const fn (?*anyopaque, i64) anyerror!i64 = defaultJitter,
     jitter_context: ?*anyopaque = null,
 };
+
+fn allLanesBatch(_: []const u8) bool {
+    return true;
+}
 
 pub const MetricsSnapshot = struct {
     attempts: u64,
@@ -48,6 +74,7 @@ pub const MetricsSnapshot = struct {
     dead_letters: u64,
     stale_updates: u64,
     queue_limit_rejections: u64,
+    deferred: u64,
 };
 
 pub const RetryPolicy = struct {
@@ -89,11 +116,20 @@ pub const Relay = struct {
     mutex: std.Io.Mutex = .init,
     condition: std.Io.Condition = .init,
     pending: bool = false,
+    /// When the next waiting event is due, by the relay's clock; one of the
+    /// waiting threads takes it.
+    next_due_ms: ?i64 = null,
+    /// Threads waiting for work.
+    waiting: usize = 0,
     stopping: bool = false,
     started: bool = false,
     joined: bool = false,
     deinitialized: bool = false,
-    worker: ?std.Thread = null,
+    workers: [max_lanes]?std.Thread = @splat(null),
+    /// Held over a claim, so that no two threads claim from one lane.
+    claim_mutex: std.Io.Mutex = .init,
+    /// The lane each thread delivers.
+    busy: [max_lanes]?[]const u8 = @splat(null),
     async_handle: ?uv_mod.Async = null,
     timer: ?uv_mod.Timer = null,
     attempts: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
@@ -103,6 +139,9 @@ pub const Relay = struct {
     dead_letters: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     stale_updates: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
     queue_limit_rejections: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    deferred: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+
+    pub const max_lanes = outbox.Repository.Lanes.max_busy;
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -122,6 +161,8 @@ pub const Relay = struct {
             .max_attempts = config.max_attempts,
         });
         if (config.max_queue_depth == 0) return error.InvalidQueueDepth;
+        if (config.lanes == 0 or config.lanes > max_lanes) return error.InvalidLanes;
+        if (config.deferred_delay_ms < 0) return error.InvalidRetryPolicy;
 
         var self = Relay{
             .allocator = allocator,
@@ -153,7 +194,7 @@ pub const Relay = struct {
         }
         self.async_handle.?.setData(self);
         self.timer.?.setData(self);
-        self.worker = std.Thread.spawn(.{}, workerMain, .{self}) catch |err| {
+        self.workers[0] = std.Thread.spawn(.{}, workerMain, .{ self, 0 }) catch |err| {
             self.mutex.unlock(self.io_backend.io());
             return err;
         };
@@ -186,6 +227,7 @@ pub const Relay = struct {
             .dead_letters = self.dead_letters.load(.acquire),
             .stale_updates = self.stale_updates.load(.acquire),
             .queue_limit_rejections = self.queue_limit_rejections.load(.acquire),
+            .deferred = self.deferred.load(.acquire),
         };
     }
 
@@ -197,13 +239,15 @@ pub const Relay = struct {
         }
         self.stopping = true;
         self.condition.broadcast(self.io_backend.io());
-        const worker = self.worker.?;
         self.mutex.unlock(self.io_backend.io());
 
-        worker.join();
+        // No thread is started once `stopping` is set.
+        for (&self.workers) |*slot| if (slot.*) |worker| {
+            worker.join();
+            slot.* = null;
+        };
         self.mutex.lockUncancelable(self.io_backend.io());
         self.joined = true;
-        self.worker = null;
         self.mutex.unlock(self.io_backend.io());
     }
 
@@ -235,37 +279,117 @@ pub const Relay = struct {
         self.mutex.unlock(self.io_backend.io());
     }
 
-    fn workerMain(self: *Relay) void {
+    fn workerMain(self: *Relay, slot: usize) void {
+        const io = self.io_backend.io();
         while (true) {
-            self.mutex.lockUncancelable(self.io_backend.io());
-            while (!self.pending and !self.stopping) self.condition.waitUncancelable(self.io_backend.io(), &self.mutex);
+            self.mutex.lockUncancelable(io);
+            while (!self.pending and !self.stopping) {
+                const due = self.next_due_ms;
+                self.waiting += 1;
+                defer self.waiting -= 1;
+                if (due) |at| {
+                    const now = self.config.clock(self.config.clock_context);
+                    self.condition.waitTimeout(io, &self.mutex, .{ .duration = .{
+                        .raw = .fromMilliseconds(@max(1, at -| now)),
+                        .clock = .awake,
+                    } }) catch {
+                        // The others go on waiting for whatever comes next.
+                        if (self.next_due_ms == due) {
+                            self.next_due_ms = null;
+                            self.pending = true;
+                        }
+                    };
+                } else self.condition.waitUncancelable(io, &self.mutex);
+            }
             if (self.stopping) {
-                self.mutex.unlock(self.io_backend.io());
+                self.mutex.unlock(io);
                 return;
             }
             self.pending = false;
-            self.mutex.unlock(self.io_backend.io());
-            self.scan();
+            self.mutex.unlock(io);
+            while (self.deliverNext(slot)) {
+                self.mutex.lockUncancelable(io);
+                defer self.mutex.unlock(io);
+                if (self.stopping) return;
+            }
         }
     }
 
-    fn scan(self: *Relay) void {
+    /// Claim and deliver the next events of a lane nobody else delivers.
+    /// Returns whether there were any.
+    fn deliverNext(self: *Relay, slot: usize) bool {
         const now = self.config.clock(self.config.clock_context);
-        _ = outbox.Repository.init(self.database).recoverExpired(self.config.tenant_id, now) catch return;
-        var batch = outbox.Repository.init(self.database).claimReadyBounded(
+        var batch = self.claim(slot, now) orelse return false;
+        defer batch.deinit(self.allocator);
+        defer {
+            self.claim_mutex.lockUncancelable(self.io_backend.io());
+            self.busy[slot] = null;
+            self.claim_mutex.unlock(self.io_backend.io());
+        }
+        // Another lane may have something ready too.
+        if (self.config.lanes > 1) self.callAnother();
+        self.deliver(batch.events, now);
+        return true;
+    }
+
+    fn claim(self: *Relay, slot: usize, now: i64) ?outbox.Batch {
+        const io = self.io_backend.io();
+        const repository = outbox.Repository.init(self.database);
+        self.claim_mutex.lockUncancelable(io);
+        defer self.claim_mutex.unlock(io);
+        var busy: [max_lanes][]const u8 = undefined;
+        var count: usize = 0;
+        for (self.busy) |lane| if (lane) |name| {
+            busy[count] = name;
+            count += 1;
+        };
+        var batch = repository.claim(
             self.allocator,
             self.config.tenant_id,
             now,
             self.config.batch_limit,
             self.config.lease_duration_ms,
             self.config.max_queue_depth,
+            .{ .lane_sql = self.config.lane_sql, .busy = busy[0..count], .batches = self.config.lane_batches },
         ) catch |err| {
             if (err == error.QueueLimitReached) _ = self.queue_limit_rejections.fetchAdd(1, .release);
-            return;
+            return null;
         };
-        defer batch.deinit(self.allocator);
+        if (batch.events.len != 0) {
+            self.busy[slot] = batch.lane.?;
+            return batch;
+        }
+        batch.deinit(self.allocator);
+        // Nothing left: be back when the next waiting event is due.
+        const due = repository.nextDue(self.config.tenant_id, now) catch null;
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        self.next_due_ms = due;
+        if (due != null and self.waiting != 0) self.condition.signal(io);
+        return null;
+    }
 
-        for (batch.events) |event| {
+    /// Have another thread look for events too, starting one if all are busy.
+    fn callAnother(self: *Relay) void {
+        const io = self.io_backend.io();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+        if (self.stopping) return;
+        if (self.waiting != 0) {
+            self.pending = true;
+            self.condition.signal(io);
+            return;
+        }
+        for (self.workers[0..self.config.lanes], 0..) |*worker, slot| {
+            if (worker.* != null) continue;
+            self.pending = true;
+            worker.* = std.Thread.spawn(.{}, workerMain, .{ self, slot }) catch null;
+            return;
+        }
+    }
+
+    fn deliver(self: *Relay, events: []const outbox.Event, now: i64) void {
+        for (events) |event| {
             _ = self.attempts.fetchAdd(1, .release);
             const result = self.transport.publish(event);
             const repository = outbox.Repository.init(self.database);
@@ -298,6 +422,12 @@ pub const Relay = struct {
                         _ = self.retryable_failures.fetchAdd(1, .release);
                         if (!updated) _ = self.stale_updates.fetchAdd(1, .release);
                     }
+                },
+                .deferred => {
+                    const clock = self.config.clock(self.config.clock_context);
+                    const updated = repository.putBack(event.tenant_id, event.event_id, event.lease_token, clock +| self.config.deferred_delay_ms) catch false;
+                    _ = self.deferred.fetchAdd(1, .release);
+                    if (!updated) _ = self.stale_updates.fetchAdd(1, .release);
                 },
                 .permanent => {
                     const updated = repository.deadLetter(event.tenant_id, event.event_id, event.lease_token, "permanent publish failure") catch false;
@@ -516,13 +646,7 @@ test "relay coalesces lifecycle wakeups and drains bounded batches" {
     relay.stop();
 
     try relay.start();
-    relay.wake();
-    relay.wake();
-    try waitFor(loop, &publisher, 1);
-    try std.testing.expectEqual(@as(usize, 1), publisher.published.load(.acquire));
-
-    relay.wake();
-    try waitFor(loop, &publisher, 2);
+    // One wake is enough for all of them, although a batch holds one.
     relay.wake();
     try waitFor(loop, &publisher, 3);
     try std.testing.expectEqual(@as(usize, 3), publisher.published.load(.acquire));
@@ -785,6 +909,10 @@ test "relay records permanent failures and queue backpressure" {
     try std.testing.expectEqual(@as(u64, 1), metrics.dead_letters);
 
     relay.stop();
+    // Someone else holds as many leases as there may be.
+    try insertEvent(&app, "held");
+    var held = try outbox.Repository.init(app.db()).claimReady(std.testing.allocator, "tenant-a", time_mod.milliTimestamp(), 1, 60_000);
+    defer held.deinit(std.testing.allocator);
     try insertEvent(&app, "queued");
     var blocked_publisher = Publisher{};
     const blocked_loop = try uv_mod.Loop.default();
@@ -1013,4 +1141,203 @@ test "outbox crash after transport acknowledgement safely republishes duplicate"
     defer state.deinit();
     try state.expectRow();
     try std.testing.expectEqualStrings("delivered", state.readText(0).?);
+}
+
+/// Delivers events named `slow…` only after `release`, and notes the order.
+const LaneRecorder = struct {
+    mutex: std.atomic.Mutex = .unlocked,
+    order: std.ArrayList(u8) = .empty,
+    open: std.atomic.Value(bool) = .init(false),
+    refuse: std.atomic.Value(usize) = .init(0),
+
+    fn transport(self: *LaneRecorder) transport_mod.Transport {
+        return .{ .context = self, .publish_fn = publish };
+    }
+
+    fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
+        const self: *LaneRecorder = @ptrCast(@alignCast(context));
+        if (self.refuse.load(.acquire) > 0) {
+            _ = self.refuse.fetchSub(1, .acq_rel);
+            return .deferred;
+        }
+        if (std.mem.startsWith(u8, event.event_id, "slow")) {
+            while (!self.open.load(.acquire)) time_mod.sleepMs(1);
+        }
+        self.lock();
+        defer self.mutex.unlock();
+        self.order.print(std.testing.allocator, "{s} ", .{event.event_id}) catch return .retryable;
+        return .acknowledged;
+    }
+
+    fn lock(self: *LaneRecorder) void {
+        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+    }
+
+    fn waitForText(self: *LaneRecorder, loop: uv_mod.Loop, needle: []const u8) !void {
+        for (0..2_000) |_| {
+            loop.run(.nowait);
+            {
+                self.lock();
+                defer self.mutex.unlock();
+                if (std.mem.indexOf(u8, self.order.items, needle) != null) return;
+            }
+            time_mod.sleepMs(1);
+        }
+        return error.TestTimeout;
+    }
+};
+
+const LaneFixture = struct {
+    tmp: std.testing.TmpDir,
+    directory: [:0]u8,
+    app: app_mod.App,
+
+    fn init(self: *LaneFixture) !void {
+        self.tmp = std.testing.tmpDir(.{});
+        self.directory = try self.tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+        const path = try std.fs.path.join(std.testing.allocator, &.{ self.directory, "relay.db" });
+        defer std.testing.allocator.free(path);
+        self.app = try app_mod.App.init(std.testing.allocator, path);
+    }
+
+    fn deinit(self: *LaneFixture) void {
+        self.app.deinit();
+        std.testing.allocator.free(self.directory);
+        self.tmp.cleanup();
+    }
+
+    fn insert(self: *LaneFixture, id: []const u8, destination: []const u8, available_at_ms: i64) !void {
+        try outbox.enqueueInTransaction(self.app.db(), .{
+            .tenant_id = "tenant-a",
+            .event_id = id,
+            .destination = destination,
+            .event_type = "x",
+            .aggregate_id = "a",
+            .payload = "p",
+            .available_at_ms = available_at_ms,
+            .created_at_ms = 0,
+        });
+    }
+
+    fn count(self: *LaneFixture, comptime where: []const u8) !i64 {
+        self.app.db().lock();
+        defer self.app.db().unlock();
+        const stmt = try self.app.db().prepare("SELECT COUNT(*) FROM outbox WHERE " ++ where ++ ";");
+        defer stmt.deinit();
+        try stmt.expectRow();
+        return stmt.readInt64(0);
+    }
+};
+
+test "a slow event holds back its own lane only, and lanes keep their order" {
+    var fixture: LaneFixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.insert("slow", "function:slow", 0);
+    try fixture.insert("slow-next", "function:slow", 1);
+    try fixture.insert("s1", "stream:a", 2);
+    try fixture.insert("s2", "stream:a", 3);
+    try fixture.insert("f1", "function:quick", 4);
+    try fixture.insert("f2", "function:quick", 5);
+
+    var recorder = LaneRecorder{};
+    defer recorder.order.deinit(std.testing.allocator);
+    const loop = try uv_mod.Loop.default();
+    var relay = try Relay.init(std.testing.allocator, loop, fixture.app.db(), recorder.transport(), .{
+        .tenant_id = "tenant-a",
+        .scan_interval_ms = 60_000,
+        .lanes = 3,
+        .lane_sql = "destination",
+    });
+    defer relay.deinit();
+    defer recorder.open.store(true, .release);
+    try relay.start();
+    relay.wake();
+    try recorder.waitForText(loop, "s2");
+    try recorder.waitForText(loop, "f2");
+    {
+        recorder.lock();
+        defer recorder.mutex.unlock();
+        const order = recorder.order.items;
+        try std.testing.expect(std.mem.indexOf(u8, order, "slow") == null);
+        try std.testing.expect(std.mem.indexOf(u8, order, "s1").? < std.mem.indexOf(u8, order, "s2").?);
+        try std.testing.expect(std.mem.indexOf(u8, order, "f1").? < std.mem.indexOf(u8, order, "f2").?);
+    }
+    recorder.open.store(true, .release);
+    try recorder.waitForText(loop, "slow slow-next");
+}
+
+test "a waiting event is delivered when it is due, not at the next scan" {
+    var fixture: LaneFixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const due = time_mod.milliTimestamp() + 150;
+    try fixture.insert("later", "topic", due);
+    try fixture.insert("much-later", "topic", due + 3_600_000);
+
+    var recorder = LaneRecorder{};
+    defer recorder.order.deinit(std.testing.allocator);
+    const loop = try uv_mod.Loop.default();
+    var relay = try Relay.init(std.testing.allocator, loop, fixture.app.db(), recorder.transport(), .{ .tenant_id = "tenant-a", .scan_interval_ms = 60_000, .lanes = 2 });
+    defer relay.deinit();
+    try relay.start();
+    relay.wake();
+    try recorder.waitForText(loop, "later");
+    try std.testing.expect(time_mod.milliTimestamp() >= due);
+    try std.testing.expectEqualStrings("later ", recorder.order.items);
+}
+
+test "an event the transport has no room for is tried again without using up its attempts" {
+    var fixture: LaneFixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.insert("event", "topic", 0);
+
+    var recorder = LaneRecorder{};
+    defer recorder.order.deinit(std.testing.allocator);
+    recorder.refuse.store(10, .release);
+    const loop = try uv_mod.Loop.default();
+    var relay = try Relay.init(std.testing.allocator, loop, fixture.app.db(), recorder.transport(), .{ .tenant_id = "tenant-a", .scan_interval_ms = 60_000, .max_attempts = 2, .deferred_delay_ms = 1 });
+    defer relay.deinit();
+    try relay.start();
+    relay.wake();
+    try recorder.waitForText(loop, "event");
+    relay.stop();
+    try std.testing.expectEqual(@as(u64, 10), relay.metrics().deferred);
+    try std.testing.expectEqual(@as(u64, 0), relay.metrics().dead_letters);
+    try std.testing.expectEqual(@as(i64, 1), try fixture.count("state = 'delivered' AND attempts = 1"));
+}
+
+test "events that wait for their time do not stop the relay" {
+    var fixture: LaneFixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const later = time_mod.milliTimestamp() + 3_600_000;
+    var id: [16]u8 = undefined;
+    for (0..20) |n| try fixture.insert(try std.fmt.bufPrint(&id, "waits-{d}", .{n}), "topic", later);
+    try fixture.insert("ready", "topic", 0);
+
+    var recorder = LaneRecorder{};
+    defer recorder.order.deinit(std.testing.allocator);
+    const loop = try uv_mod.Loop.default();
+    var relay = try Relay.init(std.testing.allocator, loop, fixture.app.db(), recorder.transport(), .{ .tenant_id = "tenant-a", .scan_interval_ms = 60_000, .max_queue_depth = 10 });
+    defer relay.deinit();
+    try relay.start();
+    relay.wake();
+    try recorder.waitForText(loop, "ready");
+}
+
+test "leases of a process that is gone are released" {
+    var fixture: LaneFixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    try fixture.insert("event", "topic", 0);
+    const repository = outbox.Repository.init(fixture.app.db());
+    var batch = try repository.claimReady(std.testing.allocator, "tenant-a", 1, 10, 120_000);
+    defer batch.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), batch.events.len);
+    try std.testing.expectEqual(@as(usize, 1), try repository.releaseLeases("tenant-a"));
+    try std.testing.expectEqual(@as(i64, 1), try fixture.count("state = 'pending' AND attempts = 1 AND lease_token IS NULL"));
+    // Whoever held the lease cannot finish the event any more.
+    try std.testing.expect(!try repository.acknowledgeDelivered("tenant-a", "event", batch.events[0].lease_token, 2));
 }

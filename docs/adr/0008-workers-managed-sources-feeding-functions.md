@@ -136,9 +136,10 @@ computations, and distributing runners across several servers.
 - Message loss is limited to what the broker itself loses; duplicates are
   possible and documented.
 - Batches share the tenant's relay with its other asynchronous
-  invocations, which run one at a time per tenant. A busy worker slows the
-  tenant's other background work. Revisit with a relay per worker or
-  parallel delivery if this becomes a bottleneck.
+  invocations. The relay delivers up to four lanes at once, and each function
+  is a lane: a busy worker's batches run one after the other, and the
+  tenant's other background work goes on beside them. (Until 2026-12 it
+  delivered one invocation at a time per tenant.)
 - One thread per running worker is simple but costs a stack per worker.
   Revisit with an event-loop source if a server must run thousands.
 - Stopping a runner waits for its current connect attempt (at most 5 s) on

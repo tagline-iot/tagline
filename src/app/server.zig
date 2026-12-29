@@ -157,6 +157,11 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     }
     const functions_service = functions_service_mod.Service.init(app.allocator, app.db(), .{
         .workers = runtime_config.function_workers,
+        .tenant_limit = runtime_config.function_tenant_limit,
+        .streams = .{
+            .max_channels_per_tenant = runtime_config.stream_channels,
+            .max_subscribers_per_tenant = runtime_config.stream_subscribers,
+        },
         .tenant_directory = tenant_directory,
         .isolation = switch (runtime_config.function_isolation) {
             .thread => .thread,

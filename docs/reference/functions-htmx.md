@@ -237,7 +237,9 @@ app.post("/cards", (req) => {
 });
 ```
 
-Deploy it with `--publish stream:board`.
+Deploy it with `--publish stream:board`. For channels that are named at run
+time, such as one per user, grant a prefix: `--publish 'stream:user-*'` covers
+every channel that starts with `user-`. `stream:*` is not allowed.
 
 - **`streamToken(channels, { ttlSeconds = 3600, send = false })`** in
   `tagline:events` returns a stream token for the invoking tenant.
@@ -249,6 +251,13 @@ Deploy it with `--publish stream:board`.
   - The server signs the token with the stream key; the key never reaches
     the function. Outside the server (`tagline-fn run`) the call throws with
     `code: "unavailable"`.
+- **`streamSubscribers(channel)`** in `tagline:events` returns the number of
+  open streams of each channel that has any: `{ "user-ann": 2 }`. `channel`
+  is a name, or a prefix followed by `*` for all channels that start with it.
+  It needs a publish grant that covers them; otherwise it throws with
+  `code: "permission-denied"`. In a function that a `disconnect` started, the
+  connection is no longer counted. Outside the server it throws with
+  `code: "unavailable"`.
 - **Publishing HTML.** Publish the fragment as a string:
   `String(html`...`)`. SSE sends each line as a `data:` line, and the sse
   extension joins them back. Events are at most 64 KiB.

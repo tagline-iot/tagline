@@ -53,7 +53,8 @@ pub const CollectionGrant = struct {
 pub const Grants = struct {
     kv_read: bool = false,
     kv_write: bool = false,
-    /// Destinations `publish` may target, matched exactly.
+    /// Destinations `publish` may target; `stream:<prefix>*` covers channels
+    /// by prefix (`manifest.publishGrantCovers`).
     publish: []const []const u8 = &.{},
     documents: []const CollectionGrant = &.{},
     /// Tenant secrets the function may read, by name.
@@ -78,13 +79,8 @@ pub const Grants = struct {
         return false;
     }
 
-    /// A `stream:<channel>` grant also covers replies to one of the
-    /// channel's connections, `stream:<channel>@<connection>`.
     pub fn allowsPublish(self: Grants, destination: []const u8) bool {
-        const covering = if (manifest_mod.streamTarget(destination) != null) manifest_mod.StreamTarget.channelDestination(destination) else destination;
-        for (self.publish) |granted| {
-            if (std.mem.eql(u8, granted, destination) or std.mem.eql(u8, granted, covering)) return true;
-        }
+        for (self.publish) |granted| if (manifest_mod.publishGrantCovers(granted, destination)) return true;
         return false;
     }
 
@@ -129,6 +125,15 @@ pub const StreamTokenSource = struct {
     /// A token for `channels` of `tenant`, valid for `ttl_ms`, owned by the
     /// caller. Channels and the TTL are already checked.
     issue: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, channels: []const []const u8, ttl_ms: i64, send: bool) error{ OutOfMemory, InvalidStreamToken }![]u8,
+};
+
+/// Knows who is connected to a tenant's stream channels (ADR-0009).
+pub const StreamSubscriberSource = struct {
+    context: ?*anyopaque = null,
+    /// A JSON object with the number of open streams of each channel that
+    /// has any and that `pattern` (a name or `<prefix>*`) covers. Owned by the
+    /// caller. The pattern is already checked.
+    list: *const fn (context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, pattern: []const u8) error{OutOfMemory}![]u8,
 };
 
 /// Answers whether a tenant has a workflow (ADR-0016); the definitions
@@ -228,6 +233,8 @@ pub const Error = error{
     KeySetUnavailable,
     /// A stream token request with a bad channel list or lifetime.
     InvalidStreamToken,
+    InvalidStreamPattern,
+    StreamSubscribersUnavailable,
     /// No stream token source is configured (tokens need the server).
     StreamTokensUnavailable,
     WorkflowDenied,
@@ -334,6 +341,7 @@ pub const Host = struct {
         secret_get: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error!?[]u8,
         key_set: *const fn (*anyopaque, std.mem.Allocator, []const u8, bool) Error![]u8,
         stream_token: *const fn (*anyopaque, std.mem.Allocator, []const u8, i64, bool) Error![]u8,
+        stream_subscribers: *const fn (*anyopaque, std.mem.Allocator, []const u8) Error![]u8,
         workflow_start: *const fn (*anyopaque, []const u8, []const u8, []const u8) Error!void,
     };
 
@@ -434,6 +442,14 @@ pub const Host = struct {
         defer call.end();
         return self.vtable.stream_token(self.ptr, allocator, channels, ttl_ms, send);
     }
+    /// The open streams of the channels `pattern` covers, as a JSON object
+    /// (`StreamSubscriberSource`), owned by the caller. Needs a publish grant
+    /// for all of them.
+    pub fn streamSubscribers(self: Host, allocator: std.mem.Allocator, pattern: []const u8) Error![]u8 {
+        const call = CallTimings.start(self.timings, .streams);
+        defer call.end();
+        return self.vtable.stream_subscribers(self.ptr, allocator, pattern);
+    }
     /// Start a run `run_id` of the workflow `name` with `input_json`: an
     /// event the server turns into the run. In a transaction, the run
     /// starts if and only if the transaction commits.
@@ -462,6 +478,7 @@ pub const LocalHost = struct {
     secrets: ?SecretSource = null,
     key_sets: ?KeySetSource = null,
     stream_tokens: ?StreamTokenSource = null,
+    stream_subscribers: ?StreamSubscriberSource = null,
     workflows: ?WorkflowSource = null,
     tx: ?kvstore.Transaction = null,
     published: usize = 0,
@@ -493,6 +510,7 @@ pub const LocalHost = struct {
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
+        .stream_subscribers = streamSubscribers,
         .workflow_start = workflowStart,
     };
 
@@ -763,6 +781,16 @@ pub const LocalHost = struct {
         }
         const source = self.stream_tokens orelse return error.StreamTokensUnavailable;
         return source.issue(source.context, allocator, self.tenant, names[0..count], ttl_ms, send);
+    }
+
+    fn streamSubscribers(ptr: *anyopaque, allocator: std.mem.Allocator, pattern: []const u8) Error![]u8 {
+        const self = of(ptr);
+        if (!manifest_mod.validStreamPattern(pattern)) return error.InvalidStreamPattern;
+        var grant_buffer: [8 + 65]u8 = undefined;
+        const destination = std.fmt.bufPrint(&grant_buffer, "stream:{s}", .{pattern}) catch return error.InvalidStreamPattern;
+        if (!self.grants.allowsPublish(destination)) return error.PublishDenied;
+        const source = self.stream_subscribers orelse return error.StreamSubscribersUnavailable;
+        return source.list(source.context, allocator, self.tenant, pattern);
     }
 
     fn workflowStart(ptr: *anyopaque, name: []const u8, run_id: []const u8, input_json: []const u8) Error!void {

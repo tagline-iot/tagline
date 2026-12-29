@@ -1,0 +1,10 @@
+{
+  "start": "pause",
+  "states": {
+    "pause": {"type": "wait", "seconds": 4, "next": "leave"},
+    "leave": {
+      "type": "task", "function": "game-presence-leave", "end": true,
+      "retry": [{"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}]
+    }
+  }
+}

@@ -1,0 +1,55 @@
+// Who is here. The stream hub knows it: a commander is online while a page of
+// theirs has its stream open, and streamSubscribers() asks the hub. Nothing
+// is stored that a crash could leave wrong.
+//
+//   game_presence/<player id>  { name, seenAt }   when they last came or left
+//
+// Changes are pushed to the `world` channel as events named "status-<player
+// id>" with the new mark as HTML, so that a page changes the marks it shows
+// without asking the server.
+import { streamSubscribers } from "tagline:events";
+import { start } from "tagline:workflow";
+import { playerChannel, tellWorld } from "./live.js";
+import { PLAYERS, PRESENCE, read } from "./store.js";
+
+// Someone who was away longer has left the lists of open pages.
+const AWAY_MS = 10 * 60_000;
+
+/** The ids of all commanders who are online. */
+export const onlineNow = () =>
+    new Set(
+        Object.keys(streamSubscribers(playerChannel("*"))).map((channel) =>
+            channel.slice(playerChannel("").length),
+        ),
+    );
+
+export function isOnline(id) {
+    const channel = playerChannel(id);
+    return (streamSubscribers(channel)[channel] ?? 0) > 0;
+}
+
+export const statusEvent = (id) => `status-${id}`;
+
+/** A page connected or disconnected; `mark(online)` is the HTML of the mark. */
+export function pageChanged(tx, { id, kind, now, mark }) {
+    const player = read(tx, PLAYERS, id);
+    if (!player) return;
+    if (kind === "disconnect") {
+        // Loading another page also disconnects. Look again in a moment.
+        if (!isOnline(id)) start("game-absence", { id });
+        return;
+    }
+    if (!isOnline(id)) return;
+    const before = read(tx, PRESENCE, id);
+    tx.db.set(PRESENCE, id, { name: player.name, seenAt: now });
+    tellWorld(tx, statusEvent(id), mark(true));
+    if (!before || before.seenAt < now - AWAY_MS) tellWorld(tx, "commanders");
+}
+
+/** A while after a page was closed: if no other is open, the commander left. */
+export function leave(tx, { id, now, mark }) {
+    const before = read(tx, PRESENCE, id);
+    if (!before || isOnline(id)) return;
+    tx.db.set(PRESENCE, id, { ...before, seenAt: now });
+    tellWorld(tx, statusEvent(id), mark(false));
+}

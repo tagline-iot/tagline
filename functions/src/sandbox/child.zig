@@ -9,6 +9,7 @@ const kvstore = @import("kvstore");
 const os = @import("os").process;
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
+const ModuleCache = @import("../module_cache.zig").ModuleCache;
 const protocol = @import("protocol.zig");
 const confine = @import("confine.zig");
 const debug = @import("../debug/session.zig");
@@ -63,6 +64,8 @@ pub fn selftest(args: []const [*:0]const u8) u8 {
     return exit_fork_survived;
 }
 
+const module_cache_bytes = 16 * 1024 * 1024;
+
 pub fn main(args: []const [*:0]const u8) u8 {
     const parsed = parseArguments(args) orelse return exit_bad_arguments;
     // The supervisor may have died between fork and PR_SET_PDEATHSIG.
@@ -75,6 +78,9 @@ pub fn main(args: []const [*:0]const u8) u8 {
     protocol.writeAll(socket_fd, ready.frame()) catch return exit_protocol;
     ready.deinit();
 
+    // This process serves one tenant, so its functions may share a cache.
+    var module_cache = ModuleCache.init(allocator, module_cache_bytes);
+    defer module_cache.deinit();
     while (true) {
         const frame = protocol.readFrame(allocator, socket_fd, null) catch |err| return switch (err) {
             error.EndOfStream => 0,
@@ -82,11 +88,11 @@ pub fn main(args: []const [*:0]const u8) u8 {
         };
         defer allocator.free(frame.body);
         if (frame.kind != @backingInt(protocol.Kind.invoke)) return exit_protocol;
-        serve(allocator, frame.body) catch return exit_protocol;
+        serve(allocator, &module_cache, frame.body) catch return exit_protocol;
     }
 }
 
-fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
+fn serve(allocator: std.mem.Allocator, module_cache: *ModuleCache, body: []const u8) !void {
     var r = protocol.Reader{ .data = body };
     var request = runtime.Request{
         .source = try r.bytes(),
@@ -105,6 +111,7 @@ fn serve(allocator: std.mem.Allocator, body: []const u8) !void {
             .parent_id = try r.optionalBytes(),
             .workflow_json = try r.optionalBytes(),
         },
+        .module_cache = module_cache,
     };
     request.limits = try protocol.readStruct(host_mod.Limits, &r);
     const debugged = try r.boolean();
@@ -281,6 +288,7 @@ pub const RemoteHost = struct {
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
+        .stream_subscribers = streamSubscribers,
         .workflow_start = workflowStart,
     };
 
@@ -461,6 +469,14 @@ pub const RemoteHost = struct {
         try w.bytes(channels);
         try w.int(ttl_ms);
         try w.byte(@intFromBool(send));
+        var r = try self.finish(&w);
+        return try allocator.dupe(u8, try self.decoded(r.bytes()));
+    }
+
+    fn streamSubscribers(ptr: *anyopaque, allocator: std.mem.Allocator, pattern: []const u8) host_mod.Error![]u8 {
+        const self = of(ptr);
+        var w = try self.start(.stream_subscribers);
+        try w.bytes(pattern);
         var r = try self.finish(&w);
         return try allocator.dupe(u8, try self.decoded(r.bytes()));
     }

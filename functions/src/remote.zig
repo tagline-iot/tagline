@@ -50,16 +50,19 @@ pub const usage =
     \\  --request                HTTP trigger whose event is the whole request: any method and
     \\                           sub-path (/fn/<tenant>/<name>/...), query, headers, cookies, body
     \\  --public                 HTTP trigger anyone may call, without admin credentials
+    \\  --no-trigger             no trigger at all: only workflows run the function
     \\  --every <seconds>        schedule trigger; repeatable
     \\  --on <collection>[/<id>|/<prefix>*][:ops]
     \\                           document trigger on a collection, one document, or
     \\                           ids with a prefix; ops = create,update,delete; repeatable
     \\  --on-stream <channel>[:events]
     \\                           stream trigger: WebSocket client messages on the channel
-    \\                           (* for all); events = message,connect,disconnect; repeatable
+    \\                           (<prefix>* for several, * for all); events =
+    \\                           message,connect,disconnect; repeatable
     \\  --kv <r|rw>              kv grant
     \\  --documents <coll>=<r|w|rw>  document grant (coll may be *); repeatable
-    \\  --publish <dest>         publish grant (topic, function:<name> or stream:<channel>); repeatable
+    \\  --publish <dest>         publish grant (topic, function:<name>, stream:<channel>, or
+    \\                           stream:<prefix>* for channels by prefix); repeatable
     \\  --secret <name>          grant reading tenant secret <name> (tagline:secrets); repeatable
     \\  --jwks <url>             grant fetching a JSON Web Key Set for jwt.verify (https, or
     \\                           http on localhost); repeatable
@@ -208,6 +211,8 @@ pub const ManifestFlags = struct {
     /// Without trigger flags, write `"triggers": []` instead of leaving the
     /// server's default HTTP trigger.
     no_default_trigger: bool = false,
+    /// `--no-trigger`: only a workflow runs the function. Not with a trigger.
+    no_trigger: bool = false,
 
     fn deinit(self: *ManifestFlags, allocator: std.mem.Allocator) void {
         self.every.deinit(allocator);
@@ -221,7 +226,7 @@ pub const ManifestFlags = struct {
     }
 
     fn any(self: ManifestFlags) bool {
-        return self.handler != null or self.description != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
+        return self.no_trigger or self.handler != null or self.description != null or self.http or self.http_request or self.public or self.every.items.len != 0 or self.on.items.len != 0 or self.on_stream.items.len != 0 or
             self.kv != null or self.documents.items.len != 0 or self.publish.items.len != 0 or
             self.secrets.items.len != 0 or self.jwks.items.len != 0 or self.workflows.items.len != 0 or
             self.timeout_ms != null or self.cpu_ms != null or self.memory_mb != null or self.concurrency != null or
@@ -425,6 +430,10 @@ fn parseArgs(allocator: std.mem.Allocator, command: Command, arguments: *std.pro
         } else if (std.mem.eql(u8, argument, "--request") or std.mem.eql(u8, argument, "--public")) {
             if (!options.deploys(command)) return error.NotForThisCommand;
             if (argument[2] == 'r') flags.http_request = true else flags.public = true;
+            continue;
+        } else if (std.mem.eql(u8, argument, "--no-trigger")) {
+            if (!options.deploys(command)) return error.NotForThisCommand;
+            flags.no_trigger = true;
             continue;
         } else if (std.mem.eql(u8, argument, "--dry-run")) {
             if (!options.deploys(command)) return error.NotForThisCommand;
@@ -655,7 +664,7 @@ fn positive(text: []const u8) !u32 {
 
 // --- manifest ------------------------------------------------------------------------
 
-pub const ManifestError = error{ InvalidDocumentGrant, InvalidDocumentTrigger, InvalidStreamTrigger, OutOfMemory };
+pub const ManifestError = error{ InvalidDocumentGrant, InvalidDocumentTrigger, InvalidStreamTrigger, TriggerAndNoTrigger, OutOfMemory };
 
 const On = struct {
     collection: []const u8,
@@ -746,7 +755,9 @@ fn writeManifest(json: *std.json.Stringify, flags: ManifestFlags) (ManifestError
         try json.endObject();
     }
     const http = flags.http or flags.http_request or flags.public;
-    if (http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0 or flags.no_default_trigger) {
+    const any_trigger = http or flags.every.items.len != 0 or flags.on.items.len != 0 or flags.on_stream.items.len != 0;
+    if (flags.no_trigger and any_trigger) return error.TriggerAndNoTrigger;
+    if (any_trigger or flags.no_trigger or flags.no_default_trigger) {
         try json.objectField("triggers");
         try json.beginArray();
         if (http) {
@@ -899,6 +910,7 @@ fn deployFunction(init: std.process.Init, options: *Options, tenant: []const u8,
         cwd.readFileAlloc(io, manifest_path, allocator, .limited(64 * 1024)) catch |err| return fail("cannot read {s}: {s}", .{ manifest_path, @errorName(err) })
     else
         buildManifest(allocator, options.flags) catch |err| return switch (err) {
+            error.TriggerAndNoTrigger => fail("--no-trigger excludes the trigger options", .{}),
             error.InvalidDocumentGrant => fail("--documents takes <collection>=<r|w|rw>", .{}),
             error.InvalidStreamTrigger => fail("--on-stream takes <channel>[:<event>[,<event>...]], events message, connect, disconnect", .{}),
             error.InvalidDocumentTrigger => fail("--on takes <collection>[/<id>|/<prefix>*][:<op>[,<op>...]], ops create, update, delete", .{}),
@@ -1968,6 +1980,12 @@ test "worker flags build a spec the parser accepts" {
     const manifest = try buildManifest(allocator, .{ .no_default_trigger = true });
     defer allocator.free(manifest);
     try std.testing.expectEqualStrings("{\"triggers\":[],\"grants\":{}}", manifest);
+
+    // --no-trigger is the same for a workflow's task, and excludes triggers.
+    const task = try buildManifest(allocator, .{ .no_trigger = true });
+    defer allocator.free(task);
+    try std.testing.expectEqualStrings("{\"triggers\":[],\"grants\":{}}", task);
+    try std.testing.expectError(error.TriggerAndNoTrigger, buildManifest(allocator, .{ .no_trigger = true, .http = true }));
 }
 
 test "basic authorization header" {

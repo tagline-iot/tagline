@@ -215,21 +215,28 @@ fn testStreamToken(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: [
     return std.fmt.allocPrint(allocator, "{s}:{s}:{d}:{}", .{ tenant, channels[0], ttl_ms, send });
 }
 
-test "streamToken in the sandbox is checked and signed by the supervisor" {
+fn testStreamSubscribers(context: ?*anyopaque, allocator: std.mem.Allocator, tenant: []const u8, pattern: []const u8) error{OutOfMemory}![]u8 {
+    _ = context;
+    return std.fmt.allocPrint(allocator, "{{\"{s}/{s}\":1}}", .{ tenant, pattern });
+}
+
+test "streamToken and streamSubscribers in the sandbox are checked and answered by the supervisor" {
     var sup = supervisor.Supervisor.init(testing.allocator, config());
     defer sup.deinit();
     var token_request = request(null,
-        \\import { streamToken } from "tagline:events";
+        \\import { streamSubscribers, streamToken } from "tagline:events";
         \\export function handler() {
         \\  let denied;
         \\  try { streamToken("other"); } catch (e) { denied = e.code; }
-        \\  return [streamToken("board", { ttlSeconds: 5, send: true }), denied];
+        \\  try { streamSubscribers("o*"); } catch (e) { denied += "," + e.code; }
+        \\  return [streamToken("board", { ttlSeconds: 5, send: true }), streamSubscribers("board"), denied];
         \\}
     );
     token_request.grants.publish = &.{"stream:board"};
     token_request.stream_tokens = .{ .issue = testStreamToken };
+    token_request.stream_subscribers = .{ .list = testStreamSubscribers };
     var outcome = sup.invoke(token_request);
-    try expectBody(&outcome, "[\"acme:board:5000:true\",\"permission-denied\"]");
+    try expectBody(&outcome, "[\"acme:board:5000:true\",{\"acme/board\":1},\"permission-denied,permission-denied\"]");
 }
 
 test "failures in the sandbox: handler errors, timeouts, rollbacks, a dead process" {

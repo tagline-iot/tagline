@@ -27,6 +27,9 @@ pub const env_orchestrator_rpc_timeout_ms = "TAGLINE_ORCHESTRATOR_RPC_TIMEOUT_MS
 pub const env_http_port = "TAGLINE_HTTP_PORT";
 /// Worker threads that run function invocations (ADR-0006).
 pub const env_function_workers = "TAGLINE_FUNCTION_WORKERS";
+pub const env_function_tenant_limit = "TAGLINE_FUNCTION_TENANT_LIMIT";
+pub const env_stream_channels = "TAGLINE_STREAM_CHANNELS";
+pub const env_stream_subscribers = "TAGLINE_STREAM_SUBSCRIBERS";
 /// Where function handlers run: `thread` (in this process) or `process`
 /// (a confined child process per worker, ADR-0007). Use `process` before
 /// running code the operator does not trust.
@@ -62,6 +65,9 @@ pub const default_public_bind_address = "0.0.0.0";
 pub const default_http_bind_address = "127.0.0.1";
 pub const default_cleanup_period_ms: i64 = 5 * 60 * 1000; // 5 minutes
 pub const default_function_workers: u16 = 2;
+pub const default_function_tenant_limit: u16 = 16;
+pub const default_stream_channels: u16 = 256;
+pub const default_stream_subscribers: u16 = 256;
 pub const default_debug_max_sessions: u16 = 4;
 pub const default_debug_idle_timeout_ms: i64 = 10 * 60 * 1000;
 pub const default_debug_session_timeout_ms: i64 = 30 * 60 * 1000;
@@ -100,6 +106,7 @@ const serve_options = [_]argv.Opt{
     .{ .long = "frontend", .kind = .opt, .docv = "PATH", .absent = defaultFrontendPath(), .env = env_frontend_path, .doc = "The web console files." },
     .{ .long = "function-isolation", .kind = .opt, .docv = "MODE", .absent = "thread", .env = env_function_isolation, .doc = "Where function handlers run: $(b,thread) (in this process) or $(b,process) (a confined child process per worker). Use $(b,process) before running code you do not trust." },
     .{ .long = "function-namespaces", .kind = .opt, .docv = "MODE", .absent = "optional", .env = env_function_namespaces, .doc = "Linux namespaces for process isolation: $(b,disabled), $(b,optional) or $(b,required)." },
+    .{ .long = "function-tenant-limit", .kind = .opt, .docv = "N", .absent = "16", .env = env_function_tenant_limit, .doc = "HTTP invocations a tenant may have running or waiting for a worker; more are answered with 503 and Retry-After." },
     .{ .long = "function-workers", .kind = .opt, .docv = "N", .absent = "2", .env = env_function_workers, .doc = "Worker threads that run function invocations, 1 to 64." },
     .{ .long = "http-port", .kind = .opt, .docv = "PORT", .absent = "8080", .env = env_http_port, .doc = "The HTTP listener port." },
     .{ .long = "lns-rpc-timeout", .kind = .opt, .docv = "DURATION", .absent = "35s", .env = env_lns_rpc_timeout_ms, .doc = "LNS RPC call timeout, 100 ms to 60 s." },
@@ -115,6 +122,8 @@ const serve_options = [_]argv.Opt{
     .{ .long = "orchestrator-rpc-timeout", .kind = .opt, .docv = "DURATION", .absent = "65s", .env = env_orchestrator_rpc_timeout_ms, .doc = "OrchestratorService call timeout, 100 ms to 70 s." },
     .{ .long = "orchestrator-rpc-unix", .kind = .opt, .docv = "PATH", .env = env_orchestrator_rpc_unix, .doc = "The private OrchestratorService Unix socket. Needs the TAGLINE_ORCHESTRATOR_RPC_API_KEY environment variable." },
     .{ .long = "relay-tenant", .kind = .opt, .docv = "TENANT", .env = env_relay_tenant_id, .doc = "The tenant whose durable events the outbox relay publishes. Unset, the relay does not start." },
+    .{ .long = "stream-channels", .kind = .opt, .docv = "N", .absent = "256", .env = env_stream_channels, .doc = "Stream channels a tenant may have. A new one past that takes the place of the quietest one that nobody watches." },
+    .{ .long = "stream-subscribers", .kind = .opt, .docv = "N", .absent = "256", .env = env_stream_subscribers, .doc = "Stream connections (Server-Sent Events and WebSocket) a tenant may have open." },
     .{ .long = "trusted-reverse-proxy", .kind = .flag_all, .env = env_trusted_reverse_proxy, .doc = "Listen for HTTP on every address, because a TLS reverse proxy is in front." },
 };
 
@@ -160,6 +169,9 @@ pub const Config = struct {
     orchestrator_rpc_api_key: ?[]const u8 = null,
     orchestrator_rpc_timeout_ms: i64 = 65_000,
     function_workers: u16 = default_function_workers,
+    function_tenant_limit: u16 = default_function_tenant_limit,
+    stream_channels: u16 = default_stream_channels,
+    stream_subscribers: u16 = default_stream_subscribers,
     function_isolation: FunctionIsolation = .thread,
     function_namespaces: FunctionNamespaces = .optional,
     debug_max_sessions: u16 = default_debug_max_sessions,
@@ -342,6 +354,9 @@ pub const Config = struct {
         cfg.orchestrator_rpc_api_key_owned = orchestrator_rpc_api_key != null;
         cfg.orchestrator_rpc_timeout_ms = try m.single(serveOpt("orchestrator-rpc-timeout"), {}, durationConv) orelse 65_000;
         cfg.function_workers = try m.single(serveOpt("function-workers"), {}, functionWorkersConv) orelse default_function_workers;
+        cfg.function_tenant_limit = try m.single(serveOpt("function-tenant-limit"), {}, positiveConv) orelse default_function_tenant_limit;
+        cfg.stream_channels = try m.single(serveOpt("stream-channels"), {}, positiveConv) orelse default_stream_channels;
+        cfg.stream_subscribers = try m.single(serveOpt("stream-subscribers"), {}, positiveConv) orelse default_stream_subscribers;
         cfg.function_isolation = try m.single(serveOpt("function-isolation"), {}, EnumConv(FunctionIsolation).conv) orelse .thread;
         cfg.function_namespaces = try m.single(serveOpt("function-namespaces"), {}, EnumConv(FunctionNamespaces).conv) orelse .optional;
         cfg.debug_max_sessions = try m.single(serveOpt("debug-max-sessions"), {}, countConv) orelse default_debug_max_sessions;
@@ -407,6 +422,9 @@ pub const Config = struct {
             .metrics_cleanup_period_ms = self.metrics_cleanup_period_ms,
             .admin_auth = if (self.admin.isConfigured()) "enabled" else "disabled",
             .function_workers = self.function_workers,
+            .function_tenant_limit = self.function_tenant_limit,
+            .stream_channels = self.stream_channels,
+            .stream_subscribers = self.stream_subscribers,
             .function_isolation = @tagName(self.function_isolation),
             .function_namespaces = @tagName(self.function_namespaces),
             .lns_rpc = if (self.lns_rpc_unix != null) "configured" else "disabled",
@@ -475,6 +493,12 @@ fn portConv(_: void, _: std.mem.Allocator, s: []const u8) std.mem.Allocator.Erro
 
 fn countConv(_: void, _: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error!argv.Matches.Converted(u16) {
     const count = std.fmt.parseInt(u16, s, 10) catch return .{ .err = "must be a number (0 to 65535)" };
+    return .{ .ok = count };
+}
+
+fn positiveConv(_: void, _: std.mem.Allocator, s: []const u8) std.mem.Allocator.Error!argv.Matches.Converted(u16) {
+    const count = std.fmt.parseInt(u16, s, 10) catch 0;
+    if (count == 0) return .{ .err = "must be a number from 1 to 65535" };
     return .{ .ok = count };
 }
 
@@ -646,6 +670,32 @@ test "load parses cleanup retention periods from env map" {
 
     try std.testing.expectEqual(@as(i64, 7 * 24 * 60 * 60 * 1000), cfg.log_cleanup_period_ms);
     try std.testing.expectEqual(@as(i64, 12 * 60 * 60 * 1000), cfg.metrics_cleanup_period_ms);
+}
+
+test "tenant limits of functions and streams load from the env map" {
+    var env_map = std.process.Environ.Map.init(std.testing.allocator);
+    defer env_map.deinit();
+    try env_map.put(env_admin_user, "test-admin");
+    try env_map.put(env_admin_pass, "test-password");
+
+    var defaults = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer defaults.deinit();
+    try std.testing.expectEqual(default_function_tenant_limit, defaults.function_tenant_limit);
+    try std.testing.expectEqual(default_stream_channels, defaults.stream_channels);
+    try std.testing.expectEqual(default_stream_subscribers, defaults.stream_subscribers);
+
+    try env_map.put(env_function_tenant_limit, "64");
+    try env_map.put(env_stream_channels, "2000");
+    try env_map.put(env_stream_subscribers, "4000");
+    var cfg = try Config.loadFromEnvMap(std.testing.allocator, &env_map);
+    defer cfg.deinit();
+    try std.testing.expectEqual(@as(u16, 64), cfg.function_tenant_limit);
+    try std.testing.expectEqual(@as(u16, 2000), cfg.stream_channels);
+    try std.testing.expectEqual(@as(u16, 4000), cfg.stream_subscribers);
+
+    // The commonest mistake, "no limit" as 0, is refused at start.
+    try env_map.put(env_stream_channels, "0");
+    try std.testing.expect(std.meta.isError(Config.loadFromEnvMap(std.testing.allocator, &env_map)));
 }
 
 test "debug session limits default to the ADR's and load from the env map" {

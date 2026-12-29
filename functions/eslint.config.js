@@ -11,6 +11,7 @@ export default [
             "src/app/functions/templates/**/*.js",
             "functions/examples/**/*.{js,mjs}",
             "sdk/js/{src,test}/*.{js,mjs}",
+            "game/**/*.js",
         ],
         languageOptions: {
             ecmaVersion: "latest",
@@ -18,6 +19,7 @@ export default [
             globals: {
                 ...globals.browser,
                 ...globals.node,
+                Bun: "readonly",
             },
         },
     },

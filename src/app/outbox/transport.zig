@@ -7,6 +7,9 @@ pub const PublishResult = enum {
     acknowledged,
     retryable,
     permanent,
+    /// Not tried: whatever runs it has no room now. Tried again shortly,
+    /// without counting as an attempt.
+    deferred,
 };
 
 /// Stream providers use Timeout for an operation that exceeded their

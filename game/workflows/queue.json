@@ -1,0 +1,12 @@
+{
+  "start": "wait",
+  "states": {
+    "wait": {"type": "wait", "untilPath": "$.until", "next": "advance"},
+    "advance": {
+      "type": "task", "function": "game-queue-advance", "resultPath": "$.until", "next": "more",
+      "retry": [{"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}]
+    },
+    "more": {"type": "choice", "choices": [{"path": "$.until", "isNull": true, "next": "done"}], "default": "wait"},
+    "done": {"type": "succeed"}
+  }
+}

@@ -1,0 +1,64 @@
+// Fills the universe with pirates. deploy.sh calls it with the admin login;
+// calling it again adds only what is missing.
+//
+//   { "systems": 20 }   systems 1 to 20 of galaxy 1 get a pirate planet each
+import { transaction } from "tagline:data";
+import { log } from "tagline:log";
+import { planetId } from "../rules/fleet.js";
+import { between, randomFrom } from "../rules/random.js";
+import { foundPlanet } from "../world/players.js";
+import { PIRATES, PLANETS, PLAYERS, read } from "../world/store.js";
+
+const PLACES = [3, 7, 11, 12, 13];
+
+export function handler({ systems = 20 } = {}) {
+    if (!Number.isInteger(systems) || systems < 0 || systems > 100)
+        return { statusCode: 400, body: { error: "systems is 0 to 100" } };
+    const now = Date.now();
+    const founded = transaction((tx) => {
+        const pirates = { id: PIRATES, name: "Pirates" };
+        if (!read(tx, PLAYERS, PIRATES))
+            tx.db.create(PLAYERS, PIRATES, {
+                name: pirates.name,
+                planets: [],
+                research: { weapon_technology: 1, shielding_technology: 1, armor_technology: 1 },
+                researching: null,
+                fleets: 0,
+                dueAt: 0,
+                createdAt: now,
+            });
+        let count = 0;
+        for (let system = 1; system <= systems; system += 1) {
+            const random = randomFrom(`pirates-${system}`);
+            const position = PLACES[between(random, 0, PLACES.length - 1)];
+            const coordinate = { galaxy: 1, system, position };
+            if (read(tx, PLANETS, planetId(coordinate))) continue;
+            // Stronger the further out.
+            const strength = 1 + Math.floor(system / 4);
+            const garrison = {
+                rocket_launcher: strength * between(random, 2, 5),
+                light_fighter: strength * between(random, 1, 4),
+                ...(strength > 2 && { light_laser: strength * 2, cruiser: strength }),
+            };
+            foundPlanet(tx, coordinate, pirates, {
+                name: `Hideout ${system}`,
+                resources: { metal: 5000, crystal: 3000, deuterium: 1000 },
+                buildings: {
+                    metal_mine: 5 + strength,
+                    crystal_mine: 4 + strength,
+                    deuterium_synthesizer: 2 + strength,
+                    solar_plant: 8 + strength,
+                    metal_store: 2,
+                    crystal_store: 2,
+                },
+                units: garrison,
+                garrison,
+                now,
+            });
+            count += 1;
+        }
+        return count;
+    });
+    log.info(`founded ${founded} pirate planets`);
+    return { statusCode: 200, body: { founded } };
+}

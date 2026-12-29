@@ -5224,6 +5224,32 @@ Path: `docs/reference/functions-crypto-and-secrets.md`
 
 </details>
 
+### [Building an application on functions](reference/functions-application-patterns.md)
+
+Path: `docs/reference/functions-application-patterns.md`
+
+<details>
+<summary>Sections</summary>
+
+- [The parts](reference/functions-application-patterns.md#the-parts)
+- [One router, one deployment](reference/functions-application-patterns.md#one-router-one-deployment)
+- [Accounts, sessions and CSRF](reference/functions-application-patterns.md#accounts-sessions-and-csrf)
+- [Orders: one transaction each](reference/functions-application-patterns.md#orders-one-transaction-each)
+- [State that depends on time](reference/functions-application-patterns.md#state-that-depends-on-time)
+- [Workflows](reference/functions-application-patterns.md#workflows)
+- [Steps that may run twice](reference/functions-application-patterns.md#steps-that-may-run-twice)
+- [Live pages](reference/functions-application-patterns.md#live-pages)
+- [Chat](reference/functions-application-patterns.md#chat)
+- [Who is online](reference/functions-application-patterns.md#who-is-online)
+- [Scheduled jobs](reference/functions-application-patterns.md#scheduled-jobs)
+- [Document triggers](reference/functions-application-patterns.md#document-triggers)
+- [Limits to design for](reference/functions-application-patterns.md#limits-to-design-for)
+- [Measured](reference/functions-application-patterns.md#measured)
+- [Testing](reference/functions-application-patterns.md#testing)
+- [LNS administration and IoT per tenant](reference/functions-application-patterns.md#lns-administration-and-iot-per-tenant)
+
+</details>
+
 ### [The function debugger](reference/functions-debugger.md)
 
 Path: `docs/reference/functions-debugger.md`
@@ -5399,6 +5425,17 @@ Path: `compat/README.md`
 ### [dbstore](../dbstore/README.md)
 
 Path: `dbstore/README.md`
+
+## game
+
+### [Star Settlers](../game/README.md)
+
+Path: `game/README.md`
+
+- [Start it](../game/README.md#start-it)
+- [Test and measure it](../game/README.md#test-and-measure-it)
+- [Layout](../game/README.md#layout)
+- [Origin](../game/README.md#origin)
 
 ## kvstore
 

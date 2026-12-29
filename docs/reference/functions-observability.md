@@ -216,7 +216,7 @@ The runtime counts each call a function makes to the server, and times it:
 | `publish` | `publish` |
 | `secrets` | `secrets.get`, `secrets.require` |
 | `keys` | JWKS fetches for `jwt.verify` |
-| `streams` | `streamToken` |
+| `streams` | `streamToken`, `streamSubscribers` |
 | `passwords` | `hashPassword`, `verifyPassword` |
 
 Failed calls count too. The record holds the kinds that were called, as

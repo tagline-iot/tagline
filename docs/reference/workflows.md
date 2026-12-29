@@ -132,8 +132,11 @@ no `default` fails the run with `no-choice`.
   fails the run with `resource-exhausted`; a value that is not a
   timestamp, with `invalid-timestamp`.
 
-The next step is queued for that time. The relay finds it on its next
-scan, every second by default, so a wait can end up to that much later.
+The next step is queued for that time, and the relay wakes when it is due:
+a wait ends within milliseconds of its time while the server is not busy.
+Runs do not wait for each other: up to four of a tenant's runs, functions and
+streams are served at once. After a restart, waits that ended meanwhile go
+on at once.
 
 ### Parallel
 
@@ -241,6 +244,9 @@ tagline-fn workflow list <tenant>
 They take the server options of `tagline-fn deploy`.
 
 ## Tasks
+
+Deploy a function that only workflows run with `--no-trigger`; otherwise it
+gets an HTTP trigger too.
 
 A task invokes the function's active version when its step runs:
 

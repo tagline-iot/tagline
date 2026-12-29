@@ -117,6 +117,7 @@ pub const Supervisor = struct {
             .secrets = request.secrets,
             .key_sets = request.key_sets,
             .stream_tokens = request.stream_tokens,
+            .stream_subscribers = request.stream_subscribers,
             .workflows = request.workflows,
         };
         // Rolls back a transaction the handler left open, including when
@@ -448,6 +449,11 @@ const Session = struct {
                 const send = try r.byte();
                 try r.end();
                 try w.bytes(try host.streamToken(arena, channels, ttl_ms, send != 0));
+            },
+            .stream_subscribers => {
+                const pattern = try r.bytes();
+                try r.end();
+                try w.bytes(try host.streamSubscribers(arena, pattern));
             },
             .workflow_start => {
                 const name = try r.bytes();

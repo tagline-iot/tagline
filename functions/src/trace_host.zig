@@ -41,6 +41,7 @@ pub const TracingHost = struct {
         .secret_get = secretGet,
         .key_set = keySet,
         .stream_token = streamToken,
+        .stream_subscribers = streamSubscribers,
         .workflow_start = workflowStart,
     };
 
@@ -253,6 +254,17 @@ pub const TracingHost = struct {
         };
         self.done("{d} bytes", .{token.len});
         return token;
+    }
+
+    fn streamSubscribers(ptr: *anyopaque, allocator: std.mem.Allocator, pattern: []const u8) Error![]u8 {
+        const self = of(ptr);
+        self.start("streamSubscribers", "\"{s}\"", .{pattern});
+        const json = self.inner.streamSubscribers(allocator, pattern) catch |err| {
+            self.failed(err);
+            return err;
+        };
+        self.done("{d} bytes", .{json.len});
+        return json;
     }
 };
 

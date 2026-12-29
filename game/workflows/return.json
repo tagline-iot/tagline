@@ -1,0 +1,10 @@
+{
+  "start": "flight-home",
+  "states": {
+    "flight-home": {"type": "wait", "untilPath": "$.returnsAt", "next": "land"},
+    "land": {
+      "type": "task", "function": "game-mission-land", "end": true,
+      "retry": [{"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}]
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "start": "flight",
+  "states": {
+    "flight": {"type": "wait", "untilPath": "$.arrivesAt", "next": "arrive"},
+    "arrive": {
+      "type": "task", "function": "game-mission-arrive", "next": "outcome",
+      "retry": [
+        {"errors": ["busy"], "maxAttempts": 100, "backoffMs": 2000, "backoffRate": 1},
+        {"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}
+      ]
+    },
+    "outcome": {
+      "type": "choice",
+      "choices": [
+        {"path": "$.status", "eq": "fighting", "next": "aim"},
+        {"path": "$.returnsAt", "isNull": true, "next": "done"}
+      ],
+      "default": "flight-home"
+    },
+
+    "aim": {
+      "type": "choice",
+      "choices": [{"path": "$.over", "eq": true, "next": "settle"}],
+      "default": "pause"
+    },
+    "pause": {"type": "wait", "untilPath": "$.nextRoundAt", "next": "round"},
+    "round": {
+      "type": "task", "function": "game-battle-round", "next": "aim",
+      "retry": [{"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}]
+    },
+    "settle": {
+      "type": "task", "function": "game-battle-settle", "next": "reports",
+      "retry": [{"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}]
+    },
+    "reports": {
+      "type": "parallel", "resultPath": null, "next": "survivors",
+      "branches": [
+        {
+          "start": "attacker",
+          "states": {
+            "attacker": {"type": "pass", "result": "attacker", "resultPath": "$.side", "next": "report"},
+            "report": {"type": "task", "function": "game-battle-report", "end": true}
+          }
+        },
+        {
+          "start": "defender",
+          "states": {
+            "defender": {"type": "pass", "result": "defender", "resultPath": "$.side", "next": "report"},
+            "report": {"type": "task", "function": "game-battle-report", "end": true}
+          }
+        }
+      ],
+      "retry": [{"errors": ["*"], "maxAttempts": 3, "backoffMs": 500}],
+      "catch": [{"errors": ["*"], "next": "survivors", "resultPath": "$.reportProblem"}]
+    },
+    "survivors": {
+      "type": "choice",
+      "choices": [{"path": "$.returnsAt", "isNull": true, "next": "done"}],
+      "default": "flight-home"
+    },
+
+    "flight-home": {"type": "wait", "untilPath": "$.returnsAt", "next": "land"},
+    "land": {
+      "type": "task", "function": "game-mission-land", "next": "done",
+      "retry": [{"errors": ["*"], "maxAttempts": 5, "backoffMs": 500, "backoffRate": 2}]
+    },
+    "done": {"type": "succeed"}
+  }
+}

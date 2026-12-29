@@ -139,7 +139,11 @@ must tolerate duplicates; `context.invocationId` is stable across retries.
 ### Host modules
 
 Imports resolve only to `tagline:` host modules and to files inside the
-deployed bundle. Bytecode from a bundle is never loaded. The runtime's own
+deployed bundle. Bytecode from a bundle is never loaded. The server compiles
+a deployed function's modules itself and keeps the bytecode in memory
+(`functions/src/module_cache.zig`, at most 64 MiB, least recently used out
+first), found again by the full source, so a function that runs often is not
+compiled for each invocation. The runtime's own
 built-in JavaScript modules (listed in `functions/build.zig`) are compiled
 to bytecode when the runtime is built (`functions/tools/compile_modules.zig`), and are read from
 that bytecode at import time. Their source is kept as a fallback.
@@ -147,7 +151,7 @@ that bytecode at import time. Their source is kept as a fallback.
 | Module | Backed by |
 |---|---|
 | `tagline:data` | `kv` (existing collection binding), `db` (documents, ADR-0005), and `transaction()` |
-| `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest. `streamToken(channels, { ttlSeconds, send })`: a stream token for channels the function may publish to, for its pages (ADR-0010); see [the reference](../reference/functions-htmx.md#live-updates) |
+| `tagline:events` | `publish(destination, type, payload)`: enqueues an outbox event; destinations come from the manifest. `streamToken(channels, { ttlSeconds, send })`: a stream token for channels the function may publish to, for its pages (ADR-0010). `streamSubscribers(channel)`: how many streams are open on the channels it may publish to (ADR-0009); see [the reference](../reference/functions-htmx.md#live-updates) |
 | `tagline:log` | Structured logging tagged with the invocation ID |
 | `tagline:http` | An Express-style `Router` for HTTP functions, written in JavaScript (`functions/src/js/http.js`, compiled into the runtime; see [the reference](../reference/functions-http-router.md)). Restricted outbound `fetch` will be added here (later; see below) |
 | `tagline:secrets` | Tenant secrets stored on the server (`/api/secrets`, `tagline-fn secret`) and granted by name in the manifest; see [the reference](../reference/functions-crypto-and-secrets.md) |
@@ -193,7 +197,8 @@ resolved.
   ES module when it is first imported. Imports resolve as in a browser,
   relative to the importing file; one that leaves the bundle fails to load.
   Each file is evaluated once per invocation, so module state is shared
-  within it, as in a single file.
+  within it, as in a single file. The bytecode is shared between invocations,
+  the state never is.
 - Stack traces name the file (`./lib/view.js:12`). A debug session shows
   each file at its place next to the client's entry file (`sourceUrl`,
   ADR-0013), so breakpoints apply in every file.
@@ -415,11 +420,18 @@ Behavior worth knowing:
   Documents written over HTTP are limited to 256 KiB, the same as from
   functions, so every change fits in an event.
 - **Configuration.** `TAGLINE_FUNCTION_WORKERS` (default 2, range 1–64),
-  `TAGLINE_FUNCTION_ISOLATION` (`thread` or `process`) and
-  `TAGLINE_FUNCTION_NAMESPACES` (`disabled`, `optional` or `required`).
+  `TAGLINE_FUNCTION_ISOLATION` (`thread` or `process`),
+  `TAGLINE_FUNCTION_NAMESPACES` (`disabled`, `optional` or `required`) and
+  `TAGLINE_FUNCTION_TENANT_LIMIT` (default 16): the HTTP invocations a tenant
+  may have running or waiting; more are answered with 503 and `Retry-After`.
+- **Background delivery.** A tenant's relay serves up to four lanes at once,
+  in order within each: one for all streams, one per workflow run, one per
+  function. An event that finds the pool busy is put off and does not use up
+  a delivery attempt. When a tenant's store opens, the leases of the process
+  before are given back, so work it had begun runs again at once.
 
 Known gaps: a function triggered by a collection it also writes re-triggers
-itself, and nothing detects the loop; each tenant relay delivers serially; tenant outboxes have no
+itself, and nothing detects the loop; tenant outboxes have no
 retention sweep; a duplicate schedule slot is detected through a generic
 step failure rather than a typed constraint error; and the server has no
 signal handling, so shutdown only runs on a normal exit.

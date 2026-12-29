@@ -44,7 +44,8 @@ flowchart LR
 ```
 
 - **Publishing.** `publish("stream:<channel>", type, data)` from
-  `tagline:events`, with a `stream:<channel>` publish grant. Channels are
+  `tagline:events`, with a `stream:<channel>` publish grant, or one for a
+  prefix, `stream:<prefix>*`. Channels are
   1-64 of `a-z 0-9 - _ .`; types become SSE event names, 1-64 of
   `A-Z a-z 0-9 - _ .`, and may not start with `_` (reserved for the hub).
   Data is JSON or UTF-8 text of at most 64 KiB. These are checked when the
@@ -57,7 +58,11 @@ flowchart LR
   events with sequence numbers; event ids are `<epoch>-<seq>`, the epoch
   naming this hub instance. Relays publish from their threads; the event
   loop writes to subscribers. Channels with no subscribers and no events for
-  an hour are dropped. Limits: 64 channels and 256 open streams per tenant.
+  an hour are dropped. Limits: 256 channels and 256 open streams per tenant
+  (`TAGLINE_STREAM_CHANNELS`, `TAGLINE_STREAM_SUBSCRIBERS`). At the channel
+  limit, a new channel takes the place of the quietest one that nobody
+  watches. Its numbers go on, so a subscriber that comes back with an old id
+  gets a `_gap`.
 - **Subscribing.** `GET /stream/:tenant/:channel` answers SSE, or a WebSocket
   when the request asks to upgrade. A new subscriber first gets the buffered
   events (`?replay=N` for the last N, `0` for none), then live ones.
@@ -74,13 +79,15 @@ flowchart LR
   it reconnects with its last id and catches up from the ring. One slow
   dashboard never holds up the others or the relay.
 - **Client messages.** A function with a `stream` trigger,
-  `{"type": "stream", "channel": "chat" | "*", "events": ["message", "connect", "disconnect"]}`
+  `{"type": "stream", "channel": "chat" | "player-*" | "*", "events": ["message", "connect", "disconnect"]}`
   (`events` defaults to `["message"]`; `--on-stream chat:message,connect` in
   the CLI), is invoked through the tenant outbox, like any asynchronous
   invocation, with `context.trigger` = `stream` and the event
   `{channel, connectionId, kind, message?, receivedAtMs}`. `message` is the
   client's text message, embedded as JSON when it is JSON. Every subscriber
   has a `connectionId`; connect and disconnect fire for SSE subscribers too.
+  A server that is killed sends no disconnects. `streamSubscribers()` in
+  `tagline:events` asks the hub who is connected now.
   - A function answers one client with
     `publish("stream:<channel>@<connectionId>", type, data)`, covered by the
     `stream:<channel>` grant. Such events are not buffered and carry no id;
@@ -134,7 +141,7 @@ Out of scope:
 | --- | --- |
 | Ring buffer per channel | 256 events |
 | Event size | 64 KiB |
-| Channels / open streams per tenant | 64 / 256 |
+| Channels / open streams per tenant | 256 / 256, configurable |
 | Heartbeat | 15 s |
 | Slow-subscriber limit | 1 MiB queued |
 | Client message | 16 KiB, 10/s per connection, burst 20 |
@@ -152,17 +159,16 @@ Out of scope:
   rows. At high rates (tens of events per second per tenant) that is a lot
   of rows; if it shows up in disk use, prune delivered `stream:` rows sooner
   or let functions publish to the hub without the outbox.
-- Stream events share the tenant relay with function invocations, which it
-  delivers one at a time: a slow invocation delays the events queued behind
-  it. A separate relay lane for `stream:` destinations is the fix if that
-  matters.
+- Stream events have a lane of their own in the tenant relay: they leave in
+  order, and a slow function invocation does not delay them. (Added in
+  2026-12, after the game in `game/` showed that it matters.)
 - Tokens in query strings can end up in proxy and browser logs. They are
   read-only and short-lived; keep them short.
 - Client messages are durable once accepted (an outbox row) and run at
-  least once, in order per tenant, but they share the serial tenant relay:
-  a busy channel adds latency to every other invocation of the tenant. The
+  least once, in order per function. The relay serves four lanes at once, so
+  a busy channel can add latency to other background work of the tenant. The
   per-connection rate limit bounds one client, not a crowd.
 - Connect and disconnect events cost an invocation per viewer; only
   functions that ask for them get them.
 - Revisit when one node is not enough, when the outbox volume above becomes
-  a problem, or when client traffic needs its own relay lane.
+  a problem, or when client traffic crowds out other background work.

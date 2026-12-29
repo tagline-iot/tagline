@@ -68,6 +68,18 @@ in `idl_files` in [build.zig](build.zig) and bind it with
 `idl/`; run `make tagline-sdk-js-test` after an IDL change. Its
 [README](sdk/js/README.md) lists the changes that need SDK code.
 
+### Functions and the game
+
+`game/` is a whole application on functions, and the example to follow for
+new pages and workflows: read
+[Building an application on functions](docs/reference/functions-application-patterns.md)
+first. After a change to the function runtime, the outbox relay, workflows or
+streams, also run `make tagline-game-e2e`; `make tagline-game-bench` shows
+what the change did to latency. JavaScript in `game/` is run and tested with
+bun.
+
+### Releasing thrift
+
 To release `thrift`, set `.version` in `thrift/build.zig.zon`, commit, and run
 `make tagline-thrift-package`. It writes `output/thrift-<version>.tar.gz`,
 which `zig fetch` accepts from any URL. Never change `.name` or

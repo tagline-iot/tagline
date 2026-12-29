@@ -8,6 +8,11 @@
 //! recognised as stale and the client gets everything buffered plus a gap
 //! notice instead of silently missing events.
 //!
+//! A tenant keeps at most `max_channels_per_tenant` channels. A new one past
+//! that takes the place of the channel nobody watches that has been quiet
+//! longest. Should that channel come back, its numbers go on after every
+//! number a dropped channel used, so an old id is recognised as well.
+//!
 //! Threads: `publish` may be called from any thread (relays run on their
 //! own); it stores the event and wakes the loop, which writes to
 //! subscribers. Everything else runs on the event-loop thread. One mutex
@@ -42,7 +47,9 @@ const Stream = stream_mod.Stream;
 pub const Config = struct {
     ring_capacity: u32 = 256,
     max_event_bytes: usize = 64 * 1024,
-    max_channels_per_tenant: usize = 64,
+    /// A channel per user or device is common, and each user has a
+    /// connection, so by default there is a channel for each of them.
+    max_channels_per_tenant: usize = 256,
     max_subscribers_per_tenant: usize = 256,
     heartbeat_ms: u64 = 15_000,
     max_queued_bytes: usize = 1024 * 1024,
@@ -133,8 +140,12 @@ const Channel = struct {
     key: []u8,
     tenant_len: usize,
     ring: []?Event,
-    next_seq: u64 = 1,
+    /// The number of its first event.
+    first_seq: u64,
+    next_seq: u64,
     subscribers: std.ArrayList(*Subscriber) = .empty,
+    /// Subscriptions whose stream has not opened yet.
+    opening: usize = 0,
     direct: std.ArrayList(Direct) = .empty,
     last_active_ms: i64,
     dirty: bool = false,
@@ -148,11 +159,17 @@ const Channel = struct {
     }
 
     fn oldestSeq(self: *const Channel) u64 {
-        return if (self.next_seq > self.ring.len) self.next_seq - self.ring.len else 1;
+        return @max(self.first_seq, self.next_seq -| self.ring.len);
     }
 
     fn event(self: *Channel, seq: u64) *Event {
         return &self.ring[@intCast(seq % self.ring.len)].?;
+    }
+
+    /// A subscriber is connected, or about to be: `subscribe` ran, but the
+    /// stream has not opened.
+    fn watched(self: *const Channel) bool {
+        return self.subscribers.items.len != 0 or self.opening != 0;
     }
 
     fn deinit(self: *Channel, allocator: std.mem.Allocator) void {
@@ -173,6 +190,8 @@ const Subscriber = struct {
     /// Events the client missed before it connected, reported once.
     missed: u64 = 0,
     stream: ?*Stream = null,
+    /// Counted in `Channel.opening`.
+    opening: bool = true,
     reader: stream_mod.FrameReader,
     connection_id: [connection_id_len]u8,
     /// The client may send messages.
@@ -188,6 +207,12 @@ const Subscriber = struct {
         self.reader.deinit(allocator);
         self.fragments.deinit(allocator);
         allocator.destroy(self);
+    }
+
+    /// The stream opened, or never will. Caller holds the lock.
+    fn opened(self: *Subscriber) void {
+        if (self.opening) self.channel.opening -= 1;
+        self.opening = false;
     }
 
     /// Take one message from the rate allowance, if there is one.
@@ -212,6 +237,9 @@ pub const Hub = struct {
     epoch_text: [20]u8 = undefined,
     epoch_len: usize = 0,
     any_dirty: bool = false,
+    /// Where a new channel's numbers start: after those of every channel
+    /// that was dropped.
+    first_seq: u64 = 1,
     async_handle: ?uv_mod.Async = null,
     timer: ?uv_mod.Timer = null,
     /// Where client messages and connects go; null drops them.
@@ -343,7 +371,7 @@ pub const Hub = struct {
         var key_buffer: [160]u8 = undefined;
         const key = std.fmt.bufPrint(&key_buffer, "{s}/{s}", .{ tenant, channel_name }) catch return error.InvalidChannel;
         if (self.channels.get(key)) |existing| return existing;
-        if (self.tenantChannels(tenant) >= self.config.max_channels_per_tenant) return error.TooManyChannels;
+        if (self.tenantChannels(tenant) >= self.config.max_channels_per_tenant and !self.dropQuietest(tenant)) return error.TooManyChannels;
         const channel = try self.allocator.create(Channel);
         errdefer self.allocator.destroy(channel);
         const owned_key = try self.allocator.dupe(u8, key);
@@ -351,9 +379,31 @@ pub const Hub = struct {
         const ring = try self.allocator.alloc(?Event, self.config.ring_capacity);
         errdefer self.allocator.free(ring);
         @memset(ring, null);
-        channel.* = .{ .key = owned_key, .tenant_len = tenant.len, .ring = ring, .last_active_ms = self.config.clock() };
+        channel.* = .{ .key = owned_key, .tenant_len = tenant.len, .ring = ring, .first_seq = self.first_seq, .next_seq = self.first_seq, .last_active_ms = self.config.clock() };
         try self.channels.put(self.allocator, owned_key, channel);
         return channel;
+    }
+
+    /// Drop the channel of the tenant that nobody watches and that has been
+    /// quiet longest; false when each has a subscriber. Caller holds the lock.
+    fn dropQuietest(self: *Hub, tenant: []const u8) bool {
+        var quietest: ?*Channel = null;
+        var channels = self.channels.valueIterator();
+        while (channels.next()) |entry| {
+            const channel = entry.*;
+            if (channel.watched() or !std.mem.eql(u8, channel.tenant(), tenant)) continue;
+            if (quietest == null or channel.last_active_ms < quietest.?.last_active_ms) quietest = channel;
+        }
+        self.drop(quietest orelse return false);
+        return true;
+    }
+
+    /// Caller holds the lock; the channel is not watched.
+    fn drop(self: *Hub, channel: *Channel) void {
+        self.first_seq = @max(self.first_seq, channel.next_seq);
+        _ = self.channels.remove(channel.key);
+        channel.deinit(self.allocator);
+        self.allocator.destroy(channel);
     }
 
     fn tenantChannels(self: *Hub, tenant: []const u8) usize {
@@ -416,7 +466,9 @@ pub const Hub = struct {
                 }
             },
         }
-        // Registered in on_open, so a stream that never opens is not reached.
+        // Registered in on_open, so a stream that never opens is not reached;
+        // until then the channel must not be dropped by a publisher.
+        channel.opening += 1;
         ctx.openStream(.{ .context = subscriber, .on_open = onOpen, .on_data = onData, .on_close = onClose });
     }
 
@@ -434,6 +486,7 @@ pub const Hub = struct {
             self.lock();
             defer self.unlock();
             stream.max_queued_bytes = self.config.max_queued_bytes;
+            subscriber.opened();
             subscriber.stream = stream;
             subscriber.channel.subscribers.append(self.allocator, subscriber) catch {
                 subscriber.stream = null;
@@ -466,18 +519,29 @@ pub const Hub = struct {
         _ = stream;
         const subscriber: *Subscriber = @ptrCast(@alignCast(raw));
         const self = subscriber.hub;
-        // A stream that never opened never connected.
-        if (subscriber.stream != null) _ = self.dispatch(subscriber, .disconnect, null, false);
-        self.lock();
-        const subscribers = &subscriber.channel.subscribers;
-        for (subscribers.items, 0..) |item, index| {
-            if (item == subscriber) {
-                _ = subscribers.swapRemove(index);
-                break;
+        const channel = subscriber.channel;
+        {
+            self.lock();
+            defer self.unlock();
+            subscriber.opened();
+            for (channel.subscribers.items, 0..) |item, index| {
+                if (item == subscriber) {
+                    _ = channel.subscribers.swapRemove(index);
+                    break;
+                }
             }
+            channel.last_active_ms = self.config.clock();
+            // Keeps the channel while the sink is told.
+            channel.opening += 1;
         }
-        subscriber.channel.last_active_ms = self.config.clock();
-        self.unlock();
+        // A stream that never opened never connected. The sink is told after
+        // the subscriber is gone, so whoever hears of it no longer counts it.
+        if (subscriber.stream != null) _ = self.dispatch(subscriber, .disconnect, null, false);
+        {
+            self.lock();
+            defer self.unlock();
+            channel.opening -= 1;
+        }
         subscriber.deinit(self.allocator);
     }
 
@@ -696,7 +760,7 @@ pub const Hub = struct {
         self.lock();
         defer self.unlock();
         const now = self.config.clock();
-        var idle: std.ArrayList([]const u8) = .empty;
+        var idle: std.ArrayList(*Channel) = .empty;
         defer idle.deinit(self.allocator);
         var channels = self.channels.valueIterator();
         while (channels.next()) |entry| {
@@ -705,18 +769,39 @@ pub const Hub = struct {
                 .sse => self.write(subscriber, ": keepalive\n\n"),
                 .websocket => self.writeFrame(subscriber, .ping, ""),
             };
-            if (channel.subscribers.items.len == 0 and now - channel.last_active_ms >= self.config.idle_channel_ms) {
-                idle.append(self.allocator, channel.key) catch {};
+            if (!channel.watched() and now - channel.last_active_ms >= self.config.idle_channel_ms) {
+                idle.append(self.allocator, channel) catch {};
             }
         }
-        for (idle.items) |key| {
-            const channel = self.channels.fetchRemove(key).?.value;
-            channel.deinit(self.allocator);
-            self.allocator.destroy(channel);
-        }
+        for (idle.items) |channel| self.drop(channel);
     }
 
     // --- inspection -------------------------------------------------------------------
+
+    /// The number of open streams of each of the tenant's channels that has
+    /// any and that `pattern` covers (a name, or `<prefix>*`), as a JSON
+    /// object. Any thread; the caller owns the text.
+    pub fn subscribersJson(self: *Hub, allocator: std.mem.Allocator, tenant: []const u8, pattern: []const u8) error{OutOfMemory}![]u8 {
+        const prefix = std.mem.endsWith(u8, pattern, "*");
+        const text = if (prefix) pattern[0 .. pattern.len - 1] else pattern;
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try out.append(allocator, '{');
+        self.lock();
+        defer self.unlock();
+        var channels = self.channels.valueIterator();
+        while (channels.next()) |entry| {
+            const channel = entry.*;
+            const count = channel.subscribers.items.len;
+            if (count == 0 or !std.mem.eql(u8, channel.tenant(), tenant)) continue;
+            const name = channel.name();
+            if (!(if (prefix) std.mem.startsWith(u8, name, text) else std.mem.eql(u8, name, text))) continue;
+            // Channel names need no escaping.
+            try out.print(allocator, "{s}\"{s}\":{d}", .{ if (out.items.len > 1) "," else "", name, count });
+        }
+        try out.append(allocator, '}');
+        return out.toOwnedSlice(allocator);
+    }
 
     /// The tenant's channels; free with `freeChannelInfos`.
     pub fn listChannels(self: *Hub, allocator: std.mem.Allocator, tenant: []const u8) ![]ChannelInfo {
@@ -728,7 +813,7 @@ pub const Hub = struct {
         while (channels.next()) |entry| {
             const channel = entry.*;
             if (!std.mem.eql(u8, channel.tenant(), tenant)) continue;
-            const has_events = channel.next_seq > 1;
+            const has_events = channel.next_seq > channel.first_seq;
             const name = try allocator.dupe(u8, channel.name());
             errdefer allocator.free(name);
             const last_id = if (has_events) try std.fmt.allocPrint(allocator, "{s}-{d}", .{ self.epoch_text[0..self.epoch_len], channel.next_seq - 1 }) else null;
@@ -806,9 +891,17 @@ const TestStream = struct {
     }
 
     fn openWith(self: *TestStream, hub: *Hub, protocol: Protocol, from: Start, can_send: bool) !void {
+        return self.openAs(hub, "metrics", protocol, from, can_send);
+    }
+
+    fn openChannel(self: *TestStream, hub: *Hub, channel: []const u8, protocol: Protocol, from: Start) !void {
+        return self.openAs(hub, channel, protocol, from, true);
+    }
+
+    fn openAs(self: *TestStream, hub: *Hub, channel: []const u8, protocol: Protocol, from: Start, can_send: bool) !void {
         var ctx = context_mod.Context.init(std.testing.allocator, undefined, request_mod.Request.init(.GET, "/", "/", "", &.{}));
         defer ctx.deinit();
-        try hub.subscribe(&ctx, "acme", "metrics", protocol, from, can_send);
+        try hub.subscribe(&ctx, "acme", channel, protocol, from, can_send);
         const handler = ctx.stream_handler.?;
         self.stream.handler = handler;
         handler.on_open(handler.context, &self.stream);
@@ -906,8 +999,70 @@ test "publishing checks channels, types, sizes and per-tenant limits" {
     try std.testing.expectError(error.EventTooLarge, hub.publish("acme", "a", "point", "123456789"));
     try std.testing.expectError(error.NotUtf8, hub.publish("acme", "a", "point", "\xff"));
     try hub.publish("acme", "a", "point", "1");
-    try std.testing.expectError(error.TooManyChannels, hub.publish("acme", "b", "point", "1"));
     try hub.publish("other", "b", "point", "1");
+}
+
+var test_clock_ms: std.atomic.Value(i64) = .init(0x1234);
+
+fn steppingClock() i64 {
+    return test_clock_ms.fetchAdd(1, .monotonic);
+}
+
+test "a new channel takes the place of the quietest one nobody watches" {
+    test_clock_ms.store(0x1234, .monotonic);
+    const hub = try Hub.create(std.testing.allocator, .{ .max_channels_per_tenant = 2, .clock = steppingClock });
+    defer hub.destroy();
+    var watching: TestStream = undefined;
+    watching.init();
+    defer watching.deinit();
+    try watching.open(hub, .sse, .buffered);
+    for (0..5) |_| try hub.publish("acme", "player-1", "x", "1");
+    try hub.publish("other", "player-1", "x", "1");
+    try hub.publish("acme", "player-2", "x", "1");
+    try std.testing.expect(hub.channels.get("acme/player-1") == null);
+    try std.testing.expect(hub.channels.get("acme/metrics") != null);
+    try std.testing.expect(hub.channels.get("other/player-1") != null);
+
+    // Back again, its numbers go on: an id from before is not mistaken for
+    // one of the new events, which start over.
+    try hub.publish("acme", "player-1", "x", "1");
+    const back = hub.channels.get("acme/player-1").?;
+    try std.testing.expect(back.first_seq >= 6);
+    try std.testing.expectEqual(back.first_seq, back.oldestSeq());
+    const infos = try hub.listChannels(std.testing.allocator, "acme");
+    defer freeChannelInfos(std.testing.allocator, infos);
+    try std.testing.expectEqual(@as(usize, 1), infos[1].buffered);
+
+    // When every channel is watched, there is no room.
+    watching.finish();
+    var first: TestStream = undefined;
+    first.init();
+    defer first.deinit();
+    try first.openChannel(hub, "a", .sse, .buffered);
+    var second: TestStream = undefined;
+    second.init();
+    defer second.deinit();
+    try second.openChannel(hub, "b", .sse, .buffered);
+    try std.testing.expectError(error.TooManyChannels, hub.publish("acme", "c", "x", "1"));
+}
+
+test "a page that reconnects to a channel that was dropped learns that it missed events" {
+    test_clock_ms.store(0x1234, .monotonic);
+    const hub = try Hub.create(std.testing.allocator, .{ .max_channels_per_tenant = 1, .clock = steppingClock });
+    defer hub.destroy();
+    for (0..3) |_| try hub.publish("acme", "metrics", "x", "1");
+    // Seen up to 2; then another channel pushes this one out, and it comes
+    // back with one new event.
+    try hub.publish("acme", "elsewhere", "x", "1");
+    try hub.publish("acme", "metrics", "x", "2");
+    const epoch = hub.epoch_text[0..hub.epoch_len];
+    var id: [32]u8 = undefined;
+    var page: TestStream = undefined;
+    page.init();
+    defer page.deinit();
+    try page.open(hub, .sse, .{ .after = try std.fmt.bufPrint(&id, "{s}-2", .{epoch}) });
+    try std.testing.expect(std.mem.indexOf(u8, page.out.items, "event: _gap") != null);
+    try std.testing.expect(std.mem.endsWith(u8, page.out.items, "event: x\ndata: 2\n\n"));
 }
 
 /// Records client events and answers with a fixed result.
@@ -951,6 +1106,58 @@ fn serverTexts(allocator: std.mem.Allocator, bytes: []const u8) ![][]const u8 {
         rest = rest[2 + len ..];
     }
     return out.toOwnedSlice(allocator);
+}
+
+/// What `subscribersJson` said when each client event arrived.
+const Counting = struct {
+    hub: *Hub,
+    seen: std.ArrayList(u8) = .empty,
+
+    fn deliver(raw: *anyopaque, event: ClientEvent) SinkResult {
+        const self: *Counting = @ptrCast(@alignCast(raw));
+        const json = self.hub.subscribersJson(std.testing.allocator, event.tenant, "player-*") catch unreachable;
+        defer std.testing.allocator.free(json);
+        self.seen.print(std.testing.allocator, "{s} {s}\n", .{ @tagName(event.kind), json }) catch unreachable;
+        return .accepted;
+    }
+};
+
+test "subscribers are counted per channel, and are gone when their disconnect is told" {
+    const hub = try Hub.create(std.testing.allocator, .{ .clock = fixedClock });
+    defer hub.destroy();
+    var counting: Counting = .{ .hub = hub };
+    defer counting.seen.deinit(std.testing.allocator);
+    hub.sink = .{ .context = &counting, .deliver = Counting.deliver };
+
+    var streams: [3]TestStream = undefined;
+    for (&streams) |*stream| stream.init();
+    defer for (&streams) |*stream| stream.deinit();
+    try streams[0].openChannel(hub, "player-ann", .sse, .buffered);
+    try streams[1].openChannel(hub, "player-ann", .sse, .buffered);
+    try streams[2].openChannel(hub, "world", .sse, .buffered);
+    // A channel with events and nobody watching is not listed.
+    try hub.publish("acme", "player-ben", "point", "1");
+    streams[0].finish();
+    streams[1].finish();
+    try std.testing.expectEqualStrings(
+        \\connect {"player-ann":1}
+        \\connect {"player-ann":2}
+        \\connect {"player-ann":2}
+        \\disconnect {"player-ann":1}
+        \\disconnect {}
+        \\
+    , counting.seen.items);
+    for ([_][3][]const u8{
+        .{ "acme", "world", "{\"world\":1}" },
+        .{ "acme", "wor*", "{\"world\":1}" },
+        .{ "acme", "wor", "{}" },
+        .{ "globex", "world", "{}" },
+    }) |case| {
+        const json = try hub.subscribersJson(std.testing.allocator, case[0], case[1]);
+        defer std.testing.allocator.free(json);
+        try std.testing.expectEqualStrings(case[2], json);
+    }
+    streams[2].finish();
 }
 
 test "client messages reach the sink within limits, and replies reach one connection" {

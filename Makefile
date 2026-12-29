@@ -39,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-idl-gen tagline-idl-check tagline-thrift-example tagline-thrift-package tagline-sdk-js tagline-sdk-js-test tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
+.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-idl-gen tagline-idl-check tagline-thrift-example tagline-thrift-package tagline-sdk-js tagline-sdk-js-test tagline-game-test tagline-game-build tagline-game-e2e tagline-game-bench tagline-game-deploy tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
 
 cleanup:
 	@rm -rf \
@@ -229,6 +229,36 @@ tagline-sdk-js-test: tagline-host-check-deps
 	@mkdir -p .zig-local-cache .zig-global-cache/tmp
 	@$(SDK_JS_BUILD) test -Dnode="$(NODE)"
 
+BUN ?= bun
+TAGLINE_GAME_E2E = $(addprefix tagline-game-e2e-,planet battle fleet restart chat browser)
+.PHONY: $(TAGLINE_GAME_E2E)
+
+# The game (game/README.md): its rules, then the whole of it on servers of its
+# own, and a load benchmark. The last two need the programs of
+# tagline-game-build.
+tagline-game-test:
+	@command -v "$(BUN)" >/dev/null 2>&1 || { echo "bun is required for the game's tests; install it or set BUN."; exit 1; }
+	@cd game && "$(BUN)" run test
+
+tagline-game-build: tagline-host-check-deps
+	@mkdir -p .zig-local-cache .zig-global-cache/tmp
+	@$(ZIG_BUILD) -Doptimize=ReleaseSafe --prefix "$(OUTPUT_BASE)/game/build"
+	@cd functions && env ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" zig build
+
+# Each file has a server of its own, so they run side by side.
+tagline-game-e2e: tagline-game-build
+	@$(MAKE) --no-print-directory -j4 $(TAGLINE_GAME_E2E)
+
+$(TAGLINE_GAME_E2E): tagline-game-e2e-%:
+	@cd game && TAGLINE_BIN="$(OUTPUT_BASE)/game/build/bin/tagline" "$(BUN)" test "./e2e/$*.test.js"
+
+tagline-game-bench: tagline-game-build
+	@cd game && TAGLINE_BIN="$(OUTPUT_BASE)/game/build/bin/tagline" "$(BUN)" bench/load.js $(TAGLINE_GAME_BENCH_ARGS)
+
+# TAGLINE_URL, TAGLINE_ADMIN_USER and TAGLINE_ADMIN_PASS name the server.
+tagline-game-deploy:
+	@game/deploy.sh $(TAGLINE_GAME_DEPLOY_ARGS)
+
 tagline-host-outbox-bench: tagline-host-check-deps
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
@@ -236,7 +266,7 @@ tagline-host-outbox-bench: tagline-host-check-deps
 
 ci: tagline-host-ci
 
-tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-thrift-example tagline-sdk-js-test tagline-host-test
+tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-thrift-example tagline-sdk-js-test tagline-game-test tagline-host-test
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		env \

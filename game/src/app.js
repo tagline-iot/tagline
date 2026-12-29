@@ -1,0 +1,302 @@
+// Star Settlers: the web app. One function answers every page, form and
+// fragment under /fn/<tenant>/game/; the tasks of the workflows, the
+// triggers and the jobs are functions of their own, in tasks/.
+//
+//   GET  /login, /register          sign in, sign up
+//   GET  /p/:planet/:page           a page (views/layout.js, PAGES); htmx gets #main alone
+//   GET  /p/:planet/parts/:part     one live part of a page
+//   POST /p/:planet/...             an order; answers with the page after it
+//
+// What a player may do is decided in world/, in one transaction per order; a
+// Refusal there becomes a message on the page here.
+import { transaction } from "tagline:data";
+import { HttpError, Router } from "tagline:http";
+import { csrf, htmx, render } from "tagline:htmx";
+import { secrets } from "tagline:secrets";
+import { flightTime, fuelFor, parseCoordinate } from "./rules/fleet.js";
+import { SHIPS } from "./rules/objects.js";
+import { RESOURCES } from "./rules/resources.js";
+import { Main, PAGES, Shell, SignIn } from "./views/layout.js";
+import * as chatViews from "./views/chat.js";
+import * as planetViews from "./views/planet.js";
+import * as spaceViews from "./views/space.js";
+import { AttackToast } from "./views/toasts.js";
+import { checkPassword, hashPassword, session, signedIn, signIn, signOut } from "./web/auth.js";
+import {
+    loadCommanders,
+    loadConversations,
+    loadLog,
+    loadMissions,
+    loadPeer,
+    loadRanking,
+    loadReports,
+    loadSystem,
+    loadView,
+    openReport,
+} from "./web/model.js";
+import { say } from "./world/chat.js";
+import { tell } from "./world/live.js";
+import { recallFleet, sendFleet } from "./world/missions.js";
+import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
+import { orderResearch, playerNow, register } from "./world/players.js";
+import { onlineNow } from "./world/presence.js";
+import { Refusal, universeOf } from "./world/store.js";
+
+const app = new Router();
+app.use(htmx(), csrf({ secret: () => secrets.require("game-csrf") }), session);
+
+// --- Accounts --------------------------------------------------------------------
+
+app.get("/login", (req, res) => (req.playerId ? res.redirect(req.url("/")) : SignIn(req)));
+
+app.post("/login", async (req, res) => {
+    const { name, password } = req.body ?? {};
+    const id = await checkPassword(name, password);
+    if (!id) return res.status(422).send(SignIn(req, { name, error: "Wrong name or password." }));
+    await signIn(req, res, id);
+    return res.redirect(303, req.url("/"));
+});
+
+app.get("/register", (req) => SignIn(req, { mode: "register" }));
+
+app.post("/register", async (req, res) => {
+    const { name, password } = req.body ?? {};
+    const again = (error) => res.status(422).send(SignIn(req, { mode: "register", name, error }));
+    if (String(password ?? "").length < 8) return again("A password has at least 8 characters.");
+    const hash = await hashPassword(String(password));
+    try {
+        const player = transaction((tx) =>
+            register(tx, { name, hash, universe: universeOf(tx), now: Date.now() }),
+        );
+        await signIn(req, res, player.id);
+    } catch (error) {
+        if (error instanceof Refusal) return again(error.message);
+        throw error;
+    }
+    return res.redirect(303, req.url("/"));
+});
+
+app.post("/logout", (req, res) => {
+    signOut(req, res);
+    return res.redirect(303, req.url("/login"));
+});
+
+app.use(signedIn);
+
+app.get("/", (req, res) => {
+    const { player } = loadView(req.playerId);
+    return res.redirect(req.url(`/p/${player.home}/overview`));
+});
+
+// --- Pages --------------------------------------------------------------------
+
+/** Per page: what it needs besides the planet, and how it looks. */
+const CONTENT = {
+    overview: {
+        load: async (view) => ({
+            missions: await loadMissions(view.player.id),
+            rank: await rankOf(view.player.id),
+        }),
+        show: (req, view) =>
+            planetViews.Overview(req, { ...view, fleets: spaceViews.Fleets(req, view) }),
+    },
+    buildings: { show: planetViews.Buildings },
+    research: { show: planetViews.Research },
+    shipyard: { show: planetViews.Shipyard },
+    defense: { show: planetViews.Defense },
+    fleet: {
+        load: async (view) => ({ missions: await loadMissions(view.player.id) }),
+        show: (req, view) =>
+            spaceViews.FleetPage(req, { ...view, fleets: spaceViews.Fleets(req, view) }),
+    },
+    galaxy: { load: loadSystem, show: spaceViews.GalaxyPage },
+    chat: { load: loadChat, show: chatViews.Chat },
+    reports: {
+        load: async (view) => ({ reports: await loadReports(view.player.id) }),
+        show: spaceViews.Reports,
+    },
+    ranking: { load: loadPoints, show: spaceViews.Ranking },
+};
+
+async function loadPoints() {
+    return { ranking: await loadRanking(), online: onlineNow() };
+}
+
+async function loadChat(view) {
+    const log = await loadLog(view);
+    const rooms = loadConversations(view);
+    // The conversation on the page has just been read.
+    const unread = rooms.conversations.reduce((sum, one) => sum + one.unread, 0);
+    return { ...log, ...rooms, ...(await loadCommanders()), unread };
+}
+
+async function rankOf(playerId) {
+    const ranking = await loadRanking();
+    const index = ranking?.players.findIndex(({ id }) => id === playerId) ?? -1;
+    return index < 0 ? null : index + 1;
+}
+
+/** Answers with a page: #main for htmx, the whole document otherwise. */
+async function showPage(req, res, page, messages) {
+    const view = { ...loadView(req.playerId, req.params.planet), page, query: req.query };
+    const { load, show } = CONTENT[page];
+    Object.assign(view, await load?.(view));
+    return send(req, res, view, show(req, view), messages);
+}
+
+function send(req, res, view, body, messages) {
+    view.hud = planetViews.Hud(req, view);
+    const main = Main(req, view, body, messages);
+    return render(req, res, { fragment: main, page: () => Shell(req, view, main) });
+}
+
+app.get("/p/:planet/reports/:report", async (req, res) => {
+    const view = { ...loadView(req.playerId, req.params.planet), page: "reports" };
+    Object.assign(view, await openReport(req.playerId, req.params.report));
+    return send(req, res, view, spaceViews.Report(req, view));
+});
+
+/** The parts of pages that load themselves again when something happened. */
+const PARTS = {
+    hud: { show: planetViews.Hud },
+    queues: { show: planetViews.Queues },
+    buildings: { show: planetViews.Buildings },
+    research: { show: planetViews.Research },
+    fleets: {
+        load: async (view) => ({ missions: await loadMissions(view.player.id) }),
+        show: spaceViews.Fleets,
+    },
+    reports: {
+        load: async (view) => ({ reports: await loadReports(view.player.id) }),
+        show: spaceViews.Reports,
+    },
+    ranking: { load: loadPoints, show: spaceViews.RankingPanel },
+    galaxy: { load: loadSystem, show: spaceViews.Galaxy },
+    log: { load: loadLog, show: chatViews.Log },
+    conversations: { load: loadConversations, show: chatViews.Conversations },
+    commanders: { load: loadCommanders, show: chatViews.Commanders },
+    unread: { show: chatViews.Unread },
+};
+
+app.get("/p/:planet/parts/:part", async (req) => {
+    const part = Object.hasOwn(PARTS, req.params.part) ? PARTS[req.params.part] : null;
+    if (!part) throw new HttpError(404, "no such part");
+    const view = { ...loadView(req.playerId, req.params.planet), query: req.query };
+    Object.assign(view, await part.load?.(view));
+    return part.show(req, view);
+});
+
+app.get("/p/:planet/:page", (req, res) => {
+    if (!Object.hasOwn(PAGES, req.params.page)) throw new HttpError(404, "no such page");
+    return showPage(req, res, req.params.page);
+});
+
+// --- Orders --------------------------------------------------------------------
+
+/**
+ * A route that gives one order. `give(tx, order, req)` runs in a transaction
+ * and may return a message; a Refusal it throws undoes everything and is
+ * shown as the error.
+ */
+function order(path, page, give) {
+    app.post(`/p/:planet/${path}`, async (req, res) => {
+        const back = typeof page === "function" ? page(req) : page;
+        try {
+            const notice = transaction((tx) => {
+                const now = Date.now();
+                const player = playerNow(tx, req.playerId, now);
+                if (!player) throw new HttpError(401, "sign in again");
+                const { planet } = req.params;
+                return give(tx, { planetId: planet, player, universe: universeOf(tx), now }, req);
+            });
+            return await showPage(req, res, back, { notice });
+        } catch (error) {
+            if (!(error instanceof Refusal)) throw error;
+            res.status(422);
+            return showPage(req, res, back, { error: error.message });
+        }
+    });
+}
+
+order("build", "buildings", (tx, to, req) =>
+    orderBuilding(tx, { ...to, building: req.body?.building }),
+);
+order("cancel", "buildings", (tx, to, req) =>
+    cancelBuilding(tx, { ...to, itemId: req.body?.item }),
+);
+order("research", "research", (tx, to, req) => orderResearch(tx, { ...to, tech: req.body?.tech }));
+order("rename", "overview", (tx, to, req) => renamePlanet(tx, { ...to, name: req.body?.name }));
+
+order(
+    "yard",
+    (req) => (req.body?.page === "defense" ? "defense" : "shipyard"),
+    (tx, to, req) =>
+        orderUnits(tx, { ...to, unit: req.body?.unit, count: Number(req.body?.count) }),
+);
+
+order("recall", "fleet", (tx, to, req) => {
+    recallFleet(tx, { ...to, missionId: String(req.body?.mission) });
+    return "The fleet turns around.";
+});
+
+order("fleet", "fleet", (tx, to, req) => {
+    const { mission } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
+    if (mission.type === "attack")
+        tell(tx, mission.targetOwnerId, "toast", String(AttackToast(mission)));
+    return `The fleet is on its way to ${mission.toName}.`;
+});
+
+/** The fleet form's fields: "ship.<id>" and "cargo.<resource>" hold counts. */
+function fleetForm(body = {}) {
+    const counts = (prefix, names) =>
+        Object.fromEntries(names.map((name) => [name, Number(body?.[`${prefix}.${name}`] || 0)]));
+    return {
+        type: body?.type,
+        to: body?.to,
+        percent: Number(body?.percent ?? 100),
+        units: counts("ship", SHIPS),
+        cargo: counts("cargo", RESOURCES),
+    };
+}
+
+/** A chat message. Answers with the form alone: the message comes on the stream. */
+app.post("/p/:planet/say", (req, res) => {
+    const view = { ...loadView(req.playerId, req.params.planet), query: req.query };
+    Object.assign(view, loadPeer(view));
+    const { text } = req.body ?? {};
+    try {
+        transaction((tx) =>
+            say(tx, {
+                player: view.player,
+                to: view.peer?.id,
+                text,
+                now: Date.now(),
+                show: (message) => String(chatViews.Message(message)),
+                notify: (message, to) => String(chatViews.MessageToast(req, message, to)),
+            }),
+        );
+    } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        res.status(422);
+        return chatViews.ChatForm(req, view, { text, error: error.message });
+    }
+    return chatViews.ChatForm(req, view, { sent: true });
+});
+
+/** Fuel and time of the flight in the form, while the player fills it in. */
+app.post("/p/:planet/estimate", (req) => {
+    const { planet, player, universe } = loadView(req.playerId, req.params.planet);
+    const { to, units, percent } = fleetForm(req.body);
+    const target = parseCoordinate(to);
+    const chosen = Object.values(units).some((count) => count > 0);
+    if (!target || !chosen || !(percent >= 10 && percent <= 100)) return "";
+    const { research } = player;
+    return spaceViews.Estimate({
+        units,
+        research,
+        fuel: fuelFor(planet, target, units, research, percent),
+        flightMs: flightTime(planet, target, units, research, percent, universe),
+    });
+});
+
+export const handler = app.handler();

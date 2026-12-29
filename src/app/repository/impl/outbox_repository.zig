@@ -70,10 +70,13 @@ fn insertEvent(db: *Db, event: EnqueueInput, sql: []const u8) !void {
 
 pub const Batch = struct {
     events: []Event,
+    /// The lane the events are from; null when there are none.
+    lane: ?[]u8 = null,
 
     pub fn deinit(self: *Batch, allocator: std.mem.Allocator) void {
         for (self.events) |*event| event.deinit(allocator);
         allocator.free(self.events);
+        if (self.lane) |lane| allocator.free(lane);
         self.* = undefined;
     }
 };
@@ -115,9 +118,11 @@ pub const Repository = struct {
         return self.claimReadyBounded(allocator, tenant_id, now_ms, limit, lease_duration_ms, null);
     }
 
-    /// Claim ready rows while atomically enforcing an active-queue limit.
-    /// The depth check and lease updates share this transaction, so concurrent
-    /// relay workers cannot admit a batch based on a stale pre-check.
+    /// Claim ready rows with at most `queue_limit` rows claimed at a time.
+    /// The check and the lease updates share this transaction, so concurrent
+    /// relay workers cannot admit a batch based on a stale pre-check. Rows
+    /// that wait, for their time or for a relay, do not count: a limit on
+    /// them would stop the relay that has to work them off.
     pub fn claimReadyBounded(
         self: Repository,
         allocator: std.mem.Allocator,
@@ -127,6 +132,41 @@ pub const Repository = struct {
         lease_duration_ms: i64,
         queue_limit: ?usize,
     ) !Batch {
+        return self.claim(allocator, tenant_id, now_ms, limit, lease_duration_ms, queue_limit, .{});
+    }
+
+    /// Which rows may be delivered at the same time: rows of one lane are
+    /// delivered in order, one after the other.
+    pub const Lanes = struct {
+        /// An SQL expression over a row's columns that names its lane.
+        lane_sql: []const u8 = "''",
+        /// Lanes being delivered now; their rows are not claimed.
+        busy: []const []const u8 = &.{},
+        /// Whether the rows of a lane are claimed several at a time. Rows
+        /// that take long are better claimed one by one, so that the last
+        /// one's lease does not expire while it waits for the others.
+        batches: *const fn (lane: []const u8) bool = allBatches,
+
+        pub const max_busy = 16;
+
+        fn allBatches(_: []const u8) bool {
+            return true;
+        }
+    };
+
+    /// Like `claimReadyBounded`, from the lane of the first ready row whose
+    /// lane is not busy.
+    pub fn claim(
+        self: Repository,
+        allocator: std.mem.Allocator,
+        tenant_id: []const u8,
+        now_ms: i64,
+        limit: usize,
+        lease_duration_ms: i64,
+        queue_limit: ?usize,
+        lanes: Lanes,
+    ) !Batch {
+        if (lanes.busy.len > Lanes.max_busy) return error.InvalidLanes;
         try validateTenant(tenant_id);
         try validateTimestamp(now_ms);
         try validateLimit(limit);
@@ -144,7 +184,7 @@ pub const Repository = struct {
         var claim_limit = limit;
         if (queue_limit) |value| {
             const queue_limit_i64 = std.math.cast(i64, value) orelse return error.InvalidQueueDepth;
-            const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state IN ('pending', 'processing');");
+            const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state = 'processing';");
             defer depth.deinit();
             try depth.bindText(1, tenant_id);
             try depth.expectRow();
@@ -153,15 +193,22 @@ pub const Repository = struct {
             claim_limit = @min(limit, @as(usize, @intCast(queue_limit_i64 - active_depth)));
         }
 
-        const select = try tx.prepare(
-            "SELECT tenant_id, event_id, destination, event_type, aggregate_id, payload, attempts, available_at_ms, created_at_ms " ++
-                "FROM outbox WHERE tenant_id = ? AND state = 'pending' AND available_at_ms <= ? " ++
-                "ORDER BY available_at_ms, created_at_ms, event_id LIMIT ?;",
-        );
+        var sql: std.ArrayList(u8) = .empty;
+        defer sql.deinit(allocator);
+        try sql.print(allocator, "SELECT tenant_id, event_id, destination, event_type, aggregate_id, payload, attempts, available_at_ms, created_at_ms, {s} AS lane " ++
+            "FROM outbox WHERE tenant_id = ? AND state = 'pending' AND available_at_ms <= ?", .{lanes.lane_sql});
+        for (lanes.busy, 0..) |_, index| try sql.appendSlice(allocator, if (index == 0) " AND lane NOT IN (?" else ", ?");
+        if (lanes.busy.len != 0) try sql.appendSlice(allocator, ")");
+        try sql.appendSlice(allocator, " ORDER BY available_at_ms, created_at_ms, event_id LIMIT ?;");
+        const select = try tx.prepare(sql.items);
         defer select.deinit();
         try select.bindText(1, tenant_id);
         try select.bindInt64(2, now_ms);
-        try select.bindInt64(3, @as(i64, @intCast(claim_limit)));
+        for (lanes.busy, 3..) |lane, index| try select.bindText(@intCast(index), lane);
+        try select.bindInt64(@intCast(3 + lanes.busy.len), @as(i64, @intCast(claim_limit)));
+
+        var claimed_lane: ?[]u8 = null;
+        errdefer if (claimed_lane) |lane| allocator.free(lane);
 
         var events = std.ArrayList(Event).empty;
         errdefer {
@@ -174,6 +221,11 @@ pub const Repository = struct {
                 .other => return error.SqliteStepFailed,
                 .row => {},
             }
+            const lane = select.readText(9) orelse return error.InvalidOutboxRow;
+            if (claimed_lane) |first| {
+                if (!std.mem.eql(u8, first, lane)) continue;
+                if (!lanes.batches(first)) break;
+            } else claimed_lane = try allocator.dupe(u8, lane);
             if (select.readInt64(6) == std.math.maxInt(i64)) return error.AttemptsOverflow;
             const token = try newToken(allocator, io_backend.io());
             var event = Event{
@@ -206,7 +258,7 @@ pub const Repository = struct {
             allocator.free(owned_events);
         }
         try transaction.commit();
-        return .{ .events = owned_events };
+        return .{ .events = owned_events, .lane = claimed_lane };
     }
 
     pub fn acknowledgeDelivered(self: Repository, tenant_id: []const u8, event_id: []const u8, lease_token: []const u8, delivered_at_ms: i64) !bool {
@@ -260,6 +312,59 @@ pub const Repository = struct {
         const matched = tx.changes() == 1;
         try transaction.commit();
         return matched;
+    }
+
+    /// Put a leased event back that was not tried: like `scheduleRetry`, but
+    /// the claim does not count as an attempt.
+    pub fn putBack(self: Repository, tenant_id: []const u8, event_id: []const u8, lease_token: []const u8, available_at_ms: i64) !bool {
+        try validateTenant(tenant_id);
+        try validateTimestamp(available_at_ms);
+        var transaction = try self.db.beginTransaction();
+        errdefer transaction.rollback();
+        const tx = transaction.db();
+        const stmt = try tx.prepare(
+            "UPDATE outbox SET state = 'pending', attempts = max(0, attempts - 1), available_at_ms = ?, lease_expires_at_ms = NULL, lease_token = NULL " ++
+                "WHERE tenant_id = ? AND event_id = ? AND state = 'processing' AND lease_token = ?;",
+        );
+        defer stmt.deinit();
+        try stmt.bindInt64(1, available_at_ms);
+        try stmt.bindText(2, tenant_id);
+        try stmt.bindText(3, event_id);
+        try stmt.bindText(4, lease_token);
+        try stmt.expectDone();
+        const matched = tx.changes() == 1;
+        try transaction.commit();
+        return matched;
+    }
+
+    /// Make every claimed row ready again. For the only process that relays
+    /// this outbox, before its relay starts: whoever claimed the rows is gone,
+    /// and waiting for their leases to expire only delays them.
+    pub fn releaseLeases(self: Repository, tenant_id: []const u8) !usize {
+        try validateTenant(tenant_id);
+        self.db.lock();
+        defer self.db.unlock();
+        const stmt = try self.db.prepare("UPDATE outbox SET state = 'pending', lease_expires_at_ms = NULL, lease_token = NULL WHERE tenant_id = ? AND state = 'processing';");
+        defer stmt.deinit();
+        try stmt.bindText(1, tenant_id);
+        try stmt.expectDone();
+        return @intCast(self.db.changes());
+    }
+
+    /// When the next waiting row is due, or null when none waits.
+    pub fn nextDue(self: Repository, tenant_id: []const u8, now_ms: i64) !?i64 {
+        try validateTenant(tenant_id);
+        self.db.lock();
+        defer self.db.unlock();
+        const stmt = try self.db.prepare("SELECT available_at_ms FROM outbox WHERE tenant_id = ? AND state = 'pending' AND available_at_ms > ? ORDER BY available_at_ms LIMIT 1;");
+        defer stmt.deinit();
+        try stmt.bindText(1, tenant_id);
+        try stmt.bindInt64(2, now_ms);
+        return switch (stmt.step()) {
+            .row => stmt.readInt64(0),
+            .done => null,
+            .other => error.SqliteStepFailed,
+        };
     }
 
     /// Permanently stop delivery for the currently leased event.
@@ -1167,7 +1272,7 @@ test "outbox tenant-required migration preserves rows from the compatibility sch
     try std.testing.expect(row.step() == .done);
 }
 
-test "outbox bounded claim caps a multi-row batch at remaining capacity" {
+test "outbox bounded claim caps how many rows are claimed at a time" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var fixture = try TestDb.open(&tmp);
@@ -1180,8 +1285,49 @@ test "outbox bounded claim caps a multi-row batch at remaining capacity" {
     );
     const repository = Repository.init(fixture.db);
 
-    var first = try repository.claimReadyBounded(std.testing.allocator, "tenant-a", 0, 10, 10, 4);
+    var first = try repository.claimReadyBounded(std.testing.allocator, "tenant-a", 0, 10, 10, 2);
     defer first.deinit(std.testing.allocator);
-    try std.testing.expectEqual(@as(usize, 1), first.events.len);
+    try std.testing.expectEqual(@as(usize, 2), first.events.len);
     try std.testing.expectEqual(@as(usize, 3), try repository.queueDepth("tenant-a"));
+    // Both leases are held; the row that waits is not counted against them.
+    try std.testing.expectError(error.QueueLimitReached, repository.claimReadyBounded(std.testing.allocator, "tenant-a", 0, 10, 10, 2));
+    var second = try repository.claimReadyBounded(std.testing.allocator, "tenant-a", 0, 10, 10, 3);
+    defer second.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 1), second.events.len);
+}
+
+test "outbox claims come from one lane, and not from a busy one" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    try fixture.db.exec(
+        "INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES " ++
+            "('tenant-a', 'f1', 'function:f', 'x', 'a', X'01', 0, 0)," ++
+            "('tenant-a', 's1', 'stream:one', 'x', 'a', X'01', 0, 1)," ++
+            "('tenant-a', 'f2', 'function:f', 'x', 'a', X'01', 0, 2)," ++
+            "('tenant-a', 's2', 'stream:two', 'x', 'a', X'01', 0, 3);",
+    );
+    const repository = Repository.init(fixture.db);
+    var lanes: Repository.Lanes = .{
+        .lane_sql = "CASE WHEN destination LIKE 'stream:%' THEN 'stream:' ELSE destination END",
+        .batches = struct {
+            fn streams(lane: []const u8) bool {
+                return std.mem.eql(u8, lane, "stream:");
+            }
+        }.streams,
+    };
+    var one = try repository.claim(std.testing.allocator, "tenant-a", 0, 10, 10, null, lanes);
+    defer one.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("function:f", one.lane.?);
+    try std.testing.expectEqual(@as(usize, 1), one.events.len);
+    lanes.busy = &.{"function:f"};
+    var streams = try repository.claim(std.testing.allocator, "tenant-a", 0, 10, 10, null, lanes);
+    defer streams.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(usize, 2), streams.events.len);
+    try std.testing.expectEqualStrings("s2", streams.events[1].event_id);
+    lanes.busy = &.{ "stream:", "function:f" };
+    var none = try repository.claim(std.testing.allocator, "tenant-a", 0, 10, 10, null, lanes);
+    defer none.deinit(std.testing.allocator);
+    try std.testing.expect(none.lane == null and none.events.len == 0);
 }

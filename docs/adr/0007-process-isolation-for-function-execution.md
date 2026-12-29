@@ -111,6 +111,10 @@ the sandbox. Everything from the child is untrusted:
 Supervisor writes use `MSG_NOSIGNAL | MSG_DONTWAIT` with a poll deadline, so
 a dead or stalled child cannot block or signal the server.
 
+**Bytecode.** A child keeps the bytecode of the modules it compiled, at most
+16 MiB. A child serves one tenant only, so no tenant can reach the cache of
+another.
+
 **Deadlines.** The child enforces the invocation's CPU and wall-clock limits
 itself, as in thread mode. The supervisor's deadline covers the whole
 exchange, including host calls: the timeout plus `kill_grace` (1 s). When it

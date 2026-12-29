@@ -7,7 +7,8 @@
 //! plain data in and an `Outcome` out.
 //!
 //! Admission is bounded: `submit` rejects work when the queue is full, the
-//! tenant has too many invocations in flight, or the function has reached
+//! tenant has too many invocations in flight (unless the submitter bounds
+//! itself, `Job.exempt_from_tenant_limit`), or the function has reached
 //! its manifest concurrency.
 
 const std = @import("std");
@@ -15,6 +16,7 @@ const quickjs = @import("quickjs");
 const kvstore = @import("kvstore");
 const runtime = @import("runtime.zig");
 const sandbox = @import("sandbox.zig");
+const ModuleCache = @import("module_cache.zig").ModuleCache;
 
 pub const Isolation = enum {
     /// Run handlers on the worker thread, in the server process.
@@ -32,6 +34,9 @@ pub const Config = struct {
     max_open_stores: usize = 16,
     thread_stack_bytes: usize = 16 * 1024 * 1024,
     isolation: Isolation = .thread,
+    /// Compiled functions kept in memory; 0 compiles each invocation's
+    /// source. Sandbox processes have caches of their own.
+    module_cache_bytes: usize = 64 * 1024 * 1024,
     /// Used with `.process` isolation.
     sandbox: sandbox.Config = .{},
 };
@@ -49,6 +54,9 @@ pub const Job = struct {
     database_path: ?[]const u8 = null,
     /// Maximum queued plus running invocations of this function.
     concurrency_limit: usize = 4,
+    /// Not refused when the tenant is at `max_per_tenant`, and not counted
+    /// for it: for submitters that bound themselves, as the relay does.
+    exempt_from_tenant_limit: bool = false,
     on_complete: *const fn (job: *Job) void,
     user_data: ?*anyopaque = null,
     /// Set before `on_complete`; the submitter must `deinit` it.
@@ -82,6 +90,7 @@ pub const Pool = struct {
     threads: []std.Thread = &.{},
     /// In-flight counts keyed by tenant and by tenant/function.
     counts: std.StringHashMapUnmanaged(usize) = .empty,
+    module_cache: ModuleCache,
     submitted: std.atomic.Value(u64) = .init(0),
     rejected: std.atomic.Value(u64) = .init(0),
     succeeded: std.atomic.Value(u64) = .init(0),
@@ -93,7 +102,7 @@ pub const Pool = struct {
         if (config.workers == 0 or config.queue_capacity == 0 or config.max_per_tenant == 0 or config.max_open_stores == 0) return error.InvalidConfig;
         const self = try allocator.create(Pool);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .config = config, .io_backend = std.Io.Threaded.init(allocator, .{}) };
+        self.* = .{ .allocator = allocator, .config = config, .io_backend = std.Io.Threaded.init(allocator, .{}), .module_cache = ModuleCache.init(allocator, config.module_cache_bytes) };
         errdefer self.io_backend.deinit();
         self.threads = try allocator.alloc(std.Thread, config.workers);
         var started: usize = 0;
@@ -122,6 +131,7 @@ pub const Pool = struct {
         var keys = self.counts.keyIterator();
         while (keys.next()) |key| self.allocator.free(key.*);
         self.counts.deinit(self.allocator);
+        self.module_cache.deinit();
         self.allocator.free(self.threads);
         self.io_backend.deinit();
         self.allocator.destroy(self);
@@ -149,11 +159,11 @@ pub const Pool = struct {
         var function_buffer: [512]u8 = undefined;
         const tenant_key = countKey(&tenant_buffer, &.{ "t", context.tenant }) orelse return error.OutOfMemory;
         const function_key = countKey(&function_buffer, &.{ "f", context.tenant, context.function_name }) orelse return error.OutOfMemory;
-        if (self.count(tenant_key) >= self.config.max_per_tenant) return error.TenantBusy;
+        if (!job.exempt_from_tenant_limit and self.count(tenant_key) >= self.config.max_per_tenant) return error.TenantBusy;
         if (self.count(function_key) >= job.concurrency_limit) return error.FunctionBusy;
-        try self.increment(tenant_key);
+        if (!job.exempt_from_tenant_limit) try self.increment(tenant_key);
         self.increment(function_key) catch |err| {
-            self.decrement(tenant_key);
+            if (!job.exempt_from_tenant_limit) self.decrement(tenant_key);
             return err;
         };
         job.next = null;
@@ -214,7 +224,7 @@ pub const Pool = struct {
         var function_buffer: [512]u8 = undefined;
         self.mutex.lockUncancelable(self.io());
         defer self.mutex.unlock(self.io());
-        if (countKey(&tenant_buffer, &.{ "t", context.tenant })) |key| self.decrement(key);
+        if (!job.exempt_from_tenant_limit) if (countKey(&tenant_buffer, &.{ "t", context.tenant })) |key| self.decrement(key);
         if (countKey(&function_buffer, &.{ "f", context.tenant, context.function_name })) |key| self.decrement(key);
     }
 
@@ -264,6 +274,7 @@ pub const Pool = struct {
                 store.link_outbox_tenant = null;
             };
             if (supervisor) |value| break :blk value.invoke(request);
+            if (self.config.module_cache_bytes != 0) request.module_cache = &self.module_cache;
             break :blk runtime.invoke(self.allocator, request);
         };
         if (outcome.failure) |kind| {
@@ -409,10 +420,12 @@ test "admission rejects over the function, tenant, and queue limits" {
     try pool.submit(&jobs[2]);
     jobs[3].request.context.function_name = "third";
     try testing.expectError(error.TenantBusy, pool.submit(&jobs[3]));
+    jobs[3].exempt_from_tenant_limit = true;
+    try pool.submit(&jobs[3]);
     pool.deinit();
     stopped = true;
     // Every accepted job completed or was cancelled, exactly once.
-    try testing.expectEqual(@as(usize, 3), gate.done.load(.acquire));
+    try testing.expectEqual(@as(usize, 4), gate.done.load(.acquire));
     for (jobs[0..3]) |*job| job.outcome.?.deinit();
 }
 
