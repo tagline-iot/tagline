@@ -382,7 +382,7 @@ pub const AsyncStore = struct {
             self.releaseStorageAndDestroy();
             return error.Sqlite;
         };
-        while (self.startup.load(.acquire) == 0) std.Thread.yield() catch {};
+        while (self.startup.load(.acquire) == 0) yieldThread();
         if (self.startup.load(.acquire) == 2) {
             self.thread.join();
             const err = self.startup_error;
@@ -566,7 +566,7 @@ fn workerMain(self: *AsyncStore) void {
             const should_stop = self.stopping;
             unlock(&self.mutex);
             if (should_stop) break;
-            std.Thread.yield() catch {};
+            yieldThread();
             continue;
         }
         var item = self.queue[self.head];
@@ -681,6 +681,13 @@ fn batchBytes(operations: []const kvstore.BatchOperation) usize {
     return total;
 }
 
+/// Gives up the CPU while this thread waits for another. Linux's
+/// `sched_yield` cannot fail; where the system has no such call the wait
+/// only spins.
+fn yieldThread() void {
+    std.Thread.yield() catch {};
+}
+
 fn lock(mutex: *std.atomic.Mutex) void {
     while (!mutex.tryLock()) std.atomic.spinLoopHint();
 }
@@ -703,7 +710,7 @@ const Poster = struct {
         const self: *Poster = @ptrCast(@alignCast(context.?));
         if (self.hold_post.load(.acquire)) {
             self.post_entered.store(true, .release);
-            while (self.hold_post.load(.acquire)) std.Thread.yield() catch {};
+            while (self.hold_post.load(.acquire)) yieldThread();
         }
         while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
         defer self.mutex.unlock();
@@ -792,7 +799,7 @@ test "completion queue concurrently accepts posts and deinit releases undrained 
             var index: usize = 0;
             while (index < 8) : (index += 1) {
                 const completion = testCompletion(std.testing.allocator, QueueProbe.callback, self.probe);
-                while (!CompletionQueue.post(self.queue, completion)) std.Thread.yield() catch {};
+                while (!CompletionQueue.post(self.queue, completion)) yieldThread();
             }
         }
     };
@@ -804,7 +811,7 @@ test "completion queue concurrently accepts posts and deinit releases undrained 
     }
     while (probe.callbacks.load(.acquire) < 32) {
         queue.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     for (workers) |worker| worker.join();
     queue.drain();
@@ -885,7 +892,7 @@ test "completion queue integrates AsyncStore accepted and rejected delivery" {
     try store.submitPut("rejected", "value", QueueProbe.callback, &probe);
     while (probe.callbacks.load(.acquire) == 0) {
         store.drainDropped();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     queue.drain();
     store.drainDropped();
@@ -920,7 +927,7 @@ test "async worker copies requests and posts completions off the submit path" {
     try std.testing.expectEqual(@as(usize, 0), poster.callback_count.load(.monotonic));
     while (poster.callback_count.load(.monotonic) < 2) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     poster.drain();
     try std.testing.expectEqual(@as(usize, 2), poster.callback_count.load(.monotonic));
@@ -937,7 +944,7 @@ test "async worker rejects full and closed queues and drains on deinit" {
 
     poster.hold_post.store(true, .release);
     try store.submitPut("key", "value", Poster.callback, &poster);
-    while (!poster.post_entered.load(.acquire)) std.Thread.yield() catch {};
+    while (!poster.post_entered.load(.acquire)) yieldThread();
     try store.submitPut("key2", "value", Poster.callback, &poster);
     try std.testing.expectError(error.QueueFull, store.submitPut("key3", "value", Poster.callback, &poster));
     store.close();
@@ -960,13 +967,13 @@ test "async worker releases queued byte reservations after completion" {
     defer store.deinit();
 
     try store.submitPut("a", "123", Poster.callback, &poster);
-    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    while (!poster.hasCompletions()) yieldThread();
     try std.testing.expectError(error.QueuedBytesFull, store.submitPut("b", "12", Poster.callback, &poster));
     poster.drain();
     try store.submitPut("b", "12", Poster.callback, &poster);
     while (poster.callback_count.load(.monotonic) < 2) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
 }
 
@@ -986,7 +993,7 @@ test "async batch copies every operation payload" {
     value[0] = 'x';
     while (poster.callback_count.load(.monotonic) == 0) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     poster.drain();
     var check = try kvstore.Store.open(std.testing.allocator, path, &.{});
@@ -1017,7 +1024,7 @@ test "async worker reports operation errors exactly once" {
     try store.submitScan("prefix", null, 0, 0, error_callback, &saw_error);
     while (!saw_error) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
 }
 
@@ -1067,7 +1074,7 @@ test "async worker fault after dequeue is terminal and releases the request" {
     try store.submitPut("discarded", "value", Probe.callback, &probe);
     while (probe.calls == 0) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     poster.drain();
     try std.testing.expect(probe.saw_failure);
@@ -1112,7 +1119,7 @@ test "async worker continues after an operation error" {
     try store.submitPut("key", "value", Probe.callback, &probe);
     while (probe.calls < 2) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     poster.drain();
 
@@ -1176,7 +1183,7 @@ test "async completions deliver owned get and scan results on the host thread" {
     try store.submitScan("prefix", null, 4, 0, ResultProbe.callback, &probe);
     while (probe.calls < 5) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     poster.drain();
 
@@ -1221,7 +1228,7 @@ test "rejected host post closes the worker before accepting more work" {
     defer store.deinit();
 
     try store.submitPut("key", "value", Poster.callback, &poster);
-    while (poster.calls.load(.acquire) == 0) std.Thread.yield() catch {};
+    while (poster.calls.load(.acquire) == 0) yieldThread();
     try std.testing.expectError(error.Closed, store.submitGet("key", Poster.callback, &poster));
 }
 
@@ -1235,7 +1242,7 @@ test "rejected host post drains queued work without reopening admission" {
 
     try store.submitPut("first", "value", Poster.callback, &poster);
     try store.submitPut("second", "value", Poster.callback, &poster);
-    while (poster.calls.load(.acquire) == 0) std.Thread.yield() catch {};
+    while (poster.calls.load(.acquire) == 0) yieldThread();
     try std.testing.expectError(error.Closed, store.submitPut("third", "value", Poster.callback, &poster));
 
     store.deinit();
@@ -1266,14 +1273,14 @@ test "rejected host post releases its queued-byte reservation" {
         const dropped = store.dropped_count != 0;
         store.mutex.unlock();
         if (dropped) break;
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     while (true) {
         while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
         const reserved = store.queued_bytes;
         store.mutex.unlock();
         if (reserved == 5) break;
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     store.drainDropped();
     while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
@@ -1294,7 +1301,7 @@ test "cancelling an accepted completion releases bytes for later work" {
     defer store.deinit();
 
     try store.submitPut("k", "1234", Poster.callback, &poster);
-    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    while (!poster.hasCompletions()) yieldThread();
     while (!store.mutex.tryLock()) std.atomic.spinLoopHint();
     const reserved_before_cancel = store.queued_bytes;
     store.mutex.unlock();
@@ -1322,7 +1329,7 @@ test "deinit defers storage release until accepted completion is released" {
     var store = try AsyncStore.initWithLimits(std.testing.allocator, path, &.{}, Poster.post, &poster, 1, 5);
 
     try store.submitPut("k", "1234", Poster.callback, &poster);
-    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    while (!poster.hasCompletions()) yieldThread();
 
     store.deinit();
     try std.testing.expectEqual(@as(usize, 1), poster.completions.items.len);
@@ -1341,7 +1348,7 @@ test "batch payloads consume and release queued-byte reservations" {
     defer store.deinit();
 
     try store.submitBatch(&.{.{ .put = .{ .key = "a", .value = "12" } }}, Poster.callback, &poster);
-    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    while (!poster.hasCompletions()) yieldThread();
     try std.testing.expectError(
         error.QueuedBytesFull,
         store.submitBatch(&.{.{ .put = .{ .key = "ab", .value = "12" } }}, Poster.callback, &poster),
@@ -1350,7 +1357,7 @@ test "batch payloads consume and release queued-byte reservations" {
     try store.submitBatch(&.{.{ .put = .{ .key = "ab", .value = "1" } }}, Poster.callback, &poster);
     while (poster.callback_count.load(.monotonic) < 2) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
 }
 
@@ -1456,18 +1463,18 @@ test "async queued byte budgets are independent and reusable" {
 
     poster.hold_post.store(true, .release);
     try store.submitPutWithBudget("a", "x", Poster.callback, &poster, &tenant_a);
-    while (!poster.post_entered.load(.acquire)) std.Thread.yield() catch {};
+    while (!poster.post_entered.load(.acquire)) yieldThread();
     try std.testing.expectError(error.QueuedBytesFull, store.submitPutWithBudget("b", "x", Poster.callback, &poster, &tenant_a));
     try store.submitPutWithBudget("b", "x", Poster.callback, &poster, &tenant_b);
     poster.hold_post.store(false, .release);
     while (poster.callback_count.load(.monotonic) < 2) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
     try store.submitPutWithBudget("c", "x", Poster.callback, &poster, &tenant_a);
     while (poster.callback_count.load(.monotonic) < 3) {
         poster.drain();
-        std.Thread.yield() catch {};
+        yieldThread();
     }
 }
 

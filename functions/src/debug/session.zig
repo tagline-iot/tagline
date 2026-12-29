@@ -335,10 +335,17 @@ pub const Session = struct {
         defer self.setHeld(false);
 
         self.paused = .{ .depth = engine.stackDepth(ctx), .line = event.line, .script = script };
-        self.collectFrames(ctx, event) catch {};
-        self.sendPaused(reason, thrown) catch {};
+        // A pause the client is not told of would wait for a resume that
+        // never comes: without memory to describe it, the function runs on.
+        const announced = announce: {
+            self.collectFrames(ctx, event) catch break :announce false;
+            self.sendPaused(reason, thrown) catch break :announce false;
+            break :announce true;
+        };
         self.resume_requested = false;
-        while (!self.resume_requested and !self.disconnected) self.receiveOne();
+        if (announced) {
+            while (!self.resume_requested and !self.disconnected) self.receiveOne();
+        }
 
         if (self.paused) |*paused| {
             for (paused.frames.items) |frame| self.allocator.free(frame.function);
@@ -346,7 +353,7 @@ pub const Session = struct {
         }
         self.paused = null;
         self.releaseObjects();
-        if (!self.disconnected) self.sendEvent("Debugger.resumed", "{}");
+        if (announced and !self.disconnected) self.sendEvent("Debugger.resumed", "{}");
         if (self.clock) |clock| clock.@"resume"(clock.context, quickjs.monotonicNs() -| started);
         return if (self.disconnected) .abort else .@"continue";
     }
@@ -892,9 +899,13 @@ pub const Session = struct {
     /// A CDP `RemoteObject`. Objects are held and get an object id; with
     /// `by_value` a value that JSON can carry is sent as JSON instead.
     fn writeRemote(self: *Session, s: *std.json.Stringify, value: qjs.JSValue, by_value: bool) MethodError!void {
-        const ctx = self.ctx.?;
         try s.beginObject();
-        defer s.endObject() catch {};
+        try self.writeRemoteFields(s, value, by_value);
+        try s.endObject();
+    }
+
+    fn writeRemoteFields(self: *Session, s: *std.json.Stringify, value: qjs.JSValue, by_value: bool) MethodError!void {
+        const ctx = self.ctx.?;
         if (qjs.JS_IsUndefined(value) or qjs.JS_IsUninitialized(value)) {
             try s.objectField("type");
             return s.write("undefined");
