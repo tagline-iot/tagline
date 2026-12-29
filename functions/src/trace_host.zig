@@ -13,9 +13,12 @@ const Error = host_mod.Error;
 
 pub const TracingHost = struct {
     inner: Host,
-    /// Lines go here, flushed after each call. Write errors are ignored.
+    /// Lines go here, flushed after each call.
     out: *std.Io.Writer,
     started_ns: u64 = 0,
+    /// A trace line could not be written. The call itself goes on: tracing
+    /// must not change what the function sees. The runner reports it.
+    output_failed: bool = false,
 
     pub fn host(self: *TracingHost) Host {
         return .{ .ptr = self, .vtable = &vtable };
@@ -47,15 +50,21 @@ pub const TracingHost = struct {
 
     /// `[host] kv.get "user/1"`; the result follows from `done`.
     fn start(self: *TracingHost, comptime call: []const u8, comptime format: []const u8, args: anytype) void {
-        self.out.print("[host] " ++ call ++ " " ++ format, args) catch {};
+        self.out.print("[host] " ++ call ++ " " ++ format, args) catch {
+            self.output_failed = true;
+        };
         self.started_ns = quickjs.monotonicNs();
     }
 
     /// ` -> <result> (<ms> ms)` and the end of the line.
     fn done(self: *TracingHost, comptime format: []const u8, args: anytype) void {
         const us = (quickjs.monotonicNs() -| self.started_ns) / std.time.ns_per_us;
-        self.out.print(" -> " ++ format ++ " ({d}.{d:0>3} ms)\n", args ++ .{ us / 1000, us % 1000 }) catch {};
-        self.out.flush() catch {};
+        self.out.print(" -> " ++ format ++ " ({d}.{d:0>3} ms)\n", args ++ .{ us / 1000, us % 1000 }) catch {
+            self.output_failed = true;
+        };
+        self.out.flush() catch {
+            self.output_failed = true;
+        };
     }
 
     fn failed(self: *TracingHost, err: anyerror) void {
@@ -300,4 +309,30 @@ test "each host call is printed with its arguments and result size" {
     // Whatever the empty key does, the trace says it.
     const last = lines.next() orelse "";
     try testing.expect(last.len == 0 or std.mem.startsWith(u8, last, "[host] kv.put \"\""));
+}
+
+test "a trace line that cannot be written is recorded and the call goes on" {
+    const testing = std.testing;
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(testing.io, ".", testing.allocator);
+    defer testing.allocator.free(directory);
+    const path = try std.fs.path.join(testing.allocator, &.{ directory, "local.db" });
+    defer testing.allocator.free(path);
+    var store = try kvstore.Store.open(testing.allocator, path, &.{});
+    defer store.close();
+
+    var local = host_mod.LocalHost{ .allocator = testing.allocator, .store = &store, .tenant = "local", .function_name = "f", .grants = .{ .kv_read = true, .kv_write = true }, .limits = .{} };
+    defer local.finish();
+    // Too small for even the first line.
+    var buffer: [4]u8 = undefined;
+    var out: std.Io.Writer = .fixed(&buffer);
+    var tracing = TracingHost{ .inner = local.host(), .out = &out };
+    const traced = tracing.host();
+
+    try traced.kvPut("a", "1");
+    const value = (try traced.kvGet(testing.allocator, "a")).?;
+    defer testing.allocator.free(value);
+    try testing.expectEqualStrings("1", value);
+    try testing.expect(tracing.output_failed);
 }

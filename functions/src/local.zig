@@ -131,7 +131,10 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, options: *const Options, in
     defer supervisor.deinit();
     var outcome = if (options.isolate) supervisor.invoke(request) else functions.runtime.invoke(allocator, request);
     defer outcome.deinit();
-    if (options.trace) try printTotals(&trace_out.interface, outcome);
+    if (options.trace) {
+        if (tracing.output_failed) return error.WriteFailed;
+        try printTotals(&trace_out.interface, outcome);
+    }
     if (outcome.failure) |kind| {
         std.debug.print("{s}: {s}\n", .{ @tagName(kind), outcome.body });
         return 1;

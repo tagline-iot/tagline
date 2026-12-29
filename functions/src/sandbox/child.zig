@@ -57,7 +57,9 @@ pub fn selftest(args: []const [*:0]const u8) u8 {
     _ = confine.apply(parsed.options) catch return exit_confinement_failed;
     if (os.openReadOnly("/etc/hostname")) |_| return exit_open_allowed else |err| if (err != error.AccessDenied) return exit_open_allowed;
     if (os.openTcp()) |_| return exit_socket_allowed else |err| if (err != error.AccessDenied) return exit_socket_allowed;
-    _ = os.fork() catch {};
+    // The filter kills the process at `fork`: getting past it at all, with
+    // a child or with an error, is a failure.
+    _ = os.fork() catch return exit_fork_survived;
     return exit_fork_survived;
 }
 
@@ -225,12 +227,21 @@ const DebugLink = struct {
         return self.next(allocator);
     }
 
+    /// A hold change the supervisor never hears of ends the link, as a
+    /// failed `send` does: the debugger would show the wrong state.
     fn held(context: ?*anyopaque, value: bool) void {
         const self = of(context);
-        var w = protocol.Writer.init(self.allocator, .debug_hold) catch return;
+        self.sendHeld(value) catch {
+            self.closed = true;
+        };
+    }
+
+    fn sendHeld(self: *DebugLink, value: bool) channel_mod.Error!void {
+        if (self.closed) return error.Closed;
+        var w = try protocol.Writer.init(self.allocator, .debug_hold);
         defer w.deinit();
-        w.byte(@intFromBool(value)) catch return;
-        protocol.writeAll(socket_fd, w.frame()) catch {};
+        try w.byte(@intFromBool(value));
+        protocol.writeAll(socket_fd, w.frame()) catch return error.Closed;
     }
 };
 
@@ -394,9 +405,17 @@ pub const RemoteHost = struct {
         _ = try self.finish(&w);
     }
 
+    /// The host's rollback reports nothing, so a failure must not pass
+    /// unnoticed: a rollback that cannot be sent marks the host broken, as
+    /// `finish` does on a transport failure, and every later call fails
+    /// with HostUnavailable. A reply with an error status (no transaction
+    /// open) leaves nothing to undo.
     fn rollback(ptr: *anyopaque) void {
         const self = of(ptr);
-        var w = self.start(.rollback) catch return;
+        var w = self.start(.rollback) catch {
+            self.broken = true;
+            return;
+        };
         _ = self.finish(&w) catch {};
     }
 
