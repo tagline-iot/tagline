@@ -27,6 +27,8 @@ pub const os_socket = @import("os_socket.zig");
 
 pub const os_process = @import("os_process.zig");
 
+pub const fs = @import("fs.zig");
+
 pub const Error = error{
     AddressInUse,
     ConnectionClosed,
@@ -1079,6 +1081,7 @@ test {
     _ = @import("socket.zig");
     _ = @import("os_socket.zig");
     _ = @import("os_process.zig");
+    _ = @import("fs.zig");
 }
 
 test "randomBytes fills the buffer" {

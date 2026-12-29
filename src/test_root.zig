@@ -81,7 +81,6 @@ test {
     _ = @import("lib/actor/ask.zig");
     _ = @import("lib/actor/registry.zig");
     _ = @import("lib/actor/test/system_test.zig");
-    _ = @import("lib/fs.zig");
     _ = @import("lib/logger.zig");
     _ = @import("lib/time.zig");
     _ = @import("app.zig");

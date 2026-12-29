@@ -19,7 +19,7 @@ const std = @import("std");
 const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const unix = @import("unix.zig");
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 const gateway_snapshot = @import("lorawan").gateway_snapshot;
 
 pub const max_bytes = gateway_snapshot.max_snapshot_bytes;

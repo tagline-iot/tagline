@@ -5,7 +5,7 @@ const std = @import("std");
 const os = @import("uv").os_process;
 const Allocator = std.mem.Allocator;
 const Domain = @import("domain.zig");
-const fs = @import("../../lib/fs.zig");
+const fs = @import("uv").fs;
 const Result = @import("compat").Result;
 
 pub const max_entries = 4096;

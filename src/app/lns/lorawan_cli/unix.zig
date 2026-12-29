@@ -5,7 +5,7 @@
 const std = @import("std");
 const uv = @import("uv");
 const os = uv.os_process;
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 
 /// `Unix_error (code, function, arg)`; `arg` is borrowed.
 pub const Error = struct {

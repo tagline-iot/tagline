@@ -1,19 +1,21 @@
 //! File-system calls for code that needs what `std.Io.Dir` cannot give:
 //! the owner of a file, exact creation modes, `O_NOFOLLOW`/`O_EXCL`, and
-//! `fsync` on a directory. It is the only module that calls libc for
-//! files; everything else imports it instead of `std.c`.
+//! `fsync` on a directory. It is the only module that makes file-system
+//! system calls; everything else imports it as `uv.fs`.
 //!
-//! The calls block, so keep them off the libuv loop's hot path, as the
-//! callers' startup and worker code does. Paths are plain slices; they are
-//! copied into a NUL-terminated stack buffer per call. Descriptors are
+//! These are raw Linux system calls, not libc, as in `os_process`. They
+//! block, so keep them off the libuv loop's hot path, as the callers'
+//! startup and worker code does. Paths are plain slices; they are copied
+//! into a NUL-terminated stack buffer per call. Descriptors are
 //! close-on-exec, and `read`/`write`/`open` retry on `EINTR`.
 
 const std = @import("std");
 
-const c = std.c;
-const E = c.E;
+const linux = std.os.linux;
+const E = linux.E;
+const at_cwd = linux.AT.FDCWD;
 
-pub const Mode = c.mode_t;
+pub const Mode = linux.mode_t;
 
 pub const max_path_bytes = std.fs.max_path_bytes;
 
@@ -100,12 +102,22 @@ pub fn errnoOf(err: Error) E {
     };
 }
 
-fn lastError() Error {
-    return errnoError(@fromBackingInt(@as(u16, @intCast(c._errno().*))));
+/// The result of a system call: its value, or its errno as an `Error`.
+/// `EINTR` is `null`, for the callers that retry.
+fn result(rc: usize) Error!?usize {
+    return switch (linux.errno(rc)) {
+        .SUCCESS => rc,
+        .INTR => null,
+        else => |e| errnoError(e),
+    };
 }
 
-fn interrupted() bool {
-    return c._errno().* == @backingInt(E.INTR);
+/// A call that is not retried: `EINTR` is a failure like any other.
+fn once(rc: usize) Error!usize {
+    return switch (linux.errno(rc)) {
+        .SUCCESS => rc,
+        else => |e| errnoError(e),
+    };
 }
 
 const PathZ = struct {
@@ -128,11 +140,11 @@ pub const Stat = struct {
     size: u64,
 
     pub fn isDir(self: Stat) bool {
-        return self.mode & c.S.IFMT == c.S.IFDIR;
+        return self.mode & linux.S.IFMT == linux.S.IFDIR;
     }
 
     pub fn isReg(self: Stat) bool {
-        return self.mode & c.S.IFMT == c.S.IFREG;
+        return self.mode & linux.S.IFMT == linux.S.IFREG;
     }
 
     /// The permission and set-id bits (`mode & 0o7777`).
@@ -143,9 +155,9 @@ pub const Stat = struct {
 
 const statx_mask: std.os.linux.STATX = .{ .TYPE = true, .MODE = true, .NLINK = true, .UID = true, .SIZE = true };
 
-fn statxAt(dir_fd: c.fd_t, path: [*:0]const u8, flags: u32) Error!Stat {
-    var buf: std.os.linux.Statx = undefined;
-    if (c.statx(dir_fd, path, flags, statx_mask, &buf) != 0) return lastError();
+fn statxAt(dir_fd: linux.fd_t, path: [*:0]const u8, flags: u32) Error!Stat {
+    var buf: linux.Statx = undefined;
+    _ = try once(linux.statx(dir_fd, path, flags, statx_mask, &buf));
     return .{ .mode = buf.mode, .uid = buf.uid, .nlink = buf.nlink, .size = buf.size };
 }
 
@@ -158,7 +170,7 @@ pub const StatOptions = struct {
 pub fn stat(path: []const u8, options: StatOptions) Error!Stat {
     var z: PathZ = .{};
     const flags: u32 = if (options.follow_symlinks) 0 else std.os.linux.AT.SYMLINK_NOFOLLOW;
-    return statxAt(std.os.linux.AT.FDCWD, try z.of(path), flags);
+    return statxAt(at_cwd, try z.of(path), flags);
 }
 
 pub const Access = enum { read_only, write_only, read_write };
@@ -183,7 +195,7 @@ pub const OpenOptions = struct {
 pub fn open(path: []const u8, options: OpenOptions) Error!File {
     var z: PathZ = .{};
     const path_z = try z.of(path);
-    const flags: c.O = .{
+    const flags: linux.O = .{
         .ACCMODE = switch (options.access) {
             .read_only => .RDONLY,
             .write_only => .WRONLY,
@@ -199,31 +211,27 @@ pub fn open(path: []const u8, options: OpenOptions) Error!File {
         .CLOEXEC = true,
     };
     while (true) {
-        const fd = c.open(path_z, flags, options.mode);
-        if (fd >= 0) return .{ .fd = fd };
-        if (!interrupted()) return lastError();
+        if (try result(linux.openat(at_cwd, path_z, flags, options.mode))) |fd| return .{ .fd = @intCast(fd) };
     }
 }
 
 /// An open descriptor; release it with `close`.
 pub const File = struct {
-    fd: c.fd_t,
+    fd: linux.fd_t,
 
     pub fn close(self: File) void {
-        _ = c.close(self.fd);
+        _ = linux.close(self.fd);
     }
 
     /// `close`, reporting a failure (a write error the kernel deferred).
     pub fn closeChecked(self: File) Error!void {
-        if (c.close(self.fd) != 0) return lastError();
+        _ = try once(linux.close(self.fd));
     }
 
     /// One `read(2)`; 0 at end of file.
     pub fn read(self: File, buf: []u8) Error!usize {
         while (true) {
-            const n = c.read(self.fd, buf.ptr, buf.len);
-            if (n >= 0) return @intCast(n);
-            if (!interrupted()) return lastError();
+            if (try result(linux.read(self.fd, buf.ptr, buf.len))) |n| return n;
         }
     }
 
@@ -241,33 +249,29 @@ pub const File = struct {
     pub fn writeAll(self: File, bytes: []const u8) Error!void {
         var off: usize = 0;
         while (off < bytes.len) {
-            const n = c.write(self.fd, bytes[off..].ptr, bytes.len - off);
-            if (n < 0) {
-                if (interrupted()) continue;
-                return lastError();
-            }
+            const n = try result(linux.write(self.fd, bytes[off..].ptr, bytes.len - off)) orelse continue;
             if (n == 0) return error.InputOutput;
-            off += @intCast(n);
+            off += n;
         }
     }
 
     /// `fsync(2)`: data and metadata reach the disk.
     pub fn sync(self: File) Error!void {
-        if (c.fsync(self.fd) != 0) return lastError();
+        _ = try once(linux.fsync(self.fd));
     }
 
     /// `fchmod(2)`.
     pub fn chmod(self: File, mode: Mode) Error!void {
-        if (c.fchmod(self.fd, mode) != 0) return lastError();
+        _ = try once(linux.fchmod(self.fd, mode));
     }
 
     /// `fstat(2)`.
     pub fn stat(self: File) Error!Stat {
-        return statxAt(self.fd, "", std.os.linux.AT.EMPTY_PATH);
+        return statxAt(self.fd, "", linux.AT.EMPTY_PATH);
     }
 
     pub fn seekToStart(self: File) Error!void {
-        if (c.lseek(self.fd, 0, c.SEEK.SET) < 0) return lastError();
+        _ = try once(linux.lseek(self.fd, 0, linux.SEEK.SET));
     }
 };
 
@@ -282,39 +286,39 @@ pub fn readFile(path: []const u8, buf: []u8, options: OpenOptions) Error![]u8 {
 /// `mkdir(2)`; the mode is masked by the umask, so `chmod` it if exact.
 pub fn mkdir(path: []const u8, mode: Mode) Error!void {
     var z: PathZ = .{};
-    if (c.mkdir(try z.of(path), mode) != 0) return lastError();
+    _ = try once(linux.mkdirat(at_cwd, try z.of(path), mode));
 }
 
 /// `chmod(2)`; follows symlinks.
 pub fn chmod(path: []const u8, mode: Mode) Error!void {
     var z: PathZ = .{};
-    if (c.chmod(try z.of(path), mode) != 0) return lastError();
+    _ = try once(linux.fchmodat(at_cwd, try z.of(path), mode));
 }
 
 /// `unlink(2)`.
 pub fn unlink(path: []const u8) Error!void {
     var z: PathZ = .{};
-    if (c.unlink(try z.of(path)) != 0) return lastError();
+    _ = try once(linux.unlinkat(at_cwd, try z.of(path), 0));
 }
 
 /// `rmdir(2)`: the directory must be empty.
 pub fn rmdir(path: []const u8) Error!void {
     var z: PathZ = .{};
-    if (c.rmdir(try z.of(path)) != 0) return lastError();
+    _ = try once(linux.unlinkat(at_cwd, try z.of(path), linux.AT.REMOVEDIR));
 }
 
 /// `link(2)`: a hard link; `PathAlreadyExists` if `new_path` exists.
 pub fn link(existing: []const u8, new_path: []const u8) Error!void {
     var a: PathZ = .{};
     var b: PathZ = .{};
-    if (c.link(try a.of(existing), try b.of(new_path)) != 0) return lastError();
+    _ = try once(linux.linkat(at_cwd, try a.of(existing), at_cwd, try b.of(new_path), 0));
 }
 
 /// `rename(2)`: replaces `new_path` atomically.
 pub fn rename(old_path: []const u8, new_path: []const u8) Error!void {
     var a: PathZ = .{};
     var b: PathZ = .{};
-    if (c.rename(try a.of(old_path), try b.of(new_path)) != 0) return lastError();
+    _ = try once(linux.renameat(at_cwd, try a.of(old_path), at_cwd, try b.of(new_path)));
 }
 
 /// `fsync` on a directory, so that entries created, linked or renamed in
@@ -361,7 +365,7 @@ test "open creates a file with the requested mode, exclusively" {
     try testing.expectEqual(@as(u32, 0o600), st.permissions());
     try testing.expectEqual(@as(u32, 1), st.nlink);
     try testing.expectEqual(@as(u64, 7), st.size);
-    try testing.expectEqual(c.getuid(), st.uid);
+    try testing.expectEqual(linux.getuid(), st.uid);
 
     try testing.expectError(error.PathAlreadyExists, open(path, .{ .access = .write_only, .create = true, .exclusive = true }));
     var data: [16]u8 = undefined;
@@ -377,7 +381,7 @@ test "symlinks are refused when not followed" {
     const target = dir.path(&target_buf, "target");
     const link_path = dir.path(&link_buf, "link");
     (try open(target, .{ .access = .write_only, .create = true })).close();
-    try testing.expectEqual(@as(c_int, 0), c.symlink("target", link_path));
+    try testing.expectEqual(E.SUCCESS, linux.errno(linux.symlinkat("target", at_cwd, link_path)));
     try testing.expectError(error.SymLinkLoop, open(link_path, .{ .follow_symlinks = false }));
     try testing.expect(!(try stat(link_path, .{ .follow_symlinks = false })).isReg());
     try testing.expect((try stat(link_path, .{})).isReg());

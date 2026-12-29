@@ -630,7 +630,7 @@ pub fn dispatcher(limits: wire.Limits, handler: *Handler) Dispatcher {
 const testing = std.testing;
 const uv = @import("uv");
 const transport = @import("../../../lib/thrift/transport.zig");
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 const time_mod = @import("../../../lib/time.zig");
 const uv_runtime = @import("uv").runtime;
 const crypto = @import("lorawan").crypto;

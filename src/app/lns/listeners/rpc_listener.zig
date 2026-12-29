@@ -9,7 +9,7 @@ const Cli = @import("../cli/config.zig");
 const Server = @import("../rpc/server.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const uv = @import("uv");
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 
 const max_pem_bytes = 1_048_576;
 

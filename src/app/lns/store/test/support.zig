@@ -6,7 +6,7 @@ const testing = std.testing;
 const Db = @import("../../../../lib/db/lns_storage.zig").Db;
 const schema = @import("../schema.zig");
 const domain = @import("../../domain.zig");
-const fs = @import("../../../../lib/fs.zig");
+const fs = @import("uv").fs;
 
 /// OCaml `parse`: a fixture that must be valid.
 pub fn parse(result: anytype) @typeInfo(@TypeOf(result)).error_union.payload {

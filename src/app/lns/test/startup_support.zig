@@ -8,7 +8,7 @@ const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
 const paths = @import("lns_test_paths");
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 const uv = @import("uv");
 
 pub const tagline_exe: []const u8 = paths.tagline_exe;

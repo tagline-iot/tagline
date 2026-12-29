@@ -196,8 +196,8 @@ Thrift transport as the HTTP and MQTT listeners.
 
 ## Files
 
-[src/lib/fs.zig](src/lib/fs.zig) is the only code that calls libc for the
-file system. Use it, not `std.c`, to open, create, read, write, stat, chmod,
+`uv.fs` ([uv/src/fs.zig](uv/src/fs.zig)) is the only code that makes
+file-system system calls. Use it, not `std.c`, to open, create, read, write, stat, chmod,
 link, rename and remove files and directories. It covers what `std.Io.Dir`
 does not: the owner of a file, exact creation modes, refusing symlinks, and
 `fsync` on a directory. Errors are named Zig errors; `fs.errnoOf` gives the

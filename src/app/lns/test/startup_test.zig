@@ -9,7 +9,7 @@ const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const H = @import("startup_support.zig");
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 
 const Fixture = struct {
     arena_state: std.heap.ArenaAllocator,

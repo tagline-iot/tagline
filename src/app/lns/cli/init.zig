@@ -7,7 +7,7 @@ const Domain = @import("../domain.zig");
 const api_key = @import("../rpc/api_key.zig");
 const SecretHash = @import("../rpc/secret_hash.zig");
 const filename = @import("compat").filename;
-const fs = @import("../../../lib/fs.zig");
+const fs = @import("uv").fs;
 const Allocator = std.mem.Allocator;
 
 pub fn message(err: anyerror) []const u8 {
