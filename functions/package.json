@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "lint": "cd .. && ./functions/node_modules/.bin/eslint --config functions/eslint.config.js --ext .js,.mjs src/app/functions/templates functions/examples",
-    "format": "cd .. && ./functions/node_modules/.bin/prettier --config functions/.prettierrc.json --write src/app/functions/templates 'functions/examples/**/*.{js,mjs}'",
-    "format:check": "cd .. && ./functions/node_modules/.bin/prettier --config functions/.prettierrc.json --check src/app/functions/templates 'functions/examples/**/*.{js,mjs}'"
+    "lint": "cd .. && ./functions/node_modules/.bin/eslint --config functions/eslint.config.js --ext .js,.mjs src/app/functions/templates functions/examples sdk/js/src sdk/js/test",
+    "format": "cd .. && ./functions/node_modules/.bin/prettier --config functions/.prettierrc.json --write src/app/functions/templates 'functions/examples/**/*.{js,mjs}' 'sdk/js/{src,test}/*.{js,mjs}'",
+    "format:check": "cd .. && ./functions/node_modules/.bin/prettier --config functions/.prettierrc.json --check src/app/functions/templates 'functions/examples/**/*.{js,mjs}' 'sdk/js/{src,test}/*.{js,mjs}'"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

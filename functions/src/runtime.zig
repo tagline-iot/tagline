@@ -2123,6 +2123,21 @@ test "the native LNS RPC adapter binds the invoking tenant" {
     try testing.expect(capture.called);
 }
 
+test "the LNS SDK has the methods and enums of the IDL" {
+    var capture = RpcCapture{ .expected_tenant = "acme", .expected_service = "GatewayService", .expected_method = "listGateways" };
+    var request = testRequest(
+        \\import { Client, enums } from 'tagline:lns';
+        \\export async function handler() {
+        \\  const reply = await new Client().gateways.listGateways({ page: {} });
+        \\  return [reply.ok, enums.GatewayTransport.BASIC_STATION];
+        \\}
+    );
+    request.lns_rpc = .{ .context = &capture, .call = RpcCapture.call };
+    var outcome = invoke(testing.allocator, request);
+    try expectSuccess(&outcome, "[true,2]");
+    try testing.expect(capture.called);
+}
+
 test "the native OrchestratorService adapter is restricted to _default" {
     var denied = invoke(testing.allocator, testRequest(
         \\import { rpc } from 'tagline:lns/admin-rpc';

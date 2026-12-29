@@ -17,7 +17,8 @@ The Tagline API contract, shared by the network server and the SDKs.
 compiler and runtime of clients that use Apache's. The Zig code is generated
 by the `thrift` package of this repository.
 
-SDKs in other repositories keep a copy of the contract with a SHA-256
+The JavaScript SDK of this repository (`sdk/js`) reads these files when it is
+built. SDKs in other repositories keep a copy of the contract with a SHA-256
 manifest, usually in `vendor/tagline-idl/`. They write it with
 `scripts/sync-idl.sh pull SOURCE DEST`, where `SOURCE` is this directory, and
 check it with the copy of the script that comes along

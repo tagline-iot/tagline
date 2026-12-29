@@ -63,6 +63,11 @@ in `idl_files` in [build.zig](build.zig) and bind it with
 `Define(@import("thrift").wire, …)`, as
 [src/app/lns/rpc/common.zig](src/app/lns/rpc/common.zig) does.
 
+`sdk/js` is the JavaScript SDK of the contract, and the only source of the
+`tagline:lns` modules of functions. Its build generates `contract.js` from
+`idl/`; run `make tagline-sdk-js-test` after an IDL change. Its
+[README](sdk/js/README.md) lists the changes that need SDK code.
+
 To release `thrift`, set `.version` in `thrift/build.zig.zon`, commit, and run
 `make tagline-thrift-package`. It writes `output/thrift-<version>.tar.gz`,
 which `zig fetch` accepts from any URL. Never change `.name` or

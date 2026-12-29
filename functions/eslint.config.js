@@ -7,7 +7,11 @@ export default [
     },
     js.configs.recommended,
     {
-        files: ["src/app/functions/templates/**/*.js", "functions/examples/**/*.{js,mjs}"],
+        files: [
+            "src/app/functions/templates/**/*.js",
+            "functions/examples/**/*.{js,mjs}",
+            "sdk/js/{src,test}/*.{js,mjs}",
+        ],
         languageOptions: {
             ecmaVersion: "latest",
             sourceType: "module",

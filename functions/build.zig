@@ -1,4 +1,5 @@
 const std = @import("std");
+const sdk_build = @import("tagline_js_sdk");
 
 /// The built-in modules written in JavaScript, by import name, with their
 /// sources relative to this package. Add a module here only.
@@ -13,23 +14,37 @@ pub const builtin_modules = [_]struct { []const u8, []const u8 }{
     // mustache.js and marked, vendored unchanged; see their README.md files.
     .{ "tagline:mustache", "src/js/vendor/mustache/mustache.mjs" },
     .{ "tagline:marked", "src/js/vendor/marked/marked.esm.js" },
-    // Runtime-neutral Tagline LNS SDK, vendored from tagline-js-sdk.
-    .{ "tagline:lns", "src/js/vendor/tagline-sdk/index.js" },
-    .{ "tagline:lns/client", "src/js/vendor/tagline-sdk/client.js" },
-    .{ "tagline:lns/context", "src/js/vendor/tagline-sdk/context.js" },
-    .{ "tagline:lns/errors", "src/js/vendor/tagline-sdk/errors.js" },
-    .{ "tagline:lns/pagination", "src/js/vendor/tagline-sdk/pagination.js" },
-    .{ "tagline:lns/streaming", "src/js/vendor/tagline-sdk/streaming.js" },
-    .{ "tagline:sdk-admin", "src/js/vendor/tagline-sdk/admin.js" },
+};
+
+/// The built-in modules of the LNS SDK, by import name, with their files in
+/// the package of `sdk/js`. Add a module here only.
+const sdk_modules = [_]struct { []const u8, []const u8 }{
+    .{ "tagline:lns", "index.js" },
+    .{ "tagline:lns/client", "client.js" },
+    .{ "tagline:lns/context", "context.js" },
+    .{ "tagline:lns/contract", "contract.js" },
+    .{ "tagline:lns/errors", "errors.js" },
+    .{ "tagline:lns/pagination", "pagination.js" },
+    .{ "tagline:lns/streaming", "streaming.js" },
     // Platform admin SDK; the runtime restricts it to the reserved _default tenant.
-    .{ "tagline:lns-admin", "src/js/vendor/tagline-sdk/admin.js" },
+    .{ "tagline:lns-admin", "admin.js" },
+    .{ "tagline:lns-admin/contract", "admin-contract.js" },
+    .{ "tagline:sdk-admin", "admin.js" },
+};
+
+/// The SDK files whose place the runtime's own modules take.
+const sdk_host_modules = [_]struct { []const u8, []const u8 }{
+    .{ "tagline:crypto", "random.js" },
+    .{ "tagline:lns/rpc", "rpc.js" },
+    .{ "tagline:lns/admin-rpc", "admin-rpc.js" },
 };
 
 /// Compile the built-in modules to QuickJS bytecode with a tool built for
 /// this machine, and give `functions` the result as the `builtin_modules`
 /// import. `package` is this package's directory; `quickjs_host` is the
-/// quickjs package built for `b.graph.host`. The root build calls this too.
-pub fn addBuiltinModules(b: *std.Build, functions: *std.Build.Module, package: std.Build.LazyPath, quickjs_host: *std.Build.Dependency) void {
+/// quickjs package built for `b.graph.host`, and `sdk` the `sdk/js` package.
+/// The root build calls this too.
+pub fn addBuiltinModules(b: *std.Build, functions: *std.Build.Module, package: std.Build.LazyPath, quickjs_host: *std.Build.Dependency, sdk: *std.Build.Dependency) void {
     const tool = b.addExecutable(.{
         .name = "compile-modules",
         .root_module = b.createModule(.{
@@ -43,8 +58,14 @@ pub fn addBuiltinModules(b: *std.Build, functions: *std.Build.Module, package: s
     tool.root_module.linkLibrary(quickjs_host.artifact("quickjs"));
     const run = b.addRunArtifact(tool);
     const out_dir = run.addOutputDirectoryArg("builtin_modules");
+    // Built-in modules import each other by module name, not by file.
+    for (sdk_modules ++ sdk_host_modules) |module| run.addArg(b.fmt("--import=./{s}={s}", .{ module[1], module[0] }));
     for (builtin_modules) |module| {
         run.addPrefixedFileArg(b.fmt("{s}=", .{module[0]}), package.path(b, module[1]));
+    }
+    const sdk_files = sdk_build.modules(b, sdk);
+    for (sdk_modules) |module| {
+        run.addPrefixedFileArg(b.fmt("{s}=", .{module[0]}), sdk_files.path(b, module[1]));
     }
     functions.addImport("builtin_modules", b.createModule(.{ .root_source_file = out_dir.path(b, "modules.zig") }));
 }
@@ -72,7 +93,8 @@ pub fn build(b: *std.Build) void {
     functions.addImport("kvstore", kvstore);
     functions.addImport("os", os);
     const quickjs_host = b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe });
-    addBuiltinModules(b, functions, b.path("."), quickjs_host);
+    const sdk = b.dependency("tagline_js_sdk", .{});
+    addBuiltinModules(b, functions, b.path("."), quickjs_host, sdk);
 
     const cli = b.addExecutable(.{
         .name = "tagline-fn",
@@ -102,7 +124,7 @@ pub fn build(b: *std.Build) void {
     tests.root_module.addImport("quickjs", quickjs);
     tests.root_module.addImport("kvstore", kvstore);
     tests.root_module.addImport("os", os);
-    addBuiltinModules(b, tests.root_module, b.path("."), quickjs_host);
+    addBuiltinModules(b, tests.root_module, b.path("."), quickjs_host, sdk);
     tests.root_module.linkLibrary(quickjs_lib);
     tests.root_module.linkLibrary(sqlite_lib);
     // The sandbox tests execute tagline-fn, which hosts sandbox processes.

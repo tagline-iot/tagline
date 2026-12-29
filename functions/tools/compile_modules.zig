@@ -2,7 +2,10 @@
 //! (`tagline:http`, `tagline:crypto`, ...) to QuickJS bytecode, so an
 //! invocation that imports one reads bytecode instead of parsing source.
 //!
-//!     compile-modules <out-dir> <name>=<source.js>...
+//!     compile-modules <out-dir> [--import=<./file.js>=<name>]... <name>=<source.js>...
+//!
+//! `--import` replaces an import of a file with one of a module, for sources
+//! that import each other as files (the LNS SDK).
 //!
 //! Writes, for the n-th module, `<n>.qbc` (bytecode) and `<n>.js` (the
 //! source, which the runtime compiles if the bytecode cannot be read), and
@@ -27,8 +30,8 @@ pub fn main(init: std.process.Init) !u8 {
 
     const runtime = qjs.JS_NewRuntime() orelse return error.OutOfMemory;
     defer qjs.JS_FreeRuntime(runtime);
-    // Imports are resolved while a module compiles; any name will do here,
-    // because the module is only written out, never linked or run.
+    // Imports are resolved while a module compiles; any module name will do
+    // here, because the module is only written out, never linked or run.
     qjs.JS_SetModuleLoaderFunc(runtime, null, &placeholderModule, null);
     const context = qjs.JS_NewContext(runtime) orelse return error.OutOfMemory;
     defer qjs.JS_FreeContext(context);
@@ -42,13 +45,37 @@ pub fn main(init: std.process.Init) !u8 {
         \\
     );
 
+    const Import = struct { file: []const u8, module: []const u8 };
+    var imports: std.ArrayList(Import) = .empty;
+    defer imports.deinit(allocator);
+
     var index: usize = 0;
-    while (arguments.next()) |argument| : (index += 1) {
+    while (arguments.next()) |argument| {
+        if (std.mem.cutPrefix(u8, argument, "--import=")) |import| {
+            const file, const module = std.mem.cutScalar(u8, import, '=') orelse return usage();
+            // The first name wins: a file can be the source of two modules.
+            try imports.append(allocator, .{ .file = file, .module = module });
+            continue;
+        }
+        defer index += 1;
         const equals = std.mem.findScalar(u8, argument, '=') orelse return usage();
         const name = try allocator.dupeSentinel(u8, argument[0..equals], 0);
         defer allocator.free(name);
-        const source = try std.Io.Dir.cwd().readFileAllocOptions(io, argument[equals + 1 ..], allocator, .limited(4 * 1024 * 1024), .of(u8), 0);
+        const file_source = try std.Io.Dir.cwd().readFileAllocOptions(io, argument[equals + 1 ..], allocator, .limited(4 * 1024 * 1024), .of(u8), 0);
+        defer allocator.free(file_source);
+        var source = try allocator.dupeSentinel(u8, file_source, 0);
         defer allocator.free(source);
+        for (imports.items) |import| for ([_][]const u8{ "\"", "'" }) |quote| {
+            const from = try std.mem.concat(allocator, u8, &.{ " from ", quote, import.file, quote });
+            defer allocator.free(from);
+            const to = try std.mem.concat(allocator, u8, &.{ " from ", quote, import.module, quote });
+            defer allocator.free(to);
+            const replaced = try std.mem.replaceOwned(u8, allocator, source, from, to);
+            defer allocator.free(replaced);
+            const next = try allocator.dupeSentinel(u8, replaced, 0);
+            allocator.free(source);
+            source = next;
+        };
 
         // The module's name is its file name: stack traces say tagline:http:12.
         const compiled = qjs.JS_Eval(context, source.ptr, source.len, name.ptr, qjs.JS_EVAL_TYPE_MODULE | qjs.JS_EVAL_FLAG_COMPILE_ONLY);
@@ -72,6 +99,11 @@ pub fn main(init: std.process.Init) !u8 {
 }
 
 fn placeholderModule(context: ?*qjs.JSContext, name: [*c]const u8, _: ?*anyopaque) callconv(.c) ?*qjs.JSModuleDef {
+    // The runtime would look for a file among those of the function.
+    if (!std.mem.startsWith(u8, std.mem.span(name), "tagline:")) {
+        _ = qjs.JS_ThrowReferenceError(context, "a built-in module imports the file '%s', which has no --import", name);
+        return null;
+    }
     return qjs.JS_NewCModule(context, name, &emptyInit);
 }
 
@@ -89,6 +121,6 @@ fn fail(context: *qjs.JSContext, name: []const u8) u8 {
 }
 
 fn usage() u8 {
-    std.debug.print("usage: compile-modules <out-dir> <name>=<source.js>...\n", .{});
+    std.debug.print("usage: compile-modules <out-dir> [--import=<./file.js>=<name>]... <name>=<source.js>...\n", .{});
     return 2;
 }

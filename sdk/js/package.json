@@ -1,0 +1,12 @@
+{
+  "name": "@tagline/js-sdk",
+  "version": "0.2.0",
+  "description": "Runtime-neutral ES6 client for the Tagline LNS Thrift API",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.js",
+    "./admin": "./src/admin.js"
+  },
+  "files": ["src"],
+  "engines": { "node": ">=20" }
+}

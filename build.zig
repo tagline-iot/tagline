@@ -63,7 +63,7 @@ pub fn build(b: *std.Build) void {
     functions.addImport("kvstore", kvstore);
     functions.addImport("os", os);
     // Built-in JavaScript modules, precompiled to bytecode on this machine.
-    functions_build.addBuiltinModules(b, functions, b.path("functions"), b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe }));
+    functions_build.addBuiltinModules(b, functions, b.path("functions"), b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe }), b.dependency("tagline_js_sdk", .{}));
     const native = NativeDeps{
         .sqlite_lib = sqlite_lib,
         .quickjs_lib = quickjs_lib,

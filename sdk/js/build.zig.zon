@@ -1,0 +1,19 @@
+.{
+    .name = .tagline_js_sdk,
+    .version = "0.2.0",
+    .fingerprint = 0xae9ec9a569eab13,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .thrift = .{
+            .path = "../../thrift",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "package.json",
+        "README.md",
+        "src",
+        "tools",
+    },
+}

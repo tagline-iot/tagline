@@ -13,6 +13,9 @@
         .os = .{
             .path = "../os",
         },
+        .tagline_js_sdk = .{
+            .path = "../sdk/js",
+        },
     },
     .paths = .{
         "build.zig",
