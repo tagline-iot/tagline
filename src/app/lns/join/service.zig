@@ -687,7 +687,7 @@ const Env = struct {
     fn deinit(self: *Env) void {
         self.rt.close(null);
         self.loop.run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("join test: a handle is still open on the loop");
     }
 };
 
@@ -839,13 +839,13 @@ const Process = struct {
         const pid = os.fork() catch return error.Fork;
         if (pid == null) {
             if (quiet) {
-                // `dup2` clears close-on-exec on the copy.
+                // `dup2` clears close-on-exec on the copy. A child that cannot
+                // silence stderr is only noisier, so it runs anyway.
                 if (fs.open("/dev/null", .{ .access = .write_only })) |null_file| {
                     os.duplicateTo(null_file.fd, os.stderr) catch {};
                 } else |_| {}
             }
-            os.execve(argv[0].?, argv, os.environ()) catch {};
-            os.exitNow(127);
+            os.execve(argv[0].?, argv, os.environ()) catch os.exitNow(127);
         }
         return .{ .pid = pid.? };
     }
@@ -895,6 +895,7 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
     while (permissions(paths.socket) != 0o600) : (waited += 1) {
         if (process.exited()) return error.JoinServiceExitedBeforeBindingItsSocket;
         if (waited > 10_000) {
+            // A failed kill means the process already exited: wait reaps it.
             os.kill(process.pid, .KILL) catch {};
             _ = process.wait();
             return error.TestTimeout;
@@ -905,11 +906,12 @@ fn withServer(arena: Allocator, env: *Env, paths: *const Paths, body_ctx: anytyp
     const calls: Calls = .{ .arena = arena, .sync = .{ .env = env, .client = client } };
     const result = body(body_ctx, calls);
     // Leave the RPC connection open when sending SIGTERM.
-    os.kill(process.pid, .TERM) catch {};
+    const signalled = os.kill(process.pid, .TERM);
     const code = process.wait();
     client.destroy();
     env.settle();
     try result;
+    try signalled;
     try check("join service exits cleanly", code != null and code.? == 0);
     try check("SIGTERM removes the socket", permissions(paths.socket) == null);
 }

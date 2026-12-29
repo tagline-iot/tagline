@@ -246,7 +246,7 @@ const TransactionState = struct {
         if (self.closed) return;
         self.closed = true;
         if (self.tx) |*tx| {
-            tx.rollback() catch {};
+            tx.discard();
             self.tx = null;
         }
         self.maybeDestroy();
@@ -298,7 +298,7 @@ pub const TransactionRuntime = struct {
         state.event_bytes = 0;
         const object = qjs.JS_NewObjectClass(state.ctx, state.class_id);
         if (qjs.JS_IsException(object)) {
-            if (state.tx) |*tx| tx.rollback() catch {};
+            if (state.tx) |*tx| tx.discard();
             state.tx = null;
             return object;
         }
@@ -344,7 +344,7 @@ fn transactionFinalizer(_: ?*qjs.JSRuntime, value: qjs.JSValueConst) callconv(.c
     var class_id: qjs.JSClassID = 0;
     const pointer = qjs.JS_GetAnyOpaque(value, &class_id) orelse return;
     const state: *TransactionState = @ptrCast(@alignCast(pointer));
-    if (state.tx) |*tx| tx.rollback() catch {};
+    if (state.tx) |*tx| tx.discard();
     state.tx = null;
     if (state.object_refs != 0) state.object_refs -= 1;
     state.maybeDestroy();
@@ -381,7 +381,7 @@ fn validText(bytes: []const u8, max: usize) bool {
 /// transaction. This keeps the adapter's optional handle in sync with the
 /// core transaction, whose operation failures are terminal as well.
 fn transactionFailure(state: *TransactionState) void {
-    if (state.tx) |*tx| tx.rollback() catch {};
+    if (state.tx) |*tx| tx.discard();
     state.tx = null;
 }
 
@@ -1164,7 +1164,7 @@ const WorkerGate = struct {
             const released = self.released;
             self.mutex.unlock();
             if (released) return;
-            std.Thread.yield() catch {};
+            yieldToWorker();
         }
     }
 
@@ -1174,7 +1174,7 @@ const WorkerGate = struct {
             const entered = self.entered;
             self.mutex.unlock();
             if (entered) return;
-            std.Thread.yield() catch {};
+            yieldToWorker();
         }
     }
 
@@ -1258,10 +1258,16 @@ fn pump(ctx: *qjs.JSContext, poster: *TestPoster) void {
     }
 }
 
+/// Lets the store's worker thread run while a test waits for it. A failed
+/// `sched_yield` only makes the wait spin once more.
+fn yieldToWorker() void {
+    std.Thread.yield() catch {};
+}
+
 fn waitForPromise(ctx: *qjs.JSContext, poster: *TestPoster, promise: qjs.JSValue) void {
     while (qjs.JS_PromiseState(ctx, promise) == qjs.JS_PROMISE_PENDING) {
         pump(ctx, poster);
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     pump(ctx, poster);
 }
@@ -1290,7 +1296,7 @@ test "quickjs promises preserve JSON and Uint8Array values" {
     const bytes = try eval(ctx, "collection.put('bytes', new Uint8Array([0, 255, 7]))");
     while (qjs.JS_PromiseState(ctx, put_promise) == qjs.JS_PROMISE_PENDING or qjs.JS_PromiseState(ctx, bytes) == qjs.JS_PROMISE_PENDING) {
         pump(ctx, &poster);
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     qjs.JS_FreeValue(ctx, put_promise);
     qjs.JS_FreeValue(ctx, bytes);
@@ -1299,7 +1305,7 @@ test "quickjs promises preserve JSON and Uint8Array values" {
     const get_bytes = try eval(ctx, "collection.get('bytes')");
     while (qjs.JS_PromiseState(ctx, get_json) == qjs.JS_PROMISE_PENDING or qjs.JS_PromiseState(ctx, get_bytes) == qjs.JS_PROMISE_PENDING) {
         pump(ctx, &poster);
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     const json = qjs.JS_PromiseResult(ctx, get_json);
     const answer = qjs.JS_GetPropertyStr(ctx, json, "answer");
@@ -1345,7 +1351,7 @@ test "quickjs collection is capability scoped and close is GC safe" {
     qjs.JS_RunGC(runtime);
     binding.close();
     while (!poster.hasCompletions()) {
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     pump(ctx, &poster);
     const cleanup_global = qjs.JS_GetGlobalObject(ctx);
@@ -1425,7 +1431,7 @@ test "quickjs close settles queued and worker-in-flight operations" {
         const count = poster.completions.items.len;
         poster.mutex.unlock();
         if (count == 2) break;
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     pump(ctx, &poster);
     qjs.JS_FreeValue(ctx, in_flight);
@@ -1684,7 +1690,7 @@ test "quickjs failed host post rejects on owner thread" {
         const dropped = store.dropped_count != 0;
         store.mutex.unlock();
         if (dropped) break;
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, promise));
     store.drainDropped();
@@ -1723,7 +1729,7 @@ test "quickjs owner cancels posted completion and keeps deinit idempotent" {
         const ready = poster.completions.items.len != 0;
         poster.mutex.unlock();
         if (ready) break;
-        std.Thread.yield() catch {};
+        yieldToWorker();
     }
     try std.testing.expectEqual(@as(c_int, qjs.JS_PROMISE_PENDING), qjs.JS_PromiseState(ctx, promise));
     binding.close();
@@ -1763,7 +1769,7 @@ test "quickjs final completion releases accounting before state destruction" {
     qjs.JS_FreeValue(ctx, global);
 
     const promise = try eval(ctx, "collection.put('x', 1)");
-    while (!poster.hasCompletions()) std.Thread.yield() catch {};
+    while (!poster.hasCompletions()) yieldToWorker();
 
     // Drop both owner references before delivering the final completion. The
     // callback removes the pending entry and may therefore destroy State.

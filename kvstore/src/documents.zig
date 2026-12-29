@@ -221,7 +221,7 @@ pub const Write = struct {
 /// Apply one write in its own transaction.
 pub fn write(store: *Store, op: WriteOp, limits: Limits) Error!?Write {
     var tx = try store.beginTransaction();
-    errdefer tx.rollback() catch {};
+    errdefer tx.discard();
     const result = try writeIn(&tx, op, limits);
     try tx.commit();
     return result;
@@ -1835,7 +1835,7 @@ pub const PruneResult = struct {
 pub fn prune(store: *Store, retention: Retention, now_ms: i64) Error!PruneResult {
     if (retention.batch == 0) return error.InvalidLimit;
     var tx = try store.beginTransaction();
-    errdefer tx.rollback() catch {};
+    errdefer tx.discard();
     const conn = try tx.sqlConnection();
     const result = pruneIn(conn, retention, now_ms) catch |err| {
         tx.abort();
@@ -2269,7 +2269,7 @@ test "include: referenced documents beside the page, each once, dangling ids abs
     // Inside a transaction, includes see its writes.
     {
         var tx = try f.store.beginTransaction();
-        defer tx.rollback() catch {};
+        defer tx.discard();
         _ = try docs.writeIn(&tx, .{ .create = .{ .collection = "users", .id = "missing", .data = "{}" } }, default_limits);
         var in_tx = try docs.query(&f.store, testing.allocator, "posts", .{ .filters = &.{.{ .field = "n", .op = .eq, .value = .{ .integer = 3 } }}, .include = &.{.{ .field = "authorId", .from = "users" }} }, default_limits);
         defer in_tx.deinit();
@@ -2403,7 +2403,7 @@ test "links: restrict refuses to delete a referenced document, by string or arra
     defer arena.deinit();
     try testing.expectError(error.InvalidCollection, blk: {
         var tx = try f.store.beginTransaction();
-        defer tx.rollback() catch {};
+        defer tx.discard();
         break :blk docs.ensureLink(&tx, "posts", "x", "bad name", .restrict, default_limits);
     });
 }
@@ -2476,7 +2476,7 @@ test "links: schema version 4 keeps the links declared under version 3" {
 
 fn declare(f: *Fixture, collection: []const u8, field: []const u8, target: []const u8, on_delete: docs.OnDelete) !void {
     var tx = try f.store.beginTransaction();
-    errdefer tx.rollback() catch {};
+    errdefer tx.discard();
     try docs.ensureLink(&tx, collection, field, target, on_delete, default_limits);
     try tx.commit();
 }
@@ -2514,7 +2514,7 @@ fn exists(f: *Fixture, collection: []const u8, id: []const u8) !bool {
 
 fn runBatch(f: *Fixture, event: docs.LinkEvent, max_writes: usize) !docs.LinkBatch {
     var tx = try f.store.beginTransaction();
-    errdefer tx.rollback() catch {};
+    errdefer tx.discard();
     const batch = try docs.applyLinkActions(&tx, event, max_writes, default_limits);
     try tx.commit();
     return batch;

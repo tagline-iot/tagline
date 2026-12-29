@@ -1178,6 +1178,17 @@ pub const Transaction = struct {
         self.fail();
     }
 
+    /// Ends the transaction if it is still active, rolling its writes back;
+    /// nothing when it already ended (committed, rolled back, or consumed by
+    /// a failed operation). For cleanup paths, which must not fail: unlike
+    /// `rollback`, a second call is not an error.
+    pub fn discard(self: *Transaction) void {
+        // An ended handle must not touch the store: another transaction
+        // may be active on it by now.
+        if (!self.active) return;
+        self.fail();
+    }
+
     fn fail(self: *Transaction) void {
         if (self.active and self.store.transaction_active) self.store.rollbackWrite();
         self.active = false;
@@ -2043,6 +2054,36 @@ test "public transaction rollback and failed enqueue leave store reusable" {
     try std.testing.expectError(error.TransactionActive, store.beginTransaction());
     try active.rollback();
     store.close();
+}
+
+test "discard rolls back an active transaction and leaves an ended one alone" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try testDatabasePath(&tmp, "discard.db");
+    defer std.testing.allocator.free(path);
+
+    var store = try Store.open(std.testing.allocator, path, &.{});
+    defer store.close();
+
+    var discarded = try store.beginTransaction();
+    try discarded.putRaw("discarded", "value");
+    discarded.discard();
+    discarded.discard();
+    try std.testing.expect(!(try store.exists("discarded")));
+    try std.testing.expectError(error.TransactionClosed, discarded.commit());
+
+    var committed = try store.beginTransaction();
+    try committed.putRaw("committed", "value");
+    try committed.commit();
+    // A later transaction is active: discarding the ended handle must not
+    // end it.
+    var active = try store.beginTransaction();
+    committed.discard();
+    discarded.discard();
+    try active.putRaw("active", "value");
+    try active.commit();
+    try std.testing.expect(try store.exists("committed"));
+    try std.testing.expect(try store.exists("active"));
 }
 
 const PublicCommitFault = struct {
