@@ -154,8 +154,7 @@ pub const Supervisor = struct {
         self.process = null;
         defer self.allocator.free(process.tenant);
         os.close(process.fd);
-        os.kill(process.pid, .KILL) catch {};
-        return reap(process.pid);
+        return killAndReap(process.pid);
     }
 
     fn spawn(self: *Supervisor, tenant: []const u8, debugged: bool) SpawnError!Process {
@@ -164,8 +163,7 @@ pub const Supervisor = struct {
         const started = try launch(self.config, marker, debugged);
         errdefer {
             os.close(started.fd);
-            os.kill(started.pid, .KILL) catch {};
-            _ = reap(started.pid);
+            _ = killAndReap(started.pid);
         }
         const deadline = os.monotonicNs() +| self.config.startup_timeout_ns;
         const frame = protocol.readFrame(self.allocator, started.fd, deadline) catch return error.StartupFailed;
@@ -501,14 +499,22 @@ fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool)
         // The parent may ignore SIGPIPE, and an ignored signal stays
         // ignored across execve: give the sandbox the default.
         os.defaultBrokenPipe();
-        os.dieWithParent() catch {};
+        // A sandbox that could outlive its parent does not start.
+        os.dieWithParent() catch os.exitNow(127);
         if (os.parentPid() != parent) os.exitNow(127);
         os.closeFrom(child_mod.socket_fd + 1);
-        os.execve(config.executable.ptr, &argv, &envp) catch {};
-        os.exitNow(127);
+        os.execve(config.executable.ptr, &argv, &envp) catch os.exitNow(127);
     }
     parent_end_open = false;
     return .{ .pid = child.?, .fd = pair[0] };
+}
+
+/// Kills our child `pid` and reaps it: its wait status. `kill` on an
+/// unreaped child of ours cannot fail (even an exited one is a zombie
+/// until reaped), and `reap` reports what happened either way.
+fn killAndReap(pid: linux.pid_t) ?u32 {
+    os.kill(pid, .KILL) catch {};
+    return reap(pid);
 }
 
 fn reap(pid: linux.pid_t) ?u32 {

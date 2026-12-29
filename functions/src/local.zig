@@ -131,7 +131,7 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, options: *const Options, in
     defer supervisor.deinit();
     var outcome = if (options.isolate) supervisor.invoke(request) else functions.runtime.invoke(allocator, request);
     defer outcome.deinit();
-    if (options.trace) printTotals(&trace_out.interface, outcome);
+    if (options.trace) try printTotals(&trace_out.interface, outcome);
     if (outcome.failure) |kind| {
         std.debug.print("{s}: {s}\n", .{ @tagName(kind), outcome.body });
         return 1;
@@ -144,19 +144,19 @@ pub fn run(allocator: std.mem.Allocator, io: std.Io, options: *const Options, in
 }
 
 /// `[trace] ran 12.345 ms; host calls: kv 2 in 0.310 ms, passwords 1 in 139.000 ms`
-fn printTotals(w: *std.Io.Writer, outcome: functions.Outcome) void {
+fn printTotals(w: *std.Io.Writer, outcome: functions.Outcome) std.Io.Writer.Error!void {
     const us = outcome.duration_ns / std.time.ns_per_us;
-    w.print("[trace] ran {d}.{d:0>3} ms", .{ us / 1000, us % 1000 }) catch {};
+    try w.print("[trace] ran {d}.{d:0>3} ms", .{ us / 1000, us % 1000 });
     var first = true;
     for (std.enums.values(functions.host.CallKind)) |kind| {
         const calls = outcome.host_calls.calls[@backingInt(kind)];
         if (calls == 0) continue;
         const kind_us = outcome.host_calls.ns[@backingInt(kind)] / std.time.ns_per_us;
-        w.print("{s} {s} {d} in {d}.{d:0>3} ms", .{ if (first) "; host calls:" else ",", @tagName(kind), calls, kind_us / 1000, kind_us % 1000 }) catch {};
+        try w.print("{s} {s} {d} in {d}.{d:0>3} ms", .{ if (first) "; host calls:" else ",", @tagName(kind), calls, kind_us / 1000, kind_us % 1000 });
         first = false;
     }
-    w.writeAll("\n") catch {};
-    w.flush() catch {};
+    try w.writeAll("\n");
+    try w.flush();
 }
 
 fn fail(comptime format: []const u8, args: anytype) u8 {
