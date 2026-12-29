@@ -40,8 +40,6 @@ pub const App = struct {
         try database.exec("PRAGMA journal_mode = WAL;");
         try database.exec("PRAGMA synchronous = FULL;");
         try database.exec("PRAGMA foreign_keys = ON;");
-        // Keep lock waits bounded while allowing brief concurrent readers.
-        try database.exec("PRAGMA busy_timeout = 5000;");
     }
 
     pub fn deinit(self: *App) void {

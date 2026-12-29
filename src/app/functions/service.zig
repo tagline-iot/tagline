@@ -1345,7 +1345,6 @@ const TenantRuntime = struct {
         errdefer db.destroy();
         try db.exec("PRAGMA journal_mode = WAL;");
         try db.exec("PRAGMA synchronous = FULL;");
-        try db.exec("PRAGMA busy_timeout = 5000;");
         try db.exec(tenant_outbox_schema);
         try invocations_repo.ensureSchema(db);
         try workflow_runs.ensureSchema(db);

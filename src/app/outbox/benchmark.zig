@@ -200,7 +200,7 @@ fn writerMainWithFailure(context: WriterContext, failure_point: ?WriterFailurePo
         return;
     };
     defer database.destroy();
-    database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;") catch {
+    database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;") catch {
         _ = context.metrics.writer_errors.fetchAdd(1, .release);
         return;
     };
