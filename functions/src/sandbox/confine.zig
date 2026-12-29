@@ -39,11 +39,9 @@ pub const Report = struct {
 
 pub const Error = error{ ResourceLimit, Namespaces, NoNewPrivs, Seccomp };
 
-extern "c" fn tzset() void;
-
 pub fn apply(options: Options) Error!Report {
     // Load the time zone now; afterwards /etc/localtime cannot be opened.
-    tzset();
+    os.loadTimeZone();
 
     try setLimit(.AS, options.address_space_bytes);
     try setLimit(.CORE, 0);

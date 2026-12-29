@@ -214,7 +214,15 @@ pub fn errorMessage(errno: c_int) [:0]const u8 {
     return std.mem.span(strerror(errno));
 }
 
+/// Loads the local time zone into libc now (`tzset`), so later local-time
+/// conversions need no file: a sandbox calls it before it may no longer
+/// open /etc/localtime. libc: not for a child between `fork` and `execve`.
+pub fn loadTimeZone() void {
+    tzset();
+}
+
 extern "c" fn strerror(errnum: c_int) [*:0]const u8;
+extern "c" fn tzset() void;
 
 /// Closes every descriptor from `first` on.
 pub fn closeFrom(first: Descriptor) void {
@@ -431,6 +439,11 @@ test "flockExclusive excludes another open file description" {
     try testing.expectEqual(linux.E.AGAIN, linux.errno(linux.flock(other, std.posix.LOCK.EX | std.posix.LOCK.NB)));
     close(fd);
     try testing.expectEqual(linux.E.SUCCESS, linux.errno(linux.flock(other, std.posix.LOCK.EX | std.posix.LOCK.NB)));
+}
+
+test "loadTimeZone can be called again" {
+    loadTimeZone();
+    loadTimeZone();
 }
 
 test "errorMessage gives the system's text" {
