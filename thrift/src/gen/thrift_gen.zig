@@ -1,5 +1,4 @@
-//! Port of tools/thrift_gen/thrift_gen.ml: the IDL code generator and
-//! compatibility checker.
+//! The IDL code generator and compatibility checker.
 //!
 //!     thrift_gen zig --out DIR FILE.thrift ...
 //!     thrift_gen compat OLD_DIR NEW_DIR
@@ -48,7 +47,7 @@ const Loader = struct {
             const target = try std.fs.path.join(l.arena, &.{ std.fs.path.dirname(file) orelse ".", inc.value });
             const included = l.load(target) catch |e| switch (e) {
                 error.OutOfMemory => return error.OutOfMemory,
-                // Located at the include, as OCaml's Semantic diagnostic.
+                // Located at the include.
                 error.Reported => if (std.mem.startsWith(u8, l.message, "realpath ") or std.mem.startsWith(u8, l.message, "open "))
                     return l.fail("{s}:{d}:{d}: {s}", .{ inc.at.file, inc.at.line, inc.at.column, l.message })
                 else
@@ -222,15 +221,7 @@ pub fn main(init: std.process.Init) !u8 {
     return 1;
 }
 
-// PORT STATUS
-// source: tools/thrift_gen/thrift_gen.ml
-// status: complete
-// deviations: the `ocaml` command is `zig` (D7); output files are
-//   `<stem>.zig`; IO goes through std.Io with failures reported as
-//   "<operation> <path>: <error name>".
-
-// Port of test/thrift_gen/thrift_gen_test.ml against the generated Zig
-// fixture (sample.thrift + common.thrift, generated at build time), plus an
+// Tests against the generated Zig fixture (sample.thrift + common.thrift, generated at build time), plus an
 // in-process dispatcher/client exchange of the generated service.
 const testing = std.testing;
 const wire = @import("../wire.zig");
@@ -472,7 +463,7 @@ const MockCall = struct {
 const AsyncHandler = struct {
     const D = Example.AsyncDispatcher(AsyncHandler, MockCall);
     sync: Handler = .{},
-    /// `get` parks here (an OCaml handler suspending on a long-poll).
+    /// `get` parks here (a long-poll).
     parked: ?struct { reply: *D.get_reply, args: Example.get_args } = null,
 
     pub fn echo(_: *AsyncHandler, reply: *D.echo_reply, args: Example.echo_args) void {

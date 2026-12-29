@@ -1,5 +1,5 @@
 //! Shared access to the vendored wiretype/1 conformance vectors
-//! (tagline-idl/wiretype/vectors, copied under vectors/).
+//! (idl/wiretype/vectors, copied under vectors/).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;

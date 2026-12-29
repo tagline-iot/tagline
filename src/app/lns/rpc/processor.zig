@@ -127,7 +127,7 @@ pub fn Processor(comptime Call: type) type {
 }
 
 const unknownHandler: Rpc.Handler = .{ .ctx = undefined, .handle = struct {
-    fn handle(_: *const anyopaque, _: Allocator, _: []const u8, reader: *Wire.Reader, _: *Wire.Buffer) anyerror!@import("compat").Result(void, Wire.ApplicationException.Code) {
+    fn handle(_: *const anyopaque, _: Allocator, _: []const u8, reader: *Wire.Reader, _: *Wire.Buffer) anyerror!Wire.Result(void, Wire.ApplicationException.Code) {
         return .{ .err = Rpc.unknown(reader) };
     }
 }.handle };

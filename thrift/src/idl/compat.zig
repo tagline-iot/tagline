@@ -1,10 +1,9 @@
-//! Compare two validated snapshots of the Tagline IDL.
+//! Compare two validated snapshots of an IDL.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const ast = @import("ast.zig");
 const Resolver = @import("validate.zig").Resolver;
-const filename = @import("compat").filename;
 
 pub const Entry = struct { key: []const u8, document: *const ast.Document };
 
@@ -21,7 +20,7 @@ pub const Change = struct {
     at: ast.Location,
     message: []const u8,
 
-    /// `file:line:column: message` (OCaml `to_string`).
+    /// `file:line:column: message`.
     pub fn format(self: Change, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("{s}:{d}:{d}: {s}", .{ self.at.file, self.at.line, self.at.column, self.message });
     }
@@ -48,7 +47,7 @@ const Shape = union(enum) {
 const Expander = struct {
     arena: Allocator,
     schema: Schema,
-    /// document file → snapshot key (last entry wins, as OCaml `Paths.add`)
+    /// document file → snapshot key (last entry wins)
     paths: std.StringHashMapUnmanaged([]const u8),
 
     fn init(arena: Allocator, schema: Schema) Allocator.Error!Expander {
@@ -79,7 +78,7 @@ const Expander = struct {
                     const prefix = name[0..dot];
                     local = name[dot + 1 ..];
                     target = for (document.includes) |include| {
-                        const stem = filename.removeExtension(filename.basename(include.value));
+                        const stem = std.fs.path.stem(include.value);
                         if (std.mem.eql(u8, prefix, stem)) {
                             if (self.schema.resolve.resolve(document.file, include.value)) |found| break found;
                         }
@@ -245,8 +244,3 @@ pub fn check(arena: Allocator, old: Schema, new: Schema) Allocator.Error![]const
     }
     return c.changes.items;
 }
-
-// PORT STATUS
-// source: lib/thrift_idl/compat.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: Option.get / List.find on an unvalidated schema → @panic (OCaml raised); no OCaml test, exercised by the idl-compat tool port

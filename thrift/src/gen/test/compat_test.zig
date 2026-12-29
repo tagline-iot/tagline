@@ -1,4 +1,4 @@
-//! Port of test/thrift_gen/compat_test.sh: `thrift_gen compat` accepts
+//! `thrift_gen compat` accepts
 //! compatible snapshots and reports every breaking change, located.
 
 const std = @import("std");

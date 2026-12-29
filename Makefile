@@ -39,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-idl-gen tagline-idl-check tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
+.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-idl-gen tagline-idl-check tagline-thrift-example tagline-thrift-package tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
 
 cleanup:
 	@rm -rf \
@@ -182,7 +182,7 @@ tagline-host-test: tagline-host-check-deps
 		$(ZIG_BUILD) test -Doptimize=Debug \
 			$(if $(TAGLINE_TEST_FILTER),-Dtest-filter="$(TAGLINE_TEST_FILTER)")
 
-# Generate Zig code from the Thrift IDL in tagline-idl/. Every build does this
+# Generate Zig code from the Thrift IDL in idl/. Every build does this
 # too, in its cache; this writes the same code to output/idl for reading.
 tagline-idl-gen: tagline-host-check-deps
 	@cd "$(TAGLINE_DIR)" && \
@@ -191,7 +191,25 @@ tagline-idl-gen: tagline-host-check-deps
 		echo "Generated Zig code in $(OUTPUT_BASE)/idl"
 
 tagline-idl-check:
-	@$(MAKE) --no-print-directory -C "$(CURDIR)/tagline-idl" check
+	@$(MAKE) --no-print-directory -C "$(CURDIR)/idl" check
+
+# The example is a project of its own, so this checks that the thrift package
+# works for one that depends on it.
+tagline-thrift-example: tagline-host-check-deps
+	@mkdir -p .zig-local-cache .zig-global-cache/tmp
+	@cd "$(CURDIR)/thrift/examples/calculator" && env \
+		ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \
+		ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" \
+		zig build run
+
+# The committed thrift package as an archive that `zig fetch` accepts.
+THRIFT_VERSION = $(shell sed -n 's/.*\.version = "\(.*\)".*/\1/p' "$(CURDIR)/thrift/build.zig.zon")
+
+tagline-thrift-package:
+	@mkdir -p "$(OUTPUT_BASE)"
+	@git -C "$(CURDIR)" archive --format=tar.gz --prefix="thrift-$(THRIFT_VERSION)/" \
+		-o "$(OUTPUT_BASE)/thrift-$(THRIFT_VERSION).tar.gz" HEAD:thrift
+	@echo "$(OUTPUT_BASE)/thrift-$(THRIFT_VERSION).tar.gz"
 
 tagline-host-outbox-bench: tagline-host-check-deps
 	@cd "$(TAGLINE_DIR)" && \
@@ -200,13 +218,13 @@ tagline-host-outbox-bench: tagline-host-check-deps
 
 ci: tagline-host-ci
 
-tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-host-test
+tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-thrift-example tagline-host-test
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		env \
 			ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \
 			ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" \
-		zig fmt --check build.zig src uv os async lorawan compat argv thrift dbstore kvstore && \
+		zig fmt --check build.zig src uv os async lorawan compat argv thrift thrift-uv dbstore kvstore && \
 		$(ZIG_BUILD) -Doptimize=Debug && \
 		$(ZIG_BUILD) test -Doptimize=Debug
 

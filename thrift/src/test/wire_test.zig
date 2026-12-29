@@ -1,8 +1,8 @@
-//! Port of test/thrift_wire/thrift_wire_test.ml.
+//! Tests of the wire format against bytes from the Thrift specification.
 
 const std = @import("std");
 const testing = std.testing;
-const equal = @import("compat").equal.eql;
+const equal = @import("equal.zig").eql;
 const W = @import("../wire.zig");
 const Value = W.Value;
 const Buffer = W.Buffer;
@@ -355,7 +355,6 @@ fn exercise(arena: std.mem.Allocator, data: []const u8) !void {
 }
 
 test "test_fuzz" {
-    // Property kept, generator differs from OCaml's Random (semantic-gotchas.md).
     const seed = 0x54_48_52;
     var prng = std.Random.DefaultPrng.init(seed);
     const rng = prng.random();

@@ -1,0 +1,13 @@
+.{
+    .name = .calculator,
+    .version = "0.1.0",
+    .fingerprint = 0x247990c26e2b115e,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        // In your own project, `zig fetch --save` writes a URL and a hash here.
+        .thrift = .{
+            .path = "../..",
+        },
+    },
+    .paths = .{""},
+}

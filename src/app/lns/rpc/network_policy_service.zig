@@ -347,5 +347,5 @@ fn toNetworkPolicy(arena: Allocator, row: Store.Management.NetworkPolicies.Row) 
 }
 
 // PORT STATUS
-// source: tagline-idl/tagline/v1/network.thrift (NetworkPolicyService)
+// source: idl/tagline/v1/network.thrift (NetworkPolicyService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

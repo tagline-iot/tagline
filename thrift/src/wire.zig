@@ -3,20 +3,17 @@
 //! Wire layouts and IDs: Apache Thrift doc/specs/thrift-binary-protocol.md
 //! and doc/specs/thrift-rpc.md.
 //!
-//! Port conventions (docs/lns-port/PORTING.md §6–7):
-//! - Reads return `DecodeError!T`; on `error.Decode` the typed OCaml error is
-//!   in `Reader.failure`. Discard the reader after an error, as in the OCaml.
-//! - Strings read from a `Reader` borrow its input (BORROW_PARAM). `Value`
-//!   containers are allocated from a caller arena and are never freed
-//!   individually (ARENA_REQUEST).
-//! - Writers append to a `compat.Buffer` and fail only with OutOfMemory.
-//!   Byte, i16 and field-ID writers take `i8`/`i16`, so the OCaml
-//!   `Invalid_argument` range checks are enforced by the types.
+//! Conventions:
+//! - Reads return `DecodeError!T`; on `error.Decode` the details are in
+//!   `Reader.failure`. Discard the reader after an error.
+//! - Strings read from a `Reader` borrow its input. `Value` containers are
+//!   allocated from a caller arena and are never freed individually.
+//! - Writers append to a `Buffer` and fail only with `error.OutOfMemory`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-pub const Result = @import("compat").Result;
-pub const Buffer = @import("compat").buffer;
+pub const Result = @import("result.zig").Result;
+pub const Buffer = @import("buffer.zig");
 
 pub const WireType = enum {
     bool,
@@ -65,8 +62,8 @@ pub const WireType = enum {
     }
 };
 
-/// The untyped value AST. `byte`, `i16` and struct field IDs hold OCaml
-/// `int`s so that `writeValue` can report `invalid_integer` as the OCaml did.
+/// An untyped value. `byte`, `i16` and struct field IDs hold wider integers,
+/// so `writeValue` can report `invalid_integer`.
 pub const Value = union(enum) {
     bool: bool,
     byte: i64,
@@ -130,7 +127,7 @@ pub const Limits = struct {
     max_depth: usize,
 };
 
-/// Fails with `error.InvalidArgument` (OCaml `Invalid_argument`) for a frame
+/// Fails with `error.InvalidArgument` for a frame
 /// bound outside [1..16_384_000], a string bound above the frame bound, or a
 /// depth above 256. The depth cap bounds recursive decoding even with
 /// caller-supplied limits.
@@ -286,7 +283,7 @@ pub const Reader = struct {
         return .{ .key = key, .value = value, .count = try r.readCount() };
     }
 
-    /// `with_container`, split in two: call `try r.enter(); defer r.leave();`
+    /// Call `try r.enter(); defer r.leave();`
     /// once per struct, map, set or list, around its header and contents. An
     /// empty container counts as one level.
     pub fn enter(r: *Reader) DecodeError!void {
@@ -389,7 +386,7 @@ pub const Reader = struct {
     }
 };
 
-/// `reader ~limits input`.
+/// Shorthand for `Reader.init`.
 pub const reader = Reader.init;
 
 // ---------------------------------------------------------------- writers
@@ -418,7 +415,7 @@ pub fn writeDouble(b: *Buffer, value: f64) Allocator.Error!void {
     try writeI64(b, @bitCast(value));
 }
 
-/// Lengths must fit a nonnegative signed i32 (OCaml: `Invalid_argument`).
+/// Lengths must fit a nonnegative signed i32.
 fn writeLength(b: *Buffer, len: usize) Allocator.Error!void {
     if (len > 0x7fff_ffff) @panic("Thrift_wire: length outside i32");
     try writeI32(b, @intCast(len));
@@ -671,13 +668,13 @@ pub const Frame = struct {
     pub const Step = union(enum) {
         need_more,
         /// `payload` borrows the decoder's buffer and stays valid until the
-        /// next `feed` or `deinit` (BORROW_FIELD).
+        /// next `feed` or `deinit`.
         frame: struct { payload: []const u8, next_offset: usize },
     };
 
     const State = union(enum) { header, payload: usize, failed: Error };
 
-    /// The incremental frame decoder (OCaml `Frame.t`).
+    /// The incremental frame decoder.
     pub const Decoder = struct {
         limits: Limits,
         buffer: Buffer,
@@ -712,8 +709,7 @@ pub const Frame = struct {
         /// input. On `need_more` supply the next chunk at offset zero. On
         /// `frame` resume with the same chunk at `next_offset` if bytes
         /// remain. Payload bytes are buffered only after validating the full
-        /// length prefix. Errors are sticky. An out-of-bounds offset panics
-        /// (OCaml `Invalid_argument`).
+        /// length prefix. Errors are sticky. An out-of-bounds offset panics.
         pub fn feed(t: *Decoder, input: []const u8, offset: usize) Allocator.Error!Result(Step, Error) {
             if (offset > input.len) @panic("Thrift_wire.Frame.feed");
             if (t.handed_out) {
@@ -761,13 +757,13 @@ pub const Frame = struct {
 /// Pure request routing and envelope handling for generated RPC code.
 ///
 /// Replies are allocated with the `gpa` passed in and owned by the caller
-/// (in practice a per-call arena, ARENA_REQUEST).
+/// (in practice a per-call arena).
 pub const Rpc = struct {
     const Code = ApplicationException.Code;
 
     /// A dispatcher receives the wire message name and the complete unframed
     /// request. The returned reply is also unframed. Any error is a handler
-    /// failure (OCaml: an exception) for the transport to classify:
+    /// failure for the transport to classify:
     /// `error.Canceled` propagates, anything else answers `internal_error`.
     pub const Dispatch = struct {
         ctx: *const anyopaque,
@@ -854,8 +850,7 @@ pub const Rpc = struct {
     }
 
     /// A method handler: decode the arguments from `reader` and, on success,
-    /// write the reply struct into `body` (OCaml: return the deferred writer)
-    /// and return `.ok`; otherwise return the application error code.
+    /// write the reply struct into `body` and return `.ok`; otherwise return the application error code.
     pub const Handler = struct {
         ctx: *const anyopaque,
         handle: *const fn (ctx: *const anyopaque, gpa: Allocator, method: []const u8, reader: *Reader, body: *Buffer) anyerror!Result(void, Code),
@@ -881,7 +876,7 @@ pub const Rpc = struct {
         }
     }
 
-    /// `method_`: decode the full argument payload before calling a handler.
+    /// Decode the full argument payload before calling a handler.
     /// Returns null (the caller answers `protocol_error`) when decoding fails
     /// or bytes remain.
     pub fn decodeArgs(comptime Args: type, reader_: *Reader, arena: Allocator, decode: fn (*Reader, Allocator) ReadError!Args) Allocator.Error!?Args {
@@ -934,14 +929,15 @@ pub const Rpc = struct {
 
     // --- asynchronous dispatch ----------------------------------------------
     //
-    // OCaml handlers run in fibers and may suspend (a long-poll, a store
-    // call). Here the transport hands each request out as a `Call` and the
-    // handler completes it now or later. `Call` is the transport's in-flight
-    // request type (`thrift/transport.zig` `Call`); it must provide
-    // `arena: Allocator` (alive until the call completes), `name`,
-    // `request`, `reply(*Call, []const u8)` and `fail(*Call, anyerror)`.
-    // Cancellation belongs to the transport's `Call` (see its `cancel`): a
-    // handler whose call was cancelled must not complete it.
+    // For handlers that wait (a long-poll, a database call): the transport
+    // hands each request out as a `Call` and the handler completes it now or
+    // later. `Call` is the transport's in-flight request type. It has the
+    // fields `arena: Allocator` (alive until the call completes), `name`,
+    // `request` and `generation: u64`, which changes when a `Call` is reused,
+    // and the functions `reply(*Call, []const u8)`, `fail(*Call, anyerror)`,
+    // `replyFor` and `failFor`. The last two also take a generation and do
+    // nothing if it is no longer the current one, so a late completion cannot
+    // answer the wrong request. Cancellation belongs to the transport.
 
     /// An asynchronous dispatcher: `start` receives each request and
     /// completes its `Call` exactly once, now or later.
@@ -1011,8 +1007,8 @@ pub const Rpc = struct {
                 self.call.replyFor(self.generation, bytes);
             }
 
-            /// A handler failure (OCaml: an exception), classified by the
-            /// transport as for `Dispatch`.
+            /// A handler failure, classified by the transport as for
+            /// `Dispatch`.
             pub fn fail(self: Self, err: anyerror) void {
                 self.call.failFor(self.generation, err);
             }
@@ -1155,9 +1151,3 @@ pub const Rpc = struct {
         return decodeReply(T, Declared, Transport, gpa, lim, seqid, name, response, reply);
     }
 };
-
-// PORT STATUS
-// source: lib/thrift_wire/thrift_wire.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: reader errors via Reader.failure; Rpc closures → Dispatch/Handler structs and
-//       comptime duck-typed invoke; Rpc is exercised by the lns_rpc / thrift_eio ports

@@ -1,19 +1,17 @@
 //! Semantic checks for a parsed document and its reachable includes.
 //!
-//! The checker returns the first error it encounters, in the OCaml order:
-//! documents are visited in byte order of their file identity (OCaml
-//! `Map.Make (String)` bindings).
+//! The checker returns the first error it encounters.
+//! Documents are visited in byte order of their file identity.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("compat").Result;
+const Result = @import("../result.zig").Result;
 const ast = @import("ast.zig");
 const Diagnostic = @import("diagnostic.zig");
-const filename = @import("compat").filename;
 
 const Fail = error{Diagnostic} || Allocator.Error;
 
-/// `resolve ~from path` supplies an already parsed include relative to `from`.
+/// Supplies an already parsed include relative to `from`.
 pub const Resolver = struct {
     ctx: *const anyopaque,
     resolveFn: *const fn (ctx: *const anyopaque, from: []const u8, path: []const u8) ?*const ast.Document,
@@ -55,7 +53,7 @@ const Checker = struct {
         return error.Diagnostic;
     }
 
-    /// OCaml `index ~kind`: the first duplicate name in list order fails.
+    /// The first duplicate name in list order fails.
     fn index(c: *Checker, comptime kind: []const u8, comptime T: type, list: []const T, nameOf: fn (*const T) ast.Located([]const u8)) Fail!std.StringHashMapUnmanaged(*const T) {
         var names: std.StringHashMapUnmanaged(*const T) = .empty;
         for (list) |*item| {
@@ -86,7 +84,7 @@ const Checker = struct {
         var imports: std.StringHashMapUnmanaged([]const u8) = .empty;
         var children: std.ArrayList(Visit) = .empty;
         for (document.includes) |include| {
-            const alias = filename.removeExtension(filename.basename(include.value));
+            const alias = std.fs.path.stem(include.value);
             if (imports.contains(alias)) return c.fail(include.at, "duplicate include name '{s}'", .{alias});
             const included = c.resolver.resolve(document.file, include.value) orelse
                 return c.fail(include.at, "cannot resolve include '{s}'", .{include.value});
@@ -293,8 +291,3 @@ pub fn check(arena: Allocator, resolver: Resolver, root: *const ast.Document) Al
     };
     return .{ .ok = {} };
 }
-
-// PORT STATUS
-// source: lib/thrift_idl/validate.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: Map/Set/Hashtbl → arena hash maps; Map iteration order reproduced by sorting files

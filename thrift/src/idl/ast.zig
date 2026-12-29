@@ -1,8 +1,8 @@
-//! Source-located syntax of the Tagline IDL subset.
+//! Source-located syntax of the IDL subset.
 //!
 //! Lifetimes: identifiers and the file name borrow the parsed source and the
-//! `file` argument (BORROW_PARAM); lists, nested types and decoded string
-//! literals live in the parse arena (ARENA_REQUEST).
+//! `file` argument; lists, nested types and decoded string
+//! literals live in the parse arena.
 
 const std = @import("std");
 
@@ -16,7 +16,7 @@ pub const Location = struct {
         return a.line == b.line and a.column == b.column and std.mem.eql(u8, a.file, b.file);
     }
 
-    /// Hash-map context: OCaml `Hashtbl` keyed on a location.
+    /// Hash-map context for maps keyed by a location.
     pub const Context = struct {
         pub fn hash(_: Context, key: Location) u64 {
             var h = std.hash.Wyhash.init(0);
@@ -81,15 +81,10 @@ pub const Definition = struct {
 
 pub const Namespace = struct { scope: Located([]const u8), target: Located([]const u8) };
 
-/// OCaml `Ast.t`: one parsed IDL source.
+/// One parsed IDL source.
 pub const Document = struct {
     file: []const u8,
     namespaces: []const Namespace,
     includes: []const Located([]const u8),
     definitions: []const Definition,
 };
-
-// PORT STATUS
-// source: lib/thrift_idl/ast.ml (+ .mli)
-// todos: 0    confidence: high
-// note: field IDs typed i16 (the parser rejects other values before building a Field)

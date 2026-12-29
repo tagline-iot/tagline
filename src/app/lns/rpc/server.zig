@@ -7,7 +7,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const AsyncCore = @import("async");
 const uv = @import("uv");
-const Thrift = @import("thrift").transport;
+const Thrift = @import("thrift_uv");
 const Wire = @import("thrift").wire;
 const AuthLimit = @import("auth_limit.zig");
 

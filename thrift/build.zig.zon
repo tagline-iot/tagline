@@ -1,25 +1,14 @@
 .{
-    .name = .tagline_thrift,
+    .name = .thrift,
     .version = "0.1.0",
-    .fingerprint = 0xd8d217d022dfbe4d,
+    .fingerprint = 0x6acc3344f9fdc5b5,
     .minimum_zig_version = "0.17.1",
-    .dependencies = .{
-        .async = .{
-            .path = "../async",
-        },
-        .compat = .{
-            .path = "../compat",
-        },
-        .os = .{
-            .path = "../os",
-        },
-        .uv = .{
-            .path = "../uv",
-        },
-    },
+    .dependencies = .{},
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
+        "LICENSE",
+        "README.md",
     },
 }

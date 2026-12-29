@@ -2,12 +2,12 @@
 //!
 //! Field IDs and enum values must be explicit. A missing field qualifier is
 //! represented as `.default`. The subset allows `void` only as a method
-//! return type and excludes `oneway` methods and uses the scalar types
-//! supported by the project's Binary codec.
+//! return type, excludes `oneway` methods, and uses the scalar types of
+//! `wire.zig`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("compat").Result;
+const Result = @import("../result.zig").Result;
 const ast = @import("ast.zig");
 const Diagnostic = @import("diagnostic.zig");
 const Lexer = @import("lexer.zig");
@@ -361,8 +361,3 @@ pub fn parse(arena: Allocator, lim: Limits, file: []const u8, source: []const u8
     };
     return .{ .ok = doc };
 }
-
-// PORT STATUS
-// source: lib/thrift_idl/parser.ml (+ .mli)
-// todos: 0    confidence: high
-// note: diagnostic pattern (failure on the lexer); `accept` predicates → comptime matcher types

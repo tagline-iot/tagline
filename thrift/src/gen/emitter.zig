@@ -1,5 +1,4 @@
-//! Port of tools/thrift_gen/emitter.ml, emitting **Zig** (PORTING.md D7):
-//! Binary-protocol types, codecs and RPC services for a validated IDL
+//! Emits Zig source: Binary-protocol types, codecs and RPC services for a validated IDL
 //! document.
 //!
 //! One generated file per IDL file. It imports only `std` and exposes
@@ -12,8 +11,7 @@
 //! Generated shapes:
 //! - Lists and sets are slices; maps are slices of `tg.Entry(K, V)`.
 //!   Strings and binaries are `[]const u8`, copied into the decode arena.
-//! - Enums are non-exhaustive `enum(i32)`, so unknown numbers survive
-//!   (OCaml `Unknown of int`).
+//! - Enums are non-exhaustive `enum(i32)`, so unknown numbers survive.
 //! - Optional and unqualified fields are `?T = null`; for a struct or
 //!   exception type the field is `?*const T` (boxed, so records may recurse).
 //!   Required fields hold their value.
@@ -692,8 +690,8 @@ const Emitter = struct {
             \\
             \\            /// Unframed RPC clients over `transport.call(gpa, request)`, which
             \\            /// returns `Allocator.Error!tg.Result([]const u8, Transport)`. Reply
-            \\            /// values live in `gpa`: pass an arena. `multiplexed` (OCaml's
-            \\            /// default) prefixes the service name.
+            \\            /// values live in `gpa`: pass an arena. `multiplexed`
+            \\            /// prefixes the service name.
             \\            pub const {s} = struct {{
             \\
         , .{name});
@@ -796,7 +794,7 @@ const file_header =
     \\//!
     \\//! Thrift Binary types and codecs. `Define(wire, imports)` instantiates
     \\//! them over `thrift.wire`; `imports` maps each include alias
-    \\//! to its instantiated namespace. See thrift/src/gen/emitter.zig.
+    \\//! to its instantiated namespace.
     \\
     \\const std = @import("std");
     \\
@@ -953,16 +951,3 @@ pub fn emit(arena: Allocator, resolver: Resolver, doc: *const Ast.Document) Erro
     try w.writeAll(support);
     return out.written();
 }
-
-// PORT STATUS
-// source: tools/thrift_gen/emitter.ml (+ .mli)
-// status: complete
-// deviations: emits Zig (D7), not OCaml: one self-contained file per IDL
-//   exposing `Define(wire, imports)`; enums are non-exhaustive `enum(i32)`
-//   (duplicate numbers become alias decls); optional record-typed fields are
-//   boxed (`?*const T`); handlers are duck-typed `Dispatcher(H)` instead of
-//   a first-class module, plus `AsyncDispatcher(H, Call)` for handlers that
-//   complete later (OCaml handlers suspend in their fiber); the client takes a comptime `Transport` and any
-//   `transport` with `call(gpa, request)`; names keep their IDL spelling
-//   (keywords quoted with @"..."), with collisions resolved by `_N`
-//   suffixes as in OCaml's `reserve`.

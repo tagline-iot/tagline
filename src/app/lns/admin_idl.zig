@@ -1,6 +1,6 @@
 //! Zig stubs of the reconciler admin API, generated at build time by
 //! `thrift_gen zig` from the vendored contract
-//! (tagline-idl/tagline/admin/v1/orchestrator.thrift, D7).
+//! (idl/tagline/admin/v1/orchestrator.thrift).
 //!
 //! Port of the `admin_idl` library (lib/admin_idl/dune).
 

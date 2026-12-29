@@ -1,5 +1,6 @@
 const std = @import("std");
 const functions_build = @import("functions/build.zig");
+const thrift_build = @import("thrift");
 const uv_build = @import("uv");
 
 pub fn build(b: *std.Build) void {
@@ -33,10 +34,11 @@ pub fn build(b: *std.Build) void {
     // The command-line parser of the executables.
     const argv = b.dependency("argv", .{ .target = target, .optimize = optimize }).module("argv");
 
-    // The Thrift wire format and transport, and the generator that turns the
-    // contract in `tagline-idl` into Zig code.
-    const thrift_pkg = b.dependency("thrift", .{ .target = target, .optimize = optimize, .openssl = openssl });
+    // The Thrift wire format and code generator, and its libuv transport.
+    const thrift_pkg = b.dependency("thrift", .{ .target = target, .optimize = optimize });
     const thrift = thrift_pkg.module("thrift");
+    const thrift_uv_pkg = b.dependency("thrift_uv", .{ .target = target, .optimize = optimize, .openssl = openssl });
+    const thrift_uv = thrift_uv_pkg.module("thrift_uv");
 
     const kvstore = b.createModule(.{
         .root_source_file = b.path("kvstore/src/root.zig"),
@@ -73,6 +75,7 @@ pub fn build(b: *std.Build) void {
         .compat = compat,
         .argv = argv,
         .thrift = thrift,
+        .thrift_uv = thrift_uv,
         .kvstore = kvstore,
         .functions = functions,
     };
@@ -114,9 +117,9 @@ pub fn build(b: *std.Build) void {
     // Test-only OpenSSL fixtures for the Station transport tests.
     addTlsFixture(b, unit_tests.root_module, openssl);
 
-    // The Zig code of the API contract (tagline-idl), generated on every
+    // The Zig code of the API contract (idl/), generated on every
     // build; `idl-gen` also writes it out for reading.
-    const idl = generateIdl(b, thrift_pkg.artifact("thrift_gen"));
+    const idl = generateIdl(b, thrift_pkg);
     for ([_]*std.Build.Module{ exe.root_module, unit_tests.root_module }) |m| addIdlImports(b, m, idl);
     const idl_gen_step = b.step("idl-gen", "Generate Zig code from the Thrift IDL into <prefix>/idl");
     idl_gen_step.dependOn(&b.addInstallDirectory(.{
@@ -132,7 +135,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run LoRaWAN server unit tests");
     test_step.dependOn(&run_unit_tests.step);
     // The tests of the packages that hold code of this app.
-    for ([_]*std.Build.Module{ uv, os, async_pkg, lorawan, compat, argv, thrift_pkg.module("thrift_tests") }) |package| {
+    for ([_]*std.Build.Module{ uv, os, async_pkg, lorawan, compat, argv, thrift_pkg.module("thrift_tests"), thrift_uv_pkg.module("thrift_uv_tests") }) |package| {
         const package_tests = b.addTest(.{
             .root_module = package,
             .filters = if (test_filter) |filter| &.{filter} else &.{},
@@ -202,14 +205,11 @@ pub fn build(b: *std.Build) void {
     app_module.addImport("compat", compat);
     app_module.addImport("argv", argv);
     app_module.addImport("thrift", thrift);
+    app_module.addImport("thrift_uv", thrift_uv);
     acceptance_tests.root_module.addImport("app", app_module);
     const run_acceptance_tests = b.addRunArtifact(acceptance_tests);
     const acceptance_step = b.step("acceptance", "Run generated Gherkin acceptance tests");
     acceptance_step.dependOn(&run_acceptance_tests.step);
-
-    // The generated Example service for the Python interop oracle.
-    const thrift_interop_step = b.step("thrift-interop", "Build the thrift_gen interop server");
-    thrift_interop_step.dependOn(&b.addInstallArtifact(thrift_pkg.artifact("thrift_interop_server"), .{}).step);
 
     // bin/lns_join (D2): the private join service as its own process, so
     // AppKeys never enter the LNS address space.
@@ -252,7 +252,7 @@ pub fn build(b: *std.Build) void {
     outbox_benchmark_step.dependOn(&outbox_benchmark_run.step);
 }
 
-/// The files of the contract in `tagline-idl/tagline`, and the name under
+/// The files of the contract in `idl/tagline`, and the name under
 /// which the app imports the code generated from each.
 const idl_files = [_]struct { path: []const u8, import: []const u8 }{
     .{ .path = "admin/v1/orchestrator", .import = "admin_idl_orchestrator" },
@@ -267,14 +267,11 @@ const idl_files = [_]struct { path: []const u8, import: []const u8 }{
     .{ .path = "v1/traffic", .import = "lns_v1_traffic" },
 };
 
-/// Run the generator on the contract. The directory holds one `<name>.zig`
-/// per IDL file.
-fn generateIdl(b: *std.Build, thrift_gen: *std.Build.Step.Compile) std.Build.LazyPath {
-    const run = b.addRunArtifact(thrift_gen);
-    run.addArgs(&.{ "zig", "--out" });
-    const dir = run.addOutputDirectoryArg("idl");
-    for (idl_files) |file| run.addFileArg(b.path(b.fmt("tagline-idl/tagline/{s}.thrift", .{file.path})));
-    return dir;
+/// The code generated from the contract, one `<name>.zig` per IDL file.
+fn generateIdl(b: *std.Build, thrift: *std.Build.Dependency) std.Build.LazyPath {
+    var files: [idl_files.len]std.Build.LazyPath = undefined;
+    for (idl_files, &files) |file, *path| path.* = b.path(b.fmt("idl/tagline/{s}.thrift", .{file.path}));
+    return thrift_build.generate(b, thrift, &files);
 }
 
 fn addIdlImports(b: *std.Build, mod: *std.Build.Module, idl: std.Build.LazyPath) void {
@@ -294,6 +291,7 @@ const NativeDeps = struct {
     compat: *std.Build.Module,
     argv: *std.Build.Module,
     thrift: *std.Build.Module,
+    thrift_uv: *std.Build.Module,
     kvstore: *std.Build.Module,
     functions: *std.Build.Module,
 };
@@ -309,6 +307,7 @@ fn configureNativeDeps(compile: *std.Build.Step.Compile, native: NativeDeps) voi
     mod.addImport("compat", native.compat);
     mod.addImport("argv", native.argv);
     mod.addImport("thrift", native.thrift);
+    mod.addImport("thrift_uv", native.thrift_uv);
     mod.addImport("kvstore", native.kvstore);
     mod.addImport("functions", native.functions);
     mod.linkLibrary(native.sqlite_lib);

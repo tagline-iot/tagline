@@ -1,4 +1,4 @@
-namespace ocaml fixture
+namespace * fixture
 
 typedef i64 Identifier
 

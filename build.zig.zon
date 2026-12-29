@@ -16,6 +16,9 @@
         .thrift = .{
             .path = "thrift",
         },
+        .thrift_uv = .{
+            .path = "thrift-uv",
+        },
         .uv = .{
             .path = "uv",
         },

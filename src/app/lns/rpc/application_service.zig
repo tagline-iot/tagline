@@ -320,5 +320,5 @@ fn toApplication(arena: Allocator, row: Store.Management.Applications.Row) Alloc
 }
 
 // PORT STATUS
-// source: tagline-idl/tagline/v1/applications.thrift (ApplicationService)
+// source: idl/tagline/v1/applications.thrift (ApplicationService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

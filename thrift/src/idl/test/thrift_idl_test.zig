@@ -1,5 +1,4 @@
-//! Port of test/thrift_idl/thrift_idl_test.ml. Fixtures are copied verbatim
-//! from test/thrift_idl/fixtures and embedded.
+//! Parser and validator tests over the IDL files in fixtures/.
 
 const std = @import("std");
 const testing = std.testing;
@@ -8,7 +7,7 @@ const idl = @import("../../idl.zig");
 const Ast = idl.Ast;
 const Parser = idl.Parser;
 const Validate = idl.Validate;
-const Result = @import("compat").Result;
+const Result = @import("../../result.zig").Result;
 
 const fixture_names = [_][]const u8{
     "annotation",          "common",                "const",                "cpp_include",
@@ -45,7 +44,7 @@ fn requireOk(arena: Allocator, result: anytype) !@TypeOf(result.ok) {
     };
 }
 
-/// The OCaml test resolver: parses the fixture afresh on each call.
+/// Parses the fixture afresh on each call.
 const FixtureResolver = struct {
     arena: Allocator,
 
@@ -156,7 +155,7 @@ test "acceptance" {
         .{ "oneway", 13 },     .{ "void", 24 }, .{ "cpp_include", 1 },  .{ "cpp_type", 14 },
         .{ "uuid", 9 },        .{ "xsd", 10 },
     };
-    for (unsupported) |c| try checkFixture(arena, c[0], 1, c[1], "unsupported in the Tagline IDL subset (ADR-0006 §9.2)");
+    for (unsupported) |c| try checkFixture(arena, c[0], 1, c[1], "unsupported Thrift IDL feature");
 
     const errors = [_]struct { []const u8, u32, u32, []const u8 }{
         .{ "duplicate_definition", 2, 11, "duplicate definition name 'S'" },
@@ -213,7 +212,6 @@ test "limits" {
 }
 
 test "fuzz" {
-    // Property kept, generator differs from OCaml's Random (semantic-gotchas.md).
     const seed = 20261119;
     var prng = std.Random.DefaultPrng.init(seed);
     const rng = prng.random();

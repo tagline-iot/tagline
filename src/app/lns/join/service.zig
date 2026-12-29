@@ -629,7 +629,7 @@ pub fn dispatcher(limits: wire.Limits, handler: *Handler) Dispatcher {
 // handoff deadlines against an in-process dispatcher with a fixed clock.
 const testing = std.testing;
 const uv = @import("uv");
-const transport = @import("thrift").transport;
+const transport = @import("thrift_uv");
 const fs = @import("os").fs;
 const time_mod = @import("../../../lib/time.zig");
 const uv_runtime = @import("uv").runtime;

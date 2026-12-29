@@ -12,9 +12,9 @@ Keep protocol and business decisions out of `src/lib`. Lib owns resources
 and callbacks; application modules decide what a message means.
 
 Code that needs neither layer lives in packages at the repository root, each
-with its own `zig build test`: `lorawan`, `compat`, `argv`, `thrift`, `uv`,
-`os`, `async`, `dbstore`, `kvstore`, `quickjs` and `functions`. Import them by name, such as
-`@import("lorawan")`.
+with its own `zig build test`: `lorawan`, `compat`, `argv`, `thrift`,
+`thrift-uv`, `uv`, `os`, `async`, `dbstore`, `kvstore`, `quickjs` and
+`functions`. Import them by name, such as `@import("lorawan")`.
 
 `argv` is the command-line parser of the executables (a port of OCaml's
 Cmdliner): `tagline serve`, `tagline lns …`, `tagline lorawan …` and
@@ -43,14 +43,18 @@ caller needs data from the failure, such as the field that was invalid.
 
 ### Thrift and the API contract
 
-`tagline-idl/` is the API contract: Thrift IDL, its docs and the conformance
-vectors, with no code. Follow [tagline-idl/AGENTS.md](tagline-idl/AGENTS.md)
-when you change it, and run `make tagline-idl-check`.
+`idl/` is the API contract: Thrift IDL, its docs and the conformance vectors,
+with no code. Follow [idl/AGENTS.md](idl/AGENTS.md) when you change it, and run
+`make tagline-idl-check`.
 
-The `thrift` package holds everything Thrift that is not specific to tagline:
-`thrift.wire` (binary protocol and dispatch), `thrift.transport` (framed
-connections on `uv`), `thrift.idl` (the IDL parser) and the `thrift_gen` code
-generator. Services and handlers stay in `src/app/lns`.
+`thrift/` is a library that is published on its own: the wire format and RPC
+dispatch (`thrift.wire`), the IDL parser and the code generator. Keep it free
+of dependencies and of anything specific to tagline, and update its
+[README](thrift/README.md) with its API. `thrift-uv/` (`@import("thrift_uv")`)
+is its transport on `uv`. Services and handlers stay in `src/app/lns`.
+
+`wire.Result` is a different type from `compat.Result`. Code that hands a
+result to `thrift` or `thrift_uv` uses `wire.Result`.
 
 Every build generates the Zig code of the contract, so an IDL edit needs no
 extra step and generated code is never committed. `make tagline-idl-gen`
@@ -58,6 +62,11 @@ writes the same code to `output/idl` for reading. To add an IDL file, list it
 in `idl_files` in [build.zig](build.zig) and bind it with
 `Define(@import("thrift").wire, …)`, as
 [src/app/lns/rpc/common.zig](src/app/lns/rpc/common.zig) does.
+
+To release `thrift`, set `.version` in `thrift/build.zig.zon`, commit, and run
+`make tagline-thrift-package`. It writes `output/thrift-<version>.tar.gz`,
+which `zig fetch` accepts from any URL. Never change `.name` or
+`.fingerprint`: they identify the package.
 
 ## Database and migrations
 

@@ -369,5 +369,5 @@ fn toTenant(arena: Allocator, row: Store.Management.Tenants.Row) Allocator.Error
 }
 
 // PORT STATUS
-// source: tagline-idl/tagline/v1/tenancy.thrift (TenantService)
+// source: idl/tagline/v1/tenancy.thrift (TenantService)
 // note: original OCaml source was absent from this checkout; implemented against the contract and store management API.

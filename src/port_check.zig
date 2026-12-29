@@ -140,7 +140,7 @@ test {
     std.testing.refAllDecls(@import("lib/observability/metrics.zig"));
     std.testing.refAllDecls(@import("lib/observability/test/observability_test.zig"));
     std.testing.refAllDecls(@import("lib/observability/trace_context.zig"));
-    std.testing.refAllDecls(@import("thrift").transport);
+    std.testing.refAllDecls(@import("thrift_uv"));
     std.testing.refAllDecls(@import("thrift").wire);
     std.testing.refAllDecls(@import("lib/wiretype.zig"));
     std.testing.refAllDecls(@import("lib/wiretype/canonical.zig"));

@@ -7,9 +7,9 @@
 const std = @import("std");
 const uv = @import("uv");
 const core = @import("async");
-const transport = @import("thrift").transport;
+const transport = @import("thrift_uv");
 const wire = @import("thrift").wire;
-const Result = @import("compat").Result;
+const Result = wire.Result;
 const rpc_modules = @import("lns/rpc.zig");
 
 const GeneratedTransport = union(enum) { captured, exchange: transport.Error };

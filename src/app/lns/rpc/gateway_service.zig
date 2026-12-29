@@ -591,7 +591,7 @@ fn gatewayDependents(arena: Allocator, db: *Store.T, tenant: domain.TenantId, ga
 }
 
 // PORT STATUS
-// source: tagline-idl/tagline/v1/network.thrift (GatewayService)
+// source: idl/tagline/v1/network.thrift (GatewayService)
 // note: implemented from contract because original OCaml source is absent from this checkout.
 
 test "releasing the delete lease frees its call once" {

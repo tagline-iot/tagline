@@ -1,4 +1,4 @@
-//! IDL tokenizer (private to the library, as in the OCaml dune stanza).
+//! IDL tokenizer, private to the parser.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -171,8 +171,3 @@ pub fn next(t: *Lexer) Fail!LocatedToken {
     t.advance(c);
     return .{ .at = at, .value = .{ .symbol = c } };
 }
-
-// PORT STATUS
-// source: lib/thrift_idl/lexer.ml (+ .mli)
-// todos: 0    confidence: high
-// note: diagnostic pattern (Lexer.failure); literals decoded into the parse arena

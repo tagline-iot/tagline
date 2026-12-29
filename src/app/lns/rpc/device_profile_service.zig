@@ -373,5 +373,5 @@ fn toDeviceProfile(arena: Allocator, row: Store.Management.DeviceProfiles.Row) A
 }
 
 // PORT STATUS
-// source: tagline-idl/tagline/v1/devices.thrift (DeviceProfileService)
+// source: idl/tagline/v1/devices.thrift (DeviceProfileService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

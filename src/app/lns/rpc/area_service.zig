@@ -48,5 +48,5 @@ pub const Handler = struct {
 };
 
 // PORT STATUS
-// source: tagline-idl/tagline/v1/network.thrift (AreaService)
+// source: idl/tagline/v1/network.thrift (AreaService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

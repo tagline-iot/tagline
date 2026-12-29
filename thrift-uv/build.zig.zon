@@ -1,0 +1,25 @@
+.{
+    .name = .tagline_thrift_uv,
+    .version = "0.1.0",
+    .fingerprint = 0x9358eba3cbcc8223,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .async = .{
+            .path = "../async",
+        },
+        .os = .{
+            .path = "../os",
+        },
+        .thrift = .{
+            .path = "../thrift",
+        },
+        .uv = .{
+            .path = "../uv",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+    },
+}

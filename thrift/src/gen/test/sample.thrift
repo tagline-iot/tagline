@@ -1,5 +1,5 @@
 // Every supported value shape
-namespace ocaml fixture
+namespace * fixture
 include "common.thrift"
 
 typedef map<common.State, list<binary>> Payloads
