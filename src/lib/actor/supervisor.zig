@@ -917,7 +917,7 @@ test "actor supervisor restart fresh state" {
     const c = try env.start(&impl, default_restart, "counter", null);
     const r1 = c.ref();
     try testing.expect(c.generation() == 1 and r1.generation == 1);
-    for (0..3) |_| r1.send(.incr) catch {};
+    for (0..3) |_| try r1.send(.incr);
     try testing.expectEqual(@as(?i64, 1003), env.get(r1));
     try r1.send(.crash);
     env.loop.settle();
@@ -936,7 +936,7 @@ test "actor supervisor restart fresh state" {
     const s0 = impl.stops()[0];
     try testing.expect(s0.generation == 1 and s0.state.? == 1003 and s0.reason.crashed == error.Boom);
     // A second failure backs off exponentially.
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     try testing.expect(env.loop.tryAdvance());
     try testing.expect(near(env.loop.seconds(), 0.3));
     try testing.expectEqual(@as(u64, 3), c.generation());
@@ -956,7 +956,7 @@ test "actor supervisor stale reference" {
     defer impl.deinit();
     const c = try env.start(&impl, default_restart, "stale", &dl);
     const old = c.ref();
-    old.send(.crash) catch {};
+    try old.send(.crash);
     try testing.expect(env.loop.tryAdvance());
     const fresh = c.ref();
     try testing.expect(fresh.generation == 2 and old.generation == 1);
@@ -1000,13 +1000,13 @@ test "actor supervisor limit stop" {
     defer simpl.deinit();
     const c = try env.start(&impl, restartConfig(2, .stop, .transient), "flaky", null);
     const sibling = try env.start(&simpl, default_restart, "sibling", null);
-    sibling.ref().send(.incr) catch {};
+    try sibling.ref().send(.incr);
     for (0..2) |_| {
-        c.ref().send(.crash) catch {};
+        try c.ref().send(.crash);
         try testing.expect(env.loop.tryAdvance());
     }
     try testing.expect(c.restarts() == 2 and c.generation() == 3);
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     env.loop.settle();
     try testing.expectEqual(error.Boom, c.exitReason().?.crashed);
     try testing.expectEqual(error.Boom, c.lifecycle().failed);
@@ -1032,9 +1032,9 @@ test "actor supervisor limit escalate" {
     defer simpl.deinit();
     const c = try env.start(&impl, restartConfig(1, .escalate, .transient), "flaky", null);
     const sibling = try env.start(&simpl, default_restart, "sibling", null);
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     try testing.expect(env.loop.tryAdvance());
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     env.loop.settle();
     try testing.expectEqual(@as(usize, 1), esc.notices.items.len);
     const n = esc.notices.items[0];
@@ -1059,7 +1059,7 @@ test "actor supervisor escalate strategy" {
     var config = S.default_config;
     config.strategy = .escalate;
     const c = try env.start(&impl, config, "escalator", null);
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     env.loop.settle();
     try testing.expect(env.sup.outcome().? == .escalated and c.restarts() == 0);
 }
@@ -1083,7 +1083,7 @@ test "actor supervisor scope cancellation" {
     var notices: NoticeLog = .{};
     defer notices.seen.deinit(testing.allocator);
     try c.watch(&notices.watcher);
-    c.ref().send(.incr) catch {};
+    try c.ref().send(.incr);
     env.loop.settle();
     env.loop.scope.fail(error.StopTest);
     env.loop.settle();
@@ -1105,7 +1105,7 @@ test "actor supervisor cancel during backoff" {
     var impl: Counter = .{};
     defer impl.deinit();
     const c = try env.start(&impl, default_restart, "backoff", null);
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     env.loop.settle();
     try testing.expect(c.lifecycle() == .restarting);
     env.loop.scope.fail(error.StopTest);
@@ -1130,10 +1130,10 @@ test "actor supervisor siblings untouched" {
     defer wc.seen.deinit(testing.allocator);
     try a.watch(&wa.watcher);
     try c.watch(&wc.watcher);
-    a.ref().send(.incr) catch {};
-    c.ref().send(.incr) catch {};
-    c.ref().send(.incr) catch {};
-    b.ref().send(.crash) catch {};
+    try a.ref().send(.incr);
+    try c.ref().send(.incr);
+    try c.ref().send(.incr);
+    try b.ref().send(.crash);
     try testing.expect(env.loop.tryAdvance());
     try testing.expectEqual(@as(u64, 2), b.generation());
     try testing.expect(a.generation() == 1 and env.get(a.ref()).? == 1);
@@ -1155,7 +1155,7 @@ test "actor supervisor resume" {
     config.strategy = .@"resume";
     const c = try env.start(&impl, config, "resumer", null);
     const r = c.ref();
-    for ([_]Message{ .incr, .incr, .crash, .incr }) |m| r.send(m) catch {};
+    for ([_]Message{ .incr, .incr, .crash, .incr }) |m| try r.send(m);
     try testing.expectEqual(@as(?i64, 3), env.get(r));
     try testing.expect(c.generation() == 1 and impl.inits == 1);
     try r.send(.incr);
@@ -1177,9 +1177,9 @@ test "actor supervisor policies" {
     const perm = try env.start(&impls[0], restartConfig(5, .escalate, .permanent), "perm", null);
     const trans = try env.start(&impls[1], default_restart, "trans", null);
     const temp = try env.start(&impls[2], restartConfig(5, .escalate, .temporary), "temp", null);
-    perm.ref().send(.finish) catch {};
-    trans.ref().send(.finish) catch {};
-    temp.ref().send(.crash) catch {};
+    try perm.ref().send(.finish);
+    try trans.ref().send(.finish);
+    try temp.ref().send(.crash);
     try testing.expect(env.loop.tryAdvance());
     try testing.expectEqual(@as(u64, 2), perm.generation());
     try testing.expect(trans.exitReason().?.isNormal("finished"));
@@ -1197,7 +1197,7 @@ test "actor supervisor stop child during backoff" {
     var impl: Counter = .{};
     defer impl.deinit();
     const c = try env.start(&impl, default_restart, "c", null);
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     env.loop.settle();
     try testing.expect(c.lifecycle() == .restarting);
     c.stopChild(null);
@@ -1250,9 +1250,9 @@ test "actor supervisor watch per incarnation" {
     try c.watch(&w2.watcher);
     w2.watcher.unwatch();
     w2.watcher.unwatch();
-    c.ref().send(.crash) catch {};
+    try c.ref().send(.crash);
     try testing.expect(env.loop.tryAdvance());
-    c.ref().send(.finish) catch {};
+    try c.ref().send(.finish);
     env.loop.settle();
     try testing.expectEqual(@as(usize, 2), w.seen.items.len);
     try testing.expect(w.seen.items[0].generation == 1 and w.seen.items[0].reason.crashed == error.Boom);
@@ -1340,8 +1340,8 @@ test "actor timer no stale timer after restart" {
     try testing.expectEqual(@as(usize, 1), impl.ticks.items.len);
     try testing.expectEqualStrings("g1", impl.ticks.items[0].label);
     // Stall, queue a crash, and let the next g1 tick land behind it.
-    r1.send(.stall) catch {};
-    r1.send(.crash) catch {};
+    try r1.send(.stall);
+    try r1.send(.crash);
     try testing.expect(env.loop.tryAdvance());
     impl.open();
     env.loop.settle();
