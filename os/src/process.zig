@@ -1,6 +1,6 @@
-//! The process calls libuv has no operation for, as a sandbox needs them:
-//! starting a child by hand, confining the calling process, and plain
-//! descriptor reads and writes.
+//! Process calls: starting a child by hand and confining the calling
+//! process, as a sandbox needs them, plain descriptor reads and writes, and
+//! the process identity and environment.
 //!
 //! These are raw Linux system calls, not libc. A child may make them
 //! between `fork` and `execve`, and a process under a seccomp filter makes
@@ -93,6 +93,33 @@ pub fn getenv(name: []const u8) ?[:0]const u8 {
         if (text.len > name.len and text[name.len] == '=' and std.mem.eql(u8, text[0..name.len], name)) return text[name.len + 1 ..];
     }
     return null;
+}
+
+const libc = struct {
+    extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+    extern "c" fn unsetenv(name: [*:0]const u8) c_int;
+};
+
+/// Sets the environment variable `name` to `value`, replacing it. This is
+/// libc's `setenv`, as `getenv` reads libc's `environ`.
+pub fn setenv(name: [:0]const u8, value: [:0]const u8) error{SetEnvFailed}!void {
+    if (libc.setenv(name.ptr, value.ptr, 1) != 0) return error.SetEnvFailed;
+}
+
+/// Removes the environment variable `name`; nothing when it is not set.
+pub fn unsetenv(name: [:0]const u8) error{SetEnvFailed}!void {
+    if (libc.unsetenv(name.ptr) != 0) return error.SetEnvFailed;
+}
+
+/// The current working directory, written into `buffer` (which also holds
+/// a terminating NUL).
+pub fn cwd(buffer: []u8) error{ NameTooLong, Failed }![]u8 {
+    const rc = linux.getcwd(buffer.ptr, buffer.len);
+    return switch (linux.errno(rc)) {
+        .SUCCESS => buffer[0 .. std.mem.indexOfScalar(u8, buffer[0..rc], 0) orelse rc],
+        .RANGE => error.NameTooLong,
+        else => error.Failed,
+    };
 }
 
 pub fn kill(target: Pid, signal: Signal) Error!void {
@@ -314,6 +341,25 @@ pub fn sleepNs(ns: u64) void {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+test "setenv and unsetenv change the environment" {
+    try setenv("TAGLINE_OS_TEST_VARIABLE", "one");
+    try testing.expectEqualStrings("one", getenv("TAGLINE_OS_TEST_VARIABLE").?);
+    try setenv("TAGLINE_OS_TEST_VARIABLE", "two");
+    try testing.expectEqualStrings("two", getenv("TAGLINE_OS_TEST_VARIABLE").?);
+    try unsetenv("TAGLINE_OS_TEST_VARIABLE");
+    try testing.expect(getenv("TAGLINE_OS_TEST_VARIABLE") == null);
+    try unsetenv("TAGLINE_OS_TEST_VARIABLE");
+}
+
+test "cwd is an absolute path" {
+    var buffer: [4096]u8 = undefined;
+    const path = try cwd(&buffer);
+    try testing.expect(path.len > 0 and path[0] == '/');
+    try testing.expect(std.mem.indexOfScalar(u8, path, 0) == null);
+    var small: [1]u8 = undefined;
+    try testing.expectError(error.NameTooLong, cwd(&small));
+}
 
 test "a forked child's exit status reaches the parent" {
     const child = try fork() orelse exitNow(7);

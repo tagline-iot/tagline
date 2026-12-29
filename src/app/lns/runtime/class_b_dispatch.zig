@@ -10,7 +10,7 @@ const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const StationService = @import("../station_server/service.zig");
 const GatewayCore = @import("lorawan").gateway_core;
-const core = @import("uv").async_core;
+const core = @import("async");
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool, Store.Error);
 const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);

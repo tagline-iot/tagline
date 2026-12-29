@@ -9,10 +9,11 @@
 //!   datagram on a non-blocking socket and only ever logs failures.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
+const os_socket = @import("os").socket;
 const unix = @import("unix.zig");
 const uv = @import("uv");
-const UnixDatagram = uv.os_socket.UnixDatagram;
+const UnixDatagram = os_socket.UnixDatagram;
 const sd = @import("../../../lib/sd_daemon.zig");
 const logger = @import("../../../lib/logger.zig");
 const parse = @import("compat").parse;
@@ -22,7 +23,7 @@ pub const log_source = "lorawan.systemd";
 /// An inherited socket: the descriptor and its bound address.
 pub const Inherited = struct {
     fd: c_int,
-    address: uv.os_socket.Address,
+    address: os_socket.Address,
 };
 
 pub const Message = @import("handover.zig").Message;
@@ -84,8 +85,8 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
     };
     const n = found.fd;
     const q = parse.quoted(name);
-    var failure: uv.os_socket.Failure = undefined;
-    const seen = uv.os_socket.inspect(n, &failure) orelse {
+    var failure: os_socket.Failure = undefined;
+    const seen = os_socket.inspect(n, &failure) orelse {
         const e: unix.Error = .{ .code = failure.errno, .function = failure.call };
         msg.set("socket activation: descriptor {d} ({f}): {s}: {s}", .{ n, q, failure.call, e.message() });
         return .{ .err = msg };
@@ -95,7 +96,7 @@ fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
         return .{ .err = msg };
     }
     const storage = seen.address;
-    if (uv.os_socket.endpointOf(&storage) == null) {
+    if (os_socket.endpointOf(&storage) == null) {
         msg.set("socket activation: descriptor {d} ({f}) is not an inet socket", .{ n, q });
         return .{ .err = msg };
     }
@@ -152,7 +153,7 @@ pub const Notifier = struct {
         self.socket = null;
     }
 
-    fn openSocket(self: *Notifier, failure: *uv.os_socket.Failure) ?UnixDatagram {
+    fn openSocket(self: *Notifier, failure: *os_socket.Failure) ?UnixDatagram {
         if (self.socket) |s| return s;
         // Never block the server on a slow or full notify socket.
         const s = UnixDatagram.open(failure) orelse return null;
@@ -168,7 +169,7 @@ pub const Notifier = struct {
         sd.render(&w, messages) catch {};
         const payload = w.buffered();
         var text: [1200]u8 = undefined;
-        var failure: uv.os_socket.Failure = undefined;
+        var failure: os_socket.Failure = undefined;
         const s = self.openSocket(&failure) orelse {
             const e: unix.Error = .{ .code = failure.errno, .function = failure.call };
             logger.warn(log_source, "notify_failed", std.fmt.bufPrint(&text, "notify {f} failed: socket: {s}", .{ parse.quoted(payload), e.message() }) catch "notify failed", .{});
@@ -219,9 +220,9 @@ pub const Notifier = struct {
 fn setListen(pid: i64) void {
     var buf: [32]u8 = undefined;
     const text = std.fmt.bufPrintSentinel(&buf, "{d}", .{pid}, 0) catch unreachable;
-    uv.setenv("LISTEN_PID", text) catch {};
-    uv.setenv("LISTEN_FDS", "1") catch {};
-    uv.setenv("LISTEN_FDNAMES", "gwmp") catch {};
+    os.setenv("LISTEN_PID", text) catch {};
+    os.setenv("LISTEN_FDS", "1") catch {};
+    os.setenv("LISTEN_FDNAMES", "gwmp") catch {};
 }
 
 fn unset() bool {
@@ -253,7 +254,7 @@ test "socket activation and notify variables are consumed" {
         switch (takeListenFd("gwmp")) {
             .ok => |i| {
                 try std.testing.expectEqual(@as(c_int, 3), i.fd);
-                const endpoint = uv.os_socket.endpointOf(&i.address).?;
+                const endpoint = os_socket.endpointOf(&i.address).?;
                 try std.testing.expectEqual([4]u8{ 127, 0, 0, 1 }, endpoint.v4.octets);
             },
             .err => |m| {
@@ -267,7 +268,7 @@ test "socket activation and notify variables are consumed" {
     } else {
         std.debug.print("systemd_test: descriptor 3 in use; success case skipped\n", .{});
     }
-    uv.setenv("NOTIFY_SOCKET", "@lorawan-systemd-test") catch {};
+    os.setenv("NOTIFY_SOCKET", "@lorawan-systemd-test") catch {};
     var n = Notifier.init();
     defer n.deinit();
     try std.testing.expect(unix.getenv("NOTIFY_SOCKET") == null);
@@ -277,9 +278,9 @@ test "socket activation and notify variables are consumed" {
 }
 
 test "takeListenFd error wording" {
-    uv.setenv("LISTEN_PID", "1") catch {};
-    uv.setenv("LISTEN_FDS", "1") catch {};
-    uv.unsetenv("LISTEN_FDNAMES") catch {};
+    os.setenv("LISTEN_PID", "1") catch {};
+    os.setenv("LISTEN_FDS", "1") catch {};
+    os.unsetenv("LISTEN_FDNAMES") catch {};
     const got = takeListenFd("gwmp");
     try std.testing.expect(got == .err);
     try std.testing.expect(std.mem.startsWith(u8, got.err.text(), "socket activation: "));

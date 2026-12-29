@@ -15,7 +15,7 @@
 //! `max_pending_asks` pending asks.
 
 const std = @import("std");
-const core = @import("uv").async_core;
+const core = @import("async");
 const actor_ref = @import("actor_ref.zig");
 const context_mod = @import("context.zig");
 const log = @import("log.zig");

@@ -16,6 +16,12 @@
         .uv = .{
             .path = "uv",
         },
+        .os = .{
+            .path = "os",
+        },
+        .async = .{
+            .path = "async",
+        },
         .dbstore = .{
             .path = "dbstore",
         },

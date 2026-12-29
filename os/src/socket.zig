@@ -1,7 +1,8 @@
-//! The socket calls libuv has no operation for: a datagram socket bound
-//! and kept as a bare descriptor (several loops adopt dups of it), what an
-//! inherited descriptor is, and Unix datagram sockets. Everything else
-//! opens its sockets through libuv handles.
+//! Socket calls on bare descriptors, for what an event loop's handles do
+//! not cover: a datagram socket bound and kept as a descriptor (several
+//! loops adopt dups of it), what an inherited descriptor is, Unix datagram
+//! sockets, and socket pairs for a child process. Code with a loop opens
+//! its sockets through `uv` handles.
 //!
 //! A failure names the call and its errno in `Failure`, for messages that
 //! quote both.
@@ -199,6 +200,24 @@ pub fn inspect(fd: Descriptor, failure: *Failure) ?Inspection {
     return result;
 }
 
+/// A connected pair of Unix stream sockets, both close-on-exec, for a
+/// process and the child it starts. `nonblocking[i]` makes end `i`
+/// non-blocking; the flag belongs to that end only.
+pub fn pair(nonblocking: [2]bool) error{SocketFailed}![2]Descriptor {
+    var fds: [2]Descriptor = undefined;
+    if (c.socketpair(c.AF.UNIX, c.SOCK.STREAM | c.SOCK.CLOEXEC, 0, &fds) != 0) return error.SocketFailed;
+    errdefer for (fds) |fd| {
+        _ = c.close(fd);
+    };
+    for (fds, nonblocking) |fd, on| {
+        if (!on) continue;
+        const flags = c.fcntl(fd, c.F.GETFL);
+        if (flags < 0) return error.SocketFailed;
+        if (c.fcntl(fd, c.F.SETFL, flags | @as(c_int, @bitCast(c.O{ .NONBLOCK = true }))) < 0) return error.SocketFailed;
+    }
+    return fds;
+}
+
 /// A non-blocking, close-on-exec Unix datagram socket, for messages such
 /// as systemd notifications: a send never waits.
 pub const UnixDatagram = struct {
@@ -240,6 +259,17 @@ pub const UnixDatagram = struct {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+test "a socket pair carries bytes and makes only the chosen end non-blocking" {
+    const ends = try pair(.{ false, true });
+    defer for (ends) |fd| {
+        _ = c.close(fd);
+    };
+    try testing.expectEqual(@as(usize, 2), try sendNow(ends[0], "hi"));
+    var buffer: [4]u8 = undefined;
+    try testing.expectEqual(@as(usize, 2), try receiveNow(ends[1], &buffer));
+    try testing.expectError(error.WouldBlock, std.posix.read(ends[1], &buffer));
+}
 
 fn loopback(port: u16) Address {
     return ipv4Address(.{ 127, 0, 0, 1 }, port);
@@ -288,29 +318,27 @@ test "a bound datagram socket inspects as datagram with its address" {
 }
 
 test "sendNow reports a full buffer and a gone peer" {
-    var pair: [2]c.fd_t = undefined;
-    try testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF.UNIX, c.SOCK.STREAM | c.SOCK.CLOEXEC, 0, &pair));
-    defer _ = c.close(pair[0]);
-    try testing.expectEqual(@as(usize, 4), try sendNow(pair[0], "ping"));
+    const ends = try pair(.{ false, false });
+    defer _ = c.close(ends[0]);
+    try testing.expectEqual(@as(usize, 4), try sendNow(ends[0], "ping"));
     const chunk: [4096]u8 = @splat(0);
-    while (true) _ = sendNow(pair[0], &chunk) catch |err| {
+    while (true) _ = sendNow(ends[0], &chunk) catch |err| {
         try testing.expectEqual(error.WouldBlock, err);
         break;
     };
-    _ = c.close(pair[1]);
-    try testing.expectError(error.SendFailed, sendNow(pair[0], "late"));
+    _ = c.close(ends[1]);
+    try testing.expectError(error.SendFailed, sendNow(ends[0], "late"));
 }
 
 test "wait sees a readable socket, a timeout and a hangup" {
-    var pair: [2]c.fd_t = undefined;
-    try testing.expectEqual(@as(c_int, 0), c.socketpair(c.AF.UNIX, c.SOCK.STREAM | c.SOCK.CLOEXEC, 0, &pair));
-    defer _ = c.close(pair[0]);
-    try testing.expect(!try wait(pair[0], .readable, 0));
-    try testing.expect(try wait(pair[0], .writable, 0));
-    _ = try sendNow(pair[1], "x");
-    try testing.expect(try wait(pair[0], .readable, 1_000));
-    _ = c.close(pair[1]);
-    try testing.expect(try wait(pair[0], .readable, 1_000));
+    const ends = try pair(.{ false, false });
+    defer _ = c.close(ends[0]);
+    try testing.expect(!try wait(ends[0], .readable, 0));
+    try testing.expect(try wait(ends[0], .writable, 0));
+    _ = try sendNow(ends[1], "x");
+    try testing.expect(try wait(ends[0], .readable, 1_000));
+    _ = c.close(ends[1]);
+    try testing.expect(try wait(ends[0], .readable, 1_000));
 }
 
 test "inspect names the call that failed" {

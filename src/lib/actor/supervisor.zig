@@ -15,7 +15,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("uv").async_core;
+const core = @import("async");
 const actor_mod = @import("actor.zig");
 const context_mod = @import("context.zig");
 const mailbox_mod = @import("mailbox.zig");

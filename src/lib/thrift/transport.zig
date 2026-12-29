@@ -8,12 +8,12 @@
 //!   reading pauses while a request is in flight (pipelined frames wait).
 //! - A handler fiber becomes an asynchronous `Dispatch`: the transport hands
 //!   out a `Call` and the handler completes it now or later. Eio cancellation
-//!   is `Call.cancel` (an `async_core.Cancel`): the request timeout and server
+//!   is `Call.cancel` (an `async.Cancel`): the request timeout and server
 //!   shutdown fire it, and a handler that completes later must register a
 //!   hook and stop when it fires. `Dispatch` is `wire.Rpc.AsyncDispatch(Call)`:
 //!   generated `AsyncDispatcher`s and `wire.Rpc.AsyncRouter` plug in directly,
 //!   and `Dispatch.fromSync` adapts a synchronous `wire.Rpc.Dispatch`.
-//! - Timeouts run on an `async_core.Clock`, so tests use `MockClock`.
+//! - Timeouts run on an `async.Clock`, so tests use `MockClock`.
 //! - The blocking `Client.call` becomes `Client.call(*Call)` with a callback;
 //!   calls are serialized FIFO, as by OCaml's mutex.
 //!
@@ -23,12 +23,12 @@
 //! callbacks fire.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
-const core = @import("uv").async_core;
+const core = @import("async");
 const wire = @import("wire.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const Result = @import("compat").Result;
 
 const List = std.DoublyLinkedList;

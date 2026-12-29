@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const testing = std.testing;
-const core = @import("uv").async_core;
+const core = @import("async");
 const L = @import("../../actor.zig");
 const H = @import("harness.zig");
 const A = L.Actor;

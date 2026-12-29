@@ -9,14 +9,14 @@
 //! are expired at startup and every second.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const argv = @import("argv");
 const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const wire = @import("../../../lib/thrift/wire.zig");
 const transport = @import("../../../lib/thrift/transport.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const uv_runtime = @import("uv").runtime;
 const O = @import("../../../lib/observability.zig");
 const logs = @import("../../../lib/observability/logs.zig");
@@ -144,7 +144,7 @@ const SystemSource = struct {
         return @intCast(uv.hrtime());
     }
     fn randomBytes(_: *anyopaque, out: []u8) void {
-        uv.randomBytes(out);
+        @import("os").randomBytes(out);
     }
     const vtable: O.Observer.VTable = .{ .enabled = enabled, .emit = emit, .now_ns = nowNs, .random_bytes = randomBytes };
     const observer: O.Observer = .{ .ctx = &dummy, .vtable = &vtable };

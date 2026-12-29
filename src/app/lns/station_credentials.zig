@@ -2,10 +2,10 @@
 //! Port of `bin/lns/station_credentials.ml`.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const Domain = @import("domain.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const Result = @import("compat").Result;
 
 pub const max_entries = 4096;

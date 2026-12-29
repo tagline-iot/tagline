@@ -18,7 +18,7 @@
 //! run aborted.
 
 const std = @import("std");
-const uv = @import("uv");
+const os = @import("os");
 
 const logger_mod = @import("../../lib/logger.zig");
 const time_mod = @import("../../lib/time.zig");
@@ -547,7 +547,7 @@ pub const Manager = struct {
 
 fn randomHex(out: anytype) void {
     var bytes: [out.len / 2]u8 = undefined;
-    uv.randomBytes(&bytes);
+    os.randomBytes(&bytes);
     out.* = std.fmt.bytesToHex(bytes, .lower);
 }
 

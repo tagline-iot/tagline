@@ -16,10 +16,10 @@
 //! with OCaml's `Unix.Unix_error` wording.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const unix = @import("unix.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const gateway_snapshot = @import("lorawan").gateway_snapshot;
 
 pub const max_bytes = gateway_snapshot.max_snapshot_bytes;

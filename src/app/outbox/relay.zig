@@ -1,5 +1,5 @@
 const std = @import("std");
-const uv = @import("uv");
+const os = @import("os");
 
 const db_mod = @import("../../lib/db.zig");
 const time_mod = @import("../../lib/time.zig");
@@ -324,7 +324,7 @@ fn defaultClock(_: ?*anyopaque) i64 {
 fn defaultJitter(_: ?*anyopaque, max_jitter_ms: i64) !i64 {
     if (max_jitter_ms == 0) return 0;
     var bytes: [@sizeOf(u64)]u8 = undefined;
-    uv.randomBytes(&bytes);
+    os.randomBytes(&bytes);
     const random_value = std.mem.readInt(u64, &bytes, .little);
     return @intCast(random_value % (@as(u64, @intCast(max_jitter_ms)) + 1));
 }

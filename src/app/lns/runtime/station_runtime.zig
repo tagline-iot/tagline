@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("uv").async_core;
+const core = @import("async");
 const Store = @import("../store.zig");
 const Server = @import("../station_server.zig");
 const IngressMod = @import("uplink_ingress.zig");

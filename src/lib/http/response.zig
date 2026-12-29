@@ -60,7 +60,7 @@ pub const Cookie = struct {
 
 const http_transport = @import("transport.zig");
 const request_mod = @import("request.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 
 pub const Status = enum(u16) {
     @"continue" = 100,

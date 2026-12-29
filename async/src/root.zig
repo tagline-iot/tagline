@@ -1,11 +1,9 @@
 //! Eio-equivalent primitives for a single-threaded callback runtime.
 //!
-//! Copied from zig-rewrite/templates for the OCaml LNS port (docs/lns-port).
-//! Template origin: copy into the target (e.g. `src/lib/async_core.zig`)
-//! during prep, before any phase runs, so every ported module uses ONE
-//! implementation of Promise / Stream / Condition / Semaphore / Cancel /
-//! Clock instead of reinventing them per file. Tested with Zig 0.17.1
-//! (`zig test async_core.zig`).
+//! The `async` package: one implementation of Promise / Stream / Condition /
+//! Semaphore / Cancel / Clock for every module, instead of one per file. It
+//! knows nothing of libuv; `uv.runtime` drives a `RunQueue` and a `Clock`
+//! from a loop.
 //!
 //! Model (see references/eio-to-libuv.md):
 //! - An Eio fiber becomes a heap struct (a state machine). Each suspension
@@ -22,9 +20,9 @@
 //! - Every parked waiter can be withdrawn (`cancel*`). Withdrawing is how
 //!   `Eio.Cancel`, `Fiber.first` and `Time.with_timeout` are built.
 //!
-//! The libuv binding is ~20 lines (references/eio-to-libuv.md §2): a
-//! `uv_idle_t` is started from `RunQueue.on_wake` and its callback calls
-//! `drain()`, stopping itself when the queue is empty.
+//! The libuv binding is `uv.runtime`: an idle handle started from
+//! `RunQueue.on_wake` calls `drain()`, stopping itself when the queue is
+//! empty.
 
 const std = @import("std");
 const List = std.DoublyLinkedList;

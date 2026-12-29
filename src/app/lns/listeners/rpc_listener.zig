@@ -3,13 +3,13 @@
 //! temporary PEM buffers are released.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const Cli = @import("../cli/config.zig");
 const Server = @import("../rpc/server.zig");
 const Thrift = @import("../../../lib/thrift/transport.zig");
 const uv = @import("uv");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 
 const max_pem_bytes = 1_048_576;
 

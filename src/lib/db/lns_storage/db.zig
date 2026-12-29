@@ -20,12 +20,12 @@
 //! `try db.begin(); errdefer db.rollback(); ...; try db.commit();`.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const time_mod = @import("../../time.zig");
 const dbstore = @import("dbstore");
 const Result = @import("compat").Result;
 const filename = @import("compat").filename;
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 
 /// An inline, truncated message so errors never borrow freed memory.
 pub const Message = struct {
@@ -396,8 +396,8 @@ pub fn open(gpa: std.mem.Allocator, path: []const u8, migrations: []const []cons
 // source: lib/storage/db.ml (+ .mli)
 // todos: 0    confidence: medium
 // note: statements, transactions and the connection come from the shared
-//       `dbstore` package (no direct sqlite3_* calls); Unix → `uv.fs` and
-//       `uv.os_process`;
+//       `dbstore` package (no direct sqlite3_* calls); Unix → `os.fs` and
+//       `os.process`;
 //       `query` row closure → Rows iterator; `protect` maps non-Db errors
 //       to @errorName instead of Printexc text; `open` takes an allocator
 

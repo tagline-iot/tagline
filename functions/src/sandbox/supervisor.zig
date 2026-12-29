@@ -10,8 +10,8 @@
 
 const std = @import("std");
 const linux = std.os.linux;
-const uv = @import("uv");
-const os = uv.os_process;
+const os = @import("os").process;
+const os_socket = @import("os").socket;
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 const protocol = @import("protocol.zig");
@@ -473,7 +473,7 @@ fn launch(config: Config, comptime which: [:0]const u8, nonblocking_child: bool)
     // A debug sandbox must look for messages without waiting, and may not
     // call `poll`: its end reads without blocking instead. The flag
     // belongs to its end only, and survives dup2 and exec.
-    const pair = uv.socketPair(.{ false, nonblocking_child }) catch return error.SpawnFailed;
+    const pair = os_socket.pair(.{ false, nonblocking_child }) catch return error.SpawnFailed;
     var parent_end_open = true;
     defer if (parent_end_open) os.close(pair[0]);
     defer os.close(pair[1]);

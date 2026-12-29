@@ -4,6 +4,9 @@
     .fingerprint = 0x48c7f7f84d8a7d7a,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
+        .async = .{
+            .path = "../async",
+        },
         .libuv = .{
             .url = "git+https://github.com/allyourcodebase/libuv.git?ref=v1.53.0#20d7e88ae35abcd0256dcbbe081064cbd4794bb3",
             .hash = "libuv-1.53.0-htqqv09uAAARV-6ZqCVoCzfQ9y0UnGaUXEnkcmgbWgCW",

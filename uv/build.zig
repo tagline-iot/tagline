@@ -31,6 +31,8 @@ pub fn build(b: *std.Build) void {
     });
     uv.addImport("uv_c", uv_c.createModule());
     uv.addImport("lw_uv_c", lw_uv_c.createModule());
+    // `runtime` drives the async package's task queue from a loop.
+    uv.addImport("async", b.dependency("async", .{ .target = target, .optimize = optimize }).module("async"));
     uv.addIncludePath(b.path("src/cshim"));
     uv.addCMacro("TAGLINE_HAS_OPENSSL", if (openssl) "1" else "0");
     uv.addCSourceFile(.{ .file = b.path("src/cshim/lw_uv.c"), .flags = &.{} });

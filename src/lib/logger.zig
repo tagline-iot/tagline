@@ -2,8 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 const time_mod = @import("time.zig");
-const fs = @import("uv").fs;
-const os = @import("uv").os_process;
+const fs = @import("os").fs;
+const os = @import("os").process;
 
 pub const Level = enum {
     debug,

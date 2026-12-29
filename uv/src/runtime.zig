@@ -1,4 +1,4 @@
-//! libuv binding for `async_core.zig`: drives the RunQueue from the loop and
+//! libuv binding for the `async` package: drives the RunQueue from the loop and
 //! implements `Clock` on one timer.
 //!
 //! Lifetime: `Runtime` embeds libuv handles, so it must not move after
@@ -7,7 +7,7 @@
 
 const std = @import("std");
 const uv = @import("root.zig");
-const core = @import("async_core.zig");
+const core = @import("async");
 
 pub const Runtime = struct {
     loop: uv.Loop,

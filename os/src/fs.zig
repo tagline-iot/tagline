@@ -1,10 +1,10 @@
 //! File-system calls for code that needs what `std.Io.Dir` cannot give:
 //! the owner of a file, exact creation modes, `O_NOFOLLOW`/`O_EXCL`, and
 //! `fsync` on a directory. It is the only module that makes file-system
-//! system calls; everything else imports it as `uv.fs`.
+//! system calls; everything else imports it as `os.fs`.
 //!
-//! These are raw Linux system calls, not libc, as in `os_process`. They
-//! block, so keep them off the libuv loop's hot path, as the callers'
+//! These are raw Linux system calls, not libc, as in `os.process`. They
+//! block, so keep them off an event loop's hot path, as the callers'
 //! startup and worker code does. Paths are plain slices; they are copied
 //! into a NUL-terminated stack buffer per call. Descriptors are
 //! close-on-exec, and `read`/`write`/`open` retry on `EINTR`.

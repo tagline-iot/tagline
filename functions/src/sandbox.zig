@@ -39,7 +39,7 @@ test {
 // End-to-end tests of process isolation. They execute the `tagline-fn`
 // binary built alongside the tests, which dispatches the sandbox markers.
 const linux = std.os.linux;
-const uv = @import("uv");
+const os = @import("os");
 const kvstore = @import("kvstore");
 const options = @import("sandbox_options");
 const host_mod = @import("host.zig");
@@ -261,7 +261,7 @@ test "failures in the sandbox: handler errors, timeouts, rollbacks, a dead proce
     try expectBody(&check, "null");
 
     // A process that stops answering is killed at the deadline plus grace.
-    try uv.os_process.kill(sup.process.?.pid, .STOP);
+    try os.process.kill(sup.process.?.pid, .STOP);
     var frozen = request(null, "export const handler = () => 0;");
     frozen.limits.timeout_ns = 100 * std.time.ns_per_ms;
     var killed = sup.invoke(frozen);
@@ -271,7 +271,7 @@ test "failures in the sandbox: handler errors, timeouts, rollbacks, a dead proce
     try expectBody(&restarted, "3");
 
     // A process that dies is replaced on the next invocation.
-    try uv.os_process.kill(sup.process.?.pid, .KILL);
+    try os.process.kill(sup.process.?.pid, .KILL);
     var dead = sup.invoke(request(null, "export const handler = () => 1;"));
     try expectFailure(&dead, .internal, "killed");
     var replaced = sup.invoke(request(null, "export const handler = () => 2;"));

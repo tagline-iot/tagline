@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("uv").async_core;
+const core = @import("async");
 const Actors = @import("../../../lib/actor.zig");
 const Domain = @import("../domain.zig");
 const GatewayCore = @import("lorawan").gateway_core;

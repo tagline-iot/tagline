@@ -12,8 +12,8 @@ Keep protocol and business decisions out of `src/lib`. Lib owns resources
 and callbacks; application modules decide what a message means.
 
 Code that needs neither layer lives in packages at the repository root, each
-with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `dbstore`,
-`kvstore`, `quickjs` and `functions`. Import them by name, such as
+with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `os`,
+`async`, `dbstore`, `kvstore`, `quickjs` and `functions`. Import them by name, such as
 `@import("lorawan")`.
 
 `argv` is the command-line parser of the executables (a port of OCaml's
@@ -172,19 +172,12 @@ only code that can call libuv; its C headers are private. Everything else uses
 (Unix sockets, stdin), `Udp`, `Timer`, `Async`, `Signal`, `Idle`. If an
 operation is missing, add it there. Code without a loop of its own uses
 `uv.BlockingTcp` (a client that waits for each call) or `uv.Socket` (a
-socket read and written without waiting, as test peers do). What libuv
-cannot do (a bound descriptor kept for several loops, inspecting an
-inherited socket, Unix datagrams) is in `uv.os_socket`; open no socket with
-`std.c` elsewhere. `uv.os_process` has the raw Linux calls the functions
-sandbox makes (fork and exec, limits, namespaces, seccomp): no libc, so
-they are safe after `fork` and are the calls a seccomp filter sees. It
-also has the process identity (`pid`, `uid`, `getenv`, `environ`), child
-processes and descriptor copies the rest of the code uses. Random bytes
-come from `uv.randomBytes`, the working directory from `uv.cwd`.
+socket read and written without waiting, as test peers do).
 
-The package also has `uv.async_core` (task queue, promises, streams, clocks)
-and `uv.runtime`, which runs them on a loop. The actors and the LNS build on
-both.
+`uv.runtime` runs the `async` package (task queue, promises, streams,
+semaphores, cancellation, clocks) on a loop. `async` itself is plain Zig
+with no libuv: the actors, the Thrift transport and the LNS import it as
+`@import("async")`, and tests drive it with its `MockClock`.
 
 `Timer.create`/`Async.create` own their handle memory and release it with
 `destroy`, also after their owner is gone. `X.init(&storage, loop)` uses the
@@ -194,9 +187,27 @@ The listeners of `lns serve` (metrics, station, RPC) live in
 `src/app/lns/listeners` and build on the same `uv` package, `lib/tcp.zig` and
 Thrift transport as the HTTP and MQTT listeners.
 
-## Files
+## Operating-system calls
 
-`uv.fs` ([uv/src/fs.zig](uv/src/fs.zig)) is the only code that makes
+The `os` package (`os/` at the repository root) holds the system calls an
+event loop's handles do not cover. It needs no libuv, so the functions
+sandbox depends on it alone.
+
+- `os.socket` works on bare socket descriptors: a datagram socket bound and
+  kept for several loops, inspecting an inherited socket, Unix datagrams,
+  socket pairs. Open no socket with `std.c` elsewhere.
+- `os.process` has the raw Linux calls the functions sandbox makes (fork
+  and exec, limits, namespaces, seccomp): no libc, so they are safe after
+  `fork` and are the calls a seccomp filter sees. It also has the process
+  identity (`pid`, `uid`), the environment (`getenv`, `setenv`, `environ`),
+  the working directory (`cwd`), child processes and descriptor copies.
+- `os.fs` is for files (below); `os.randomBytes` gives random bytes.
+
+If an operation is missing, add it there.
+
+### Files
+
+`os.fs` ([os/src/fs.zig](os/src/fs.zig)) is the only code that makes
 file-system system calls. Use it, not `std.c`, to open, create, read, write, stat, chmod,
 link, rename and remove files and directories. It covers what `std.Io.Dir`
 does not: the owner of a file, exact creation modes, refusing symlinks, and

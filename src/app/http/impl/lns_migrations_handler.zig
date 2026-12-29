@@ -1,11 +1,11 @@
 //! Secure intake for Tagline LNS migration bundles. Upload parts are staged
 //! with private permissions; the native migration runner consumes pending jobs.
 const std = @import("std");
-const os = @import("uv").os_process;
-const uv = @import("uv");
+const os = @import("os").process;
+const randomBytes = @import("os").randomBytes;
 const dbstore = @import("dbstore");
 const context_mod = @import("../../../lib/http/context.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
 const station_listener_mod = @import("../../lns/listeners/station_listener.zig");
@@ -222,7 +222,7 @@ fn isSqlite(bytes: []const u8) bool {
 
 fn randomId() [32]u8 {
     var bytes: [16]u8 = undefined;
-    uv.randomBytes(&bytes);
+    randomBytes(&bytes);
     return std.fmt.bytesToHex(bytes, .lower);
 }
 

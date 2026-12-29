@@ -15,7 +15,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const linux = std.os.linux;
-const os = @import("uv").os_process;
+const os = @import("os").process;
 
 pub const NamespacePolicy = enum {
     /// Do not create namespaces.

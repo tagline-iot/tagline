@@ -2,9 +2,9 @@
 //! The RPC client is event-loop owned; source records are loaded before the
 //! first call and callbacks advance one idempotent write at a time.
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const context_mod = @import("../../lib/http/context.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const rpc_client = @import("../lns_rpc_client.zig");
 const rpc = @import("../lns/rpc.zig");
 const dbstore = @import("dbstore");

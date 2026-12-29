@@ -11,10 +11,7 @@ const std = @import("std");
 const c = @import("uv_c");
 const lw = @import("lw_uv_c");
 
-/// Task queue, promises, streams, semaphores and clocks for callback code on
-/// one thread. Independent of libuv; `runtime` drives them from a loop.
-pub const async_core = @import("async_core.zig");
-/// Runs an `async_core` task queue and clock on a `Loop`.
+/// Runs an `async` package task queue and clock on a `Loop`.
 pub const runtime = @import("runtime.zig");
 /// Tells a process when its parent closes its stdin.
 pub const stdin = @import("stdin.zig");
@@ -22,12 +19,6 @@ pub const stdin = @import("stdin.zig");
 pub const BlockingTcp = @import("blocking_tcp.zig").BlockingTcp;
 
 pub const Socket = @import("socket.zig").Socket;
-
-pub const os_socket = @import("os_socket.zig");
-
-pub const os_process = @import("os_process.zig");
-
-pub const fs = @import("fs.zig");
 
 pub const Error = error{
     AddressInUse,
@@ -112,45 +103,6 @@ pub fn ip4(address: [:0]const u8, port: u16) !Address {
 }
 
 pub const SocketAddress = c.sockaddr;
-
-/// Fills `buffer` from the system's random generator (`getrandom`, else
-/// /dev/urandom), on the calling thread. A system without one cannot keep
-/// secrets: it panics.
-pub fn randomBytes(buffer: []u8) void {
-    if (buffer.len == 0) return;
-    if (c.uv_random(null, null, buffer.ptr, buffer.len, 0, null) != 0) @panic("the system random generator failed");
-}
-
-/// Sets the environment variable `name` to `value`, replacing it.
-pub fn setenv(name: [:0]const u8, value: [:0]const u8) !void {
-    try check(c.uv_os_setenv(name.ptr, value.ptr));
-}
-
-/// Removes the environment variable `name`; nothing when it is not set.
-pub fn unsetenv(name: [:0]const u8) !void {
-    try check(c.uv_os_unsetenv(name.ptr));
-}
-
-/// The current working directory, written into `buffer` (which also holds
-/// a terminating NUL).
-pub fn cwd(buffer: []u8) ![]u8 {
-    var size: usize = buffer.len;
-    try check(c.uv_cwd(buffer.ptr, &size));
-    return buffer[0..size];
-}
-
-/// A connected pair of Unix stream sockets, both close-on-exec, for a
-/// process and the child it starts. `nonblocking[i]` makes end `i`
-/// non-blocking; the flag belongs to that end only.
-pub fn socketPair(nonblocking: [2]bool) ![2]std.posix.fd_t {
-    var fds: [2]c.uv_os_sock_t = undefined;
-    const flags = [2]c_int{
-        if (nonblocking[0]) c.UV_NONBLOCK_PIPE else 0,
-        if (nonblocking[1]) c.UV_NONBLOCK_PIPE else 0,
-    };
-    try check(c.uv_socketpair(c.SOCK_STREAM, 0, &fds, flags[0], flags[1]));
-    return .{ @intCast(fds[0]), @intCast(fds[1]) };
-}
 
 /// The port of a socket's local address, from libuv's getsockname.
 fn localPortOf(comptime getsockname: anytype, handle: anytype) !u16 {
@@ -1074,52 +1026,10 @@ fn closeHandle(comptime Handle: type, handle: Handle, comptime on_closed: ?fn (H
 }
 
 test {
-    std.testing.refAllDecls(async_core);
     std.testing.refAllDecls(runtime);
     std.testing.refAllDecls(stdin);
     _ = @import("blocking_tcp.zig");
     _ = @import("socket.zig");
-    _ = @import("os_socket.zig");
-    _ = @import("os_process.zig");
-    _ = @import("fs.zig");
-}
-
-test "randomBytes fills the buffer" {
-    var a: [32]u8 = @splat(0);
-    var b: [32]u8 = @splat(0);
-    randomBytes(&a);
-    randomBytes(&b);
-    try std.testing.expect(!std.mem.eql(u8, &a, &b));
-    randomBytes(&.{});
-}
-
-test "setenv and unsetenv change the environment" {
-    try setenv("TAGLINE_UV_TEST_VARIABLE", "one");
-    try std.testing.expectEqualStrings("one", os_process.getenv("TAGLINE_UV_TEST_VARIABLE").?);
-    try setenv("TAGLINE_UV_TEST_VARIABLE", "two");
-    try std.testing.expectEqualStrings("two", os_process.getenv("TAGLINE_UV_TEST_VARIABLE").?);
-    try unsetenv("TAGLINE_UV_TEST_VARIABLE");
-    try std.testing.expect(os_process.getenv("TAGLINE_UV_TEST_VARIABLE") == null);
-    try unsetenv("TAGLINE_UV_TEST_VARIABLE");
-}
-
-test "cwd is an absolute path" {
-    var buffer: [4096]u8 = undefined;
-    const path = try cwd(&buffer);
-    try std.testing.expect(path.len > 0 and path[0] == '/');
-    var small: [1]u8 = undefined;
-    try std.testing.expectError(error.Unexpected, cwd(&small));
-}
-
-test "a socket pair carries bytes and makes only the chosen end non-blocking" {
-    const pair = try socketPair(.{ false, true });
-    defer for (pair) |fd| {
-        _ = std.c.close(fd);
-    };
-    try std.testing.expectEqual(@as(isize, 2), std.c.write(pair[0], "hi", 2));
-    var buffer: [4]u8 = undefined;
-    try std.testing.expectEqual(@as(usize, 2), try std.posix.read(pair[1], &buffer));
-    try std.testing.expectError(error.WouldBlock, std.posix.read(pair[1], &buffer));
 }
 
 test "a signal reaches its watcher by name" {

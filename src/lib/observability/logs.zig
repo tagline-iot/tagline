@@ -12,7 +12,7 @@ const std = @import("std");
 const O = @import("../observability.zig");
 const yojson = @import("compat").yojson;
 const time = @import("../time.zig");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 
 /// `Logs.Src` of the LNS.
 pub const Source = enum {

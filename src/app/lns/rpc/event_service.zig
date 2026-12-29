@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("uv").async_core;
+const AsyncCore = @import("async");
 const Db = @import("../../../lib/db/lns_storage/db.zig");
 const DbQuery = @import("../../../lib/db/lns_storage/query.zig");
 const domain = @import("../domain.zig");

@@ -1,12 +1,13 @@
 //! Foreground `lns serve` coordinator for the currently ported runtime layers.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
+const randomBytes = @import("os").randomBytes;
 const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const UvRuntime = @import("uv").runtime;
-const core = @import("uv").async_core;
+const core = @import("async");
 const Actors = @import("../../../lib/actor.zig");
 const time = @import("../../../lib/time.zig");
 const logger = @import("../../../lib/logger.zig");
@@ -643,7 +644,7 @@ const Serve = struct {
         _ = self;
         var random: u64 = 0;
         while (random == 0) {
-            uv.randomBytes(std.mem.asBytes(&random));
+            randomBytes(std.mem.asBytes(&random));
             random &= std.math.maxInt(i64);
         }
         const correlation = try Domain.CorrelationId.ofInt64(@intCast(random));

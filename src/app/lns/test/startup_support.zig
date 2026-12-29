@@ -2,13 +2,13 @@
 //! as child processes and reads the JSON log records they write to stderr.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const time_mod = @import("../../../lib/time.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 
 const paths = @import("lns_test_paths");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const uv = @import("uv");
 
 pub const tagline_exe: []const u8 = paths.tagline_exe;

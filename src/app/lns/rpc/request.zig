@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("uv").async_core;
+const AsyncCore = @import("async");
 const ApiError = @import("api_error.zig");
 const AuthLimit = @import("auth_limit.zig");
 const Authenticator = @import("authenticator.zig").Authenticator;

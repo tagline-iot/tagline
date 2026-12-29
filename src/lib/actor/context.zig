@@ -17,7 +17,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("uv").async_core;
+const core = @import("async");
 const actor_ref = @import("actor_ref.zig");
 const log = @import("log.zig");
 const List = std.DoublyLinkedList;

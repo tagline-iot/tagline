@@ -3,9 +3,8 @@
 //! calls themselves are in the `uv` package.
 
 const std = @import("std");
-const uv = @import("uv");
-const os = uv.os_process;
-const fs = @import("uv").fs;
+const os = @import("os").process;
+const fs = @import("os").fs;
 
 /// `Unix_error (code, function, arg)`; `arg` is borrowed.
 pub const Error = struct {
@@ -39,7 +38,7 @@ pub fn getenv(name: [*:0]const u8) ?[]const u8 {
 
 /// `Unix.unsetenv`, ignoring failures.
 pub fn unset(name: [*:0]const u8) void {
-    uv.unsetenv(std.mem.span(name)) catch {};
+    os.unsetenv(std.mem.span(name)) catch {};
 }
 
 pub fn joinZ(buf: []u8, dir: []const u8, name: []const u8) error{NameTooLong}![:0]const u8 {

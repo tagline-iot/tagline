@@ -1,12 +1,12 @@
 const builtin = @import("builtin");
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 
 const app_mod = @import("../../app.zig");
 const db_mod = @import("../../lib/db.zig");
 const dbstore_mod = @import("../../lib/db/dbstore.zig");
 const time_mod = @import("../../lib/time.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const uv_mod = @import("uv");
 const outbox = @import("../repository/impl/outbox_repository.zig");
 const relay_mod = @import("relay.zig");

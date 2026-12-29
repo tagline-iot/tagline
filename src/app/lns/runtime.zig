@@ -28,7 +28,7 @@ pub const Config = struct {
 pub const Runtime = struct {
     gpa: Allocator,
     loop: uv.Loop,
-    queue: *@import("uv").async_core.RunQueue,
+    queue: *@import("async").RunQueue,
     store: *Store.Service.Service,
     station: ?*Station.Service = null,
     uplink: StationRuntime.Runtime,

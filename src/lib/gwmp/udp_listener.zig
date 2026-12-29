@@ -3,7 +3,7 @@
 //! Port of lib/lorawan/udp_listener.ml. A thin adapter around
 //! `udp_session.Session`: it owns the datagram socket handle, runs the
 //! receive loop, sends the session's replies and hands uplinks to consumers
-//! through a bounded `async_core.Stream`. It contains no LoRaWAN MAC logic.
+//! through a bounded `async.Stream`. It contains no LoRaWAN MAC logic.
 //!
 //! Concurrency: every function runs on the libuv loop thread. The receive
 //! callback handles a datagram to completion (acknowledgement included)
@@ -15,11 +15,11 @@
 //! sizes are logged at debug level; raw payloads at debug level only.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const posix = std.posix;
 const Result = @import("compat").Result;
-const core = @import("uv").async_core;
+const core = @import("async");
 const udp = @import("../udp.zig");
 const uv = @import("uv");
 const logger = @import("../logger.zig");
@@ -457,7 +457,7 @@ fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const uv.So
 // Port of test/lorawan/udp_listener_test.ml: loopback integration tests.
 // Binds 127.0.0.1 on a port chosen by the OS; never uses 1700.
 const testing = std.testing;
-const os_socket = uv.os_socket;
+const os_socket = @import("os").socket;
 const uv_runtime = @import("uv").runtime;
 const gw = Gwmp.GatewayEui.ofHex("aa555a0000000101").?;
 const rxpk = "{\"rxpk\":[{\"tmst\":1,\"data\":\"QAE=\"}]}";

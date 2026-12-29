@@ -16,7 +16,8 @@
 //! logs them (scope `lorawan.serve`), with the OCaml wording.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
+const os_socket = @import("os").socket;
 const Allocator = std.mem.Allocator;
 const argv = @import("argv");
 const handover = @import("handover.zig");
@@ -27,7 +28,7 @@ const parse = @import("compat").parse;
 /// OCaml's `Printf` float conversions, byte for byte.
 const float_fmt = @import("compat").fmt;
 const logger = @import("../../../lib/logger.zig");
-const core = @import("uv").async_core;
+const core = @import("async");
 const uv_runtime = @import("uv").runtime;
 const uv = @import("uv");
 const Gwmp = @import("lorawan").gwmp;
@@ -75,8 +76,8 @@ pub fn listenToString(buf: []u8, l: Listen) []const u8 {
     return w.buffered();
 }
 
-fn listenOfSockaddr(address: *const uv.os_socket.Address) ?Listen {
-    return switch (uv.os_socket.endpointOf(address) orelse return null) {
+fn listenOfSockaddr(address: *const os_socket.Address) ?Listen {
+    return switch (os_socket.endpointOf(address) orelse return null) {
         .v4 => |a| .{ .ip = .{ .v4 = a.octets }, .port = a.port },
         .v6 => |a| blk: {
             var groups: [8]u16 = undefined;
@@ -608,15 +609,15 @@ const Server = struct {
 /// reuse). On failure, `failure` holds the failed call and its errno.
 fn bindSocket(l: Listen, failure: *unix.Error) ?c_int {
     const storage = switch (l.ip) {
-        .v4 => |octets| uv.os_socket.ipv4Address(octets, l.port),
+        .v4 => |octets| os_socket.ipv4Address(octets, l.port),
         .v6 => blk: {
             var bytes: [16]u8 = undefined;
             _ = l.ip.octets(&bytes);
-            break :blk uv.os_socket.ipv6Address(bytes, l.port);
+            break :blk os_socket.ipv6Address(bytes, l.port);
         },
     };
-    var os_failure: uv.os_socket.Failure = undefined;
-    return uv.os_socket.bindDatagram(&storage, &os_failure) orelse {
+    var os_failure: os_socket.Failure = undefined;
+    return os_socket.bindDatagram(&storage, &os_failure) orelse {
         failure.* = .{ .code = os_failure.errno, .function = os_failure.call };
         return null;
     };

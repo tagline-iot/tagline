@@ -7,7 +7,7 @@
 //! `execute`.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const argv = @import("argv");
 const lorawan = @import("lorawan_cli.zig").Command;

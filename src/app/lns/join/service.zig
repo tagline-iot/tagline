@@ -9,7 +9,7 @@
 //! traced. Spans carry no request fields or key material.
 
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const wire = @import("../../../lib/thrift/wire.zig");
 const observability = @import("../../../lib/observability.zig");
@@ -630,7 +630,7 @@ pub fn dispatcher(limits: wire.Limits, handler: *Handler) Dispatcher {
 const testing = std.testing;
 const uv = @import("uv");
 const transport = @import("../../../lib/thrift/transport.zig");
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const time_mod = @import("../../../lib/time.zig");
 const uv_runtime = @import("uv").runtime;
 const crypto = @import("lorawan").crypto;

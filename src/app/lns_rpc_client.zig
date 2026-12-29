@@ -6,7 +6,7 @@
 
 const std = @import("std");
 const uv = @import("uv");
-const core = @import("uv").async_core;
+const core = @import("async");
 const transport = @import("../lib/thrift/transport.zig");
 const wire = @import("../lib/thrift/wire.zig");
 const Result = @import("compat").Result;

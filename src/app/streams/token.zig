@@ -11,7 +11,7 @@
 //! lifetime (at most a day).
 
 const std = @import("std");
-const uv = @import("uv");
+const os = @import("os");
 const functions = @import("functions");
 
 const HmacSha256 = std.crypto.auth.hmac.sha2.HmacSha256;
@@ -36,7 +36,7 @@ pub const Signer = struct {
         var key: [HmacSha256.key_length]u8 = undefined;
         if (secret) |value| {
             std.crypto.hash.sha2.Sha256.hash(value, &key, .{});
-        } else uv.randomBytes(&key);
+        } else os.randomBytes(&key);
         return .{ .key = key };
     }
 

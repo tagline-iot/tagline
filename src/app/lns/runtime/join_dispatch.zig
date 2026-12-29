@@ -11,7 +11,7 @@ const Handoff = @import("station_join_handoff.zig");
 const JC = @import("../join_client.zig");
 const Join = JC.Join;
 const TxSchedule = @import("tx_schedule.zig");
-const Clock = @import("uv").async_core.Clock;
+const Clock = @import("async").Clock;
 const Result = @import("compat").Result;
 const Phy = @import("lorawan").codec.PhyPayload;
 

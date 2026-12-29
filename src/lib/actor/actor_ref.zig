@@ -9,7 +9,7 @@
 //! actor, or the supervisor — has been destroyed.
 
 const std = @import("std");
-const core = @import("uv").async_core;
+const core = @import("async");
 const mailbox_mod = @import("mailbox.zig");
 const DeadLetters = @import("dead_letters.zig");
 const List = std.DoublyLinkedList;

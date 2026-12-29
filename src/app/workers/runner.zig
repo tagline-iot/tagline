@@ -6,7 +6,7 @@
 //! through `snapshot` and stop it with `stop`.
 
 const std = @import("std");
-const uv = @import("uv");
+const os = @import("os");
 const functions = @import("functions");
 
 const db_mod = @import("../../lib/db.zig");
@@ -193,7 +193,7 @@ pub const Runner = struct {
         const delay = @min(base << shift, self.options.backoff_max_ms);
         // Up to 20% jitter so workers on one broker do not reconnect together.
         var jitter_bytes: [4]u8 = undefined;
-        uv.randomBytes(&jitter_bytes);
+        os.randomBytes(&jitter_bytes);
         const jitter = std.mem.readInt(u32, &jitter_bytes, .little) % (@as(u32, @intCast(delay)) / 5 + 1);
         return @as(u32, @intCast(delay)) + jitter;
     }
@@ -308,7 +308,7 @@ pub const Runner = struct {
         const destination = try std.fmt.allocPrint(allocator, "{s}{s}", .{ functions.manifest.function_destination_prefix, self.spec.function });
         defer allocator.free(destination);
         var random: [16]u8 = undefined;
-        uv.randomBytes(&random);
+        os.randomBytes(&random);
         const event_id = try std.fmt.allocPrint(allocator, "worker:{s}:{s}", .{ self.name, std.fmt.bytesToHex(random, .lower) });
         defer allocator.free(event_id);
         const now = time_mod.milliTimestamp();

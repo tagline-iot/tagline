@@ -27,7 +27,7 @@
 //! `{"code","message"}`.
 
 const std = @import("std");
-const uv = @import("uv");
+const os = @import("os");
 const functions = @import("functions");
 
 const logger_mod = @import("../../lib/logger.zig");
@@ -388,7 +388,7 @@ pub const Hub = struct {
         const channel = try self.channelFor(tenant, channel_name);
         const subscriber = try self.allocator.create(Subscriber);
         var random: [connection_id_len / 2]u8 = undefined;
-        uv.randomBytes(&random);
+        os.randomBytes(&random);
         subscriber.* = .{
             .hub = self,
             .channel = channel,

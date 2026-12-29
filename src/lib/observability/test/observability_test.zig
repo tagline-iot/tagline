@@ -7,7 +7,7 @@ const O = @import("../../observability.zig");
 const Context = O.Context;
 const Result = @import("compat").Result;
 const Logs = @import("../logs.zig");
-const core = @import("uv").async_core;
+const core = @import("async");
 const yojson = @import("compat").yojson;
 
 /// `random_bytes ()`: the n-th call fills with byte n.

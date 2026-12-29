@@ -12,7 +12,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("uv").async_core;
+const core = @import("async");
 
 pub const Overflow = enum {
     /// A send at capacity fails with `mailbox_full`. The default.

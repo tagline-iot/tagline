@@ -1,5 +1,5 @@
 const std = @import("std");
-const os = @import("uv").os_process;
+const os = @import("os").process;
 const argv = @import("argv");
 const functions = @import("functions");
 const uv = @import("uv");

@@ -6,8 +6,8 @@
 
 const std = @import("std");
 const linux = std.os.linux;
-const uv = @import("uv");
-const os = uv.os_process;
+const os = @import("os").process;
+const os_socket = @import("os").socket;
 const host_mod = @import("../host.zig");
 const runtime = @import("../runtime.zig");
 
@@ -293,7 +293,7 @@ pub fn tryReadFrame(allocator: std.mem.Allocator, fd: linux.fd_t) IoError!?Frame
 
 /// Whether `fd` has something to read within `timeout_ms`. Supervisor only.
 pub fn readable(fd: linux.fd_t, timeout_ms: i32) IoError!bool {
-    return uv.os_socket.wait(fd, .readable, timeout_ms) catch error.Io;
+    return os_socket.wait(fd, .readable, timeout_ms) catch error.Io;
 }
 
 /// The supervisor's write: the socket is non-blocking, a dead peer is an
@@ -302,7 +302,7 @@ pub fn readable(fd: linux.fd_t, timeout_ms: i32) IoError!bool {
 pub fn sendAll(fd: linux.fd_t, data: []const u8, deadline_ns: u64) IoError!void {
     var written: usize = 0;
     while (written < data.len) {
-        written += uv.os_socket.sendNow(fd, data[written..]) catch |err| switch (err) {
+        written += os_socket.sendNow(fd, data[written..]) catch |err| switch (err) {
             error.Interrupted => continue,
             error.WouldBlock => {
                 try waitReady(fd, .writable, deadline_ns);
@@ -355,14 +355,14 @@ fn readExact(fd: linux.fd_t, buffer: []u8, deadline_ns: ?u64) IoError!void {
     }
 }
 
-fn waitReady(fd: linux.fd_t, readiness: uv.os_socket.Readiness, deadline_ns: u64) IoError!void {
+fn waitReady(fd: linux.fd_t, readiness: os_socket.Readiness, deadline_ns: u64) IoError!void {
     while (true) {
         const now = os.monotonicNs();
         if (now >= deadline_ns) return error.Timeout;
         const remaining_ms = @min((deadline_ns - now + std.time.ns_per_ms - 1) / std.time.ns_per_ms, std.math.maxInt(i32));
         // Readiness or a hangup: the read or write that follows reports
         // which. A timeout or a signal checks the deadline again.
-        if (uv.os_socket.wait(fd, readiness, @intCast(remaining_ms)) catch return error.Io) return;
+        if (os_socket.wait(fd, readiness, @intCast(remaining_ms)) catch return error.Io) return;
     }
 }
 

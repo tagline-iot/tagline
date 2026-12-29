@@ -10,8 +10,8 @@
         .kvstore = .{
             .path = "../kvstore",
         },
-        .uv = .{
-            .path = "../uv",
+        .os = .{
+            .path = "../os",
         },
     },
     .paths = .{

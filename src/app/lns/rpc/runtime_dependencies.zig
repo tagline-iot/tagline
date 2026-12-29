@@ -4,8 +4,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AsyncCore = @import("uv").async_core;
+const AsyncCore = @import("async");
 const uv = @import("uv");
+const os = @import("os");
 const time = @import("../../../lib/time.zig");
 const observability = @import("../../../lib/observability.zig");
 const Store = @import("../store.zig");
@@ -97,7 +98,7 @@ pub const Runtime = struct {
             config.auth_retry_after_ms,
         );
         errdefer self.authenticator.deinit();
-        uv.randomBytes(&self.cursor_key);
+        os.randomBytes(&self.cursor_key);
         self.cursor = try TrafficCursor.init(&self.cursor_key);
         self.request_env = try Request.Env.init(
             gpa,
@@ -204,12 +205,12 @@ pub const Runtime = struct {
     }
 
     fn randomFill(_: *anyopaque, out: []u8) void {
-        uv.randomBytes(out);
+        os.randomBytes(out);
     }
 
     fn generateRequestId(context: *anyopaque) []const u8 {
         const self: *Runtime = @ptrCast(@alignCast(context));
-        uv.randomBytes(&self.request_id);
+        os.randomBytes(&self.request_id);
         return &self.request_id;
     }
 };

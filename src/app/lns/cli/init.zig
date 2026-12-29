@@ -1,13 +1,13 @@
 //! `lns init`: safely create or verify the local operator credential.
 const std = @import("std");
-const os = @import("uv").os_process;
-const uv = @import("uv");
+const os = @import("os").process;
+const randomBytes = @import("os").randomBytes;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const api_key = @import("../rpc/api_key.zig");
 const SecretHash = @import("../rpc/secret_hash.zig");
 const filename = @import("compat").filename;
-const fs = @import("uv").fs;
+const fs = @import("os").fs;
 const Allocator = std.mem.Allocator;
 
 pub fn message(err: anyerror) []const u8 {
@@ -25,7 +25,7 @@ pub fn message(err: anyerror) []const u8 {
 const Random = struct {
     pub fn bytes(_: @This(), arena: Allocator, n: usize) Allocator.Error![]u8 {
         const out = try arena.alloc(u8, n);
-        uv.randomBytes(out);
+        randomBytes(out);
         return out;
     }
 };
@@ -111,7 +111,7 @@ fn publish(arena: Allocator, path: []const u8, token: []const u8) !void {
     var attempts: usize = 0;
     while (attempts < 16) : (attempts += 1) {
         var nonce: [8]u8 = undefined;
-        uv.randomBytes(&nonce);
+        randomBytes(&nonce);
         const tmp_name = try std.fmt.allocPrint(arena, ".operator-key-{x}.tmp", .{nonce});
         const tmp_path = try std.mem.concat(arena, u8, &.{ dir, "/", tmp_name });
         const file = fs.open(tmp_path, .{ .access = .write_only, .create = true, .exclusive = true, .mode = 0o600 }) catch continue;
@@ -169,7 +169,7 @@ pub fn run(gpa: Allocator, db_path: []const u8, key_path: []const u8) !void {
     const random = Random{};
     const key = try api_key.generate(arena, random, id);
     var salt: [SecretHash.salt_bytes]u8 = undefined;
-    uv.randomBytes(&salt);
+    randomBytes(&salt);
     const digest = try SecretHash.derive(SecretHash.default_iterations, &salt, key.token);
     const verifier = try SecretHash.Verifier.make(.api_key, SecretHash.default_iterations, &salt, &digest);
     const encoded_new = try verifier.encode(arena);

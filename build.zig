@@ -22,6 +22,10 @@ pub fn build(b: *std.Build) void {
     // libuv, its TCP/TLS shim and the Zig wrapper come from the in-repo `uv`
     // package. Only that package sees the libuv headers.
     const uv = b.dependency("uv", .{ .target = target, .optimize = optimize, .openssl = openssl }).module("uv");
+    // The operating-system calls (processes, bare sockets, files, random
+    // bytes), and the task queue, promises and streams `uv.runtime` drives.
+    const os = b.dependency("os", .{ .target = target, .optimize = optimize }).module("os");
+    const async_pkg = b.dependency("async", .{ .target = target, .optimize = optimize }).module("async");
 
     // The LoRaWAN protocol code, and the helpers it shares with the app.
     const lorawan = b.dependency("lorawan", .{ .target = target, .optimize = optimize }).module("lorawan");
@@ -50,7 +54,7 @@ pub fn build(b: *std.Build) void {
     });
     functions.addImport("quickjs", quickjs_pkg.module("quickjs"));
     functions.addImport("kvstore", kvstore);
-    functions.addImport("uv", uv);
+    functions.addImport("os", os);
     // Built-in JavaScript modules, precompiled to bytecode on this machine.
     functions_build.addBuiltinModules(b, functions, b.path("functions"), b.dependency("quickjs", .{ .target = b.graph.host, .optimize = .ReleaseSafe }));
     const native = NativeDeps{
@@ -58,6 +62,8 @@ pub fn build(b: *std.Build) void {
         .quickjs_lib = quickjs_lib,
         .dbstore = dbstore,
         .uv = uv,
+        .os = os,
+        .async_pkg = async_pkg,
         .lorawan = lorawan,
         .compat = compat,
         .argv = argv,
@@ -158,7 +164,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run LoRaWAN server unit tests");
     test_step.dependOn(&run_unit_tests.step);
     // The tests of the packages that hold code of this app.
-    for ([_]*std.Build.Module{ uv, lorawan, compat, argv }) |package| {
+    for ([_]*std.Build.Module{ uv, os, async_pkg, lorawan, compat, argv }) |package| {
         const package_tests = b.addTest(.{
             .root_module = package,
             .filters = if (test_filter) |filter| &.{filter} else &.{},
@@ -227,6 +233,8 @@ pub fn build(b: *std.Build) void {
     app_module.addImport("kvstore", kvstore);
     app_module.addImport("functions", functions);
     app_module.addImport("uv", uv);
+    app_module.addImport("os", os);
+    app_module.addImport("async", async_pkg);
     app_module.addImport("lorawan", lorawan);
     app_module.addImport("compat", compat);
     app_module.addImport("argv", argv);
@@ -298,6 +306,8 @@ const NativeDeps = struct {
     quickjs_lib: *std.Build.Step.Compile,
     dbstore: *std.Build.Module,
     uv: *std.Build.Module,
+    os: *std.Build.Module,
+    async_pkg: *std.Build.Module,
     lorawan: *std.Build.Module,
     compat: *std.Build.Module,
     argv: *std.Build.Module,
@@ -310,6 +320,8 @@ fn configureNativeDeps(compile: *std.Build.Step.Compile, native: NativeDeps) voi
     const mod = compile.root_module;
     mod.addImport("dbstore", native.dbstore);
     mod.addImport("uv", native.uv);
+    mod.addImport("os", native.os);
+    mod.addImport("async", native.async_pkg);
     mod.addImport("lorawan", native.lorawan);
     mod.addImport("compat", native.compat);
     mod.addImport("argv", native.argv);

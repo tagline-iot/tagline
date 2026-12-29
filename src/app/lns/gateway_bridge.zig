@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const core = @import("uv").async_core;
+const core = @import("async");
 const uv = @import("uv");
 const GatewayCore = @import("lorawan").gateway_core;
 const Gwmp = @import("lorawan").gwmp;
