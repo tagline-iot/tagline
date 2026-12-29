@@ -353,10 +353,8 @@ pub fn main(init: std.process.Init) !u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
     const prepared = prepare(arena, args[1..], &out.writer, &err.writer) catch return argv.exit_internal;
-    // Help and usage text is best effort: a closed stdout (`| head`) must
-    // not turn `--help` into a failure.
-    os.writeAll(os.stdout, out.written()) catch {};
-    os.writeAll(os.stderr, err.written()) catch {};
+    os.writeBestEffort(os.stdout, out.written());
+    os.writeBestEffort(os.stderr, err.written());
     const parsed = switch (prepared) {
         .exit => |code| return code,
         .run => |o| o,

@@ -75,7 +75,7 @@ pub const Output = struct {
     write: *const fn (?*anyopaque, []const u8) void = stdoutWrite,
 
     fn stdoutWrite(_: ?*anyopaque, line: []const u8) void {
-        os.writeAll(os.stdout, line) catch {};
+        os.writeBestEffort(os.stdout, line);
     }
 };
 

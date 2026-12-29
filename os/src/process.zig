@@ -292,6 +292,14 @@ pub fn writeAll(fd: Descriptor, bytes: []const u8) Error!void {
     }
 }
 
+/// `writeAll` for a process's own output: help text, usage errors, log
+/// lines. A failure is dropped, as there is nowhere left to report it: a
+/// closed stdout (`| head`) or a full disk behind stderr must neither stop
+/// the program nor change its exit status.
+pub fn writeBestEffort(fd: Descriptor, bytes: []const u8) void {
+    writeAll(fd, bytes) catch {};
+}
+
 // ---------------------------------------------------------- confinement
 
 /// Sets both the soft and the hard limit of `resource`.
@@ -341,6 +349,17 @@ pub fn sleepNs(ns: u64) void {
 // ---------------------------------------------------------------- tests
 
 const testing = std.testing;
+
+test "writeBestEffort drops a write to a closed pipe" {
+    var fds: [2]Descriptor = undefined;
+    _ = try check(linux.pipe2(&fds, .{ .CLOEXEC = true }));
+    close(fds[0]);
+    defer close(fds[1]);
+    // A pipe without a reader: Zig's start code ignores SIGPIPE, so the
+    // write fails with EPIPE instead of ending the process.
+    try testing.expectError(error.Failed, writeAll(fds[1], "lost"));
+    writeBestEffort(fds[1], "lost");
+}
 
 test "setenv and unsetenv change the environment" {
     try setenv("TAGLINE_OS_TEST_VARIABLE", "one");

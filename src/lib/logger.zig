@@ -177,7 +177,7 @@ fn restrictPathMode(path: []const u8, mode: fs.Mode) !void {
 }
 
 fn writeStderr(bytes: []const u8) void {
-    os.writeAll(os.stderr, bytes) catch {};
+    os.writeBestEffort(os.stderr, bytes);
 }
 
 const testing = std.testing;

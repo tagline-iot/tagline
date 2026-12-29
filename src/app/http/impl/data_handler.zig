@@ -304,7 +304,7 @@ pub fn ensureIndex(ctx: *Context) !void {
     const field = ctx.param("field") orelse return error.BadRequest;
     var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
     documents.ensureIndex(&transaction, collection, field, t.service.documentLimits()) catch |err| {
-        transaction.rollback() catch {};
+        transaction.discard();
         return documentError(ctx, err);
     };
     transaction.commit() catch |err| return documentError(ctx, err);
@@ -317,7 +317,7 @@ pub fn dropIndex(ctx: *Context) !void {
     const field = ctx.param("field") orelse return error.BadRequest;
     var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
     const dropped = documents.dropIndex(&transaction, collection, field, t.service.documentLimits()) catch |err| {
-        transaction.rollback() catch {};
+        transaction.discard();
         return documentError(ctx, err);
     };
     transaction.commit() catch |err| return documentError(ctx, err);
@@ -351,7 +351,7 @@ pub fn ensureLink(ctx: *Context) !void {
     const on_delete = std.meta.stringToEnum(documents.OnDelete, body.onDelete) orelse return fail(ctx, .bad_request, "invalid_body", usage);
     var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
     documents.ensureLink(&transaction, collection, field, body.target, on_delete, t.service.documentLimits()) catch |err| {
-        transaction.rollback() catch {};
+        transaction.discard();
         return documentError(ctx, err);
     };
     transaction.commit() catch |err| return documentError(ctx, err);
@@ -364,7 +364,7 @@ pub fn dropLink(ctx: *Context) !void {
     const field = ctx.param("field") orelse return error.BadRequest;
     var transaction = t.store.beginTransaction() catch |err| return documentError(ctx, err);
     const dropped = documents.dropLink(&transaction, collection, field, t.service.documentLimits()) catch |err| {
-        transaction.rollback() catch {};
+        transaction.discard();
         return documentError(ctx, err);
     };
     transaction.commit() catch |err| return documentError(ctx, err);

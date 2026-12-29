@@ -101,8 +101,8 @@ pub fn main(gpa: Allocator, prog: []const u8, args: []const []const u8) u8 {
     var out: std.Io.Writer.Allocating = .init(arena);
     var err: std.Io.Writer.Allocating = .init(arena);
     const prepared = prepare(arena, prog, args, &out.writer, &err.writer) catch return argv.exit_internal;
-    os.writeAll(os.stdout, out.written()) catch {};
-    os.writeAll(os.stderr, err.written()) catch {};
+    os.writeBestEffort(os.stdout, out.written());
+    os.writeBestEffort(os.stderr, err.written());
     return execute(gpa, prog, prepared);
 }
 
@@ -116,14 +116,14 @@ pub fn execute(gpa: Allocator, prog: []const u8, prepared: Prepared) u8 {
             lns_init.run(gpa, a.db, a.key_file) catch |e| {
                 var message: [256]u8 = undefined;
                 const rendered = std.fmt.bufPrint(&message, "lns init: {s}\n", .{lns_init.message(e)}) catch "lns init failed\n";
-                os.writeAll(os.stderr, rendered) catch {};
+                os.writeBestEffort(os.stderr, rendered);
                 break :blk 1;
             };
             break :blk 0;
         },
         .lns => blk: {
             var message: [256]u8 = undefined;
-            os.writeAll(os.stderr, std.fmt.bufPrint(&message, "{s}: the lns application is not available in this build\n", .{prog}) catch "the lns application is not available in this build\n") catch {};
+            os.writeBestEffort(os.stderr, std.fmt.bufPrint(&message, "{s}: the lns application is not available in this build\n", .{prog}) catch "the lns application is not available in this build\n");
             break :blk 1;
         },
     };

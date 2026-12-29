@@ -38,7 +38,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
             return 1;
         },
     };
-    os.writeAll(os.stdout, out.written()) catch {};
-    os.writeAll(os.stderr, err.written()) catch {};
+    os.writeBestEffort(os.stdout, out.written());
+    os.writeBestEffort(os.stderr, err.written());
     return cli.execute(allocator, prog, prepared);
 }
