@@ -301,7 +301,7 @@ pub const Hub = struct {
             channel.dirty = true;
             if (!self.any_dirty) {
                 self.any_dirty = true;
-                if (self.async_handle) |handle| handle.send() catch {};
+                if (self.async_handle) |handle| handle.send();
             }
         }
     }
@@ -334,7 +334,7 @@ pub const Hub = struct {
         channel.dirty = true;
         if (!self.any_dirty) {
             self.any_dirty = true;
-            if (self.async_handle) |handle| handle.send() catch {};
+            if (self.async_handle) |handle| handle.send();
         }
     }
 

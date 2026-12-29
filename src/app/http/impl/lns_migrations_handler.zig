@@ -5,6 +5,7 @@ const os = @import("os").process;
 const randomBytes = @import("os").randomBytes;
 const dbstore = @import("dbstore");
 const context_mod = @import("../../../lib/http/context.zig");
+const logger = @import("../../../lib/logger.zig");
 const fs = @import("os").fs;
 const source_mod = @import("../../lns/migration_source.zig");
 const station_credentials_mod = @import("../../lns/station_credentials.zig");
@@ -15,6 +16,7 @@ const station_listener_mod = @import("../../lns/listeners/station_listener.zig")
 // fit in one request; real OCaml LNS backups can exceed 20 MiB.
 const max_part_bytes = 56 * 1024 * 1024;
 const Part = struct { name: []const u8, bytes: []const u8 };
+const log_scope = "lns_migrations";
 
 /// Download a consistent online backup of one database from the configured
 /// Tagline LNS state directory. SQLite's backup API includes committed WAL
@@ -30,9 +32,10 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     const source_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{source_path}, 0);
     defer ctx.allocator.free(source_z);
     var source = dbstore.Connection.open(source_z) catch return ctx.res.setJsonStatus(.not_found, .{ .@"error" = "lns_database_not_found", .message = "The requested LNS database is not available" });
-    defer source.close() catch {};
+    defer closeDatabase(source, "source");
     source.exec("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;") catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_database_unavailable", .message = "Could not prepare the source database for backup" });
-    source.setBusyTimeout(5_000) catch {};
+    // Without it the backup fails at once while the LNS is writing.
+    source.setBusyTimeout(5_000) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_database_unavailable", .message = "Could not prepare the source database for backup" });
 
     const parent = std.fs.path.dirname(ctx.services.control_db_path) orelse ".";
     const migration_dir = try std.fs.path.join(ctx.allocator, &.{ parent, "lns-migrations" });
@@ -48,11 +51,11 @@ pub fn downloadDatabase(ctx: *context_mod.Context) !void {
     defer ctx.allocator.free(snapshot_path);
     try createEmptyPrivate(snapshot_path);
     var transferred = false;
-    defer if (!transferred) fs.unlink(snapshot_path) catch {};
+    defer if (!transferred) removeFile(snapshot_path);
     const snapshot_z = try std.mem.concatWithSentinel(ctx.allocator, u8, &.{snapshot_path}, 0);
     defer ctx.allocator.free(snapshot_z);
     var snapshot = dbstore.Connection.open(snapshot_z) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create the database backup" });
-    defer snapshot.close() catch {};
+    defer closeDatabase(snapshot, "snapshot");
     snapshot.copyFrom(source) catch return ctx.res.setJsonStatus(.service_unavailable, .{ .@"error" = "lns_backup_failed", .message = "Could not create a consistent SQLite backup" });
     try ctx.res.setTemporaryFile(snapshot_path, "application/vnd.sqlite3");
     try ctx.res.setHeader("Content-Disposition", try std.fmt.allocPrint(ctx.allocator, "attachment; filename=\"{s}\"", .{file_name}));
@@ -253,13 +256,34 @@ fn createEmptyPrivate(path: []const u8) !void {
     file.close();
 }
 
+/// Removes a job directory whose staging failed. A file the job had not
+/// written yet is not an error; anything else left behind is logged, as
+/// the directory then stays with private data in it.
 fn removeJob(directory: []const u8) void {
     for ([_][]const u8{ "job.json", "station-credentials", "station-client-map", "join.sqlite3", "lns.sqlite3" }) |name| {
-        const path = std.fs.path.join(std.heap.page_allocator, &.{ directory, name }) catch continue;
-        defer std.heap.page_allocator.free(path);
-        fs.unlink(path) catch {};
+        var buffer: [fs.max_path_bytes]u8 = undefined;
+        const path = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ directory, name }) catch {
+            logger.warn(log_scope, "cleanup_failed", "cannot remove a staged migration file: the path is too long", .{ .directory = directory, .file = name });
+            continue;
+        };
+        removeFile(path);
     }
-    fs.rmdir(directory) catch {};
+    fs.rmdir(directory) catch |err| logger.warn(log_scope, "cleanup_failed", "cannot remove a staged migration directory", .{ .path = directory, .error_name = @errorName(err) });
+}
+
+/// Removes `path`; one that is already gone is fine, any other failure is
+/// logged.
+fn removeFile(path: []const u8) void {
+    fs.unlink(path) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => logger.warn(log_scope, "cleanup_failed", "cannot remove a migration file", .{ .path = path, .error_name = @errorName(err) }),
+    };
+}
+
+/// Closes a connection after a backup. It fails only while statements are
+/// still open on it, which leaves the connection and its file open.
+fn closeDatabase(connection: dbstore.Connection, role: []const u8) void {
+    connection.close() catch |err| logger.warn(log_scope, "database_close_failed", "cannot close a backup database connection", .{ .role = role, .error_name = @errorName(err) });
 }
 
 fn badRequest(ctx: *context_mod.Context) !void {
@@ -272,4 +296,19 @@ fn invalidDatabaseDownload(ctx: *context_mod.Context) !void {
 
 fn notFound(ctx: *context_mod.Context) !void {
     try ctx.res.setJsonStatus(.not_found, .{ .@"error" = "migration_not_found", .message = "no staged migration has that id" });
+}
+
+test "removeJob removes a partly staged job directory" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(root);
+    const job_dir = try std.fs.path.join(std.testing.allocator, &.{ root, "job" });
+    defer std.testing.allocator.free(job_dir);
+
+    // Staging stopped after the first database: the other files are missing.
+    try mkdirNewPrivate(job_dir);
+    try writePrivate(job_dir, "lns.sqlite3", "SQLite format 3\x00");
+    removeJob(job_dir);
+    try std.testing.expectError(error.FileNotFound, fs.stat(job_dir, .{}));
 }

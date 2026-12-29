@@ -178,7 +178,7 @@ pub const Manager = struct {
     }
 
     fn wake(self: *Manager) void {
-        if (self.async_handle) |handle| handle.send() catch {};
+        if (self.async_handle) |handle| handle.send();
     }
 
     // --- the admin API (loop thread) -----------------------------------------------

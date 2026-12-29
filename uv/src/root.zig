@@ -887,8 +887,11 @@ pub const Async = struct {
         return .{ .handle = handle };
     }
 
-    pub fn send(self: Async) !void {
-        try check(c.uv_async_send(self.handle));
+    /// Wakes the loop to run the callback, from any thread. Sends before
+    /// the callback runs coalesce into one call. libuv's `uv_async_send`
+    /// cannot fail.
+    pub fn send(self: Async) void {
+        _ = c.uv_async_send(self.handle);
     }
 
     pub fn close(self: Async, comptime on_closed: ?fn (Async) void) void {

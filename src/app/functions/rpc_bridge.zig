@@ -76,10 +76,7 @@ pub const Bridge = struct {
             self.mutex.unlock(self.io_backend.io());
             return error.RpcBridgeStopping;
         }
-        self.async.send() catch {
-            self.mutex.unlock(self.io_backend.io());
-            return error.RpcBridgeUnavailable;
-        };
+        self.async.send();
         if (self.tail) |tail| tail.next = &request else self.head = &request;
         self.tail = &request;
         self.mutex.unlock(self.io_backend.io());

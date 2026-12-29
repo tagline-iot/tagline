@@ -229,7 +229,7 @@ pub const Service = struct {
         self.lock();
         self.completed.push(job);
         self.unlock();
-        self.async_handle.send() catch {};
+        self.async_handle.send();
     }
 
     fn onAsync(handle: *uv.Async) void {

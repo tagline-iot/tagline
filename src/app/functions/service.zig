@@ -1633,7 +1633,7 @@ const TenantRuntime = struct {
 
     fn saveCursor(self: *TenantRuntime, cursor: []const u8, seq: i64) !void {
         var transaction = try self.store.beginTransaction();
-        errdefer transaction.rollback() catch {};
+        errdefer transaction.discard();
         try documents.setCursor(&transaction, cursor, seq);
         try transaction.commit();
     }
@@ -1642,7 +1642,7 @@ const TenantRuntime = struct {
         var cursor_buffer: [80]u8 = undefined;
         const cursor = try change_feed.cursorName(&cursor_buffer, name);
         var transaction = try self.store.beginTransaction();
-        errdefer transaction.rollback() catch {};
+        errdefer transaction.discard();
         _ = try documents.deleteCursor(&transaction, cursor);
         try transaction.commit();
     }
@@ -1730,7 +1730,7 @@ const TenantRuntime = struct {
             const store = self.linkStore() catch |err| break :blk err;
             var transaction = store.beginTransaction() catch |err| break :blk err;
             const batch = documents.applyLinkActions(&transaction, link_event, service.config.link_batch, service.config.document_limits) catch |err| {
-                transaction.rollback() catch {};
+                transaction.discard();
                 break :blk err;
             };
             transaction.commit() catch |err| break :blk err;
@@ -2372,7 +2372,7 @@ pub const HttpInvocation = struct {
         self.next = service.finished;
         service.finished = self;
         service.mutex.unlock(service.io());
-        if (service.async_handle) |handle| handle.send() catch {};
+        if (service.async_handle) |handle| handle.send();
     }
 
     /// Loop thread: write the response and free the invocation.
@@ -2394,6 +2394,8 @@ pub const HttpInvocation = struct {
             const detail = self.trigger.auth == .admin;
             writeResponse(res, &outcome, &self.invocation_id, detail) catch res.setText(.internal_server_error, "internal server error\n");
             const traceparent = functions.trace.formatTraceparent(&self.trace_id, &self.invocation_id);
+            // The trace header is optional: out of memory, the response
+            // goes without it rather than failing.
             res.setOwnedHeader("traceparent", &traceparent) catch {};
             deferred.finish();
         }

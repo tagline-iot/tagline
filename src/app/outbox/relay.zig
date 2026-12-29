@@ -172,7 +172,7 @@ pub const Relay = struct {
         if (!self.stopping) {
             self.pending = true;
             self.condition.signal(self.io_backend.io());
-            if (self.async_handle) |async_handle| async_handle.send() catch {};
+            if (self.async_handle) |async_handle| async_handle.send();
         }
         self.mutex.unlock(self.io_backend.io());
     }
