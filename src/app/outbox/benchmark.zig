@@ -80,6 +80,16 @@ const Publisher = struct {
     }
 };
 
+/// Removes one of the benchmark's database files from /tmp. A file SQLite
+/// never created (no `-wal` or `-shm`) is fine; any other failure leaves
+/// it behind, so it is reported for the operator to remove.
+fn removeDatabaseFile(path: []const u8) void {
+    fs.unlink(path) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => std.debug.print("warning: cannot remove {s}: {s}\n", .{ path, @errorName(err) }),
+    };
+}
+
 fn tenantFromAggregate(aggregate: []const u8, tenants: usize) ?usize {
     if (tenants == 0 or !std.mem.startsWith(u8, aggregate, "tenant-")) return null;
     var parts = std.mem.splitScalar(u8, aggregate[7..], '-');
@@ -326,11 +336,11 @@ pub fn main(init: std.process.Init) !void {
     const database_path = try std.fmt.allocPrint(allocator, "/tmp/tagline-outbox-benchmark-{d}-{d}.db", .{ os.pid(), time_mod.monotonicNs() });
     defer allocator.free(database_path);
     defer {
-        fs.unlink(database_path) catch {};
+        removeDatabaseFile(database_path);
         var suffix: [128]u8 = undefined;
         for ([_][]const u8{ "-wal", "-shm" }) |ending| {
             const suffix_path = std.fmt.bufPrint(&suffix, "{s}{s}", .{ database_path, ending }) catch continue;
-            fs.unlink(suffix_path) catch {};
+            removeDatabaseFile(suffix_path);
         }
     }
     var app = try app_mod.App.init(allocator, database_path);

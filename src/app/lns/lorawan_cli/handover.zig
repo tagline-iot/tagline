@@ -172,11 +172,22 @@ pub fn writeSnapshot(dir: []const u8, contents: []const u8, msg: *Message) bool 
         }
         file.closeChecked() catch |err| break :attempt unix.Error.of(err, "close", "");
         fs.rename(tmp, final) catch |err| break :attempt unix.Error.of(err, "rename", tmp);
-        // Make the rename durable.
+        // Make the rename durable. Its failure is no failure of the
+        // handover: the next process of this boot reads the renamed file
+        // either way, and only a power loss could undo the rename, after
+        // which a snapshot from the previous boot is discarded anyway.
         fs.syncDir(dir) catch {};
         return true;
     };
-    fs.unlink(tmp) catch {};
+    // Named after this process, a temporary file left here is never
+    // replaced: say so with the failure.
+    fs.unlink(tmp) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => {
+            msg.set("{f}; {s} is left behind: {f}", .{ failure, tmp, unix.Error.of(err, "unlink", tmp) });
+            return false;
+        },
+    };
     msg.set("{f}", .{failure});
     return false;
 }
@@ -186,3 +197,43 @@ pub fn writeSnapshot(dir: []const u8, contents: []const u8, msg: *Message) bool 
 // status: complete
 // divergences: messages are formatted into fixed buffers (truncated past
 //   512 bytes); `open_lock` reports its failure instead of raising
+
+test "writeSnapshot replaces the snapshot and leaves no temporary file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+
+    var msg: Message = .{};
+    try std.testing.expect(writeSnapshot(dir, "first", &msg));
+    try std.testing.expect(writeSnapshot(dir, "second", &msg));
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var read_buf: [16]u8 = undefined;
+    try std.testing.expectEqualStrings("second", try fs.readFile(try snapshotFile(&path_buf, dir), &read_buf, .{}));
+    try std.testing.expectEqual(@as(u32, 0o600), (try fs.stat(try snapshotFile(&path_buf, dir), .{})).permissions());
+
+    var tmp_name: [std.fs.max_path_bytes]u8 = undefined;
+    const name = try std.fmt.bufPrint(&tmp_name, "{s}/.{s}.{d}.tmp", .{ dir, snapshot_name, os.pid() });
+    try std.testing.expectError(error.FileNotFound, fs.stat(name, .{}));
+}
+
+test "writeSnapshot reports a failed rename and removes its temporary file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(dir);
+    // A non-empty directory where the snapshot goes: rename cannot replace it.
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const final = try snapshotFile(&path_buf, dir);
+    try fs.mkdir(final, 0o700);
+    var inner_buf: [std.fs.max_path_bytes]u8 = undefined;
+    try fs.mkdir(try std.fmt.bufPrint(&inner_buf, "{s}/inner", .{final}), 0o700);
+
+    var msg: Message = .{};
+    try std.testing.expect(!writeSnapshot(dir, "contents", &msg));
+    try std.testing.expect(std.mem.startsWith(u8, msg.text(), "rename "));
+    try std.testing.expect(std.mem.indexOf(u8, msg.text(), "left behind") == null);
+    var tmp_name: [std.fs.max_path_bytes]u8 = undefined;
+    const name = try std.fmt.bufPrint(&tmp_name, "{s}/.{s}.{d}.tmp", .{ dir, snapshot_name, os.pid() });
+    try std.testing.expectError(error.FileNotFound, fs.stat(name, .{}));
+}
