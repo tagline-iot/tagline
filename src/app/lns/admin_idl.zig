@@ -1,10 +1,10 @@
 //! Zig stubs of the reconciler admin API, generated at build time by
 //! `thrift_gen zig` from the vendored contract
-//! (vendor/tagline-idl/tagline/admin/v1/orchestrator.thrift, D7).
+//! (tagline-idl/tagline/admin/v1/orchestrator.thrift, D7).
 //!
 //! Port of the `admin_idl` library (lib/admin_idl/dune).
 
-const wire = @import("../../lib/thrift/wire.zig");
+const wire = @import("thrift").wire;
 
 pub const orchestrator = @import("admin_idl_orchestrator").Define(wire, .{});
 

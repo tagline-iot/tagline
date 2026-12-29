@@ -20,7 +20,7 @@ const RequestContext = @import("request_context.zig");
 const ServiceEnv = @import("service_env.zig").ServiceEnv;
 const StoreCall = @import("store_call.zig").StoreCall;
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 const stream = "uplinks";
 const select_frames = "SELECT id, dev_eui, activation_id, correlation_id, dev_addr, fcnt_up, fport, confirmed, phy_payload, application_payload, received_at FROM uplink_frames WHERE tenant_id = ? ";

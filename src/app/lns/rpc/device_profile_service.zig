@@ -18,7 +18,7 @@ const Devices = @import("devices.zig").Devices;
 const Timestamp = @import("timestamp.zig");
 const Validate = @import("validate.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 pub const Write = struct {
     group_id: domain.ResourceId,
@@ -373,5 +373,5 @@ fn toDeviceProfile(arena: Allocator, row: Store.Management.DeviceProfiles.Row) A
 }
 
 // PORT STATUS
-// source: vendor/tagline-idl/tagline/v1/devices.thrift (DeviceProfileService)
+// source: tagline-idl/tagline/v1/devices.thrift (DeviceProfileService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

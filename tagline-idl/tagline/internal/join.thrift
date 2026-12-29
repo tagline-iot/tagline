@@ -490,7 +490,9 @@ struct JoinHealth {
 // Exclusive lease held while the LNS checks retained handoffs and removes a
 // gateway. `retained_handoff_ids` includes every retained outcome state.
 struct GatewayHandoffQuiescence {
+  // Opaque lease token, passed back to endGatewayHandoffQuiescence.
   1: required string token
+  // Retained handoff IDs of the gateway, at most 20.
   2: required list<string> retained_handoff_ids
 }
 
@@ -503,14 +505,16 @@ struct GatewayHandoffQuiescence {
 service JoinService {
   // Atomically block new Join-Accept handoffs for this tenant/gateway and
   // return up to 20 retained handoff IDs. The caller must release the token.
-  GatewayHandoffQuiescence beginGatewayHandoffQuiescence(
-      1: RequestContext ctx, 2: Id tenant_id, 3: Eui64 gateway_eui)
+  GatewayHandoffQuiescence beginGatewayHandoffQuiescence(1: RequestContext ctx,
+                                                         2: Id tenant_id,
+                                                         3: Eui64 gateway_eui)
     throws (1: InvalidArgument invalid, 2: Conflict conflict,
             3: Unavailable unavailable)
   // Release a quiescence token. Releasing an already released token is safe.
-  void endGatewayHandoffQuiescence(
-      1: RequestContext ctx, 2: Id tenant_id, 3: Eui64 gateway_eui,
-      4: string token)
+  void endGatewayHandoffQuiescence(1: RequestContext ctx,
+                                   2: Id tenant_id,
+                                   3: Eui64 gateway_eui,
+                                   4: string token)
     throws (1: InvalidArgument invalid, 2: Unavailable unavailable)
 
   // Handles one JoinRequest (Pigeon `LID-005`): checks the identity against

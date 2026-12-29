@@ -2,9 +2,6 @@ test {
     _ = @import("app/lns/admin_idl.zig");
     _ = @import("lib/sd_daemon/test/sd_daemon_test.zig");
     _ = @import("lib/gwmp/udp_listener.zig");
-    _ = @import("lib/thrift/wire/test/thrift_wire_test.zig");
-    _ = @import("lib/thrift/idl.zig");
-    _ = @import("lib/thrift/idl/test/thrift_idl_test.zig");
     _ = @import("lib/db/lns_storage/db.zig");
     _ = @import("app/lns/lns_cli/test/argv_test.zig");
     _ = @import("app/lns/cli/init.zig");
@@ -69,9 +66,6 @@ test {
     _ = @import("lib/wiretype/test/hardening_acceptance.zig");
     _ = @import("lib/wiretype/test/vector_shape.zig");
     _ = @import("lib/wiretype/derive/test/acceptance.zig");
-    _ = @import("tools/thrift_gen/thrift_gen.zig");
-    _ = @import("tools/thrift_gen/test/compat_test.zig");
-    _ = @import("lib/thrift/transport/test/thrift_eio_test.zig");
     _ = @import("lib/actor/behavior.zig");
     _ = @import("lib/actor/mailbox.zig");
     _ = @import("lib/actor/actor.zig");

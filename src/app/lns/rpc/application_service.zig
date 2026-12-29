@@ -18,7 +18,7 @@ const Apps = @import("applications.zig").Applications;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 pub const Write = struct { name: []const u8, description: ?[]const u8, enabled: bool };
 
@@ -320,5 +320,5 @@ fn toApplication(arena: Allocator, row: Store.Management.Applications.Row) Alloc
 }
 
 // PORT STATUS
-// source: vendor/tagline-idl/tagline/v1/applications.thrift (ApplicationService)
+// source: tagline-idl/tagline/v1/applications.thrift (ApplicationService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

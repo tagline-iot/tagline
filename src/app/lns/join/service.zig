@@ -11,7 +11,7 @@
 const std = @import("std");
 const os = @import("os").process;
 const Allocator = std.mem.Allocator;
-const wire = @import("../../../lib/thrift/wire.zig");
+const wire = @import("thrift").wire;
 const observability = @import("../../../lib/observability.zig");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
 const Result = @import("compat").Result;
@@ -629,7 +629,7 @@ pub fn dispatcher(limits: wire.Limits, handler: *Handler) Dispatcher {
 // handoff deadlines against an in-process dispatcher with a fixed clock.
 const testing = std.testing;
 const uv = @import("uv");
-const transport = @import("../../../lib/thrift/transport.zig");
+const transport = @import("thrift").transport;
 const fs = @import("os").fs;
 const time_mod = @import("../../../lib/time.zig");
 const uv_runtime = @import("uv").runtime;

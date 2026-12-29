@@ -12,8 +12,8 @@ Keep protocol and business decisions out of `src/lib`. Lib owns resources
 and callbacks; application modules decide what a message means.
 
 Code that needs neither layer lives in packages at the repository root, each
-with its own `zig build test`: `lorawan`, `compat`, `argv`, `uv`, `os`,
-`async`, `dbstore`, `kvstore`, `quickjs` and `functions`. Import them by name, such as
+with its own `zig build test`: `lorawan`, `compat`, `argv`, `thrift`, `uv`,
+`os`, `async`, `dbstore`, `kvstore`, `quickjs` and `functions`. Import them by name, such as
 `@import("lorawan")`.
 
 `argv` is the command-line parser of the executables (a port of OCaml's
@@ -40,6 +40,24 @@ carry data, and the formatting and parsing of the OCaml original.
 Return a Zig error union (`Failure!Success`) when the error is only a name.
 Zig errors cannot hold a value, so use `Result(Success, Failure)` only when a
 caller needs data from the failure, such as the field that was invalid.
+
+### Thrift and the API contract
+
+`tagline-idl/` is the API contract: Thrift IDL, its docs and the conformance
+vectors, with no code. Follow [tagline-idl/AGENTS.md](tagline-idl/AGENTS.md)
+when you change it, and run `make tagline-idl-check`.
+
+The `thrift` package holds everything Thrift that is not specific to tagline:
+`thrift.wire` (binary protocol and dispatch), `thrift.transport` (framed
+connections on `uv`), `thrift.idl` (the IDL parser) and the `thrift_gen` code
+generator. Services and handlers stay in `src/app/lns`.
+
+Every build generates the Zig code of the contract, so an IDL edit needs no
+extra step and generated code is never committed. `make tagline-idl-gen`
+writes the same code to `output/idl` for reading. To add an IDL file, list it
+in `idl_files` in [build.zig](build.zig) and bind it with
+`Define(@import("thrift").wire, …)`, as
+[src/app/lns/rpc/common.zig](src/app/lns/rpc/common.zig) does.
 
 ## Database and migrations
 

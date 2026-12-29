@@ -1,0 +1,227 @@
+#case outside the ADR-0006 §9.2 subset
+namespace py tagline.rpc.v1
+// Limit.
+const i32 LIMIT = 100
+#case outside the ADR-0006 §9.2 subset
+namespace py tagline.rpc.v1
+// Choice.
+union Choice {
+  // A.
+  1: optional i32 a
+}
+#case outside the ADR-0006 §9.2 subset
+namespace py tagline.rpc.v1
+// Service.
+service S extends T {
+}
+#case outside the ADR-0006 §9.2 subset
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Ping.
+  oneway void ping(1: RequestContext ctx)
+}
+#case default values are not allowed
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit.
+  1: optional i32 limit = 50
+}
+#case annotations are not allowed
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit.
+  1: optional i32 limit (python.name = "lim")
+}
+#case field is not "N: required|optional TYPE name"
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit, no required/optional.
+  1: i32 limit
+}
+#case field is not "N: required|optional TYPE name"
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit, no field ID.
+  optional i32 limit
+}
+#case field ID 1 reused in Page
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit.
+  1: optional i32 limit
+  // Cursor.
+  1: optional string cursor
+}
+#case field ID must start at 1
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit.
+  0: optional i32 limit
+}
+#case field lacks a // comment
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  1: optional i32 limit
+}
+#case struct Page lacks a // comment
+namespace py tagline.rpc.v1
+
+struct Page {
+  // Limit.
+  1: optional i32 limit
+}
+#case typedef lacks a // comment
+namespace py tagline.rpc.v1
+typedef string Id
+#case enum value is not "NAME = N"
+namespace py tagline.rpc.v1
+// Colour.
+enum Colour {
+  UNKNOWN = 0
+  // Red, implicit value.
+  RED
+}
+#case first value of enum Colour must be UNKNOWN = 0
+namespace py tagline.rpc.v1
+// Colour.
+enum Colour {
+  // Red.
+  RED = 1
+}
+#case enum value 1 repeated
+namespace py tagline.rpc.v1
+// Colour.
+enum Colour {
+  UNKNOWN = 0
+  // Red.
+  RED = 1
+  // Green.
+  GREEN = 1
+}
+#case py namespace must be tagline.rpc.v1
+namespace py tagline.v1
+#case missing namespace py tagline.rpc.v1
+// Id.
+typedef string Id
+#case only // comments are allowed
+namespace py tagline.rpc.v1
+/* Id. */
+typedef string Id
+#case first argument must be 1: RequestContext ctx
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Ping.
+  void ping(1: string ctx)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case argument entry is not "N: TYPE name"
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Ping.
+  void ping(1: RequestContext ctx, string name)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case argument ID 2 reused
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Ping.
+  void ping(1: RequestContext ctx, 2: string a, 2: string b)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case method declares no throws clause
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Ping.
+  void ping(1: RequestContext ctx)
+}
+#case throws clause lacks Unauthenticated
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Ping.
+  void ping(1: RequestContext ctx)
+    throws (1: NotFound not_found)
+}
+#case method lacks a // comment
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  void ping(1: RequestContext ctx)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case method name is a reserved word: list
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // `list` is a Thrift keyword.
+  void list(1: RequestContext ctx)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case method name is a reserved word: delete
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // `delete` is reserved by the Apache compiler.
+  void delete(1: RequestContext ctx)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case argument name is a reserved word: from
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Argument named `from`.
+  void move(1: RequestContext ctx, 2: string from)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case field name is a reserved word: next
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Field named `next`.
+  1: optional string next
+}
+#case unclosed struct block
+namespace py tagline.rpc.v1
+// Page.
+struct Page {
+  // Limit.
+  1: optional i32 limit
+#case delete method lacks ResourceInUse in throws
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Delete without ResourceInUse.
+  void deleteThing(1: RequestContext ctx, 2: string thing_id)
+    throws (1: Unauthenticated unauthenticated,
+            2: NotFound not_found)
+}
+#case update method lacks 3: Revision expected_revision
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // Update without expected_revision.
+  Thing updateThing(1: RequestContext ctx, 2: string thing_id,
+                    3: Thing thing)
+    throws (1: Unauthenticated unauthenticated)
+}
+#case update method lacks 3: Revision expected_revision
+namespace py tagline.rpc.v1
+// Service.
+service S {
+  // expected_revision in the wrong position.
+  Thing updateThing(1: RequestContext ctx, 2: Thing thing,
+                    4: common.Revision expected_revision)
+    throws (1: Unauthenticated unauthenticated)
+}

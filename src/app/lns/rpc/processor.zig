@@ -3,8 +3,8 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Rpc = @import("../../../lib/thrift/wire.zig").Rpc;
-const Wire = @import("../../../lib/thrift/wire.zig");
+const Rpc = @import("thrift").wire.Rpc;
+const Wire = @import("thrift").wire;
 
 pub const service_names = [_][]const u8{
     "SystemService",        "TenantService", "UserService",        "ApiKeyService",

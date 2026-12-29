@@ -18,7 +18,7 @@ const Timestamp = @import("timestamp.zig");
 const Tenancy = @import("tenancy.zig").Tenancy;
 const Validate = @import("validate.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 const Method = enum { list, get, update, delete, bootstrap };
 const rpc_names = .{ .list = "listTenants", .get = "getTenant", .update = "updateTenant", .delete = "deleteTenant", .bootstrap = "bootstrap" };
@@ -369,5 +369,5 @@ fn toTenant(arena: Allocator, row: Store.Management.Tenants.Row) Allocator.Error
 }
 
 // PORT STATUS
-// source: vendor/tagline-idl/tagline/v1/tenancy.thrift (TenantService)
+// source: tagline-idl/tagline/v1/tenancy.thrift (TenantService)
 // note: original OCaml source was absent from this checkout; implemented against the contract and store management API.

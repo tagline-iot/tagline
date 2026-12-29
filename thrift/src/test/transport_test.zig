@@ -4,16 +4,15 @@
 //! non-blocking libc sockets, independent of the transport under test.
 
 const std = @import("std");
-const time_mod = @import("../../../time.zig");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const core = @import("async");
 const uv_runtime = @import("uv").runtime;
-const wire = @import("../../wire.zig");
-const transport = @import("../../transport.zig");
+const wire = @import("../wire.zig");
+const transport = @import("../transport.zig");
 const fs = @import("os").fs;
-const Fixture = @import("thrift_eio_fixture").Define(wire, .{});
+const Fixture = @import("thrift_transport_fixture").Define(wire, .{});
 const Echo = Fixture.Echo;
 const Other = Fixture.Other;
 
@@ -177,7 +176,7 @@ const Env = struct {
         while (!done(ctx)) : (i += 1) {
             if (i > 20_000) return error.TestTimeout;
             self.turn();
-            time_mod.sleepNs(100 * std.time.ns_per_us);
+            std.Io.sleep(testing.io, .fromMicroseconds(100), .awake) catch {};
         }
     }
 
@@ -185,7 +184,7 @@ const Env = struct {
     fn settle(self: *Env) void {
         for (0..50) |_| {
             self.turn();
-            time_mod.sleepNs(100 * std.time.ns_per_us);
+            std.Io.sleep(testing.io, .fromMicroseconds(100), .awake) catch {};
         }
     }
 
@@ -287,7 +286,7 @@ const Raw = struct {
             tries += 1;
             if (tries > 20_000) return error.TestTimeout;
             self.env.turn();
-            time_mod.sleepNs(100 * std.time.ns_per_us);
+            std.Io.sleep(testing.io, .fromMicroseconds(100), .awake) catch {};
         }
         return true;
     }

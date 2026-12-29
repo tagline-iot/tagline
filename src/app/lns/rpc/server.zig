@@ -7,8 +7,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const AsyncCore = @import("async");
 const uv = @import("uv");
-const Thrift = @import("../../../lib/thrift/transport.zig");
-const Wire = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").transport;
+const Wire = @import("thrift").wire;
 const AuthLimit = @import("auth_limit.zig");
 
 pub const Listener = union(enum) {

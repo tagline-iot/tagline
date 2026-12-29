@@ -3,7 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const equal = @import("compat").equal.eql;
-const W = @import("../../wire.zig");
+const W = @import("../wire.zig");
 const Value = W.Value;
 const Buffer = W.Buffer;
 

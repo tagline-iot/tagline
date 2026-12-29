@@ -33,6 +33,11 @@ pub fn build(b: *std.Build) void {
     // The command-line parser of the executables.
     const argv = b.dependency("argv", .{ .target = target, .optimize = optimize }).module("argv");
 
+    // The Thrift wire format and transport, and the generator that turns the
+    // contract in `tagline-idl` into Zig code.
+    const thrift_pkg = b.dependency("thrift", .{ .target = target, .optimize = optimize, .openssl = openssl });
+    const thrift = thrift_pkg.module("thrift");
+
     const kvstore = b.createModule(.{
         .root_source_file = b.path("kvstore/src/root.zig"),
         .target = target,
@@ -67,6 +72,7 @@ pub fn build(b: *std.Build) void {
         .lorawan = lorawan,
         .compat = compat,
         .argv = argv,
+        .thrift = thrift,
         .kvstore = kvstore,
         .functions = functions,
     };
@@ -108,63 +114,25 @@ pub fn build(b: *std.Build) void {
     // Test-only OpenSSL fixtures for the Station transport tests.
     addTlsFixture(b, unit_tests.root_module, openssl);
 
-    // tools/thrift_gen (OCaml port, D7): a host executable that emits Zig
-    // codecs. The thrift_gen test fixtures are generated from the IDL at
-    // build time and attached as self-contained anonymous modules.
-    const thrift_gen = b.addExecutable(.{
-        .name = "thrift_gen",
-        .root_module = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.fmt("{s}/thrift_gen_main.zig", .{src_dir}) },
-            .target = b.graph.host,
-            .optimize = .Debug,
-        }),
-    });
-    thrift_gen.root_module.addImport("compat", b.dependency("compat", .{ .target = b.graph.host, .optimize = .Debug }).module("compat"));
+    // The Zig code of the API contract (tagline-idl), generated on every
+    // build; `idl-gen` also writes it out for reading.
+    const idl = generateIdl(b, thrift_pkg.artifact("thrift_gen"));
+    for ([_]*std.Build.Module{ exe.root_module, unit_tests.root_module }) |m| addIdlImports(b, m, idl);
+    const idl_gen_step = b.step("idl-gen", "Generate Zig code from the Thrift IDL into <prefix>/idl");
+    idl_gen_step.dependOn(&b.addInstallDirectory(.{
+        .source_dir = idl,
+        .install_dir = .prefix,
+        .install_subdir = "idl",
+    }).step);
     const thrift_gen_step = b.step("thrift-gen", "Build the Thrift IDL code generator");
-    thrift_gen_step.dependOn(&b.addInstallArtifact(thrift_gen, .{}).step);
-    const thrift_fixture_run = b.addRunArtifact(thrift_gen);
-    thrift_fixture_run.addArgs(&.{ "zig", "--out" });
-    const thrift_fixture_dir = thrift_fixture_run.addOutputDirectoryArg("thrift_gen_fixture");
-    thrift_fixture_run.addFileArg(.{ .cwd_relative = b.fmt("{s}/tools/thrift_gen/test/sample.thrift", .{src_dir}) });
-    thrift_fixture_run.addFileArg(.{ .cwd_relative = b.fmt("{s}/tools/thrift_gen/test/common.thrift", .{src_dir}) });
-    thrift_fixture_run.addFileArg(.{ .cwd_relative = b.fmt("{s}/lib/thrift/transport/test/fixture.thrift", .{src_dir}) });
-    // Generated reconciler admin API (lib/admin_idl) from the vendored
-    // contract (vendor/tagline-idl, D7).
-    const admin_idl_run = b.addRunArtifact(thrift_gen);
-    admin_idl_run.addArgs(&.{ "zig", "--out" });
-    const admin_idl_dir = admin_idl_run.addOutputDirectoryArg("admin_idl");
-    admin_idl_run.addFileArg(b.path("vendor/tagline-idl/tagline/admin/v1/orchestrator.thrift"));
-    // Generated private JoinService API (lib/lns_join/dune) from the
-    // vendored contract.
-    const join_idl_run = b.addRunArtifact(thrift_gen);
-    join_idl_run.addArgs(&.{ "zig", "--out" });
-    const join_idl_dir = join_idl_run.addOutputDirectoryArg("join_idl");
-    join_idl_run.addFileArg(b.path("vendor/tagline-idl/tagline/internal/join.thrift"));
-    // Generated public management API (lib/lns_rpc/dune) from the vendored
-    // v1 contract; each file is bound in src/app/lns/rpc/<name>.zig.
-    const lns_v1_run = b.addRunArtifact(thrift_gen);
-    lns_v1_run.addArgs(&.{ "zig", "--out" });
-    const lns_v1_dir = lns_v1_run.addOutputDirectoryArg("lns_v1_idl");
-    const lns_v1_files = [_][]const u8{ "common", "system", "tenancy", "network", "devices", "applications", "payloads", "traffic" };
-    for (lns_v1_files) |name| lns_v1_run.addFileArg(b.path(b.fmt("vendor/tagline-idl/tagline/v1/{s}.thrift", .{name})));
-    exe.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
-    exe.root_module.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
-    for (lns_v1_files) |name| exe.root_module.addAnonymousImport(b.fmt("lns_v1_{s}", .{name}), .{ .root_source_file = lns_v1_dir.path(b, b.fmt("{s}.zig", .{name})) });
-    for ([_]*std.Build.Module{unit_tests.root_module}) |m| {
-        m.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
-        m.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
-        for (lns_v1_files) |name| m.addAnonymousImport(b.fmt("lns_v1_{s}", .{name}), .{ .root_source_file = lns_v1_dir.path(b, b.fmt("{s}.zig", .{name})) });
-        m.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
-        m.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
-        m.addAnonymousImport("thrift_eio_fixture", .{ .root_source_file = thrift_fixture_dir.path(b, "fixture.zig") });
-    }
+    thrift_gen_step.dependOn(&b.addInstallArtifact(thrift_pkg.artifact("thrift_gen"), .{}).step);
 
     const run_unit_tests = b.addRunArtifact(unit_tests);
 
     const test_step = b.step("test", "Run LoRaWAN server unit tests");
     test_step.dependOn(&run_unit_tests.step);
     // The tests of the packages that hold code of this app.
-    for ([_]*std.Build.Module{ uv, os, async_pkg, lorawan, compat, argv }) |package| {
+    for ([_]*std.Build.Module{ uv, os, async_pkg, lorawan, compat, argv, thrift_pkg.module("thrift_tests") }) |package| {
         const package_tests = b.addTest(.{
             .root_module = package,
             .filters = if (test_filter) |filter| &.{filter} else &.{},
@@ -202,12 +170,7 @@ pub fn build(b: *std.Build) void {
     configureNativeDeps(port_check, native);
     // Test-only OpenSSL fixtures for the Station transport tests.
     addTlsFixture(b, port_check.root_module, openssl);
-    port_check.root_module.addAnonymousImport("admin_idl_orchestrator", .{ .root_source_file = admin_idl_dir.path(b, "orchestrator.zig") });
-    port_check.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
-    for (lns_v1_files) |name| port_check.root_module.addAnonymousImport(b.fmt("lns_v1_{s}", .{name}), .{ .root_source_file = lns_v1_dir.path(b, b.fmt("{s}.zig", .{name})) });
-    port_check.root_module.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
-    port_check.root_module.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
-    port_check.root_module.addAnonymousImport("thrift_eio_fixture", .{ .root_source_file = thrift_fixture_dir.path(b, "fixture.zig") });
+    addIdlImports(b, port_check.root_module, idl);
     const port_check_step = b.step("port-check", "Type-check the ported LNS files listed in src/port_check.zig (no run)");
     port_check_step.dependOn(&port_check.step);
 
@@ -238,27 +201,15 @@ pub fn build(b: *std.Build) void {
     app_module.addImport("lorawan", lorawan);
     app_module.addImport("compat", compat);
     app_module.addImport("argv", argv);
+    app_module.addImport("thrift", thrift);
     acceptance_tests.root_module.addImport("app", app_module);
     const run_acceptance_tests = b.addRunArtifact(acceptance_tests);
     const acceptance_step = b.step("acceptance", "Run generated Gherkin acceptance tests");
     acceptance_step.dependOn(&run_acceptance_tests.step);
 
-    // test/thrift_gen/interop_server: the generated Example service for the
-    // Python interop oracle (python_interop.py).
-    const thrift_interop = b.addExecutable(.{
-        .name = "thrift_interop_server",
-        .root_module = b.createModule(.{
-            .root_source_file = .{ .cwd_relative = b.fmt("{s}/thrift_interop_main.zig", .{src_dir}) },
-            .target = target,
-            .optimize = optimize,
-            .link_libc = true,
-        }),
-    });
-    configureNativeDeps(thrift_interop, native);
-    thrift_interop.root_module.addAnonymousImport("thrift_gen_sample", .{ .root_source_file = thrift_fixture_dir.path(b, "sample.zig") });
-    thrift_interop.root_module.addAnonymousImport("thrift_gen_common", .{ .root_source_file = thrift_fixture_dir.path(b, "common.zig") });
+    // The generated Example service for the Python interop oracle.
     const thrift_interop_step = b.step("thrift-interop", "Build the thrift_gen interop server");
-    thrift_interop_step.dependOn(&b.addInstallArtifact(thrift_interop, .{}).step);
+    thrift_interop_step.dependOn(&b.addInstallArtifact(thrift_pkg.artifact("thrift_interop_server"), .{}).step);
 
     // bin/lns_join (D2): the private join service as its own process, so
     // AppKeys never enter the LNS address space.
@@ -275,7 +226,7 @@ pub fn build(b: *std.Build) void {
     lns_join_exe.linker_allow_shlib_undefined = true;
     lns_join_exe.allow_so_scripts = true;
     configureNativeDeps(lns_join_exe, native);
-    lns_join_exe.root_module.addAnonymousImport("lns_join_idl", .{ .root_source_file = join_idl_dir.path(b, "join.zig") });
+    addIdlImports(b, lns_join_exe.root_module, idl);
     b.installArtifact(lns_join_exe);
     // test/lns_join/service_test runs the executable (dune `%{exe:...}`);
     // the LNS startup tests run both executables.
@@ -301,6 +252,37 @@ pub fn build(b: *std.Build) void {
     outbox_benchmark_step.dependOn(&outbox_benchmark_run.step);
 }
 
+/// The files of the contract in `tagline-idl/tagline`, and the name under
+/// which the app imports the code generated from each.
+const idl_files = [_]struct { path: []const u8, import: []const u8 }{
+    .{ .path = "admin/v1/orchestrator", .import = "admin_idl_orchestrator" },
+    .{ .path = "internal/join", .import = "lns_join_idl" },
+    .{ .path = "v1/applications", .import = "lns_v1_applications" },
+    .{ .path = "v1/common", .import = "lns_v1_common" },
+    .{ .path = "v1/devices", .import = "lns_v1_devices" },
+    .{ .path = "v1/network", .import = "lns_v1_network" },
+    .{ .path = "v1/payloads", .import = "lns_v1_payloads" },
+    .{ .path = "v1/system", .import = "lns_v1_system" },
+    .{ .path = "v1/tenancy", .import = "lns_v1_tenancy" },
+    .{ .path = "v1/traffic", .import = "lns_v1_traffic" },
+};
+
+/// Run the generator on the contract. The directory holds one `<name>.zig`
+/// per IDL file.
+fn generateIdl(b: *std.Build, thrift_gen: *std.Build.Step.Compile) std.Build.LazyPath {
+    const run = b.addRunArtifact(thrift_gen);
+    run.addArgs(&.{ "zig", "--out" });
+    const dir = run.addOutputDirectoryArg("idl");
+    for (idl_files) |file| run.addFileArg(b.path(b.fmt("tagline-idl/tagline/{s}.thrift", .{file.path})));
+    return dir;
+}
+
+fn addIdlImports(b: *std.Build, mod: *std.Build.Module, idl: std.Build.LazyPath) void {
+    for (idl_files) |file| mod.addAnonymousImport(file.import, .{
+        .root_source_file = idl.path(b, b.fmt("{s}.zig", .{std.fs.path.basename(file.path)})),
+    });
+}
+
 const NativeDeps = struct {
     sqlite_lib: *std.Build.Step.Compile,
     quickjs_lib: *std.Build.Step.Compile,
@@ -311,6 +293,7 @@ const NativeDeps = struct {
     lorawan: *std.Build.Module,
     compat: *std.Build.Module,
     argv: *std.Build.Module,
+    thrift: *std.Build.Module,
     kvstore: *std.Build.Module,
     functions: *std.Build.Module,
 };
@@ -325,6 +308,7 @@ fn configureNativeDeps(compile: *std.Build.Step.Compile, native: NativeDeps) voi
     mod.addImport("lorawan", native.lorawan);
     mod.addImport("compat", native.compat);
     mod.addImport("argv", native.argv);
+    mod.addImport("thrift", native.thrift);
     mod.addImport("kvstore", native.kvstore);
     mod.addImport("functions", native.functions);
     mod.linkLibrary(native.sqlite_lib);

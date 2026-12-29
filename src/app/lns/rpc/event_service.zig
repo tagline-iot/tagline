@@ -23,7 +23,7 @@ const TrafficRead = @import("traffic_read.zig");
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const Timestamp = @import("timestamp.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 const poll_stream = "application-events";
 const audit_stream = "audit-events";

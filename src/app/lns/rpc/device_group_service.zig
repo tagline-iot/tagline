@@ -48,5 +48,5 @@ pub const Handler = struct {
 };
 
 // PORT STATUS
-// source: vendor/tagline-idl/tagline/v1/devices.thrift (DeviceGroupService)
+// source: tagline-idl/tagline/v1/devices.thrift (DeviceGroupService)
 // note: implemented from contract because original OCaml source is absent from this checkout.

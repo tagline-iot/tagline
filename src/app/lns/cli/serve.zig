@@ -307,7 +307,7 @@ const Serve = struct {
             &self.join_runtime,
             .ignore,
         );
-        self.owner.init(owner_dependencies, @import("../../../lib/thrift/wire.zig").default_limits);
+        self.owner.init(owner_dependencies, @import("thrift").wire.default_limits);
         self.owner_ready = true;
         if (self.config.udp != null or self.config.station != null) {
             self.setupTxSchedule() catch return error.TxScheduleSetup;

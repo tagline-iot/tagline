@@ -9,7 +9,7 @@ const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
 const SystemModule = @import("system.zig");
 const System = SystemModule.System;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 pub const api_version = "1.0.0";
 

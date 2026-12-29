@@ -1,7 +1,7 @@
 //! Port of test/thrift_gen/fixture_values.ml: the sample value shared by the
 //! thrift_gen tests (and the interop server).
 
-const wire = @import("../../../lib/thrift/wire.zig");
+const wire = @import("../../wire.zig");
 pub const common = @import("thrift_gen_common").Define(wire, .{});
 pub const sample = @import("thrift_gen_sample").Define(wire, .{ .common = common });
 

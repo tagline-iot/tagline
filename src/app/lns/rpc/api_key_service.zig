@@ -22,7 +22,7 @@ const Tenancy = @import("tenancy.zig").Tenancy;
 const Timestamp = @import("timestamp.zig");
 const Validate = @import("validate.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 

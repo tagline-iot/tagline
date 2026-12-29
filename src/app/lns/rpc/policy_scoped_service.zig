@@ -21,7 +21,7 @@ const StoreCall = StoreCallModule.StoreCall;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 pub const Spec = struct {
     /// Resource name in errors; also the prefix of its field names.

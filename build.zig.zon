@@ -13,6 +13,9 @@
         .argv = .{
             .path = "argv",
         },
+        .thrift = .{
+            .path = "thrift",
+        },
         .uv = .{
             .path = "uv",
         },

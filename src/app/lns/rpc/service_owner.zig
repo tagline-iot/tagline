@@ -3,8 +3,8 @@
 //! service and dispatcher addresses remain stable for the processor lifetime.
 
 const Allocator = @import("std").mem.Allocator;
-const Thrift = @import("../../../lib/thrift/transport.zig");
-const Wire = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").transport;
+const Wire = @import("thrift").wire;
 const ProcessorMod = @import("processor.zig");
 const Request = @import("request.zig");
 const Auth = @import("authenticator.zig").Authenticator;

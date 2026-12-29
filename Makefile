@@ -39,7 +39,7 @@ ZIG_BUILD = env \
 	zig build -Dsrc-dir=$(TAGLINE_SRC_DIR)/
 # Keep verification builds isolated from stale default Zig linker caches.
 
-.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
+.PHONY: clean cleanup ci tagline-web-build tagline-web-lint tagline-web-format tagline-web-format-check tagline-platform-admin-deploy tagline-host-check-deps tagline-host-build tagline-host-run tagline-host-test tagline-host-ci tagline-idl-gen tagline-idl-check tagline-host-outbox-bench tagline-host-watch tagline-lns-init tagline-lns-udp-run tagline-lns-station-dev-certs tagline-lns-basic-station-run tagline-release-build tagline-gcp-plan tagline-gcp-apply tagline-gcp-deploy tagline-gcp-functions-deploy
 
 cleanup:
 	@rm -rf \
@@ -182,6 +182,17 @@ tagline-host-test: tagline-host-check-deps
 		$(ZIG_BUILD) test -Doptimize=Debug \
 			$(if $(TAGLINE_TEST_FILTER),-Dtest-filter="$(TAGLINE_TEST_FILTER)")
 
+# Generate Zig code from the Thrift IDL in tagline-idl/. Every build does this
+# too, in its cache; this writes the same code to output/idl for reading.
+tagline-idl-gen: tagline-host-check-deps
+	@cd "$(TAGLINE_DIR)" && \
+		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
+		$(ZIG_BUILD) idl-gen --prefix "$(OUTPUT_BASE)" && \
+		echo "Generated Zig code in $(OUTPUT_BASE)/idl"
+
+tagline-idl-check:
+	@$(MAKE) --no-print-directory -C "$(CURDIR)/tagline-idl" check
+
 tagline-host-outbox-bench: tagline-host-check-deps
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
@@ -189,13 +200,13 @@ tagline-host-outbox-bench: tagline-host-check-deps
 
 ci: tagline-host-ci
 
-tagline-host-ci: tagline-host-check-deps tagline-host-test
+tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-host-test
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		env \
 			ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" \
 			ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" \
-		zig fmt --check build.zig src uv os async lorawan compat argv dbstore kvstore && \
+		zig fmt --check build.zig src uv os async lorawan compat argv thrift dbstore kvstore && \
 		$(ZIG_BUILD) -Doptimize=Debug && \
 		$(ZIG_BUILD) test -Doptimize=Debug
 

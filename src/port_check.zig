@@ -140,18 +140,8 @@ test {
     std.testing.refAllDecls(@import("lib/observability/metrics.zig"));
     std.testing.refAllDecls(@import("lib/observability/test/observability_test.zig"));
     std.testing.refAllDecls(@import("lib/observability/trace_context.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/ast.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/compat.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/diagnostic.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/lexer.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/parser.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/test/thrift_idl_test.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/idl/validate.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/transport.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/transport/test/thrift_eio_test.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/wire.zig"));
-    std.testing.refAllDecls(@import("lib/thrift/wire/test/thrift_wire_test.zig"));
+    std.testing.refAllDecls(@import("thrift").transport);
+    std.testing.refAllDecls(@import("thrift").wire);
     std.testing.refAllDecls(@import("lib/wiretype.zig"));
     std.testing.refAllDecls(@import("lib/wiretype/canonical.zig"));
     std.testing.refAllDecls(@import("lib/wiretype/cursor_bits.zig"));
@@ -175,8 +165,4 @@ test {
     std.testing.refAllDecls(@import("lib/wiretype/test/vector_shape.zig"));
     std.testing.refAllDecls(@import("lib/wiretype/value.zig"));
     std.testing.refAllDecls(@import("lib/wiretype/writer.zig"));
-    std.testing.refAllDecls(@import("tools/thrift_gen/emitter.zig"));
-    std.testing.refAllDecls(@import("tools/thrift_gen/test/fixture_values.zig"));
-    std.testing.refAllDecls(@import("tools/thrift_gen/test/interop_server.zig"));
-    std.testing.refAllDecls(@import("tools/thrift_gen/thrift_gen.zig"));
 }

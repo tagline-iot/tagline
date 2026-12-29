@@ -12,7 +12,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const idl = @import("../../lib/thrift/idl.zig");
+const idl = @import("../idl.zig");
 const Ast = idl.Ast;
 const emitter = @import("emitter.zig");
 
@@ -233,7 +233,7 @@ pub fn main(init: std.process.Init) !u8 {
 // fixture (sample.thrift + common.thrift, generated at build time), plus an
 // in-process dispatcher/client exchange of the generated service.
 const testing = std.testing;
-const wire = @import("../../lib/thrift/wire.zig");
+const wire = @import("../wire.zig");
 const F = @import("test/fixture_values.zig");
 const common = F.common;
 const sample = F.sample;

@@ -21,7 +21,7 @@ const Network = @import("network.zig").Network;
 const Validate = @import("validate.zig");
 const Timestamp = @import("timestamp.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 pub const Write = Store.Management.Gateways.Write;
 
@@ -591,7 +591,7 @@ fn gatewayDependents(arena: Allocator, db: *Store.T, tenant: domain.TenantId, ga
 }
 
 // PORT STATUS
-// source: vendor/tagline-idl/tagline/v1/network.thrift (GatewayService)
+// source: tagline-idl/tagline/v1/network.thrift (GatewayService)
 // note: implemented from contract because original OCaml source is absent from this checkout.
 
 test "releasing the delete lease frees its call once" {

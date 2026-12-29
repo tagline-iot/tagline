@@ -19,7 +19,7 @@ const Devices = @import("devices.zig").Devices;
 const Timestamp = @import("timestamp.zig");
 const Validate = @import("validate.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 pub const Create = struct {
     dev_eui: domain.Eui64,
@@ -645,7 +645,7 @@ fn joinError(arena: Allocator, err: JoinClient.CommissioningError, resource: []c
 }
 
 // PORT STATUS
-// source: vendor/tagline-idl/tagline/v1/devices.thrift (DeviceService)
+// source: tagline-idl/tagline/v1/devices.thrift (DeviceService)
 // note: implemented from contract; original OCaml source not present in this checkout.
 
 test "a created device frees its call once" {

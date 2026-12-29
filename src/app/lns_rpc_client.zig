@@ -7,8 +7,8 @@
 const std = @import("std");
 const uv = @import("uv");
 const core = @import("async");
-const transport = @import("../lib/thrift/transport.zig");
-const wire = @import("../lib/thrift/wire.zig");
+const transport = @import("thrift").transport;
+const wire = @import("thrift").wire;
 const Result = @import("compat").Result;
 const rpc_modules = @import("lns/rpc.zig");
 

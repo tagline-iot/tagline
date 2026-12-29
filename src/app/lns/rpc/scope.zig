@@ -1,5 +1,5 @@
 //! API-key scopes (ADR-0006 §10.5, the scope list in
-//! `vendor/tagline-idl/tagline/v1/tenancy.thrift`). OCaml
+//! `tagline-idl/tagline/v1/tenancy.thrift`). OCaml
 //! `lib/lns_rpc/scope.ml`.
 
 const std = @import("std");

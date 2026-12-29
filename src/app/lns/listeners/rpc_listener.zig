@@ -7,7 +7,7 @@ const os = @import("os").process;
 const Allocator = std.mem.Allocator;
 const Cli = @import("../cli/config.zig");
 const Server = @import("../rpc/server.zig");
-const Thrift = @import("../../../lib/thrift/transport.zig");
+const Thrift = @import("thrift").transport;
 const uv = @import("uv");
 const fs = @import("os").fs;
 

@@ -49,7 +49,7 @@ others are proposals the port proceeds on.
 | D4 | The OCaml code is **authoritative** where it overlaps `lorawan/src/{binary,frame,crypto,cmac,join,eui}.zig`. Those files keep working and become re-exports of the ported modules once their callers move (§3) | The OCaml codec is the tested one (golden spec vectors, tolerant MAC parsing per ADR-0014) |
 | D5 | **(confirmed 2026-12-17)** **ReleaseSafe** for the whole `tagline` binary (it carries the LNS subcommands, D2) and for any LNS helper binary | parsers handle untrusted bytes, and bounds checks must stay on |
 | D6 | **(confirmed 2026-12-17)** Basic Station mutual TLS: extend the `lw_uv` OpenSSL shim (`uv/src/cshim/lw_uv.{h,c}`) with client-certificate verification and a pinned CA, in tier 4 under `src/lib/tcp/`. Never write TLS or WebSocket protocol code by hand | ADR-0012 / 0019 in the source |
-| D7 | Thrift: port `lib/thrift_idl` and `tools/thrift_gen` (emitting **Zig**) by tier 1. The `kind=generated` rows are produced at build time by a `build.zig` run step from `vendor/tagline-idl/` (copied verbatim from the source, with `THRIFT_VERSION` kept) | Never hand-translate generated code |
+| D7 | Thrift: port `lib/thrift_idl` and `tools/thrift_gen` (emitting **Zig**) by tier 1. The `kind=generated` rows are produced at build time by a `build.zig` run step from `tagline-idl/` (taken from the source, with `THRIFT_VERSION` kept; now maintained here) | Never hand-translate generated code |
 | D8 | `ppx_wiretype` (the ppxlib rewriter) is **not ported**. `src/lib/wiretype/derive.zig` implements the same derivation with comptime reflection, and `test/ppx_wiretype` is ported against it | The ppx has no Zig counterpart, so a comptime implementation is the faithful translation |
 
 ## 2 · Layout and import paths
@@ -64,14 +64,14 @@ others are proposals the port proceeds on.
 | `gateway_core` | `lorawan/src/gateway_core.zig` | `…/gateway_core/` |
 | `basic_station` | `lorawan/src/basic_station.zig` | `…/basic_station/` |
 | `lorawan` (GWMP, UDP session and listener) | `lorawan/src/gwmp/*.zig`; the listener is `src/lib/gwmp/udp_listener.zig`, because it does I/O | `…/gwmp/` |
-| `thrift_wire` / `thrift_idl` / `thrift_eio` | `src/lib/thrift/{wire,idl,transport}.zig` | `src/lib/thrift/…` |
+| `thrift_wire` / `thrift_idl` / `thrift_eio` | `thrift/src/{wire,idl,transport}.zig` (the `thrift` package) | `thrift/src/…` |
 | `wiretype` / `ppx_wiretype_runtime` | `src/lib/wiretype.zig` / `src/lib/wiretype/derive.zig` | `src/lib/wiretype/` |
 | `observability` (+ `export`, `logs`) | `src/lib/observability.zig` | `src/lib/observability/` |
 | `storage` | `src/lib/db/lns_storage.zig` | thin layer over the `dbstore` package (§3) |
 | `eio_actor` | `src/lib/actor.zig` | `src/lib/actor/` |
 | `lns_domain`, `lns_store`, `lns_join`, `lns_join_client`, `lns_rpc`, `lns_runtime`, `lns_launcher`, `basic_station_server`, `admin_idl` | `src/app/lns/<name>.zig` | `src/app/lns/<name>/` |
 | `bin/lns`, `bin/lns-basic`, `bin/lns_join`, `bin/lns_launcher`, `bin/cli.ml` | `src/app/lns/{cli,listeners,lorawan_cli,join_main,launcher_main}`, `src/app/lns/lns_cli.zig` | |
-| `tools/thrift_gen` | `src/tools/thrift_gen/` (a build-time executable) | |
+| `tools/thrift_gen` | `thrift/src/gen/` (a build-time executable) | |
 | `thrift_wire` `Rpc.dispatch` / `Router` | dispatchers return `anyerror![]u8`: an error is the OCaml exception reaching the transport (`error.Canceled` propagates, anything else answers `INTERNAL_ERROR`); `invoke` is split into `encodeCall` + `decodeReply` for asynchronous clients | no exceptions; libuv clients cannot block | `thrift_eio *`, `thrift_gen *` |
 | `thrift_eio` → `thrift/transport.zig` | `uv.Stream`/`uv.Tcp` state machines instead of flows and fibers; each connection buffers its own inbox (prefix checked before payload is kept; reading pauses during a request); dispatch is asynchronous (`Call` completed by `reply`/`fail`, Eio cancellation → `Call.cancel` hooks, `Dispatch.fromSync` for generated dispatchers); timeouts on `async.Clock`; `serve` → `Server.start` + `stop` (drain) / `cancel`, with `on_ended`/`failure` when a handler propagates cancellation; `Client.call` takes an `Exchange` with a callback, calls queue FIFO; the listener unlinks its socket on close; TCP/TLS listeners stay with `lns_rpc` | handlers wait (`event_service` long-poll, `lns_store` workers) and a blocking client would deadlock the loop | `thrift_eio rpc layout`, `thrift_eio unix`, `thrift_eio connection bound` |
 | `test/thrift_eio` `test_connection_bound` | real Unix sockets + `MockClock` instead of `Eio_mock.Net`; the bound is observed through `Server.accepted` (libuv defers `uv_accept`) | no mock network in libuv | `thrift_eio connection bound` |
@@ -82,7 +82,7 @@ others are proposals the port proceeds on.
 | `basic_station` | decoders take an arena and explicit `Limits` (`?limits` → `default_limits`); EUIs are `u64` bit patterns; `router_config`/`dnmsg` hold their encoded JSON (`deinit`) instead of a Yojson tree, written directly in `Yojson.Safe.to_string ~std:true` bytes (checked byte-for-byte against the OCaml build); `updf_to_phy_payload` writes into a caller buffer | no Yojson tree, no exceptions | `basic station *` |
 | `gateway_core` | optional arguments → `Station.DnmsgOptions`/`ClassA`; `to_uplink` copies the payload into an arena; `u8` MHdr / `u16` DevNonce / `u32` Freq make those range checks type-level | — | `gateway core *` |
 | `test/gateway_core` | only the Station half for now; `udp_to_uplink`/`udp_to_txpk` wait for `lorawan` (tier 3) | dependency | `gateway core *` |
-| `admin_idl` | `vendor/tagline-idl/` copied verbatim (D7); `build.zig` runs `thrift_gen zig` on `orchestrator.thrift` and attaches it as `admin_idl_orchestrator`; `src/app/lns/admin_idl.zig` instantiates it | — | `admin idl *` |
+| `admin_idl` | `tagline-idl/` (D7); `build.zig` runs `thrift_gen zig` on `orchestrator.thrift` and attaches it as `admin_idl_orchestrator`; `src/app/lns/admin_idl.zig` instantiates it | — | `admin idl *` |
 | `lorawan_region` | labelled `time_on_air_us` arguments → `Airtime.Options`; `?fopts_length`/`?downlink_hz` → explicit arguments; `beacon_layout` → `[3]i64` | — | `airtime acceptance`, `eu868 *` |
 | `lorawan` `Gwmp` | `Gateway_eui.t` → `[8]u8`; `Token.t` → `u16`; decoded JSON borrows from the datagram; `encode` allocates, `write` streams | — | `gwmp *` |
 | `lorawan` `Gwmp_json` | decoders take an arena; field paths are built only on error; `Invalid_json` carries "syntax error" and nesting past `yojson.max_depth` is `invalid_json`; a local base64 decoder matches `Base64.decode ~pad:false` (unused trailing bits ignored, checked against OCaml); `txpk` optional arguments → `TxpkOptions` | no Yojson message text | `gwmp json *` |
@@ -176,7 +176,7 @@ Every ported `Printf`/`Format`/Yojson output that reaches stdout, stderr, logs, 
 - **Oracles** (`kind=oracle` in `MODULES.tsv`) run **unchanged** from the source tree with Zig binaries, for example:
   `python3 ../tagline-lns/tagline-lns/test/lns/serve_cli.py zig-out/bin/tagline zig-out/bin/tagline-lns-join <source Makefile> zig-out/bin/tagline-lns-fixture`
 - **Retired for startup checks (2026-12-28):** `serve_cli.py`, `udp_cli.py` and `green_blue_cli.py` matched the OCaml startup lines of `lns serve`, `lorawan serve` and `tagline-lns-join`, which the Zig binaries no longer print (§10). Startup is covered here by `src/app/lns/test/startup_test.zig`, which runs the binaries and checks their `listener_started`, `listener_failed`, `startup_failed` and related log events and exit codes. The rest of those oracles still describe the intended behaviour, but they no longer pass unchanged.
-- The vendored IDL vectors (`vendor/tagline-idl/wiretype/vectors/*.json`) are shared test data. Copy them, never regenerate them.
+- The IDL vectors (`tagline-idl/wiretype/vectors/*.json`) are shared test data. Copy them, never regenerate them.
 - Differential: the source build stays buildable (`opam exec -- dune build`) for side-by-side runs.
 
 ## 10 · Explicit divergences

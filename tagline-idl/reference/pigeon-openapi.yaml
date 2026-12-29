@@ -1,0 +1,783 @@
+openapi: 3.0.3
+info:
+  title: Pigeon LNS Administration API
+  version: 1.1.0
+  description: |
+    Tenant-scoped administration and operational read API for Pigeon LNS.
+    It is derived from the administration resources in the Erlang Pigeon
+    project, adapted to the Lua single-node architecture. Erlang cluster
+    servers/nodes and unsupported LoRaWAN features are intentionally absent.
+security:
+  - basicAuth: []
+servers:
+  - url: /v1
+    description: Pigeon management and TS014-compatible capability API
+tags:
+  - {name: Tenants}
+  - {name: Identity}
+  - {name: Applications}
+  - {name: Networks}
+  - {name: Gateways}
+  - {name: Devices}
+  - {name: Traffic}
+  - {name: Integrations}
+  - {name: Events}
+  - {name: System}
+  - {name: Capabilities}
+x-common-list-parameters: &commonListParameters
+  - {$ref: '#/components/parameters/Page'}
+  - {$ref: '#/components/parameters/PageSize'}
+  - {$ref: '#/components/parameters/Sort'}
+x-tenant-list-parameters: &tenantListParameters
+  - {$ref: '#/components/parameters/TenantContext'}
+  - {$ref: '#/components/parameters/Page'}
+  - {$ref: '#/components/parameters/PageSize'}
+  - {$ref: '#/components/parameters/Sort'}
+x-operation-templates:
+  userGet: &userGet {tags: [Identity], summary: Get a user, operationId: getUser, responses: {'200': {$ref: '#/components/responses/UserOne'}, '404': {$ref: '#/components/responses/NotFound'}}}
+  userPut: &userPut {tags: [Identity], summary: Replace a user, operationId: updateUser, parameters: [{$ref: '#/components/parameters/IfMatch'}], requestBody: {$ref: '#/components/requestBodies/UserWrite'}, responses: {'200': {$ref: '#/components/responses/UserOne'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  applicationList: &applicationList {tags: [Applications], summary: List applications, operationId: listApplications, parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/ApplicationSort'}], responses: {'200': {description: Applications, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Application'}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+  applicationCreate: &applicationCreate {tags: [Applications], summary: Create an application, operationId: createApplication, parameters: [{$ref: '#/components/parameters/TenantContext'}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ApplicationWrite'}}}}, responses: {'201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Application'}}}}}}
+  applicationGet: &applicationGet {tags: [Applications], summary: Get an application, operationId: getApplication, responses: {'200': {description: Application, content: {application/json: {schema: {$ref: '#/components/schemas/Application'}}}}}}
+  applicationPut: &applicationPut {tags: [Applications], summary: Replace an application, operationId: updateApplication, parameters: [{$ref: '#/components/parameters/IfMatch'}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ApplicationWrite'}}}}, responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/Application'}}}}}}
+  areaList: &areaList {tags: [Networks], summary: List areas, operationId: listAreas, parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/AreaSort'}], responses: {'200': {description: Areas, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Area'}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+  areaCreate: &areaCreate {tags: [Networks], summary: Create an area, operationId: createArea, parameters: [{$ref: '#/components/parameters/TenantContext'}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AreaWrite'}}}}, responses: {'201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Area'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  areaGet: &areaGet {tags: [Networks], summary: Get an area, operationId: getArea, parameters: [{$ref: '#/components/parameters/TenantContext'}], responses: {'200': {description: Area, content: {application/json: {schema: {$ref: '#/components/schemas/Area'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+  areaPut: &areaPut {tags: [Networks], summary: Replace an area, operationId: updateArea, parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/IfMatch'}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AreaWrite'}}}}, responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/Area'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  areaDelete: &areaDelete {tags: [Networks], summary: Delete an unreferenced area, operationId: deleteArea, parameters: [{$ref: '#/components/parameters/TenantContext'}], responses: {'204': {description: Deleted}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  deviceGroupList: &deviceGroupList {tags: [Devices], summary: List device groups, operationId: listDeviceGroups, parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/DeviceGroupSort'}], responses: {'200': {description: Groups, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/DeviceGroup'}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+  deviceGroupCreate: &deviceGroupCreate {tags: [Devices], summary: Create a device group, operationId: createDeviceGroup, parameters: [{$ref: '#/components/parameters/TenantContext'}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceGroupWrite'}}}}, responses: {'201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceGroup'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  deviceGroupGet: &deviceGroupGet {tags: [Devices], summary: Get a device group, operationId: getDeviceGroup, parameters: [{$ref: '#/components/parameters/TenantContext'}], responses: {'200': {description: Group, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceGroup'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+  deviceGroupPut: &deviceGroupPut {tags: [Devices], summary: Replace a device group, operationId: updateDeviceGroup, parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/IfMatch'}], requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceGroupWrite'}}}}, responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceGroup'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  deviceGroupDelete: &deviceGroupDelete {tags: [Devices], summary: Delete an unreferenced device group, operationId: deleteDeviceGroup, parameters: [{$ref: '#/components/parameters/TenantContext'}], responses: {'204': {description: Deleted}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+  restrictedDelete: &restrictedDelete {tags: [System], summary: Delete an unreferenced resource, responses: {'204': {description: Deleted}, '409': {$ref: '#/components/responses/Conflict'}}}
+paths:
+  /end-devices/vendors/{VendorID}/profiles/{VendorProfileID}:
+    get:
+      tags: [Capabilities]
+      summary: Get LoRaWAN end-device profile by vendor identity
+      description: TS014-1.0.0 GetEndDeviceProfileByID. Pigeon additionally requires global Basic Auth.
+      operationId: GetEndDeviceProfileByID
+      parameters:
+        - {name: VendorID, in: path, required: true, description: VendorID issued by the LoRa Alliance, schema: {type: integer, minimum: 0, maximum: 65535}}
+        - {name: VendorProfileID, in: path, required: true, description: Vendor-issued profile identifier, schema: {type: integer, minimum: 0, maximum: 65535}}
+        - {name: If-None-Match, in: header, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: Successful operation
+          headers:
+            ETag: {description: Entity tag for cache validation, schema: {type: string}}
+            Cache-Control: {description: Cache directives, schema: {type: string}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/TS014DeviceProfile'}}}
+        '304': {description: Resource has not changed, headers: {ETag: {schema: {type: string}}, Cache-Control: {schema: {type: string}}}}
+        '400': {description: Invalid VendorID or VendorProfileID}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /tenants:
+    get:
+      tags: [Tenants]
+      summary: List authorized tenants
+      operationId: listTenants
+      parameters: *commonListParameters
+      responses: {'200': {$ref: '#/components/responses/TenantList'}}
+    post:
+      tags: [Tenants]
+      summary: Create a tenant
+      operationId: createTenant
+      requestBody: {$ref: '#/components/requestBodies/TenantWrite'}
+      responses: {'201': {$ref: '#/components/responses/TenantOne'}, '409': {$ref: '#/components/responses/Conflict'}}
+  /tenants/{tenantId}:
+    parameters: [{$ref: '#/components/parameters/TenantId'}]
+    get:
+      tags: [Tenants]
+      summary: Get a tenant
+      operationId: getTenant
+      responses: {'200': {$ref: '#/components/responses/TenantOne'}, '404': {$ref: '#/components/responses/NotFound'}}
+    put:
+      tags: [Tenants]
+      summary: Replace tenant configuration
+      operationId: updateTenant
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/TenantWrite'}
+      responses: {'200': {$ref: '#/components/responses/TenantOne'}, '409': {$ref: '#/components/responses/Conflict'}}
+    delete:
+      tags: [Tenants]
+      summary: Delete an unused tenant
+      operationId: deleteTenant
+      responses: {'204': {description: Deleted}, '409': {$ref: '#/components/responses/Conflict'}}
+  /tenants/{tenantId}/devices/{devEui}/downlinks:
+    parameters:
+      - {$ref: '#/components/parameters/TenantId'}
+      - {$ref: '#/components/parameters/DevEui'}
+    post:
+      tags: [Traffic]
+      summary: Enqueue a downlink for the active device session
+      operationId: enqueueTenantDeviceDownlink
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, fport, payload_hex]
+              additionalProperties: false
+              properties:
+                id: {type: string, pattern: '^[a-z0-9][a-z0-9_-]*$'}
+                correlation_id: {type: string}
+                fport: {type: integer, minimum: 1, maximum: 223}
+                confirmed: {type: boolean, default: false}
+                payload_hex: {type: string, pattern: '^[0-9a-f]{2,510}$'}
+      responses:
+        '201': {description: Queued durable downlink}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /users:
+    get:
+      tags: [Identity]
+      summary: List users in the authenticated tenant
+      operationId: listUsers
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/UserSort'}]
+      responses: {'200': {$ref: '#/components/responses/UserList'}}
+    post:
+      tags: [Identity]
+      summary: Create a user
+      operationId: createUser
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {$ref: '#/components/requestBodies/UserWrite'}
+      responses: {'201': {$ref: '#/components/responses/UserOne'}}
+  /users/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get: *userGet
+    put: *userPut
+    delete:
+      tags: [Identity]
+      summary: Delete an unused user
+      operationId: deleteUser
+      responses: {'204': {description: Deleted}, '409': {$ref: '#/components/responses/Conflict'}}
+  /api-keys:
+    get:
+      tags: [Identity]
+      summary: List API-key metadata
+      operationId: listApiKeys
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/Sort'}]
+      responses: {'200': {description: API keys, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/ApiKey'}}}}}}
+    post:
+      tags: [Identity]
+      summary: Create an API key
+      description: The plaintext secret is returned exactly once.
+      operationId: createApiKey
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ApiKeyWrite'}}}}
+      responses: {'201': {description: Created key, content: {application/json: {schema: {$ref: '#/components/schemas/ApiKeyCreated'}}}}}
+  /api-keys/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Identity]
+      summary: Get API-key metadata
+      operationId: getApiKey
+      responses: {'200': {description: API key, content: {application/json: {schema: {$ref: '#/components/schemas/ApiKey'}}}}, '404': {$ref: '#/components/responses/NotFound'}}
+    delete:
+      tags: [Identity]
+      summary: Revoke an API key
+      operationId: revokeApiKey
+      responses: {'204': {description: Revoked}}
+  /applications:
+    get: *applicationList
+    post: *applicationCreate
+  /applications/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get: *applicationGet
+    put: *applicationPut
+    delete:
+      tags: [Devices]
+      summary: Delete an unreferenced commissioned device
+      operationId: deleteDevice
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      responses: {'204': {description: Deleted}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}
+  /network-policies:
+    get:
+      tags: [Networks]
+      summary: List network policies
+      operationId: listNetworkPolicies
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/NetworkPolicySort'}]
+      responses: {'200': {description: Policies, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/NetworkPolicy'}}}}}}
+    post:
+      tags: [Networks]
+      summary: Create a network policy
+      operationId: createNetworkPolicy
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NetworkPolicyWrite'}}}}
+      responses: {'201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/NetworkPolicy'}}}}}
+  /network-policies/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Networks]
+      summary: Get a network policy
+      operationId: getNetworkPolicy
+      responses: {'200': {description: Policy, content: {application/json: {schema: {$ref: '#/components/schemas/NetworkPolicy'}}}}}
+    put:
+      tags: [Networks]
+      summary: Replace a network policy
+      operationId: updateNetworkPolicy
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/NetworkPolicyWrite'}}}}
+      responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/NetworkPolicy'}}}}, '409': {$ref: '#/components/responses/Conflict'}}
+    delete: *restrictedDelete
+  /areas:
+    get: *areaList
+    post: *areaCreate
+  /areas/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get: *areaGet
+    put: *areaPut
+    delete: *areaDelete
+  /gateways:
+    get:
+      tags: [Gateways]
+      summary: List gateway registrations
+      operationId: listGateways
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/GatewaySort'}]
+      responses: {'200': {description: Gateways, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Gateway'}}}}}}
+    post:
+      tags: [Gateways]
+      summary: Register a gateway
+      operationId: createGateway
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayWrite'}}}}
+      responses: {'201': {description: Registered, content: {application/json: {schema: {$ref: '#/components/schemas/Gateway'}}}}}
+  /gateways/{gatewayEui}:
+    parameters: [{$ref: '#/components/parameters/GatewayEui'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Gateways]
+      summary: Get registration and observed status
+      operationId: getGateway
+      responses: {'200': {description: Gateway, content: {application/json: {schema: {$ref: '#/components/schemas/Gateway'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}
+    put:
+      tags: [Gateways]
+      summary: Replace gateway configuration
+      description: Observed status fields are read-only.
+      operationId: updateGateway
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GatewayWrite'}}}}
+      responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/Gateway'}}}}, '409': {$ref: '#/components/responses/Conflict'}}
+    delete: *restrictedDelete
+  /device-groups:
+    get: *deviceGroupList
+    post: *deviceGroupCreate
+  /device-groups/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get: *deviceGroupGet
+    put: *deviceGroupPut
+    delete: *deviceGroupDelete
+  /device-profiles:
+    get:
+      tags: [Devices]
+      summary: List immutable device-profile revisions
+      operationId: listDeviceProfiles
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/DeviceProfileSort'}]
+      responses: {'200': {description: Profiles, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/DeviceProfile'}}}}}}
+    post:
+      tags: [Devices]
+      summary: Create a device-profile revision
+      operationId: createDeviceProfile
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceProfileWrite'}}}}
+      responses: {'201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceProfile'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}
+  /device-profiles/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Devices]
+      summary: Get a device-profile revision
+      operationId: getDeviceProfile
+      responses: {'200': {description: Profile, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceProfile'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}
+    delete:
+      tags: [Devices]
+      summary: Delete an unreferenced device-profile revision
+      operationId: deleteDeviceProfile
+      responses:
+        '204': {description: Deleted}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List commissioned devices
+      operationId: listDevices
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/DeviceSort'}]
+      responses: {'200': {description: Devices, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Device'}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}
+    post:
+      tags: [Devices]
+      summary: Commission an OTAA device
+      description: Root-key material is accepted write-only and passed to join-owned secret storage.
+      operationId: createDevice
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceWrite'}}}}
+      responses: {'201': {description: Commissioned, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}
+  /devices/{devEui}:
+    parameters: [{$ref: '#/components/parameters/DevEui'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Devices]
+      summary: Get a commissioned device
+      operationId: getDevice
+      responses: {'200': {description: Device, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}
+    put:
+      tags: [Devices]
+      summary: Replace device metadata
+      description: This operation cannot modify session state, counters, nonces, or session keys.
+      operationId: updateDevice
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceMetadataWrite'}}}}
+      responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/Device'}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}
+    delete: *restrictedDelete
+  /devices/{devEui}/session:
+    parameters: [{$ref: '#/components/parameters/DevEui'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Devices]
+      summary: Get the non-secret active-session projection
+      operationId: getDeviceSession
+      responses: {'200': {description: Active session, content: {application/json: {schema: {$ref: '#/components/schemas/DeviceSession'}}}}, '404': {$ref: '#/components/responses/NotFound'}}
+  /downlinks:
+    get:
+      tags: [Traffic]
+      summary: List queued and historical downlinks
+      operationId: listDownlinks
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/Sort'}]
+      responses: {'200': {description: Downlinks, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Downlink'}}}}}}
+    post:
+      tags: [Traffic]
+      summary: Enqueue a Class A application downlink
+      operationId: enqueueDownlink
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/DownlinkWrite'}}}}
+      responses: {'202': {description: Queued, content: {application/json: {schema: {$ref: '#/components/schemas/Downlink'}}}}}
+  /downlinks/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Traffic]
+      summary: Get downlink state and attempts
+      operationId: getDownlink
+      responses: {'200': {description: Downlink, content: {application/json: {schema: {$ref: '#/components/schemas/Downlink'}}}}}
+    delete:
+      tags: [Traffic]
+      summary: Cancel a downlink that has not consumed a frame counter
+      operationId: cancelDownlink
+      responses: {'204': {description: Cancelled}, '409': {$ref: '#/components/responses/Conflict'}}
+  /uplinks:
+    get:
+      tags: [Traffic]
+      summary: List retained uplink frame records
+      operationId: listUplinks
+      parameters: *tenantListParameters
+      responses: {'200': {description: Uplinks, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Uplink'}}}}}}
+  /uplinks/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Traffic]
+      summary: Get an uplink and all gateway receptions
+      operationId: getUplink
+      responses: {'200': {description: Uplink, content: {application/json: {schema: {$ref: '#/components/schemas/Uplink'}}}}}
+  /integrations:
+    get:
+      tags: [Integrations]
+      summary: List application integrations
+      operationId: listIntegrations
+      parameters: [{$ref: '#/components/parameters/TenantContext'}, {$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}, {$ref: '#/components/parameters/Sort'}]
+      responses: {'200': {description: Integrations, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Integration'}}}}}}
+    post:
+      tags: [Integrations]
+      summary: Create a webhook or MQTT integration
+      operationId: createIntegration
+      parameters: [{$ref: '#/components/parameters/TenantContext'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/IntegrationWrite'}}}}
+      responses: {'201': {description: Created, content: {application/json: {schema: {$ref: '#/components/schemas/Integration'}}}}}
+  /integrations/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}, {$ref: '#/components/parameters/TenantContext'}]
+    get:
+      tags: [Integrations]
+      summary: Get an integration
+      operationId: getIntegration
+      responses: {'200': {description: Integration, content: {application/json: {schema: {$ref: '#/components/schemas/Integration'}}}}}
+    put:
+      tags: [Integrations]
+      summary: Replace integration configuration
+      operationId: updateIntegration
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/IntegrationWrite'}}}}
+      responses: {'200': {description: Updated, content: {application/json: {schema: {$ref: '#/components/schemas/Integration'}}}}}
+    delete:
+      tags: [Integrations]
+      summary: Delete an unreferenced integration
+      operationId: deleteIntegration
+      responses: {'204': {description: Deleted}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}
+  /events:
+    get:
+      tags: [Events]
+      summary: List audit and delivery events
+      operationId: listEvents
+      parameters: *tenantListParameters
+      responses: {'200': {description: Events, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Event'}}}}}}
+  /system/status:
+    get:
+      tags: [System]
+      summary: Get single-node service status
+      operationId: getSystemStatus
+      responses: {'200': {description: Status, content: {application/json: {schema: {$ref: '#/components/schemas/SystemStatus'}}}}}
+components:
+  securitySchemes:
+    basicAuth: {type: http, scheme: basic}
+  parameters:
+    TenantContext: {name: X-Pigeon-Tenant-ID, in: header, required: true, description: Immutable tenant context for a globally authenticated administrator; a tenant-bound principal cannot override its tenant., schema: {type: string, pattern: '^[a-z0-9][a-z0-9_-]*$'}}
+    ApplicationSort: {name: sort, in: query, description: Stable application ordering., schema: {type: string, enum: [id, -id, name, -name, created_at, -created_at], default: id}}
+    UserSort: {name: sort, in: query, description: Stable user ordering., schema: {type: string, enum: [id, -id, email, -email, created_at, -created_at], default: id}}
+    GatewaySort: {name: sort, in: query, description: Stable gateway ordering., schema: {type: string, enum: [gateway_eui, -gateway_eui, name, -name, created_at, -created_at], default: gateway_eui}}
+    NetworkPolicySort: {name: sort, in: query, description: Stable network-policy ordering., schema: {type: string, enum: [id, -id, name, -name, created_at, -created_at], default: id}}
+    AreaSort: {name: sort, in: query, description: Stable area ordering., schema: {type: string, enum: [id, -id, name, -name, created_at, -created_at], default: id}}
+    DeviceGroupSort: {name: sort, in: query, description: Stable device-group ordering., schema: {type: string, enum: [id, -id, name, -name, created_at, -created_at], default: id}}
+    DeviceProfileSort: {name: sort, in: query, description: Stable device-profile ordering., schema: {type: string, enum: [id, -id, name, -name, created_at, -created_at], default: id}}
+    DeviceSort: {name: sort, in: query, description: Stable device ordering., schema: {type: string, enum: [dev_eui, -dev_eui, name, -name, created_at, -created_at], default: dev_eui}}
+    Id: {name: id, in: path, required: true, schema: {type: string}}
+    TenantId: {name: tenantId, in: path, required: true, schema: {type: string}}
+    DevEui: {name: devEui, in: path, required: true, schema: {$ref: '#/components/schemas/Eui64'}}
+    GatewayEui: {name: gatewayEui, in: path, required: true, schema: {$ref: '#/components/schemas/Eui64'}}
+    IfMatch: {name: If-Match, in: header, required: true, description: Current numeric resource revision, schema: {type: integer, minimum: 1}}
+    Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
+    PageSize: {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+    Sort: {name: sort, in: query, description: Resource-specific allowlisted stable sort field, schema: {type: string}}
+  schemas:
+    Eui64: {type: string, pattern: '^[0-9a-f]{16}$', example: '0102030405060708'}
+    Timestamp: {type: string, format: date-time}
+    Revisioned:
+      type: object
+      required: [revision, created_at, updated_at]
+      properties:
+        revision: {type: integer, minimum: 1, readOnly: true}
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        updated_at: {$ref: '#/components/schemas/Timestamp'}
+    TenantWrite:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties: {name: {type: string, minLength: 1, maxLength: 128}, enabled: {type: boolean, default: true}}
+    Tenant:
+      description: Durable tenant isolation boundary stored in `tenants`.
+      allOf:
+        - {$ref: '#/components/schemas/TenantWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id], properties: {id: {type: string}}}
+    UserWrite:
+      type: object
+      required: [email, roles]
+      additionalProperties: false
+      properties:
+        email: {type: string, format: email}
+        display_name: {type: string, maxLength: 128}
+        password: {type: string, format: password, minLength: 12, writeOnly: true}
+        roles: {type: array, uniqueItems: true, items: {type: string}}
+        enabled: {type: boolean, default: true}
+    User:
+      description: Tenant administrator stored in `users`; credentials are never returned.
+      allOf:
+        - {$ref: '#/components/schemas/UserWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id, tenant_id], properties: {id: {type: string}, tenant_id: {type: string, readOnly: true}}}
+    ApiKeyWrite:
+      type: object
+      required: [name, scopes]
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        user_id: {type: string}
+        scopes: {type: array, uniqueItems: true, items: {type: string}}
+        expires_at: {$ref: '#/components/schemas/Timestamp'}
+    ApiKey:
+      description: API-key metadata stored in `api_keys`; only a hash of the secret is durable.
+      allOf:
+        - {$ref: '#/components/schemas/ApiKeyWrite'}
+        - {type: object, required: [id, tenant_id, key_prefix, created_at], properties: {id: {type: string}, tenant_id: {type: string}, key_prefix: {type: string}, created_at: {$ref: '#/components/schemas/Timestamp'}, last_used_at: {$ref: '#/components/schemas/Timestamp'}, revoked_at: {$ref: '#/components/schemas/Timestamp'}}}
+    ApiKeyCreated:
+      allOf:
+        - {$ref: '#/components/schemas/ApiKey'}
+        - {type: object, required: [secret], properties: {secret: {type: string, writeOnly: true}}}
+    ApplicationWrite:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties: {name: {type: string}, description: {type: string}, enabled: {type: boolean, default: true}}
+    Application:
+      description: Application route stored in `applications` and referenced by device profiles.
+      allOf:
+        - {$ref: '#/components/schemas/ApplicationWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id, tenant_id], properties: {id: {type: string}, tenant_id: {type: string}}}
+    NetworkPolicyWrite:
+      type: object
+      required: [name, net_id]
+      additionalProperties: false
+      properties:
+        name: {type: string}
+        net_id: {type: string, pattern: '^[0-9a-f]{6}$'}
+        region: {type: string, enum: [EU868], default: EU868}
+        rx1_delay: {type: integer, minimum: 1, maximum: 15, default: 1}
+        rx2_delay: {type: integer, minimum: 2, maximum: 16, default: 2}
+        rx2_frequency_hz: {type: integer, default: 869525000}
+        rx2_data_rate: {type: integer, minimum: 0, maximum: 7, default: 0}
+        enabled: {type: boolean, default: true}
+    NetworkPolicy:
+      description: EU868 network policy stored in `network_policies`.
+      allOf:
+        - {$ref: '#/components/schemas/NetworkPolicyWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id, tenant_id], properties: {id: {type: string}, tenant_id: {type: string}}}
+    AreaWrite:
+      type: object
+      required: [network_policy_id, name]
+      additionalProperties: false
+      properties: {network_policy_id: {type: string}, name: {type: string}, description: {type: string}, enabled: {type: boolean, default: true}}
+    Area:
+      description: Administrative gateway grouping stored in `areas`.
+      allOf:
+        - {$ref: '#/components/schemas/AreaWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id, tenant_id], properties: {id: {type: string}, tenant_id: {type: string}}}
+    GatewayWrite:
+      type: object
+      required: [gateway_eui, name]
+      additionalProperties: false
+      properties:
+        gateway_eui: {$ref: '#/components/schemas/Eui64'}
+        area_id: {type: string, nullable: true}
+        name: {type: string}
+        description: {type: string}
+        transport: {type: string, enum: [semtech_udp], default: semtech_udp}
+        tx_rf_chain: {type: integer, minimum: 0, default: 0}
+        antenna_gain_db: {type: number, default: 0}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
+        altitude_m: {type: number}
+        enabled: {type: boolean, default: true}
+    GatewayStatus:
+      type: object
+      readOnly: true
+      properties:
+        remote_endpoint: {type: string}
+        last_seen_at: {$ref: '#/components/schemas/Timestamp'}
+        last_pull_at: {$ref: '#/components/schemas/Timestamp'}
+        last_tx_ack_at: {$ref: '#/components/schemas/Timestamp'}
+        gps_locked: {type: boolean}
+        packets_received: {type: integer, minimum: 0}
+        packets_transmitted: {type: integer, minimum: 0}
+        tx_failures: {type: integer, minimum: 0}
+    Gateway:
+      description: Registration from `gateways` joined with ingress-owned `gateway_status`.
+      allOf:
+        - {$ref: '#/components/schemas/GatewayWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [tenant_id], properties: {tenant_id: {type: string}, status: {$ref: '#/components/schemas/GatewayStatus'}}}
+    DeviceGroupWrite:
+      type: object
+      required: [network_policy_id, name]
+      additionalProperties: false
+      properties: {network_policy_id: {type: string}, name: {type: string}, description: {type: string}, enabled: {type: boolean, default: true}}
+    DeviceGroup:
+      description: Tenant organizational group stored in `device_groups`.
+      allOf:
+        - {$ref: '#/components/schemas/DeviceGroupWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id, tenant_id], properties: {id: {type: string}, tenant_id: {type: string}}}
+    DeviceProfileWrite:
+      type: object
+      required: [group_id, application_id, name]
+      additionalProperties: false
+      properties:
+        group_id: {type: string}
+        application_id: {type: string}
+        name: {type: string}
+        profile_revision: {type: integer, minimum: 1, default: 1}
+        lorawan_version: {type: string, enum: ['1.0.4'], default: '1.0.4'}
+        region: {type: string, enum: [EU868], default: EU868}
+        device_class: {type: string, enum: [A], default: A}
+        activation_mode: {type: string, enum: [OTAA], default: OTAA}
+        adr_enabled: {type: boolean, default: true}
+        max_data_rate: {type: integer, minimum: 0, maximum: 7}
+        rx1_delay: {type: integer, minimum: 1, maximum: 15, default: 1}
+        vendor_id: {type: integer, minimum: 0, maximum: 65535}
+        vendor_profile_id: {type: integer, minimum: 0, maximum: 65535}
+        capabilities: {$ref: '#/components/schemas/TS014DeviceProfile'}
+    TS014DeviceProfile:
+      type: object
+      additionalProperties: false
+      required: [SchemaVersion, VendorID, VendorProfileID, LinkLayerVersion, RPVersion, RPBand, SupportsJoin, TXPowerParameters, ClassB, ClassC]
+      properties:
+        SchemaVersion: {type: integer, minimum: 1}
+        VendorID: {type: integer, minimum: 0, maximum: 65535}
+        VendorProfileID: {type: integer, minimum: 0, maximum: 65535}
+        LinkLayerVersion: {type: string, enum: ['1.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.1', '1.2.0']}
+        RPVersion: {type: string, enum: [TS001-1.0.0, TS001-1.0.1, RP001-1.0.0, RP001-1.0.2, RP001-1.0.3, RP001-1.1.0, RP002-1.0.0, RP002-1.0.1, RP002-1.0.2, RP002-1.0.3, RP002-1.0.4, RP002-1.0.5]}
+        RPBand: {type: string, enum: [EU868, US915, CN779, EU433, AU915, CN470, AS923, AS923-2, AS923-3, AS923-4, KR920, IN865]}
+        Supports32bitFCnt: {type: boolean, default: true}
+        SupportsJoin: {type: boolean, default: true}
+        DLSettings: {$ref: '#/components/schemas/TS014DLSettings'}
+        FactoryPresetFrequencies: {type: array, items: {type: integer, minimum: 100000000}}
+        TXPowerParameters: {$ref: '#/components/schemas/TS014TXPowerParameters'}
+        ClassB: {$ref: '#/components/schemas/TS014ClassB'}
+        ClassC: {$ref: '#/components/schemas/TS014ClassC'}
+        CommercialName: {type: string}
+        SupportsCFListType1FixedChannels: {type: boolean}
+        Relay: {type: object, additionalProperties: false, properties: {Version: {type: string, enum: ['1.0', '1.0.1']}, IsRelayDevice: {type: boolean}, IsEndDeviceUnderRelay: {type: boolean}, IsRelayOnByDefault: {type: boolean}}}
+        DwellTime: {type: object, additionalProperties: false, properties: {Uplink: {type: boolean}, Downlink: {type: boolean}}}
+        DevNonceIsCounter: {type: boolean, default: true}
+        ADR: {type: object, additionalProperties: true}
+    TS014DLSettings:
+      type: object
+      additionalProperties: false
+      properties:
+        ReceiveDelay1: {type: integer, minimum: 1, maximum: 15}
+        RX1DataRateIndexOffset: {type: integer, minimum: 0, maximum: 7}
+        JoinAcceptDelay1: {type: integer, minimum: 1, maximum: 15}
+        RX2DataRateIndex: {type: integer, minimum: 0, maximum: 15}
+        RX2Frequency: {type: integer, minimum: 100000000}
+    TS014TXPowerParameters:
+      type: object
+      required: [MaxEIRP]
+      additionalProperties: false
+      properties: {MinEIRP: {type: number}, MaxEIRP: {type: number}, AntennaGain: {type: number}}
+    TS014ClassB:
+      type: object
+      required: [SupportsClassB]
+      additionalProperties: false
+      properties: {SupportsClassB: {type: boolean}, ClassBTimeout: {type: integer, minimum: 3}, PingSlotPeriodicity: {type: integer, enum: [32, 64, 128, 256, 512, 1024, 2048, 4096]}, PingSlotDataRateIndex: {type: integer, minimum: 0, maximum: 15}, PingSlotFrequency: {type: integer, minimum: 100000000}}
+    TS014ClassC:
+      type: object
+      required: [SupportsClassC]
+      additionalProperties: false
+      properties: {SupportsClassC: {type: boolean}, ClassCAlwaysEnabled: {type: boolean}, ClassCTimeout: {type: integer, minimum: 3}}
+    DeviceProfile:
+      description: Immutable-at-use profile revision stored in `device_profiles`.
+      allOf:
+        - {$ref: '#/components/schemas/DeviceProfileWrite'}
+        - {type: object, required: [id, tenant_id, created_at], properties: {id: {type: string}, tenant_id: {type: string}, published_at: {$ref: '#/components/schemas/Timestamp'}, created_at: {$ref: '#/components/schemas/Timestamp'}}}
+    DeviceWrite:
+      type: object
+      required: [dev_eui, join_eui, device_profile_id, name, app_key]
+      additionalProperties: false
+      properties:
+        dev_eui: {$ref: '#/components/schemas/Eui64'}
+        join_eui: {$ref: '#/components/schemas/Eui64'}
+        device_profile_id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        app_key: {type: string, format: password, pattern: '^[0-9a-f]{32}$', writeOnly: true, description: Write-only LoRaWAN 1.0.x root key}
+        enabled: {type: boolean, default: true}
+    DeviceMetadataWrite:
+      type: object
+      required: [dev_eui, join_eui, device_profile_id, name]
+      additionalProperties: false
+      description: Replacement metadata; root-key and session state are never modified.
+      properties:
+        dev_eui: {$ref: '#/components/schemas/Eui64'}
+        join_eui: {$ref: '#/components/schemas/Eui64'}
+        device_profile_id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        enabled: {type: boolean, default: true}
+    Device:
+      description: OTAA identity stored in `devices`; root-key data is write-only secret input.
+      allOf:
+        - {$ref: '#/components/schemas/DeviceWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [tenant_id, credential_configured], properties: {tenant_id: {type: string}, credential_configured: {type: boolean, readOnly: true}}}
+    DeviceSession:
+      type: object
+      readOnly: true
+      description: Non-secret projection of `device_sessions`; keys and mutable actor internals are never returned.
+      required: [activation_id, tenant_id, dev_eui, dev_addr, fcnt_up, n_fcnt_down, a_fcnt_down, version]
+      properties:
+        activation_id: {type: string}
+        tenant_id: {type: string}
+        dev_eui: {$ref: '#/components/schemas/Eui64'}
+        dev_addr: {type: string, pattern: '^[0-9a-f]{8}$'}
+        fcnt_up: {type: integer, minimum: 0, maximum: 4294967295}
+        n_fcnt_down: {type: integer, minimum: 0, maximum: 4294967295}
+        a_fcnt_down: {type: integer, minimum: 0, maximum: 4294967295}
+        conf_fcnt: {type: integer, minimum: 0, maximum: 4294967295}
+        last_seen_at: {$ref: '#/components/schemas/Timestamp'}
+        version: {type: integer, minimum: 1}
+    DownlinkWrite:
+      type: object
+      required: [dev_eui, correlation_id, fport, payload_base64]
+      additionalProperties: false
+      properties:
+        dev_eui: {$ref: '#/components/schemas/Eui64'}
+        correlation_id: {type: string}
+        fport: {type: integer, minimum: 1, maximum: 223}
+        confirmed: {type: boolean, default: false}
+        payload_base64: {type: string, format: byte}
+        priority: {type: string, enum: [normal, high], default: normal}
+        expires_at: {$ref: '#/components/schemas/Timestamp'}
+    Downlink:
+      description: Durable queue state from `downlink_queue` with `downlink_attempts` children.
+      allOf:
+        - {$ref: '#/components/schemas/DownlinkWrite'}
+        - {type: object, required: [id, tenant_id, status, created_at], properties: {id: {type: string}, tenant_id: {type: string}, activation_id: {type: string}, status: {type: string, enum: [queued, claimed, scheduled, sent, acknowledged, failed, expired, cancelled]}, frame_counter: {type: integer, minimum: 0}, attempts: {type: array, readOnly: true, items: {$ref: '#/components/schemas/DownlinkAttempt'}}, created_at: {$ref: '#/components/schemas/Timestamp'}, updated_at: {$ref: '#/components/schemas/Timestamp'}}}
+    DownlinkAttempt:
+      type: object
+      properties: {attempt: {type: integer}, gateway_eui: {$ref: '#/components/schemas/Eui64'}, rx_window: {type: integer, enum: [1, 2]}, concentrator_tmst: {type: integer}, frequency_hz: {type: integer}, data_rate: {type: string}, status: {type: string}, tx_ack_code: {type: string}}
+    Uplink:
+      type: object
+      readOnly: true
+      description: Accepted `uplink_frames` row with all `uplink_receptions` observations.
+      properties:
+        id: {type: string}
+        tenant_id: {type: string}
+        dev_eui: {$ref: '#/components/schemas/Eui64'}
+        activation_id: {type: string}
+        correlation_id: {type: string}
+        dev_addr: {type: string, pattern: '^[0-9a-f]{8}$'}
+        mtype: {type: string}
+        fcnt_up: {type: integer}
+        fport: {type: integer}
+        confirmed: {type: boolean}
+        phy_payload_base64: {type: string, format: byte}
+        application_payload_base64: {type: string, format: byte}
+        received_at: {$ref: '#/components/schemas/Timestamp'}
+        receptions: {type: array, items: {$ref: '#/components/schemas/UplinkReception'}}
+    UplinkReception:
+      type: object
+      properties: {gateway_eui: {$ref: '#/components/schemas/Eui64'}, concentrator_tmst: {type: integer}, frequency_hz: {type: integer}, data_rate: {type: string}, coding_rate: {type: string}, channel: {type: integer}, rssi: {type: integer}, snr: {type: number}, received_at: {$ref: '#/components/schemas/Timestamp'}}
+    IntegrationWrite:
+      type: object
+      required: [application_id, name, kind, endpoint]
+      additionalProperties: false
+      properties: {application_id: {type: string}, name: {type: string}, kind: {type: string, enum: [webhook, mqtt]}, endpoint: {type: string}, config: {type: object, additionalProperties: true}, secret: {type: string, writeOnly: true}, enabled: {type: boolean, default: true}}
+    Integration:
+      description: Webhook/MQTT delivery configuration stored in `integrations`.
+      allOf:
+        - {$ref: '#/components/schemas/IntegrationWrite'}
+        - {$ref: '#/components/schemas/Revisioned'}
+        - {type: object, required: [id, tenant_id, secret_configured], properties: {id: {type: string}, tenant_id: {type: string}, secret_configured: {type: boolean, readOnly: true}}}
+    Event:
+      type: object
+      readOnly: true
+      description: Read projection over immutable audit events and durable outbox delivery events.
+      properties: {id: {type: string}, tenant_id: {type: string}, category: {type: string, enum: [audit, delivery]}, type: {type: string}, resource_type: {type: string}, resource_id: {type: string}, correlation_id: {type: string}, result: {type: string}, created_at: {$ref: '#/components/schemas/Timestamp'}}
+    SystemStatus:
+      type: object
+      readOnly: true
+      required: [status, version, database]
+      properties: {status: {type: string, enum: [ok, degraded]}, version: {type: string}, database: {type: string, enum: [ok, unavailable]}, gateway_actor: {type: string}, router_actor: {type: string}}
+    Error:
+      type: object
+      required: [code, message, correlation_id]
+      properties: {code: {type: string}, message: {type: string}, correlation_id: {type: string}, details: {type: object, additionalProperties: true}}
+  requestBodies:
+    TenantWrite: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TenantWrite'}}}}
+    UserWrite: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UserWrite'}}}}
+  responses:
+    BadRequest: {description: Invalid request, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Forbidden: {description: Authenticated principal cannot access the selected tenant, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    TenantOne: {description: Tenant, content: {application/json: {schema: {$ref: '#/components/schemas/Tenant'}}}}
+    TenantList: {description: Tenants, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Tenant'}}}}}
+    UserOne: {description: User, content: {application/json: {schema: {$ref: '#/components/schemas/User'}}}}
+    UserList: {description: Users, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/User'}}}}}
+    NotFound: {description: Resource not found in the authenticated tenant, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Conflict: {description: Revision or dependency conflict, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}

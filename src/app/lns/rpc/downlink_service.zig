@@ -22,7 +22,7 @@ const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const Notifier = @import("notifier.zig").Notifier;
 const Timestamp = @import("timestamp.zig");
 const Result = @import("compat").Result;
-const Thrift = @import("../../../lib/thrift/wire.zig");
+const Thrift = @import("thrift").wire;
 
 fn mapPriority(value: []const u8) Traffic.DownlinkPriority {
     if (std.mem.eql(u8, value, "normal")) return .NORMAL;
