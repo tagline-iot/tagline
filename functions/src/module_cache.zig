@@ -121,7 +121,11 @@ pub const ModuleCache = struct {
     /// Keep what an invocation compiled. Takes the recorded modules.
     pub fn insert(self: *ModuleCache, filename: []const u8, source: []const u8, recording: *Recording) void {
         if (recording.failed or recording.modules.items.len == 0) return;
-        self.insertEntry(filename, source, recording) catch {};
+        // The cache only saves compiling again: an entry another
+        // invocation kept first, or one there is no memory for, is not kept.
+        self.insertEntry(filename, source, recording) catch |err| switch (err) {
+            error.Exists, error.OutOfMemory => {},
+        };
     }
 
     fn insertEntry(self: *ModuleCache, filename: []const u8, source: []const u8, recording: *Recording) !void {

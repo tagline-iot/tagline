@@ -16,7 +16,11 @@ pub fn unixMs() i64 {
 
 /// Blocks the calling thread for `ms` milliseconds of monotonic time.
 pub fn sleepMs(ms: u64) void {
-    std.Io.sleep(io(), .fromMilliseconds(@intCast(ms)), .awake) catch {};
+    // Only a cancelled task's sleep ends early with an error, and nothing
+    // cancels the global `Io`.
+    std.Io.sleep(io(), .fromMilliseconds(@intCast(ms)), .awake) catch |err| switch (err) {
+        error.Canceled => unreachable,
+    };
 }
 
 test "unixMs is after 2020" {

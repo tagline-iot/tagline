@@ -45,7 +45,11 @@ pub fn monotonicMs() i64 {
 /// Blocks the calling thread for `ns` nanoseconds of monotonic time, the
 /// whole time also when a signal interrupts it. Never on the libuv loop.
 pub fn sleepNs(ns: u64) void {
-    std.Io.sleep(io(), .fromNanoseconds(ns), .awake) catch {};
+    // Only a cancelled task's sleep ends early with an error, and nothing
+    // cancels the global `Io`.
+    std.Io.sleep(io(), .fromNanoseconds(ns), .awake) catch |err| switch (err) {
+        error.Canceled => unreachable,
+    };
 }
 
 pub fn sleepMs(ms: u64) void {

@@ -652,12 +652,12 @@ const app_key: [16]u8 = @splat(0x42);
 
 /// One libuv loop with the real runtime clock.
 const Env = struct {
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
 
     fn init(self: *Env) !void {
-        self.loop = try uv.Loop.init(&self.loop_storage);
+        self.loop = try uv.Loop.init(&self.loop_memory);
         try self.rt.init(self.loop);
     }
 

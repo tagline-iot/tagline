@@ -36,9 +36,10 @@ pub fn getenv(name: [*:0]const u8) ?[]const u8 {
     return os.getenv(std.mem.span(name));
 }
 
-/// `Unix.unsetenv`, ignoring failures.
+/// `Unix.unsetenv`. `name` is a valid variable name (not empty, no `=`):
+/// those are the only names `unsetenv` refuses.
 pub fn unset(name: [*:0]const u8) void {
-    os.unsetenv(std.mem.span(name)) catch {};
+    os.unsetenv(std.mem.span(name)) catch unreachable;
 }
 
 pub fn joinZ(buf: []u8, dir: []const u8, name: []const u8) error{NameTooLong}![:0]const u8 {

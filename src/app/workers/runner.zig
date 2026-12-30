@@ -227,7 +227,8 @@ pub const Runner = struct {
         defer batch.deinit(self.allocator);
         // Store what was received before stopping; the source is still
         // connected, so the acknowledgements go out too.
-        errdefer if (batch.count > 0) self.flush(source, &batch) catch {};
+        errdefer if (batch.count > 0) self.flush(source, &batch) catch |err|
+            logger_mod.warn("workers", "flush_failed", "worker could not store the messages received before it stopped", .{ .tenant_id = self.tenant_id, .worker = self.name, .messages = batch.count, .error_name = @errorName(err) });
         var next_check_ms: i64 = 0;
         var throttled = false;
         while (!self.stopRequested()) {

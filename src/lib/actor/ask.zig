@@ -316,8 +316,8 @@ test "actor ask success" {
     defer a.destroy();
     const r = a.ref();
     try testing.expectEqual(@as(i64, 0), (try ask(&loop, r, .get)).ok);
-    r.send(.incr) catch {};
-    r.send(.incr) catch {};
+    try r.send(.incr);
+    try r.send(.incr);
     try testing.expectEqual(@as(i64, 2), (try ask(&loop, r, .get)).ok);
     try testing.expect(near(loop.seconds(), 0));
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
@@ -376,7 +376,7 @@ test "actor ask caller cancellation" {
     try testing.expectEqual(@as(usize, 1), r.pendingCount());
     p.call.cancel(); // Fiber.first: the other branch won
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
-    r.send(.{ .release = 1 }) catch {};
+    try r.send(.{ .release = 1 });
     loop.settle();
     try testing.expect(a.lifecycle == .running);
     try testing.expect(p.result == null);
@@ -411,10 +411,10 @@ test "actor ask termination fails pending" {
     const b = try spawn(&loop, &bimpl, 8, A.default_max_pending_asks);
     defer b.destroy();
     const rb = b.ref();
-    rb.send(.block) catch {};
+    try rb.send(.block);
     var held: Asker = .{};
     try held.start(&loop, 1, rb, .hold);
-    rb.send(.crash) catch {};
+    try rb.send(.crash);
     var queued: Asker = .{};
     try queued.start(&loop, 1, rb, .get);
     loop.settle();
@@ -447,7 +447,7 @@ test "actor ask restart fails pending" {
     try p.start(&loop, 1, r1, .hold);
     loop.settle();
     try testing.expectEqual(@as(usize, 1), r1.pendingCount());
-    r1.send(.crash) catch {};
+    try r1.send(.crash);
     loop.settle();
     try testing.expect(isError(.stopped, p.result));
     try testing.expectEqual(@as(usize, 0), r1.pendingCount());
@@ -469,9 +469,9 @@ test "actor ask mailbox full and bound" {
     const a = try spawn(&loop, &impl, 1, A.default_max_pending_asks);
     defer a.destroy();
     const r = a.ref();
-    r.send(.block) catch {};
+    try r.send(.block);
     loop.settle();
-    r.send(.incr) catch {};
+    try r.send(.incr);
     try testing.expect(isError(.mailbox_full, try ask(&loop, r, .get)));
     try testing.expectEqual(@as(usize, 0), r.pendingCount());
     impl.open();

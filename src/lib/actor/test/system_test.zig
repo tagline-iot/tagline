@@ -248,7 +248,7 @@ test "actor system metrics" {
     try testing.expect(m1.failure_total == 1 and m1.restart_total == 0 and m1.actor_count == 3);
     try testing.expect(loop.tryAdvance());
     try testing.expectEqual(@as(u64, 1), sys.metrics().restart_total);
-    worker.ref().send(.incr) catch {};
+    try worker.ref().send(.incr);
     try testing.expectEqual(@as(?i64, 1), get(&loop, worker.ref()));
     // Dead letters: sends to a stopped child.
     const rp = plain.ref();
@@ -351,7 +351,7 @@ test "actor system escalation and errors" {
     const bad = try start(sys, group, config, 8, &ws[0], "bad", null);
     const sibling = try start(sys, group, S.default_config, 8, &ws[1], "sibling", null);
     const root_child = try start(sys, null, S.default_config, 8, &ws[2], "root-child", null);
-    bad.ref().send(.crash) catch {};
+    try bad.ref().send(.crash);
     loop.settle();
     try testing.expectEqual(@as(usize, 1), esc.n);
     try testing.expectEqualStrings("group", esc.sup[0]);

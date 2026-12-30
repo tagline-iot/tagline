@@ -110,7 +110,8 @@ pub fn main(init: std.process.Init) !void {
     const dir = try std.fmt.allocPrint(allocator, "/tmp/zig-kvstore-benchmark-{x}", .{random});
     defer allocator.free(dir);
     try std.Io.Dir.cwd().createDir(io, dir, .fromMode(0o700));
-    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
+    defer std.Io.Dir.cwd().deleteTree(io, dir) catch |err|
+        std.debug.print("warning: cannot remove {s}: {s}\n", .{ dir, @errorName(err) });
     const path = try std.fmt.allocPrint(allocator, "{s}/benchmark.db", .{dir});
     defer allocator.free(path);
 

@@ -1813,7 +1813,7 @@ const KeyRace = struct {
         defer db.close();
         // Both connections are open before either initializes the key.
         _ = self.barrier.fetchSub(1, .acq_rel);
-        while (self.barrier.load(.acquire) != 0) std.Thread.yield() catch {};
+        while (self.barrier.load(.acquire) != 0) try std.Thread.yield();
         const key = switch (store.cursorKey(&db, arena, Random{ .race = self })) {
             .ok => |k| k,
             .err => return error.InitializeFailed,

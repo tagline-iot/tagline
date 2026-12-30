@@ -250,14 +250,14 @@ fn streamQueued(raw: *anyopaque) usize {
     return conn.queued_write_bytes;
 }
 
-fn onStreamWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    if (status >= 0) return;
-    const conn = tcp.getData(Connection) orelse return;
-    if (conn.response_data) |raw| {
-        const stream: *stream_mod.Stream = @ptrCast(@alignCast(raw));
-        stream.closed = true;
-    }
-    abandonConnection(conn);
+fn onStreamWritten(conn: *Connection, result: uv_mod.Error!void) void {
+    result catch {
+        if (conn.response_data) |raw| {
+            const stream: *stream_mod.Stream = @ptrCast(@alignCast(raw));
+            stream.closed = true;
+        }
+        abandonConnection(conn);
+    };
 }
 
 fn onStreamDestroyed(conn: *Connection) void {
@@ -295,32 +295,30 @@ fn streamFileResponse(conn: *Connection, response: *const Response, head_only: b
     return .responded;
 }
 
-fn onFileHeadersWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    if (status < 0) return closeStreamingConnection(tcp);
-    const conn = tcp.getData(Connection) orelse return;
+fn onFileHeadersWritten(conn: *Connection, result: uv_mod.Error!void) void {
+    result catch return closeStreamingConnection(conn);
     const stream: *FileStream = @ptrCast(@alignCast(conn.response_data orelse return));
-    if (stream.head_only or stream.remaining == 0) return finishFileStream(tcp, conn, stream);
-    sendNextFileChunk(tcp, conn, stream);
+    if (stream.head_only or stream.remaining == 0) return finishFileStream(conn, stream);
+    sendNextFileChunk(conn, stream);
 }
 
-fn sendNextFileChunk(tcp: uv_mod.Tcp, conn: *Connection, stream: *FileStream) void {
+fn sendNextFileChunk(conn: *Connection, stream: *FileStream) void {
     var chunk: [stream_chunk_size]u8 = undefined;
     const wanted = @min(stream.remaining, chunk.len);
-    const read = stream.file.readPositionalAll(stream.io_backend.io(), chunk[0..@intCast(wanted)], stream.offset) catch return closeStreamingConnection(tcp);
-    if (read == 0) return closeStreamingConnection(tcp);
+    const read = stream.file.readPositionalAll(stream.io_backend.io(), chunk[0..@intCast(wanted)], stream.offset) catch return closeStreamingConnection(conn);
+    if (read == 0) return closeStreamingConnection(conn);
     stream.offset += read;
     stream.remaining -= read;
-    conn.send(chunk[0..read], onFileChunkWritten) catch return closeStreamingConnection(tcp);
+    conn.send(chunk[0..read], onFileChunkWritten) catch return closeStreamingConnection(conn);
 }
 
-fn onFileChunkWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    if (status < 0) return closeStreamingConnection(tcp);
-    const conn = tcp.getData(Connection) orelse return;
+fn onFileChunkWritten(conn: *Connection, result: uv_mod.Error!void) void {
+    result catch return closeStreamingConnection(conn);
     const stream: *FileStream = @ptrCast(@alignCast(conn.response_data orelse return));
-    if (stream.remaining == 0) finishFileStream(tcp, conn, stream) else sendNextFileChunk(tcp, conn, stream);
+    if (stream.remaining == 0) finishFileStream(conn, stream) else sendNextFileChunk(conn, stream);
 }
 
-fn finishFileStream(tcp: uv_mod.Tcp, conn: *Connection, stream: *FileStream) void {
+fn finishFileStream(conn: *Connection, stream: *FileStream) void {
     stream.file.close(stream.io_backend.io());
     stream.io_backend.deinit();
     conn.allocator.free(stream.path);
@@ -331,11 +329,9 @@ fn finishFileStream(tcp: uv_mod.Tcp, conn: *Connection, stream: *FileStream) voi
         return;
     }));
     closeAndRemove(state, conn);
-    _ = tcp;
 }
 
-fn closeStreamingConnection(tcp: uv_mod.Tcp) void {
-    const conn = tcp.getData(Connection) orelse return;
+fn closeStreamingConnection(conn: *Connection) void {
     if (conn.response_data) |data| {
         const stream: *FileStream = @ptrCast(@alignCast(data));
         stream.file.close(stream.io_backend.io());
@@ -379,9 +375,8 @@ fn detachDeferred(conn: *Connection) void {
     conn.deferred = null;
 }
 
-fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    _ = status;
-    const conn = tcp.getData(Connection) orelse return;
+fn onResponseWritten(conn: *Connection, _: uv_mod.Error!void) void {
+    // Written or not, the response is the last thing the connection does.
     const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
         conn.close();
         return;
@@ -389,36 +384,29 @@ fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
     closeAndRemove(state, conn);
 }
 
-fn onConnection(server_tcp: *uv_mod.Tcp, status: c_int) void {
-    if (status < 0) return;
-
-    const server_sock = server_tcp.getData(http_transport_mod.ServerSocket).?;
+fn onConnection(server_sock: *http_transport_mod.ServerSocket, server_tcp: uv_mod.Tcp) void {
     const state: *Listener = @ptrCast(@alignCast(server_sock.data orelse return));
-    const conn = Connection.create(state.app.allocator, server_tcp.*) catch return;
+    const conn = Connection.create(state.app.allocator, server_tcp) catch return;
     conn.data = state;
     conn.on_timeout = onIdleTimeout;
     state.conns.append(state.app.allocator, conn) catch {
         conn.close();
         return;
     };
-    conn.tcp.readStart(onRead) catch {
+    conn.tcp.readStart(conn, onRead) catch {
         closeAndRemove(state, conn);
     };
 }
 
-fn onRead(tcp: *uv_mod.Tcp, nread: i64, buf: []const u8) void {
-    const conn = tcp.getData(Connection).?;
+fn onRead(conn: *Connection, _: uv_mod.Tcp, result: uv_mod.ReadResult) void {
     const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
         conn.close();
         return;
     }));
-    if (nread < 0) {
-        closeAndRemove(state, conn);
-        return;
-    }
-    if (nread == 0) return;
-
-    const bytes = buf[0..@intCast(nread)];
+    const bytes = switch (result) {
+        .data => |bytes| bytes,
+        .end, .failed => return closeAndRemove(state, conn),
+    };
     if (conn.mode == .stream) {
         if (conn.response_data) |raw| deliverStreamData(@ptrCast(@alignCast(raw)), bytes);
         return;
@@ -472,6 +460,8 @@ fn rejectAndClose(state: *Listener, conn: *Connection, err: anyerror) void {
         error.UnsupportedTransferEncoding => "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         else => "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     };
+    // The connection closes either way: a status that cannot be queued
+    // (a full write queue, a peer already gone) only goes unsent.
     conn.writeAll(response) catch {};
     closeAndRemove(state, conn);
 }

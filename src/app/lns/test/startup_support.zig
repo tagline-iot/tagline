@@ -80,7 +80,8 @@ pub const Process = struct {
         for (argv, 0..) |arg, i| args[i] = (try arena.dupeSentinel(u8, arg, 0)).ptr;
         const pid = os.fork() catch return error.ForkFailed;
         if (pid == null) {
-            // `dup2` clears close-on-exec on the copies.
+            // `dup2` clears close-on-exec on the copies. A child that cannot
+            // redirect them only writes elsewhere, so it runs anyway.
             if (fs.open(log_path, .{ .access = .write_only, .create = true, .truncate = true, .mode = 0o600 })) |log_file| {
                 os.duplicateTo(log_file.fd, os.stderr) catch {};
             } else |_| {}
@@ -88,8 +89,7 @@ pub const Process = struct {
                 os.duplicateTo(null_file.fd, os.stdin) catch {};
                 os.duplicateTo(null_file.fd, os.stdout) catch {};
             } else |_| {}
-            os.execve(args[0].?, args.ptr, os.environ()) catch {};
-            os.exitNow(127);
+            os.execve(args[0].?, args.ptr, os.environ()) catch os.exitNow(127);
         }
         return .{ .pid = pid.?, .log_path = log_path };
     }
@@ -122,6 +122,7 @@ pub const Process = struct {
 
     /// SIGTERM, then `wait`.
     pub fn stop(self: *Process) !?u8 {
+        // A failed kill means the process already exited: wait reaps it.
         if (self.status == null) os.kill(self.pid, .TERM) catch {};
         return self.wait();
     }
@@ -129,6 +130,7 @@ pub const Process = struct {
     /// Ends the process if it still runs; for `defer`.
     pub fn kill(self: *Process) void {
         if (self.ended()) return;
+        // A failed kill means the process already exited: waitStatus reaps it.
         os.kill(self.pid, .KILL) catch {};
         self.status = os.waitStatus(self.pid) catch null;
     }

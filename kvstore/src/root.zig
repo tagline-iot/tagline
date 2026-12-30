@@ -811,12 +811,13 @@ pub const Store = struct {
         self.releaseAccess(true);
     }
 
-    /// Ends the open SQL transaction. ROLLBACK fails when SQLite already
-    /// rolled back on its own (after a failed COMMIT, a full disk or an I/O
-    /// error), and then there is nothing to undo. Were the transaction
-    /// still open, the next BEGIN would fail and report it.
+    /// Ends the open SQL transaction (see `dbstore.Connection.rollback`).
+    /// A closed store has none.
     fn rollbackOpen(self: *Store) void {
-        self.exec("ROLLBACK;") catch {};
+        const held = self.acquireAccess();
+        defer self.releaseAccess(held);
+        const conn = self.connection() catch return;
+        conn.rollback();
     }
 
     /// A store is used by one thread at a time. Its bookkeeping, such as

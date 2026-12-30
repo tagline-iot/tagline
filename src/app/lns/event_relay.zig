@@ -30,8 +30,7 @@ pub const Relay = struct {
         const timer = try uv.Timer.create(allocator, loop);
         errdefer timer.destroy();
         self.* = .{ .allocator = allocator, .connection = connection, .functions = functions, .api_key = api_key, .timer = timer };
-        self.timer.setData(self);
-        try self.timer.start(onTimer, 0, 100);
+        self.timer.start(0, 100, self, onTimer);
         return self;
     }
 
@@ -46,8 +45,16 @@ pub const Relay = struct {
         self.allocator.destroy(self);
     }
 
-    fn onTimer(timer: *uv.Timer) void {
-        const self = timer.getData(Relay) orelse return;
+    /// Starts relaying the events of `tenant_id`, from the beginning.
+    fn subscribe(self: *Relay, tenant_id: []const u8) error{OutOfMemory}!void {
+        const id = try self.allocator.dupe(u8, tenant_id);
+        errdefer self.allocator.free(id);
+        const cursor = try self.allocator.dupe(u8, "");
+        errdefer self.allocator.free(cursor);
+        try self.tenants.append(self.allocator, .{ .id = id, .cursor = cursor });
+    }
+
+    fn onTimer(self: *Relay, _: uv.Timer) void {
         self.ticks += 1;
         if (self.ticks == 1) logger.info("lns_event_relay", "started", "LNS tenant event relay started", .{});
         if (self.ticks % 240 == 1 and !self.discovering) self.discover(null);
@@ -108,7 +115,10 @@ pub const Relay = struct {
                         break;
                     };
                     if (!found and (self.functions.httpTriggerOf(tenant.id, "lns-payload-stream") catch null) != null) {
-                        self.tenants.append(self.allocator, .{ .id = self.allocator.dupe(u8, tenant.id) catch continue, .cursor = self.allocator.dupe(u8, "") catch continue }) catch {};
+                        // Out of memory, the tenant is subscribed on a later discovery.
+                        self.subscribe(tenant.id) catch |err| switch (err) {
+                            error.OutOfMemory => continue,
+                        };
                         logger.info("lns_event_relay", "tenant_subscribed", "LNS tenant event relay subscribed a tenant", .{ .tenant_id = tenant.id });
                     }
                 }

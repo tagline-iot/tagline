@@ -81,7 +81,7 @@ pub const Transaction = struct {
 
     pub fn rollback(self: *Transaction) void {
         if (!self.active) return;
-        self.transaction.rollback() catch {};
+        self.transaction.discard();
         self.active = false;
     }
 

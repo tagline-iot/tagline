@@ -152,7 +152,7 @@ const SystemSource = struct {
 
 const App = struct {
     gpa: Allocator,
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
     listener: *transport.Listener = undefined,
@@ -162,11 +162,11 @@ const App = struct {
     handler: join.Service.Handler = undefined,
     sync: wire.Rpc.Dispatch = undefined,
     dispatcher: join.Service.Dispatcher = undefined,
-    expiry_storage: uv.Timer.Storage = undefined,
+    expiry_memory: uv.Timer.Memory = undefined,
     expiry: uv.Timer = undefined,
-    drain_storage: uv.Timer.Storage = undefined,
+    drain_memory: uv.Timer.Memory = undefined,
     drain: uv.Timer = undefined,
-    sigterm_storage: uv.Signal.Storage = undefined,
+    sigterm_memory: uv.Signal.Memory = undefined,
     sigterm: uv.Signal = undefined,
     stdin: StdinWatcher = .{},
     stopping: bool = false,
@@ -176,18 +176,18 @@ const App = struct {
         _ = C.expireHandoffs(&self.db, &self.boot_id, monotonicMs(null));
     }
 
-    fn onExpiry(timer: *uv.Timer) void {
-        timer.getData(App).?.expire();
+    fn onExpiry(self: *App, _: uv.Timer) void {
+        self.expire();
     }
 
-    fn onSigterm(signal: *uv.Signal, _: c_int) void {
-        signal.getData(App).?.requestStop();
+    fn onSigterm(self: *App, _: uv.Signal, _: std.posix.SIG) void {
+        self.requestStop();
     }
 
     /// Watch stdin for EOF. A regular file or /dev/null reaches EOF at
     /// once, like the OCaml read loop.
     fn watchStdin(self: *App) void {
-        self.stdin.start(self.loop, App, self, requestStop) catch self.requestStop();
+        self.stdin.start(self.loop, self, requestStop) catch self.requestStop();
     }
 
     fn requestStop(self: *App) void {
@@ -196,17 +196,12 @@ const App = struct {
         self.sigterm.stop();
         self.stdin.stop();
         const server = self.server orelse return self.finish();
-        // Bound the drain even if a peer holds a connection open. Without
-        // the timer there is no bound: cancel the requests at once.
-        self.drain.start(onDrainTimeout, 2_000, 0) catch |err| {
-            logger.warn(log_source, "drain_unbounded", "cannot start the drain timer; cancelling open requests", .{ .error_name = @errorName(err) });
-            return server.cancel(onServerDone);
-        };
+        // Bound the drain even if a peer holds a connection open.
+        self.drain.start(2_000, 0, self, onDrainTimeout);
         server.stop(onServerDone);
     }
 
-    fn onDrainTimeout(timer: *uv.Timer) void {
-        const self = timer.getData(App).?;
+    fn onDrainTimeout(self: *App, _: uv.Timer) void {
         if (self.server) |server| server.cancel(onServerDone);
     }
 
@@ -222,9 +217,9 @@ const App = struct {
 
     /// Close every handle; the loop then runs dry.
     fn finish(self: *App) void {
-        self.expiry.close(null);
-        self.drain.close(null);
-        self.sigterm.close(null);
+        self.expiry.close();
+        self.drain.close();
+        self.sigterm.close();
         self.stdin.close();
         self.listener.close(null);
         self.rt.close(null);
@@ -235,14 +230,11 @@ const App = struct {
 var current: ?*App = null;
 
 fn openHandles(app: *App) !void {
-    app.expiry = try uv.Timer.init(&app.expiry_storage, app.loop);
-    errdefer app.expiry.close(null);
-    app.expiry.setData(app);
-    app.drain = try uv.Timer.init(&app.drain_storage, app.loop);
-    errdefer app.drain.close(null);
-    app.drain.setData(app);
-    app.sigterm = try uv.Signal.init(&app.sigterm_storage, app.loop);
-    app.sigterm.setData(app);
+    app.expiry = try uv.Timer.init(&app.expiry_memory, app.loop);
+    errdefer app.expiry.close();
+    app.drain = try uv.Timer.init(&app.drain_memory, app.loop);
+    errdefer app.drain.close();
+    app.sigterm = try uv.Signal.init(&app.sigterm_memory, app.loop);
 }
 
 fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
@@ -252,7 +244,7 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     };
     defer gpa.destroy(app);
     app.* = .{ .gpa = gpa };
-    app.loop = uv.Loop.init(&app.loop_storage) catch |err| {
+    app.loop = uv.Loop.init(&app.loop_memory) catch |err| {
         startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
     };
@@ -317,14 +309,8 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     listening = false;
 
     app.expire();
-    // Without the expiry timer, handoffs would never expire.
-    app.expiry.start(App.onExpiry, 1_000, 1_000) catch |err| {
-        startupFailed("cannot start the expiry timer", @errorName(err));
-        app.finish();
-        app.loop.run(.default);
-        return exit_failure;
-    };
-    app.sigterm.start(App.onSigterm, .TERM) catch |err| {
+    app.expiry.start(1_000, 1_000, app, App.onExpiry);
+    app.sigterm.start(.TERM, app, App.onSigterm) catch |err| {
         startupFailed("cannot install the SIGTERM handler", @errorName(err));
         app.finish();
         app.loop.run(.default);

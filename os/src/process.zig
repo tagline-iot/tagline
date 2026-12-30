@@ -300,6 +300,27 @@ pub fn writeBestEffort(fd: Descriptor, bytes: []const u8) void {
     writeAll(fd, bytes) catch {};
 }
 
+// -------------------------------------------------------------- signals
+
+/// Ignores SIGPIPE in this process, so that writing to a connection the
+/// peer closed fails with `EPIPE` instead of ending the process (libuv
+/// writes with plain `write` on Linux). Call it once at startup. Ignored
+/// signals stay ignored across `execve`: a child that wants the default
+/// resets it (`restoreBrokenPipe`) between `fork` and `execve`.
+pub fn ignoreBrokenPipe() void {
+    setBrokenPipe(std.posix.SIG.IGN);
+}
+
+/// SIGPIPE's default action again; async-signal-safe.
+pub fn restoreBrokenPipe() void {
+    setBrokenPipe(std.posix.SIG.DFL);
+}
+
+fn setBrokenPipe(handler: ?std.posix.Sigaction.handler_fn) void {
+    const action: std.posix.Sigaction = .{ .handler = .{ .handler = handler }, .mask = std.posix.sigemptyset(), .flags = 0 };
+    std.posix.sigaction(.PIPE, &action, null);
+}
+
 // ---------------------------------------------------------- confinement
 
 /// Sets both the soft and the hard limit of `resource`.

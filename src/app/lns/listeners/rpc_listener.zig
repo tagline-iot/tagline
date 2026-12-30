@@ -29,7 +29,7 @@ fn hostText(gpa: Allocator, endpoint: Cli.Endpoint) Allocator.Error![]u8 {
 /// Bind one configured Unix, loopback TCP, or TLS TCP RPC listener.
 /// The returned listener owns its socket and TLS reference; close it only
 /// after stopping the server that serves it.
-pub fn listen(gpa: Allocator, loop: uv.Loop, config: Cli.Rpc, backlog: c_int) !*Thrift.Listener {
+pub fn listen(gpa: Allocator, loop: uv.Loop, config: Cli.Rpc, backlog: u31) !*Thrift.Listener {
     return switch (config) {
         .unix => |path| Server.listen(gpa, loop, backlog, .{ .unix_socket = path }),
         .tcp => |endpoint| blk: {

@@ -38,17 +38,18 @@ const WssServer = struct {
     closed: bool = false,
     failure: ?anyerror = null,
 
-    fn onAccept(s: *uv.Tcp, _: c_int) void {
-        const self = s.getData(WssServer).?;
-        self.stream = s.*;
-        s.readStart(onRead) catch |err| {
+    fn onAccept(self: *WssServer, s: uv.Tcp) void {
+        self.stream = s;
+        s.readStart(self, onRead) catch |err| {
             self.failure = err;
         };
     }
 
-    fn onRead(tcp: *uv.Tcp, status: i64, data: []const u8) void {
-        const self = tcp.getData(WssServer).?;
-        if (status < 0) return;
+    fn onRead(self: *WssServer, _: uv.Tcp, result: uv.ReadResult) void {
+        const data = switch (result) {
+            .data => |bytes| bytes,
+            .end, .failed => return,
+        };
         self.input.appendSlice(gpa, data) catch unreachable;
         self.step() catch |err| {
             self.failure = err;
@@ -104,29 +105,28 @@ const WssServer = struct {
                     defer out.deinit(gpa);
                     try Ws.appendFrame(&out, gpa, .close, &Ws.closePayload(1000));
                     try s.write(out.items);
-                    try s.shutdown(onShutdown);
+                    try s.shutdown(self, onShutdown);
                     return;
                 }
             },
         };
     }
 
-    fn onShutdown(tcp: uv.Tcp, _: c_int) void {
-        tcp.getData(WssServer).?.shut_down = true;
-        tcp.close(onClosed);
+    fn onShutdown(self: *WssServer, tcp: uv.Tcp, _: uv.Error!void) void {
+        self.shut_down = true;
+        tcp.closeThen(self, onClosed);
     }
 
-    fn onClosed(tcp: uv.Tcp) void {
-        tcp.getData(WssServer).?.closed = true;
+    fn onClosed(self: *WssServer, _: uv.Tcp) void {
+        self.closed = true;
     }
 };
 
 fn closeListener(listener: uv.TcpListener, loop: *H.Loop) void {
     var done = false;
-    listener.setData(&done);
-    listener.close(struct {
-        fn closed(l: uv.TcpListener) void {
-            l.getData(bool).?.* = true;
+    listener.closeThen(&done, struct {
+        fn closed(flag: *bool, _: uv.TcpListener) void {
+            flag.* = true;
         }
     }.closed);
     while (!done) loop.pump();
@@ -142,8 +142,7 @@ test "transport wss" {
     defer tls.deinit();
     var server: WssServer = .{};
     defer server.input.deinit(gpa);
-    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, WssServer.onAccept);
-    listener.setData(&server);
+    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, &server, WssServer.onAccept);
     defer closeListener(listener, &loop);
     const client = try H.Client.connect(gpa, &loop, try listener.port(), .{}, upgrade_request);
     defer client.close();
@@ -196,26 +195,24 @@ const MutualServer = struct {
     peer_len: usize = 0,
     closed: bool = false,
 
-    fn onAccept(s: *uv.Tcp, _: c_int) void {
-        const self = s.getData(MutualServer).?;
-        self.stream = s.*;
-        s.readStart(onRead) catch {
+    fn onAccept(self: *MutualServer, s: uv.Tcp) void {
+        self.stream = s;
+        s.readStart(self, onRead) catch {
             self.result = .rejected;
         };
     }
 
-    fn onRead(tcp: *uv.Tcp, status: i64, _: []const u8) void {
-        const self = tcp.getData(MutualServer).?;
+    fn onRead(self: *MutualServer, _: uv.Tcp, result: uv.ReadResult) void {
         if (self.result != .waiting) return;
-        if (status < 0) {
+        if (result != .data) {
             self.result = .rejected;
         } else {
             self.result = .handshake;
             if (self.stream.?.peerCertificateDer(&self.peer) catch null) |der| self.peer_len = der.len;
         }
-        self.stream.?.close(struct {
-            fn closed(closing: uv.Tcp) void {
-                closing.getData(MutualServer).?.closed = true;
+        self.stream.?.closeThen(self, struct {
+            fn closed(server: *MutualServer, _: uv.Tcp) void {
+                server.closed = true;
             }
         }.closed);
     }
@@ -240,14 +237,14 @@ fn mutualTls(client_certificate: bool, trust_client: bool, verification_time: i6
     });
     defer tls.deinit();
     var server: MutualServer = .{};
-    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, MutualServer.onAccept);
-    listener.setData(&server);
+    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, &server, MutualServer.onAccept);
     defer closeListener(listener, &loop);
     const client = try H.Client.open(gpa, &loop, try listener.port(), if (client_certificate) .{ .cert = client_id.cert, .key = client_id.key } else .{});
     defer client.close();
     // TLS 1.3 clients finish before the server has checked their
     // certificate: send a byte and let the server decide.
     if (client.handshake()) |_| {
+        // A server that refused the certificate may have closed already.
         client.raw("x") catch {};
     } else |_| {}
     try H.waitUntil(&loop, &server, struct {
@@ -283,12 +280,11 @@ const Idle = struct {
     reads: usize = 0,
     closed: bool = false,
 
-    fn onAccept(s: *uv.Tcp, _: c_int) void {
-        const self = s.getData(Idle).?;
-        self.stream = s.*;
-        s.readStart(struct {
-            fn read(tcp: *uv.Tcp, _: i64, _: []const u8) void {
-                tcp.getData(Idle).?.reads += 1;
+    fn onAccept(self: *Idle, s: uv.Tcp) void {
+        self.stream = s;
+        s.readStart(self, struct {
+            fn read(idle: *Idle, _: uv.Tcp, _: uv.ReadResult) void {
+                idle.reads += 1;
             }
         }.read) catch unreachable;
     }
@@ -299,8 +295,7 @@ fn cancellation(tls: ?uv.TlsServer) !void {
     try loop.init();
     defer loop.deinit();
     var server: Idle = .{};
-    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, Idle.onAccept);
-    listener.setData(&server);
+    const listener = try uv.listenTcp(loop.loop, "127.0.0.1", 0, 4, tls, &server, Idle.onAccept);
     defer closeListener(listener, &loop);
     const client = try H.Client.open(gpa, &loop, try listener.port(), null);
     defer client.close();
@@ -309,9 +304,9 @@ fn cancellation(tls: ?uv.TlsServer) !void {
             return s.stream != null;
         }
     }.accepted);
-    server.stream.?.close(struct {
-        fn closed(tcp: uv.Tcp) void {
-            tcp.getData(Idle).?.closed = true;
+    server.stream.?.closeThen(&server, struct {
+        fn closed(idle: *Idle, _: uv.Tcp) void {
+            idle.closed = true;
         }
     }.closed);
     try H.waitUntil(&loop, &server, struct {

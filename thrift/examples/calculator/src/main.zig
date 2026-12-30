@@ -103,6 +103,8 @@ pub fn main(init: std.process.Init) !void {
     var server = try address.listen(io, .{});
     defer server.deinit(io);
     var serving = try io.concurrent(serve, .{ io, init.gpa, &server });
+    // Stops the server on an early return, whose error is the one to
+    // report; after `await` below it gives back the same result again.
     defer serving.cancel(io) catch {};
 
     {

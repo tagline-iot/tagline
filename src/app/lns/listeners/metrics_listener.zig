@@ -48,7 +48,7 @@ pub const Listener = struct {
         self.tcp.deinit();
     }
 
-    fn onData(connection: *tcp.Connection, _: i64, _: []const u8) void {
+    fn onData(connection: *tcp.Connection, _: []const u8) void {
         const self = connection.getData(Listener).?;
         const response = self.respond() catch return connection.close();
         defer self.gpa.free(response);
@@ -118,6 +118,8 @@ test "closing the metrics listener closes its open connections" {
     defer client.close();
     try H.waitUntil(&loop, listener.tcp, hasConnection);
     listener.close();
+    // The closing listener may already have dropped the connection, so the
+    // request may not be written: either way nothing renders.
     client.raw("GET /metrics HTTP/1.1\r\n\r\n") catch {};
     _ = try client.readToEof();
     try testing.expectEqual(@as(usize, 0), source.renders);

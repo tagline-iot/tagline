@@ -5,7 +5,7 @@ const uv_mod = @import("uv");
 pub const Connection = struct {
     allocator: std.mem.Allocator,
     tcp: uv_mod.Tcp,
-    on_data: *const fn (*Connection, i64, []const u8) void,
+    on_data: *const fn (*Connection, []const u8) void,
     /// The listener's `data` when the connection was accepted.
     data: ?*anyopaque = null,
     /// Null once closed.
@@ -18,13 +18,13 @@ pub const Connection = struct {
     }
 
     pub fn send(self: *Connection, data: []const u8) !void {
-        try self.tcp.sendCopy(data, onSent);
+        try self.tcp.sendCopy(data, self, onSent);
     }
 
     /// Sends the last bytes: stops reading, then closes once they are written.
     pub fn sendAndClose(self: *Connection, data: []const u8) void {
         self.tcp.readStop();
-        self.tcp.onDrain(onLastSent);
+        self.tcp.onDrain(self, onLastSent);
         self.tcp.write(data) catch self.close();
     }
 
@@ -33,7 +33,7 @@ pub const Connection = struct {
         self.closed = true;
         if (self.listener) |listener| listener.connections.remove(&self.node);
         self.listener = null;
-        self.tcp.close(onClosed);
+        self.tcp.closeThen(self, onClosed);
     }
 };
 
@@ -49,22 +49,18 @@ pub const Listener = struct {
         loop: uv_mod.Loop,
         address: [:0]const u8,
         port: u16,
-        comptime on_data: fn (*Connection, i64, []const u8) void,
+        comptime on_data: fn (*Connection, []const u8) void,
     ) !*Listener {
         const Accept = struct {
-            fn call(tcp: *uv_mod.Tcp, status: c_int) void {
-                const listener = tcp.getData(Listener) orelse return;
-                if (status < 0) return;
-
+            fn call(listener: *Listener, tcp: uv_mod.Tcp) void {
                 const connection = listener.allocator.create(Connection) catch {
-                    tcp.close(null);
+                    tcp.close();
                     return;
                 };
-                connection.* = .{ .allocator = listener.allocator, .tcp = tcp.*, .on_data = on_data, .data = listener.data, .listener = listener };
+                connection.* = .{ .allocator = listener.allocator, .tcp = tcp, .on_data = on_data, .data = listener.data, .listener = listener };
                 listener.connections.append(&connection.node);
-                tcp.setData(connection);
 
-                tcp.readStart(onRead) catch connection.close();
+                tcp.readStart(connection, onRead) catch connection.close();
             }
         };
         const self = try allocator.create(Listener);
@@ -72,9 +68,8 @@ pub const Listener = struct {
 
         self.* = .{
             .allocator = allocator,
-            .listener = try uv_mod.listenIp4(loop, address, port, 128, Accept.call),
+            .listener = try uv_mod.listenTcp(loop, address, port, 128, null, self, Accept.call),
         };
-        self.listener.setData(self);
         return self;
     }
 
@@ -84,32 +79,29 @@ pub const Listener = struct {
             const connection: *Connection = @fieldParentPtr("node", node);
             connection.close();
         }
-        self.listener.close(null);
+        self.listener.close();
         self.allocator.destroy(self);
     }
 };
 
-fn onSent(_: uv_mod.Tcp, _: c_int, _: usize) void {}
+fn onSent(_: *Connection, _: uv_mod.Tcp, _: usize, _: uv_mod.Error!void) void {}
 
-fn onLastSent(tcp: uv_mod.Tcp) void {
-    if (tcp.getData(Connection)) |connection| connection.close();
+fn onLastSent(connection: *Connection, _: uv_mod.Tcp) void {
+    connection.close();
 }
 
-fn onRead(tcp: *uv_mod.Tcp, status: i64, data: []const u8) void {
-    const connection = tcp.getData(Connection) orelse return;
-    if (status <= 0) {
-        connection.close();
-        return;
+fn onRead(connection: *Connection, _: uv_mod.Tcp, result: uv_mod.ReadResult) void {
+    switch (result) {
+        .data => |bytes| connection.on_data(connection, bytes),
+        .end, .failed => connection.close(),
     }
-    connection.on_data(connection, status, data);
 }
 
-fn onClosed(tcp: uv_mod.Tcp) void {
-    const connection = tcp.getData(Connection) orelse return;
+fn onClosed(connection: *Connection, _: uv_mod.Tcp) void {
     connection.allocator.destroy(connection);
 }
 
-fn testOnData(_: *Connection, _: i64, _: []const u8) void {}
+fn testOnData(_: *Connection, _: []const u8) void {}
 
 test "TCP listener binds and closes" {
     const loop = try uv_mod.Loop.default();

@@ -32,7 +32,7 @@ pub const ServerSocket = struct {
     data: ?*anyopaque = null,
 
     pub fn close(self: *ServerSocket) void {
-        self.tcp.close(closeServerHandle);
+        self.tcp.closeThen(self, closeServerHandle);
     }
 };
 
@@ -65,14 +65,10 @@ pub const Connection = struct {
     deferred: ?*anyopaque = null,
     pending_writes: usize = 0,
     queued_write_bytes: usize = 0,
-    // Idle timer and the coordinated teardown it participates in. `timer` fires
-    // when the connection goes quiet; on any close, every owned uv handle (the
-    // tcp and, when present, the timer) is closed and the Connection is freed
-    // only once the last handle's close callback has run — tracked by
-    // `closing_handles`. `handles_closing` guards against starting teardown
-    // twice.
-    timer: ?uv_mod.ConnTimer = null,
-    closing_handles: usize = 0,
+    /// Fires when the connection goes quiet. It owns its memory, and a
+    /// destroyed timer never fires, so teardown waits only for the tcp.
+    timer: ?uv_mod.Timer = null,
+    /// Teardown started; it runs once.
     handles_closing: bool = false,
     /// Invoked when the idle timer fires. Set by the owning listener so it can
     /// remove the connection from its bookkeeping before closing it. When null,
@@ -90,13 +86,10 @@ pub const Connection = struct {
             .allocator = allocator,
             .tcp = tcp,
         };
-        tcp.setData(self);
-
         // Best-effort idle timer: if it can't be created the connection simply
         // runs without a timeout rather than refusing the client.
-        if (uv_mod.ConnTimer.createForTcp(tcp)) |timer| {
+        if (uv_mod.Timer.create(allocator, tcp.loop())) |timer| {
             self.timer = timer;
-            timer.setData(self);
             self.touchTimer();
         } else |_| {}
 
@@ -109,35 +102,21 @@ pub const Connection = struct {
         if (self.pending_writes == 0) self.closeHandles();
     }
 
-    /// Begins closing every uv handle owned by the connection. Freeing the
-    /// Connection is deferred to `onHandleClosed` once the last handle's close
-    /// callback fires, so neither the tcp nor the timer can outlive it.
+    /// Destroys the timer and closes the tcp. The Connection is freed in
+    /// the tcp's close callback, so the tcp cannot outlive it.
     fn closeHandles(self: *Connection) void {
         if (self.handles_closing) return;
         self.handles_closing = true;
-        // Count all handles before closing any: libuv always defers close
-        // callbacks to a later loop turn, but counting up front keeps the
-        // teardown correct regardless of callback ordering.
-        self.closing_handles = 1; // tcp
-        if (self.timer != null) self.closing_handles += 1;
-        self.tcp.close(onTcpClosed);
-        if (self.timer) |timer| timer.close(onTimerClosed);
-    }
-
-    fn onHandleClosed(self: *Connection) void {
-        self.closing_handles -= 1;
-        if (self.closing_handles == 0) {
-            if (self.on_destroy) |callback| callback(self);
-            self.buf.deinit(self.allocator);
-            self.allocator.destroy(self);
-        }
+        if (self.timer) |timer| timer.destroy();
+        self.timer = null;
+        self.tcp.closeThen(self, onTcpClosed);
     }
 
     /// (Re)arms the idle timer. Called on connection setup and on every read so
     /// an active client keeps its connection alive.
     pub fn touchTimer(self: *Connection) void {
         if (self.closed) return;
-        if (self.timer) |timer| timer.start(onTimerExpired, idle_timeout_ms) catch {};
+        if (self.timer) |timer| timer.start(idle_timeout_ms, 0, self, onTimerExpired);
     }
 
     pub fn appendRead(self: *Connection, data: []const u8) !ReadResult {
@@ -165,13 +144,14 @@ pub const Connection = struct {
     /// Queues a copied write. Closing is deferred until all queued writes have
     /// completed, so an HTTP error or WebSocket frame is never discarded by an
     /// immediate uv_close.
-    pub fn send(self: *Connection, data: []const u8, comptime on_done: fn (uv_mod.Tcp, c_int) void) !void {
+    /// `on_done(conn, result)` runs once the bytes reached the kernel or
+    /// failed.
+    pub fn send(self: *Connection, data: []const u8, comptime on_done: fn (*Connection, uv_mod.Error!void) void) !void {
         const Callback = struct {
-            fn callback(tcp: uv_mod.Tcp, status: c_int, data_len: usize) void {
-                const conn = tcp.getData(Connection) orelse return;
+            fn callback(conn: *Connection, _: uv_mod.Tcp, data_len: usize, result: uv_mod.Error!void) void {
                 conn.pending_writes -= 1;
                 conn.queued_write_bytes -= data_len;
-                on_done(tcp, status);
+                on_done(conn, result);
                 if (conn.closed and conn.pending_writes == 0) conn.closeHandles();
             }
         };
@@ -179,7 +159,7 @@ pub const Connection = struct {
         if (data.len > max_queued_write_bytes -| self.queued_write_bytes) return error.Backpressure;
         self.pending_writes += 1;
         self.queued_write_bytes += data.len;
-        self.tcp.sendCopy(data, Callback.callback) catch |err| {
+        self.tcp.sendCopy(data, self, Callback.callback) catch |err| {
             self.pending_writes -= 1;
             self.queued_write_bytes -= data.len;
             return err;
@@ -204,7 +184,7 @@ pub fn initServerSocket(
     allocator: std.mem.Allocator,
     loop: uv_mod.Loop,
     runtime_config: *const Config,
-    comptime connection_cb: fn (*uv_mod.Tcp, c_int) void,
+    comptime connection_cb: fn (*ServerSocket, uv_mod.Tcp) void,
     data: ?*anyopaque,
 ) InitError!*ServerSocket {
     const server = allocator.create(ServerSocket) catch return error.SocketOpenFailed;
@@ -213,7 +193,7 @@ pub fn initServerSocket(
     const bind_address = allocator.dupeSentinel(u8, runtime_config.httpBindAddress(), 0) catch return error.SocketConfigureFailed;
     defer allocator.free(bind_address);
 
-    const tcp = uv_mod.listenIp4(loop, bind_address, runtime_config.http_port, 128, connection_cb) catch |err| switch (err) {
+    const tcp = uv_mod.listenTcp(loop, bind_address, runtime_config.http_port, 128, null, server, connection_cb) catch |err| switch (err) {
         error.AddressInUse => {
             logUvFailure("socket_bind_failed", "failed to bind HTTP socket", runtime_config, err);
             return error.SocketBindFailed;
@@ -230,34 +210,25 @@ pub fn initServerSocket(
         .tcp = tcp,
     };
     server.data = data;
-    tcp.setData(server);
 
     return server;
 }
 
-fn closeServerHandle(tcp: uv_mod.TcpListener) void {
-    const server = tcp.getData(ServerSocket).?;
+fn closeServerHandle(server: *ServerSocket, _: uv_mod.TcpListener) void {
     server.allocator.destroy(server);
 }
 
-fn onTcpClosed(tcp: uv_mod.Tcp) void {
-    // The shim frees the tcp only after this callback returns, so `getData`
-    // still resolves the Connection here.
-    const conn = tcp.getData(Connection).?;
-    conn.onHandleClosed();
+fn onTcpClosed(conn: *Connection, _: uv_mod.Tcp) void {
+    if (conn.on_destroy) |callback| callback(conn);
+    conn.buf.deinit(conn.allocator);
+    conn.allocator.destroy(conn);
 }
 
-fn onTimerClosed(timer: uv_mod.ConnTimer) void {
-    const conn = timer.getData(Connection).?;
-    conn.onHandleClosed();
-}
-
-fn onTimerExpired(timer: uv_mod.ConnTimer) void {
-    const conn = timer.getData(Connection).?;
+fn onTimerExpired(conn: *Connection, _: uv_mod.Timer) void {
     if (conn.on_timeout) |cb| cb(conn) else conn.close();
 }
 
-fn writeCompleted(_: uv_mod.Tcp, _: c_int) void {}
+fn writeCompleted(_: *Connection, _: uv_mod.Error!void) void {}
 
 fn parseContentLength(headers: []const u8) !usize {
     var it = std.mem.tokenizeSequence(u8, headers, "\r\n");

@@ -148,7 +148,6 @@ pub const Listener = struct {
         errdefer uplinks.deinit(gpa);
         const socket = try udp.Socket.create(gpa, loop);
         self.* = .{ .gpa = gpa, .socket = socket, .clock = o.clock, .buffer = buffer, .queue_capacity = config.queue_capacity, .uplinks = uplinks, .on_transmit_ready = o.on_transmit_ready, .on_packet = o.on_packet, .session = session };
-        socket.setData(self);
         return self;
     }
 
@@ -162,8 +161,7 @@ pub const Listener = struct {
         var session = try newSession(gpa, config);
         errdefer session.deinit();
         const self = try make(gpa, loop, config, o, session);
-        var storage: posix.sockaddr.storage = undefined;
-        self.socket.bindAddress(toSockaddr(address, &storage)) catch |e| {
+        self.socket.bindAddress(toAddress(address)) catch |e| {
             self.release(false); // the errdefer frees the session
             return e;
         };
@@ -241,7 +239,7 @@ pub const Listener = struct {
     /// Failures to send a reply are logged and do not stop receiving.
     pub fn run(self: *Listener) !void {
         if (self.running) return;
-        try self.socket.recvStart(allocate, receive);
+        try self.socket.recvStart(self, allocate, receive);
         self.running = true;
     }
 
@@ -267,24 +265,20 @@ pub const Listener = struct {
         return @intCast(self.clock.now());
     }
 
-    fn allocate(socket: *udp.Socket, _: usize) ?[]u8 {
-        const self = socket.getData(Listener) orelse return null;
+    fn allocate(self: *Listener, _: udp.Socket, _: usize) ?[]u8 {
         return self.buffer;
     }
 
-    fn receive(socket: *udp.Socket, nread: isize, _: []u8, address: ?*const uv.SocketAddress, _: c_uint) void {
-        const self = socket.getData(Listener) orelse return;
-        if (nread < 0) {
-            logger.warn(log_source, "udp_recv_failed", "receive failed", .{ .code = nread });
-            return;
-        }
-        // nread == 0 with no address: nothing more to read now.
-        const raw = address orelse return;
-        const source = fromSockaddr(raw) orelse {
-            logger.debug(log_source, "udp_ignored", "ignored datagram: invalid source", .{});
-            return;
+    fn receive(self: *Listener, _: udp.Socket, _: []u8, received: uv.Udp.Received) void {
+        const datagram = switch (received) {
+            .datagram => |d| d,
+            .nothing => return,
+            .failed => |err| {
+                logger.warn(log_source, "udp_recv_failed", "receive failed", .{ .error_name = @errorName(err) });
+                return;
+            },
         };
-        self.handleDatagram(source, self.buffer[0..@intCast(nread)]);
+        self.handleDatagram(fromAddress(datagram.sender), datagram.data);
     }
 
     fn handleDatagram(self: *Listener, source: S.Address, datagram: []const u8) void {
@@ -364,8 +358,7 @@ pub const Listener = struct {
 
     /// Null when sent, otherwise the static failure reason.
     fn send(self: *Listener, destination: S.Address, datagram: []const u8) ?[]const u8 {
-        var storage: posix.sockaddr.storage = undefined;
-        const addr = toSockaddr(destination, &storage);
+        const addr = toAddress(destination);
         self.socket.trySend(addr, datagram) catch |e| switch (e) {
             // The kernel buffer is full: queue a copy instead.
             error.WouldBlock => self.socket.send(addr, datagram, null) catch |e2| return @errorName(e2),
@@ -413,30 +406,19 @@ fn packetName(datagram: []const u8) []const u8 {
     };
 }
 
-fn fromSockaddr(raw: *const uv.SocketAddress) ?S.Address {
-    switch (raw.sa_family) {
-        posix.AF.INET => {
-            const in: *const posix.sockaddr.in = @ptrCast(@alignCast(raw));
-            return S.Address.v(std.mem.asBytes(&in.addr), std.mem.bigToNative(u16, in.port));
-        },
-        posix.AF.INET6 => {
-            const in6: *const posix.sockaddr.in6 = @ptrCast(@alignCast(raw));
-            return S.Address.v(&in6.addr, std.mem.bigToNative(u16, in6.port));
-        },
-        else => return null,
-    }
+fn fromAddress(address: uv.Address) S.Address {
+    // Four or sixteen bytes and a u16 port are always a valid address.
+    return switch (address) {
+        .ip4 => |a| S.Address.v(&a.bytes, a.port).?,
+        .ip6 => |a| S.Address.v(&a.bytes, a.port).?,
+    };
 }
 
-fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const uv.SocketAddress {
-    storage.* = std.mem.zeroes(posix.sockaddr.storage);
-    if (address.len == 4) {
-        const in: *posix.sockaddr.in = @ptrCast(@alignCast(storage));
-        in.* = .{ .port = std.mem.nativeToBig(u16, address.port), .addr = @bitCast(address.bytes[0..4].*) };
-    } else {
-        const in6: *posix.sockaddr.in6 = @ptrCast(@alignCast(storage));
-        in6.* = .{ .port = std.mem.nativeToBig(u16, address.port), .flowinfo = 0, .addr = address.bytes, .scope_id = 0 };
-    }
-    return @ptrCast(storage);
+fn toAddress(address: S.Address) uv.Address {
+    return if (address.len == 4)
+        .{ .ip4 = .{ .bytes = address.bytes[0..4].*, .port = address.port } }
+    else
+        .{ .ip6 = .{ .bytes = address.bytes, .port = address.port } };
 }
 
 // PORT STATUS
@@ -483,7 +465,7 @@ fn loopbackSocket() !struct { fd: os.Descriptor, port: u16 } {
     var failure: os_socket.Failure = undefined;
     const fd = os_socket.bindDatagram(&loopbackTo(0), &failure) orelse return error.Bind;
     errdefer os.close(fd);
-    os_socket.setReceiveBufferSize(fd, 4 * 1024 * 1024) catch {};
+    try os_socket.setReceiveBufferSize(fd, 4 * 1024 * 1024);
     return .{ .fd = fd, .port = try os_socket.localPort(fd) };
 }
 
@@ -504,12 +486,12 @@ fn sendTo(fd: os.Descriptor, port: u16, d: []const u8) void {
 
 /// A libuv loop with the run queue and clock of the port's runtime.
 const Loop = struct {
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime,
 
     fn init(self: *Loop) !void {
-        self.loop = try uv.Loop.init(&self.loop_storage);
+        self.loop = try uv.Loop.init(&self.loop_memory);
         try self.rt.init(self.loop);
     }
 
@@ -523,10 +505,10 @@ const Loop = struct {
     }
 
     /// Runs every close callback, then closes the loop.
-    fn deinit(self: *Loop) !void {
+    fn deinit(self: *Loop) void {
         self.rt.close(null);
         self.loop.run(.default);
-        try self.loop.close();
+        self.loop.close() catch @panic("udp listener test: a handle is still open on the loop");
     }
 };
 
@@ -547,10 +529,10 @@ const Harness = struct {
         try self.listener.run();
     }
 
-    fn deinit(self: *Harness) !void {
+    fn deinit(self: *Harness) void {
         os.close(self.client);
         self.listener.destroy();
-        try self.l.deinit();
+        self.l.deinit();
     }
 
     fn send(self: *Harness, d: []const u8) void {
@@ -584,7 +566,7 @@ fn expectPacket(expected: Gwmp.Packet, raw: []const u8) !void {
 test "udp listener push ack" {
     var h: Harness = undefined;
     try h.init(default_config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     h.sendPacket(.{ .push_data = .{ .token = 0xBEEF, .gateway = gw, .json = rxpk } });
     try expectPacket(.{ .push_ack = .{ .token = 0xBEEF } }, try h.recv());
     const u = h.listener.uplinks.tryTake().?;
@@ -601,7 +583,7 @@ test "udp listener push ack" {
 test "udp listener downlink" {
     var h: Harness = undefined;
     try h.init(default_config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     try testing.expect(h.listener.sendDownlink(gw, sample_txpk).err.downlink == .unknown_gateway);
     h.sendPacket(.{ .pull_data = .{ .token = 0x0102, .gateway = gw } });
     try expectPacket(.{ .pull_ack = .{ .token = 0x0102 } }, try h.recv());
@@ -638,7 +620,7 @@ test "udp listener transmit ready" {
     var notes: Notifications = .{};
     var h: Harness = undefined;
     try h.init(default_config, .{ .ctx = &notes, .call = Notifications.call });
-    defer h.deinit() catch {};
+    defer h.deinit();
     for ([_]u16{ 1, 2 }) |value| {
         h.sendPacket(.{ .pull_data = .{ .token = value, .gateway = gw } });
         try expectPacket(.{ .pull_ack = .{ .token = value } }, try h.recv());
@@ -653,7 +635,7 @@ test "udp listener full queue" {
     config.queue_capacity = 1;
     var h: Harness = undefined;
     try h.init(config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     for ([_]u16{ 1, 2, 3 }) |t| {
         h.sendPacket(.{ .push_data = .{ .token = t, .gateway = gw, .json = rxpk } });
         // PUSH_ACK even when the queue is full.
@@ -671,7 +653,7 @@ test "udp listener allowlist" {
     config.allowlist = &.{gw};
     var h: Harness = undefined;
     try h.init(config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     // The rejected datagrams get no reply: the next reply is for gw.
     h.sendPacket(.{ .pull_data = .{ .token = 9, .gateway = other } });
     h.sendPacket(.{ .push_data = .{ .token = 8, .gateway = other, .json = rxpk } });
@@ -694,7 +676,7 @@ test "udp listener config rejects" {
         .{ .gateway_timeout_s = 0 },
     }) |config| try testing.expectError(error.InvalidArgument, Listener.create(testing.allocator, l.loop, config, l.options(null), loopback));
     _ = d;
-    try l.deinit();
+    l.deinit();
 }
 
 // Tests on an existing socket (`Listener.ofSocket`).
@@ -724,7 +706,7 @@ test "udp listener of socket" {
     _ = try recvOn(&l, client.fd, &buf); // the PULL_RESP from above
     try testing.expect((try exchange(&l, client.fd, raw.port, .{ .pull_data = .{ .token = 0x0A03, .gateway = gw } }, &buf)).eql(.{ .pull_ack = .{ .token = 0x0A03 } }));
     listener.destroy();
-    try l.deinit();
+    l.deinit();
 }
 
 test "udp listener of socket session" {
@@ -758,7 +740,7 @@ test "udp listener of socket session" {
     const listener = try Listener.ofSocket(gpa, l.loop, d, l.options(null), restored, raw.fd);
     try testing.expect(listener.sendDownlink(gw, sample_txpk) == .ok);
     listener.destroy();
-    try l.deinit();
+    l.deinit();
 }
 
 // Shared-queue handover. A client thread (plain blocking sockets) streams
@@ -849,7 +831,7 @@ test "udp listener handover" {
     const c0 = listeners[0].counters();
     const c1 = listeners[1].counters();
     for (listeners) |x| x.destroy();
-    try l.deinit();
+    l.deinit();
     if (missing != 0 or dup != 0)
         std.debug.print("handover: {d} handovers, {d}+{d} received, {d} without PUSH_ACK, {d} with several\n", .{ handovers, c0.push_data, c1.push_data, missing, dup });
     // Both listeners served, no datagram was read twice, and every token has

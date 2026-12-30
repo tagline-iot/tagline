@@ -37,7 +37,7 @@ pub const tenant = store_support.tenant("alpha");
 /// The store and join services over temporary databases. The store holds the
 /// rows of `schema_support.fixture`.
 pub const Backend = struct {
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     runtime: uv_runtime.Runtime = undefined,
     store_path: store_support.TempPath = .{},
@@ -48,7 +48,7 @@ pub const Backend = struct {
     services: ServiceEnv = undefined,
 
     pub fn init(self: *Backend) !void {
-        self.loop = try uv.Loop.init(&self.loop_storage);
+        self.loop = try uv.Loop.init(&self.loop_memory);
         try self.runtime.init(self.loop);
         try self.store_path.init();
         var db = try store_support.openDb(self.store_path.path);
@@ -82,7 +82,7 @@ pub const Backend = struct {
         self.store.destroy();
         self.runtime.close(null);
         self.loop.run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("rpc lifetime test: a handle is still open on the loop");
         self.join_path.deinit();
         self.store_path.deinit();
     }

@@ -346,7 +346,7 @@ test "actor registry removal on termination" {
     loop.settle();
     try testing.expect(reg.lookup(IntMsg, intKey("stopping")) == null);
     try testing.expectEqual(@as(?bool, false), ai.seen_in_on_stop);
-    f.ref().send(.crash) catch {};
+    try f.ref().send(.crash);
     loop.settle();
     try testing.expectEqual(error.Boom, f.exitReason().?.crashed);
     try testing.expect(reg.lookup(IntMsg, intKey("failing")) == null and reg.lookup(IntMsg, intKey("failing-alias")) == null and reg.length() == 0);
@@ -391,7 +391,7 @@ test "actor registry generations" {
     loop.settle();
     const r1 = child.ref();
     try testing.expect(reg.lookup(IntMsg, k).?.eql(r1));
-    r1.send(.crash) catch {};
+    try r1.send(.crash);
     loop.settle();
     try testing.expect(child.lifecycle() == .restarting);
     try testing.expect(reg.lookup(IntMsg, k) == null);
@@ -406,7 +406,7 @@ test "actor registry generations" {
     try testing.expect((try reg.register(IntMsg, k, r1)).? == .stale);
     try testing.expect(reg.lookup(IntMsg, k).?.eql(r2));
     try testing.expect((try reg.register(IntMsg, intKey("device/alias"), r1)).? == .stale);
-    r2.send(.crash) catch {};
+    try r2.send(.crash);
     loop.settle();
     try testing.expect(reg.lookup(IntMsg, k) == null);
     try testing.expect(loop.tryAdvance());

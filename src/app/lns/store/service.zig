@@ -140,8 +140,7 @@ pub const Service = struct {
             .async_handle = undefined,
         };
         errdefer self.io_backend.deinit();
-        self.async_handle = try uv.Async.create(gpa, loop, onAsync);
-        self.async_handle.setData(self);
+        self.async_handle = try uv.Async.create(gpa, loop, self, onAsync);
         return self;
     }
 
@@ -232,8 +231,8 @@ pub const Service = struct {
         self.async_handle.send();
     }
 
-    fn onAsync(handle: *uv.Async) void {
-        if (handle.getData(Service)) |self| self.deliver();
+    fn onAsync(self: *Service, _: uv.Async) void {
+        self.deliver();
     }
 
     /// Run the completions of finished jobs on the loop thread.
@@ -418,11 +417,11 @@ fn await(flag: *const std.atomic.Value(bool)) !void {
 }
 
 const Loop = struct {
-    storage: uv.Loop.Storage = undefined,
+    memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
 
     fn init(self: *Loop) !void {
-        self.loop = try uv.Loop.init(&self.storage);
+        self.loop = try uv.Loop.init(&self.memory);
     }
 
     fn handle(self: *Loop) uv.Loop {
@@ -445,7 +444,7 @@ const Loop = struct {
 
     fn deinit(self: *Loop) void {
         self.handle().run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("store service test: a handle is still open on the loop");
     }
 };
 

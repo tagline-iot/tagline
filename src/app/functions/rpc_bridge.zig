@@ -46,8 +46,7 @@ pub const Bridge = struct {
             .dispatcher = dispatcher,
         };
         errdefer self.io_backend.deinit();
-        self.async = try uv.Async.create(allocator, loop, onAsync);
-        self.async.setData(self);
+        self.async = try uv.Async.create(allocator, loop, self, onAsync);
         return self;
     }
 
@@ -100,8 +99,7 @@ pub const Bridge = struct {
         request.done.set(request.bridge.io_backend.io());
     }
 
-    fn onAsync(handle: *uv.Async) void {
-        const self = handle.getData(Bridge) orelse return;
+    fn onAsync(self: *Bridge, _: uv.Async) void {
         while (true) {
             self.mutex.lockUncancelable(self.io_backend.io());
             const request = self.head;

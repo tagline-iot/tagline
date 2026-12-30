@@ -9,24 +9,27 @@ const std = @import("std");
 const uv = @import("root.zig");
 const core = @import("async");
 
+/// The task queue and clock of the `async` package, driven by a loop: queued
+/// tasks run on the loop thread, and clock timers are one libuv timer. It
+/// must not move after `init`; `close` it once every waiter is done.
 pub const Runtime = struct {
     loop: uv.Loop,
     queue: core.RunQueue = .{},
     timers: core.TimerQueue = .{},
-    idle_storage: uv.Idle.Storage = undefined,
+    idle_memory: uv.Idle.Memory = undefined,
     idle: uv.Idle = undefined,
-    timer_storage: uv.Timer.Storage = undefined,
+    timer_memory: uv.Timer.Memory = undefined,
     timer: uv.Timer = undefined,
     open_handles: u8 = 0,
     on_closed: ?*const fn (*Runtime) void = null,
 
+    /// Opens the runtime's two handles on `loop`. Neither keeps the loop
+    /// alive: a pending sleep does.
     pub fn init(self: *Runtime, loop: uv.Loop) !void {
         self.* = .{ .loop = loop };
-        self.idle = try uv.Idle.init(&self.idle_storage, loop);
-        self.idle.setData(self);
+        self.idle = try uv.Idle.init(&self.idle_memory, loop);
         self.open_handles += 1;
-        self.timer = try uv.Timer.init(&self.timer_storage, loop);
-        self.timer.setData(self);
+        self.timer = try uv.Timer.init(&self.timer_memory, loop);
         self.open_handles += 1;
         // Neither handle keeps the loop alive on its own: the loop exits when
         // only these remain, exactly like Eio_main.run returning.
@@ -34,6 +37,7 @@ pub const Runtime = struct {
         self.queue.on_wake = onWake;
     }
 
+    /// The monotonic clock whose timers this runtime fires.
     pub fn clock(self: *Runtime) core.Clock {
         return .{ .context = self, .vtable = &clock_vtable };
     }
@@ -43,16 +47,16 @@ pub const Runtime = struct {
     pub fn close(self: *Runtime, on_closed: ?*const fn (*Runtime) void) void {
         std.debug.assert(self.queue.isEmpty() and self.timers.earliest() == null);
         self.on_closed = on_closed;
-        self.idle.close(onIdleClosed);
-        self.timer.close(onTimerClosed);
+        self.idle.closeThen(self, onIdleClosed);
+        self.timer.closeThen(self, onTimerClosed);
     }
 
-    fn onIdleClosed(idle: uv.Idle) void {
-        idle.getData(Runtime).?.handleClosed();
+    fn onIdleClosed(self: *Runtime, _: uv.Idle) void {
+        self.handleClosed();
     }
 
-    fn onTimerClosed(timer: uv.Timer) void {
-        timer.getData(Runtime).?.handleClosed();
+    fn onTimerClosed(self: *Runtime, _: uv.Timer) void {
+        self.handleClosed();
     }
 
     fn handleClosed(self: *Runtime) void {
@@ -64,11 +68,10 @@ pub const Runtime = struct {
         const self: *Runtime = @fieldParentPtr("queue", queue);
         // An active idle handle makes uv_run poll with a zero timeout, so the
         // queue is drained on the next iteration without blocking on I/O.
-        self.idle.start(onIdle) catch {};
+        self.idle.start(self, onIdle);
     }
 
-    fn onIdle(idle: *uv.Idle) void {
-        const self = idle.getData(Runtime).?;
+    fn onIdle(self: *Runtime, _: uv.Idle) void {
         _ = self.queue.drain();
         if (self.queue.isEmpty()) self.idle.stop();
     }
@@ -107,20 +110,19 @@ pub const Runtime = struct {
         // fires before its deadline (Eio's Mono deadlines are nanoseconds).
         const wait_ns = deadline -| now;
         const wait_ms = std.math.divCeil(u64, wait_ns, std.time.ns_per_ms) catch unreachable;
-        self.timer.start(onTimer, wait_ms, 0) catch {};
+        self.timer.start(wait_ms, 0, self, onTimer);
         self.timer.keepAlive(true); // a pending sleep keeps the loop alive
     }
 
-    fn onTimer(timer: *uv.Timer) void {
-        const self = timer.getData(Runtime).?;
+    fn onTimer(self: *Runtime, _: uv.Timer) void {
         self.timers.postDue(uv.hrtime(), &self.queue);
         self.rearm();
     }
 };
 
 test "Runtime drains the queue and fires timers on a real loop" {
-    var loop_storage: uv.Loop.Storage = undefined;
-    const loop = try uv.Loop.init(&loop_storage);
+    var loop_memory: uv.Loop.Memory = undefined;
+    const loop = try uv.Loop.init(&loop_memory);
     var rt: Runtime = undefined;
     try rt.init(loop);
     const clock = rt.clock();

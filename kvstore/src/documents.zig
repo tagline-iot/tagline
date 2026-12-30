@@ -472,10 +472,10 @@ const Snapshot = struct {
         return .{ .conn = conn, .began = true };
     }
 
-    /// Ends the read; it changed nothing, so a failure to end it is not
-    /// the caller's.
+    /// Ends the read. It changed nothing, so a COMMIT that fails is rolled
+    /// back instead, and the caller's result stands.
     fn end(self: Snapshot) void {
-        if (self.began) self.conn.exec("COMMIT;") catch self.conn.exec("ROLLBACK;") catch {};
+        if (self.began) self.conn.exec("COMMIT;") catch self.conn.rollback();
     }
 };
 

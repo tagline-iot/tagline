@@ -92,8 +92,8 @@ fn expectTimes(impl: *const Timed, expected: []const f64) !void {
     for (expected, impl.ticks.items) |e, t| try testing.expectApproxEqAbs(e, t.at, 1e-9);
 }
 
-fn do_(a: *A.Actor(Message), f: *const fn (*Timed, *Ctx) anyerror!void) void {
-    a.ref().send(.{ .do = f }) catch {};
+fn do_(a: *A.Actor(Message), f: *const fn (*Timed, *Ctx) anyerror!void) !void {
+    try a.ref().send(.{ .do = f });
 }
 
 test "actor timer once and schedule" {
@@ -103,7 +103,7 @@ test "actor timer once and schedule" {
     defer impl.deinit();
     const a = try spawnTimed(&loop, &impl, C.default_max_timers, true);
     defer a.destroy();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("k", .once, 1.5, .{ .tick = "k" });
             try c.scheduleOnce(0.5, .{ .tick = "anon" });
@@ -128,7 +128,7 @@ test "actor timer replacement by key" {
     defer impl.deinit();
     const a = try spawnTimed(&loop, &impl, C.default_max_timers, true);
     defer a.destroy();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("k", .once, 1, .{ .tick = "a" });
             try c.startTimer("k", .once, 2, .{ .tick = "b" });
@@ -142,13 +142,13 @@ test "actor timer replacement by key" {
     // Replacing a timer whose message is already in the mailbox.
     impl.ticks.clearRetainingCapacity();
     const t0 = loop.seconds();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("k", .once, 1, .{ .tick = "c" });
         }
     }.f);
-    a.ref().send(.stall) catch {};
-    do_(a, struct {
+    try a.ref().send(.stall);
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("k", .once, 5, .{ .tick = "d" });
         }
@@ -172,7 +172,7 @@ test "actor timer cancellation" {
     defer impl.deinit();
     const a = try spawnTimed(&loop, &impl, C.default_max_timers, true);
     defer a.destroy();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("hb", .{ .fixed_delay = 1 }, 1, .{ .tick = "hb" });
         }
@@ -180,7 +180,7 @@ test "actor timer cancellation" {
     try testing.expect(loop.tryAdvance());
     try testing.expect(loop.tryAdvance());
     try expectLabels(&impl, &.{ "hb", "hb" });
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             c.cancelTimer("hb");
         }
@@ -191,13 +191,13 @@ test "actor timer cancellation" {
     try testing.expectEqual(@as(usize, 2), impl.ticks.items.len);
     // A cancelled timer's queued message is not delivered.
     impl.ticks.clearRetainingCapacity();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("x", .once, 1, .{ .tick = "x" });
         }
     }.f);
-    a.ref().send(.stall) catch {};
-    do_(a, struct {
+    try a.ref().send(.stall);
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             c.cancelTimer("x");
         }
@@ -207,7 +207,7 @@ test "actor timer cancellation" {
     loop.settle();
     try expectLabels(&impl, &.{});
     // cancel_all_timers covers named and anonymous timers.
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("a", .{ .fixed_delay = 1 }, 1, .{ .tick = "a" });
             try c.scheduleOnce(2, .{ .tick = "anon" });
@@ -231,7 +231,7 @@ test "actor timer fixed delay no burst" {
     defer impl.deinit();
     const a = try spawnTimed(&loop, &impl, C.default_max_timers, true);
     defer a.destroy();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("hb", .{ .fixed_delay = 1 }, 1, .{ .tick = "hb" });
         }
@@ -240,7 +240,7 @@ test "actor timer fixed delay no burst" {
     try expectTimes(&impl, &.{1});
     // The handler stalls for 10 s: one tick is queued meanwhile; the timer
     // then waits for its delivery instead of piling up missed ticks.
-    a.ref().send(.stall) catch {};
+    try a.ref().send(.stall);
     try testing.expect(loop.tryAdvance());
     try testing.expect(!loop.tryAdvance());
     loop.mock.set(12_000_000_000);
@@ -264,7 +264,7 @@ test "actor timer bounds and errors" {
     defer impl.deinit();
     const a = try spawnTimed(&loop, &impl, 2, true);
     defer a.destroy();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(t: *Timed, c: *Ctx) anyerror!void {
             t.results[0] = c.startTimer("a", .once, 5, .{ .tick = "a" });
             t.results[1] = c.startTimer("b", .once, 5, .{ .tick = "b" });
@@ -278,7 +278,7 @@ test "actor timer bounds and errors" {
     try testing.expectError(error.TooManyTimers, impl.results[2]);
     try testing.expectError(error.TooManyTimers, impl.results[4]);
     try testing.expectEqual(@as(usize, 2), impl.ctx.?.activeTimers());
-    do_(a, struct {
+    try do_(a, struct {
         fn f(t: *Timed, c: *Ctx) anyerror!void {
             t.invalid[0] = c.startTimer("n", .once, -1, .{ .tick = "n" }) == error.InvalidArgument;
             t.invalid[1] = c.startTimer("n", .once, std.math.nan(f64), .{ .tick = "n" }) == error.InvalidArgument;
@@ -301,7 +301,7 @@ test "actor timer bounds and errors" {
     defer bimpl.deinit();
     const b = try spawnTimed(&loop, &bimpl, C.default_max_timers, true);
     defer b.destroy();
-    do_(b, struct {
+    try do_(b, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("t", .once, 1, .{ .tick = "t" });
         }
@@ -330,7 +330,7 @@ test "actor timer scope finishes" {
     defer impl.deinit();
     const a = try spawnTimed(&loop, &impl, C.default_max_timers, true);
     defer a.destroy();
-    do_(a, struct {
+    try do_(a, struct {
         fn f(_: *Timed, c: *Ctx) anyerror!void {
             try c.startTimer("hb", .{ .fixed_delay = 1 }, 1, .{ .tick = "hb" });
         }

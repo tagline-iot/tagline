@@ -139,11 +139,9 @@ pub const Manager = struct {
     /// event-loop thread.
     pub fn start(self: *Manager, loop: uv_mod.Loop) !void {
         // libuv handles outlive `destroy` until their close callbacks run.
-        self.async_handle = try uv_mod.Async.create(std.heap.c_allocator, loop, onAsync);
-        self.async_handle.?.setData(self);
+        self.async_handle = try uv_mod.Async.create(std.heap.c_allocator, loop, self, onAsync);
         self.timer = try uv_mod.Timer.create(std.heap.c_allocator, loop);
-        self.timer.?.setData(self);
-        try self.timer.?.start(onTimer, self.config.check_interval_ms, self.config.check_interval_ms);
+        self.timer.?.start(self.config.check_interval_ms, self.config.check_interval_ms, self, onTimer);
     }
 
     /// Close every session, abort and wait for their runs, and free
@@ -533,13 +531,11 @@ pub const Manager = struct {
         }
     }
 
-    fn onAsync(handle: *uv_mod.Async) void {
-        const self = handle.getData(Manager) orelse return;
+    fn onAsync(self: *Manager, _: uv_mod.Async) void {
         self.flush();
     }
 
-    fn onTimer(timer: *uv_mod.Timer) void {
-        const self = timer.getData(Manager) orelse return;
+    fn onTimer(self: *Manager, _: uv_mod.Timer) void {
         self.flush();
         self.check(self.config.clock());
     }
