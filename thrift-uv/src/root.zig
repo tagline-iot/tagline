@@ -190,6 +190,9 @@ pub const Listener = struct {
     storage: uv.Stream.Storage = undefined,
     tls_pending: ?uv.Tcp = null,
     path: ?[:0]u8 = null,
+    /// The socket file at `path` is this listener's: `close` removes it.
+    /// A bind that failed found the path taken, maybe by a live server.
+    bound: bool = false,
     server: ?*Server = null,
     /// libuv announced a connection that is not accepted yet; libuv stops
     /// polling the socket until it is.
@@ -231,7 +234,11 @@ pub const Listener = struct {
         std.debug.assert(self.server == null);
         self.on_closed = on_closed;
         self.discardTlsPending();
-        if (self.path) |path| fs.unlink(path) catch {};
+        // Nothing is left to report a failure to. The parent is the
+        // caller's own 0700 directory, so it fails when someone removed the
+        // file first; a file left behind makes the next bind at the path
+        // fail, which reports it.
+        if (self.bound) if (self.path) |path| fs.unlink(path) catch {};
         switch (self.socket) {
             .plain => |plain| plain.stream.close(onPlainClosed),
             .tls => |tls| tls.close(onTlsClosed),
@@ -287,6 +294,7 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_in
     const stream = self.socket.plain.stream;
     const failed: ListenError = blk: {
         stream.bindPath(path_z) catch break :blk error.Uv;
+        self.bound = true;
         stream.listen(backlog, Listener.onConnection) catch break :blk error.Uv;
         fs.chmod(path_z, 0o600) catch break :blk error.SystemError;
         return self;

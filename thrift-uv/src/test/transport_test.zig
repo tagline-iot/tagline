@@ -134,7 +134,8 @@ const Routes = struct {
         const self: *Routes = @ptrCast(@alignCast(@constCast(ctx)));
         if (waits(call)) {
             self.started = true;
-            call.cancel.register(&self.hook) catch {};
+            // A call is not cancelled before its handler starts.
+            call.cancel.register(&self.hook) catch unreachable;
             return;
         }
         const sync = transport.Dispatch.fromSync(&self.sync);
@@ -176,15 +177,15 @@ const Env = struct {
         while (!done(ctx)) : (i += 1) {
             if (i > 20_000) return error.TestTimeout;
             self.turn();
-            std.Io.sleep(testing.io, .fromMicroseconds(100), .awake) catch {};
+            try std.Io.sleep(testing.io, .fromMicroseconds(100), .awake);
         }
     }
 
     /// A few loop turns, for "nothing happens" checks.
-    fn settle(self: *Env) void {
+    fn settle(self: *Env) !void {
         for (0..50) |_| {
             self.turn();
-            std.Io.sleep(testing.io, .fromMicroseconds(100), .awake) catch {};
+            try std.Io.sleep(testing.io, .fromMicroseconds(100), .awake);
         }
     }
 
@@ -286,7 +287,7 @@ const Raw = struct {
             tries += 1;
             if (tries > 20_000) return error.TestTimeout;
             self.env.turn();
-            std.Io.sleep(testing.io, .fromMicroseconds(100), .awake) catch {};
+            try std.Io.sleep(testing.io, .fromMicroseconds(100), .awake);
         }
         return true;
     }
@@ -398,6 +399,24 @@ const Paths = struct {
         self.tmp.cleanup();
     }
 };
+
+test "a failed bind leaves the socket already at the path" {
+    var arena = std.heap.ArenaAllocator.init(gpa);
+    defer arena.deinit();
+    var paths = try Paths.init(arena.allocator());
+    defer paths.remove();
+    var env: Env = .{};
+    try env.init();
+
+    const first = try transport.listenUnix(gpa, env.loop, paths.socket, 8);
+    try testing.expectError(error.Uv, transport.listenUnix(gpa, env.loop, paths.socket, 8));
+    try env.settle();
+    try testing.expectEqual(@as(u32, 0o600), try statMode(paths.socket));
+
+    first.close(null);
+    try env.deinit();
+    try testing.expectError(error.FileNotFound, statMode(paths.socket));
+}
 
 test "thrift transport unix" {
     var arena = std.heap.ArenaAllocator.init(gpa);
@@ -548,7 +567,7 @@ test "thrift transport connection bound" {
     try env.spin(@as(*const transport.Server, server), acceptedAtLeast(1));
     var second = try Raw.connect(&env, paths.socket);
     defer second.close();
-    env.settle();
+    try env.settle();
     // The second connection is not accepted while the first is idle.
     try testing.expectEqual(@as(usize, 1), server.accepted);
     env.mock.advance(60 * std.time.ns_per_s);
