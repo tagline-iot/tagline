@@ -316,7 +316,11 @@ fn collectNormalize(context: ?*qjs.JSContext, base_ptr: [*c]const u8, name_ptr: 
         .importer = a.dupe(u8, std.mem.span(@as([*:0]const u8, @ptrCast(base_ptr)))) catch return normalized,
         .specifier = a.dupe(u8, std.mem.span(@as([*:0]const u8, @ptrCast(name_ptr)))) catch return normalized,
     };
-    collector.requests.append(a, request) catch {};
+    // The requests only say where a failing import is: without memory, that
+    // message names no importer, and the bundle itself is unaffected.
+    collector.requests.append(a, request) catch |err| switch (err) {
+        error.OutOfMemory => {},
+    };
     return normalized;
 }
 

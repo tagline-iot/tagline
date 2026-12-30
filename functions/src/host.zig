@@ -485,7 +485,7 @@ pub const LocalHost = struct {
 
     /// Roll back a transaction left open (by a failed or killed invocation).
     pub fn finish(self: *LocalHost) void {
-        if (self.tx) |*tx| if (tx.isActive()) tx.rollback() catch {};
+        if (self.tx) |*tx| tx.discard();
         self.tx = null;
     }
 
@@ -581,7 +581,7 @@ pub const LocalHost = struct {
             own_tx = store.beginTransaction() catch |err| return storageError(err);
             break :blk &own_tx.?;
         };
-        errdefer if (own_tx) |*owned| owned.rollback() catch {};
+        errdefer if (own_tx) |*owned| owned.discard();
 
         const current = store.getRaw(self.allocator, scoped) catch |err| return storageError(err);
         defer if (current) |bytes| self.allocator.free(bytes);

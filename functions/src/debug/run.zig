@@ -117,8 +117,13 @@ const Console = struct {
 fn sendFinished(allocator: std.mem.Allocator, client: Channel, outcome: *const runtime.Outcome) void {
     var out: std.Io.Writer.Allocating = .init(allocator);
     defer out.deinit();
+    // The client is told the result as a courtesy: the outcome is returned
+    // to the caller either way. A client that has gone, or a message there
+    // is no memory for, ends the run without it.
     writeFinished(&out.writer, outcome) catch return;
-    client.send(out.written()) catch {};
+    client.send(out.written()) catch |err| switch (err) {
+        error.Closed, error.OutOfMemory => {},
+    };
 }
 
 fn writeFinished(w: *std.Io.Writer, outcome: *const runtime.Outcome) !void {
