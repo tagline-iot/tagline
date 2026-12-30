@@ -123,6 +123,8 @@ pub const MqttSource = struct {
 
     pub fn destroy(self: *MqttSource) void {
         if (self.tcp) |tcp| {
+            // DISCONNECT is a courtesy: the broker treats a connection that
+            // closes without it as dropped, which it is either way.
             self.sendAll(&.{ 0xe0, 0x00 }) catch {};
             tcp.close();
         }

@@ -137,7 +137,7 @@ const Serve = struct {
         self.notifier = Systemd.Notifier.initPreservingEnvironment();
         defer self.notifier.deinit();
         self.loop = uv.Loop.init(&self.loop_storage) catch return 1;
-        defer self.loop.close() catch {};
+        defer self.loop.close() catch |err| logger.warn("lns.serve", "loop_close_failed", "event loop still has open handles at exit", .{ .error_name = @errorName(err) });
         self.uv_runtime.init(self.loop) catch return 1;
         self.uv_runtime_initialized = true;
         self.setupLoopHandles() catch {

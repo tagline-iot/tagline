@@ -252,7 +252,12 @@ pub const Schedule = struct {
 
     pub fn release(self: *Schedule, gateway: Domain.Eui64, tag: Tag) void {
         for (self.children.items) |child| if (child.gateway.eql(gateway)) {
-            child.handle.ref().send(.{ .release = tag }) catch {};
+            // A release that cannot be delivered holds the airtime only
+            // until its interval ends, when `reserve` prunes it; a stopped
+            // actor's reservations are gone already.
+            child.handle.ref().send(.{ .release = tag }) catch |err| switch (err) {
+                error.MailboxFull, error.Stopped => {},
+            };
             return;
         };
     }

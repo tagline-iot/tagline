@@ -445,7 +445,7 @@ const Loop = struct {
 
     fn deinit(self: *Loop) void {
         self.handle().run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("store service test: a handle is still open on the loop");
     }
 };
 

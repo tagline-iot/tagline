@@ -82,7 +82,7 @@ pub const Backend = struct {
         self.store.destroy();
         self.runtime.close(null);
         self.loop.run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("rpc lifetime test: a handle is still open on the loop");
         self.join_path.deinit();
         self.store_path.deinit();
     }

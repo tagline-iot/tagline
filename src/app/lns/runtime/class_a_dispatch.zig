@@ -259,8 +259,21 @@ const Dispatch = struct {
             _ = self.beginNext();
             return;
         }
-        _ = outcome catch {};
+        if (finishFailure(outcome)) |failure|
+            std.log.warn("Class A downlink bookkeeping failed: {s}", .{failure});
         self.destroy();
+    }
+
+    /// The name of what went wrong with a finishing write, or null.
+    fn finishFailure(outcome: FinishOp.Outcome) ?[]const u8 {
+        const result = outcome catch |err| return @errorName(err);
+        return switch (result) {
+            .ok => null,
+            .err => |err| switch (err) {
+                .job_error => |job| @tagName(job),
+                else => @tagName(err),
+            },
+        };
     }
 
     fn enqueueMiss(self: *Dispatch) void {

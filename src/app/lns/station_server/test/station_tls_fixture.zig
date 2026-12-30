@@ -76,6 +76,8 @@ pub const Loop = struct {
     /// Must not move after `init`.
     pub fn init(self: *Loop) !void {
         self.loop = try uv.Loop.init(&self.loop_storage);
+        // A runtime that failed half way may leave a handle open; the test
+        // fails on the init error either way.
         errdefer self.loop.close() catch {};
         try self.runtime.init(self.loop);
         self.mock = .init(&self.runtime.queue);
@@ -101,7 +103,7 @@ pub const Loop = struct {
         self.runtime.close(null);
         var spins: usize = 0;
         while (self.loop.alive() and spins < 10_000) : (spins += 1) self.pump();
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("station TLS test: a handle is still open on the loop");
     }
 };
 

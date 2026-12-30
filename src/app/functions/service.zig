@@ -2451,7 +2451,9 @@ pub const HttpInvocation = struct {
             const traceparent = functions.trace.formatTraceparent(&self.trace_id, &self.invocation_id);
             // The trace header is optional: out of memory, the response
             // goes without it rather than failing.
-            res.setOwnedHeader("traceparent", &traceparent) catch {};
+            res.setOwnedHeader("traceparent", &traceparent) catch |err| switch (err) {
+                error.OutOfMemory => {},
+            };
             deferred.finish();
         }
         self.release();

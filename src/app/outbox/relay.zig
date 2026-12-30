@@ -946,6 +946,7 @@ test "relay counts a fenced delivery result as a stale update" {
 
     const FencedPublisher = struct {
         database: *db_mod.Db,
+        failure: ?anyerror = null,
 
         fn transport(self: *@This()) transport_mod.Transport {
             return .{ .context = self, .publish_fn = publish };
@@ -953,7 +954,9 @@ test "relay counts a fenced delivery result as a stale update" {
 
         fn publish(context: *anyopaque, event: outbox.Event) transport_mod.PublishResult {
             const self: *@This() = @ptrCast(@alignCast(context));
-            _ = outbox.Repository.init(self.database).acknowledgeDelivered(event.tenant_id, event.event_id, event.lease_token, 1) catch {};
+            _ = outbox.Repository.init(self.database).acknowledgeDelivered(event.tenant_id, event.event_id, event.lease_token, 1) catch |err| {
+                self.failure = err;
+            };
             return .acknowledged;
         }
     };
@@ -974,6 +977,7 @@ test "relay counts a fenced delivery result as a stale update" {
         time_mod.sleepNs(std.time.ns_per_ms);
     }
 
+    if (publisher.failure) |err| return err;
     const metrics = relay.metrics();
     try std.testing.expectEqual(@as(u64, 1), metrics.attempts);
     try std.testing.expectEqual(@as(u64, 0), metrics.acknowledgements);

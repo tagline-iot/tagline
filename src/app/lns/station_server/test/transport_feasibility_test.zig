@@ -248,6 +248,7 @@ fn mutualTls(client_certificate: bool, trust_client: bool, verification_time: i6
     // TLS 1.3 clients finish before the server has checked their
     // certificate: send a byte and let the server decide.
     if (client.handshake()) |_| {
+        // A server that refused the certificate may have closed already.
         client.raw("x") catch {};
     } else |_| {}
     try H.waitUntil(&loop, &server, struct {

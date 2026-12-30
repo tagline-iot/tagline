@@ -69,7 +69,7 @@ const Env = struct {
     fn deinit(self: *Env) void {
         self.rt.close(null);
         self.loop.run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("join client test: a handle is still open on the loop");
     }
 };
 
@@ -302,7 +302,8 @@ fn serversDone(n: usize) bool {
 fn stopServer(env: *Env, server: *transport.Server, listener: *transport.Listener) void {
     const target = servers_done + 1;
     server.cancel(onServerDone);
-    env.spin(target, serversDone) catch {};
+    // Runs in a `defer`, maybe after a failure: say so rather than panic.
+    env.spin(target, serversDone) catch std.debug.print("warning: the join server did not stop in time\n", .{});
     listener.close(null);
     env.settle();
 }

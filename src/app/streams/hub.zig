@@ -770,7 +770,10 @@ pub const Hub = struct {
                 .websocket => self.writeFrame(subscriber, .ping, ""),
             };
             if (!channel.watched() and now - channel.last_active_ms >= self.config.idle_channel_ms) {
-                idle.append(self.allocator, channel) catch {};
+                // Out of memory, the channel stays until a later heartbeat.
+                idle.append(self.allocator, channel) catch |err| switch (err) {
+                    error.OutOfMemory => {},
+                };
             }
         }
         for (idle.items) |channel| self.drop(channel);

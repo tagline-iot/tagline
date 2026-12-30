@@ -102,7 +102,7 @@ pub const Repository = struct {
     pub fn getTyped(self: Repository, allocator: std.mem.Allocator, comptime Codec: type, tenant: ?[]const u8, identity: []const u8) !?TypedRecord(Codec) {
         var tx = try self.store.beginTransaction();
         var committed = false;
-        defer if (!committed) tx.rollback() catch {};
+        defer if (!committed) tx.discard();
         var result = try getTypedInTransaction(&tx, allocator, Codec, tenant, identity);
         errdefer if (result) |*record| record.deinit();
         try tx.commit();

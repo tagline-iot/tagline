@@ -202,10 +202,13 @@ test "attached KV transaction serializes Db access on the shared connection" {
         db: *Db,
         started: *std.atomic.Value(bool),
         completed: *std.atomic.Value(bool),
+        failure: ?anyerror = null,
 
         fn run(self: *@This()) void {
             self.started.store(true, .release);
-            self.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'serialized-event', 'test', 'fixture.created', 'device-b', X'01', 0, 0);") catch {};
+            self.db.exec("INSERT INTO outbox(tenant_id, event_id, destination, event_type, aggregate_id, payload, available_at_ms, created_at_ms) VALUES('tenant-a', 'serialized-event', 'test', 'fixture.created', 'device-b', X'01', 0, 0);") catch |err| {
+                self.failure = err;
+            };
             self.completed.store(true, .release);
         }
     };
@@ -214,8 +217,8 @@ test "attached KV transaction serializes Db access on the shared connection" {
     var completed = std.atomic.Value(bool).init(false);
     var worker = Worker{ .db = app.db(), .started = &started, .completed = &completed };
     var thread = try std.Thread.spawn(.{}, Worker.run, .{&worker});
-    while (!started.load(.acquire)) std.Thread.yield() catch {};
-    for (0..100) |_| std.Thread.yield() catch {};
+    while (!started.load(.acquire)) try std.Thread.yield();
+    for (0..100) |_| try std.Thread.yield();
     try std.testing.expect(!completed.load(.acquire));
 
     try transaction.enqueue(.{
@@ -231,6 +234,7 @@ test "attached KV transaction serializes Db access on the shared connection" {
     try transaction.commit();
     thread.join();
     try std.testing.expect(completed.load(.acquire));
+    if (worker.failure) |err| return err;
     app.deinit();
 
     app = try App.init(std.testing.allocator, database_path);

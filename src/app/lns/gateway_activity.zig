@@ -200,7 +200,7 @@ const Fixture = struct {
         self.service.destroy();
         self.recorder.deinit();
         self.loop.run(.default);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("gateway activity test: a handle is still open on the loop");
         self.db.close();
         self.tmp.deinit();
     }
