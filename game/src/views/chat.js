@@ -2,7 +2,7 @@
 import { html, hx } from "tagline:html";
 import { MAX_TEXT } from "../world/chat.js";
 import { PageLink } from "./layout.js";
-import { Ago, Live, Panel } from "./parts.js";
+import { Ago, Face, Live, Panel } from "./parts.js";
 import { Status, World } from "./status.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
@@ -109,7 +109,7 @@ export function Commanders(req, view) {
                 ${sorted.map(
                     ({ id, data }) =>
                         html`<li>
-                            ${Status(view, id)}
+                            ${Status(view, id)} ${Face(req, data.face)}
                             ${
                                 id === player.id
                                     ? html`<b>${data.name}</b>`

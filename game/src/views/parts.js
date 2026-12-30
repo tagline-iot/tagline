@@ -4,6 +4,7 @@
 // only when something happens.
 import { html, hx } from "tagline:html";
 import { objectOf } from "../rules/objects.js";
+import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
 
 export const number = (value) =>
@@ -48,6 +49,13 @@ export const Sprite = (req, name, size = 32, label = "") =>
         height="${size}"
         alt="${label}"
     />`;
+
+/** The picture of a commander or captain; nothing for one without a face. */
+export const Face = (req, face, size = 32) =>
+    face &&
+    html`<span class="face" title="${faceTitle(face)}"
+        >${Sprite(req, `face-${face}`, size, faceTitle(face))}</span
+    >`;
 
 export const Resource = (name, amount, short = false) =>
     html`<span class="res ${name} ${short && "short"}"><i></i>${number(amount)}</span>`;

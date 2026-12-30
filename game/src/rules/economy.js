@@ -5,6 +5,7 @@
 // and settle() works out what they are at any later moment from the
 // production per hour. Whatever changes the production (a finished mine, a
 // lost battle) first settles the planet up to that moment.
+import { boost } from "./people.js";
 import { RESOURCES } from "./resources.js";
 
 export const HOUR_MS = 3_600_000;
@@ -49,7 +50,7 @@ export function energyOf(building, n, research = {}) {
  * Production per hour: `{ perHour, energy: { produced, used }, factor }`.
  * `factor` is the share of the mines the energy keeps running, 0 to 1.
  */
-export function production(planet, research = {}, { economySpeed = 1 } = {}) {
+export function production(planet, research = {}, { economySpeed = 1 } = {}, traits) {
     const of = (id) => level(planet.buildings, id);
     const averageTemperature = planet.temperature - 20;
     const mines = {
@@ -67,6 +68,7 @@ export function production(planet, research = {}, { economySpeed = 1 } = {}) {
     const energy = (withFusion) => {
         let produced = energyOf("solar_plant", of("solar_plant"));
         if (withFusion) produced += energyOf("fusion_plant", of("fusion_plant"), research);
+        produced = Math.floor(boost(produced, traits, "energy"));
         const used = -["metal_mine", "crystal_mine", "deuterium_synthesizer"].reduce(
             (sum, id) => sum + energyOf(id, of(id)),
             0,
@@ -78,7 +80,7 @@ export function production(planet, research = {}, { economySpeed = 1 } = {}) {
         const { produced, used, factor } = energy(withFusion);
         const perHour = {};
         for (const name of RESOURCES) {
-            const mine = Math.ceil(mines[name] * economySpeed) * factor;
+            const mine = Math.ceil(boost(mines[name] * economySpeed, traits, name)) * factor;
             const basic = BASIC_INCOME[name] * economySpeed;
             const bonus =
                 { metal: METAL_BONUS, crystal: CRYSTAL_BONUS }[name]?.[planet.position] ?? 1;

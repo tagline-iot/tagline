@@ -5,6 +5,7 @@ import { energyOf, production, storage } from "../rules/economy.js";
 import { showCoordinate } from "../rules/fleet.js";
 import { loyaltyAt, recovery } from "../rules/loyalty.js";
 import { BUILDINGS, DEFENSES, objectOf, RESEARCH, SHIPS } from "../rules/objects.js";
+import { boost } from "../rules/people.js";
 import { usedFields, yardFinish } from "../rules/planet.js";
 import { covers, RESOURCES } from "../rules/resources.js";
 import {
@@ -24,7 +25,12 @@ const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
 /** The stores and energy of the planet, counted on in the browser. */
 export function Hud(req, view) {
     const { planet, player, universe } = view;
-    const { perHour, energy, factor } = production(planet, player.research, universe);
+    const { perHour, energy, factor } = production(
+        planet,
+        player.research,
+        universe,
+        player.traits,
+    );
     const limits = storage(planet);
     return Live(
         at(req, view, "parts/hud"),
@@ -183,15 +189,16 @@ export function Buildings(req, view) {
         const needs = missing(id, planet.buildings, player.research);
         if (needs.length > 0) return Card(req, id, { level, body: Needs(needs) });
         const cost = costOf(id, next);
-        const energy =
+        const change =
             energyOf(id, next, player.research) - energyOf(id, next - 1, player.research);
+        const energy = change > 0 ? boost(change, player.traits, "energy") : change;
         // A building may wait in the queue until it can be paid for.
         const possible = planet.queue.length > 0 || covers(planet.resources, cost);
         return Card(req, id, {
             level,
             body: html`${Price(cost, planet.resources)}
                 <p class="quiet">
-                    ${duration(buildingTime(id, next, planet.buildings, universe))}
+                    ${duration(buildingTime(id, next, planet.buildings, universe, player.traits))}
                     ${energy !== 0 && html`· ${energy > 0 && "+"}${number(energy)} energy`}
                 </p>
                 ${Action(at(req, view, "build"), `Build ${next}`, { building: id }, { disabled: !possible })}`,
@@ -217,7 +224,9 @@ export function Research(req, view) {
         return Card(req, id, {
             level,
             body: html`${Price(cost, planet.resources)}
-                <p class="quiet">${duration(researchTime(id, level + 1, lab, universe))}</p>
+                <p class="quiet">
+                    ${duration(researchTime(id, level + 1, lab, universe, player.traits))}
+                </p>
                 ${Action(
                     at(req, view, "research"),
                     `Research ${level + 1}`,
@@ -246,8 +255,8 @@ function Yard(req, view, units, back) {
             held,
             body: html`${Price(costOf(id), planet.resources)}
                 <p class="quiet">
-                    ${duration(unitTime(id, planet.buildings, universe))} · attack ${number(attack)}
-                    · shield ${number(shield)} · hull ${number(structure / 10)}
+                    ${duration(unitTime(id, planet.buildings, universe, player.traits))} · attack
+                    ${number(attack)} · shield ${number(shield)} · hull ${number(structure / 10)}
                 </p>
                 <form ${hx({ post: at(req, view, "yard"), target: "#main" })}>
                     <input type="hidden" name="unit" value="${id}" />

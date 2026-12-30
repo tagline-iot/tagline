@@ -9,10 +9,11 @@
 // state is plain JSON, so a workflow can keep it between rounds:
 //
 //   { round, attacker: side, defender: side }
-//   side = { research, units: {id: count}, damaged: {id: [hull, ...]} }
+//   side = { research, traits, units: {id: count}, damaged: {id: [hull, ...]} }
 //
 // `damaged` lists the hulls that are not whole; the rest of the count is.
 import { objectOf } from "./objects.js";
+import { boost } from "./people.js";
 import { add, resources, scale } from "./resources.js";
 
 export const MAX_ROUNDS = 6;
@@ -23,17 +24,23 @@ export const LOOT_SHARE = 0.5;
 // 10 % for each level of the technology.
 const boosted = (value, level = 0) => value + Math.trunc((value * level * 10) / 100);
 
-/** What one unit brings to a battle with its owner's research. */
-export function fighter(id, research = {}) {
+/** What one unit brings to a battle with its owner's research and traits. */
+export function fighter(id, research = {}, traits) {
     const { structure, shield, attack } = objectOf(id);
+    const strong = (value, level, trait) => Math.trunc(boost(boosted(value, level), traits, trait));
     return {
-        hull: boosted(structure, research.armor_technology) / 10,
-        shield: boosted(shield, research.shielding_technology),
-        attack: boosted(attack, research.weapon_technology),
+        hull: strong(structure, research.armor_technology, "hull") / 10,
+        shield: strong(shield, research.shielding_technology, "shield"),
+        attack: strong(attack, research.weapon_technology, "attack"),
     };
 }
 
-export const side = (units, research = {}) => ({ research, units: present(units), damaged: {} });
+export const side = (units, research = {}, traits = {}) => ({
+    research,
+    traits,
+    units: present(units),
+    damaged: {},
+});
 
 export const present = (units) =>
     Object.fromEntries(Object.entries(units ?? {}).filter(([, count]) => count > 0));
@@ -41,9 +48,9 @@ export const present = (units) =>
 export const countUnits = (units) => Object.values(units).reduce((sum, count) => sum + count, 0);
 
 // One side as arrays with an entry per unit, which is quick to fire at.
-function deploy({ research, units, damaged }) {
+function deploy({ research, traits, units, damaged }) {
     const ids = Object.keys(units);
-    const kinds = ids.map((id) => ({ id, ...fighter(id, research) }));
+    const kinds = ids.map((id) => ({ id, ...fighter(id, research, traits) }));
     const size = countUnits(units);
     const kind = new Uint8Array(size);
     const hull = new Float64Array(size);
@@ -105,7 +112,7 @@ function survivors({ kinds, size, kind, hull }, before) {
         units[id] = (units[id] ?? 0) + 1;
         if (hull[at] < whole) (damaged[id] ??= []).push(Math.round(hull[at] * 10) / 10);
     }
-    return { research: before.research, units, damaged };
+    return { research: before.research, traits: before.traits ?? {}, units, damaged };
 }
 
 const lost = (before, after) =>

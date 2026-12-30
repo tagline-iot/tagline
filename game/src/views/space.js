@@ -9,6 +9,7 @@ import {
     SYSTEMS,
 } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
+import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
 import { fleetSlots, MISSION_TYPES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
@@ -19,6 +20,7 @@ import {
     Ago,
     Countdown,
     duration,
+    Face,
     Live,
     number,
     Panel,
@@ -157,10 +159,11 @@ export function Launch(req, view) {
         ${FleetForm(req, view, "launch", "#modal")}`;
 }
 
-export const Estimate = ({ units, research, fuel, flightMs }) =>
+export const Estimate = ({ units, research, traits, fuel, flightMs }) =>
     html`<p>
         Flight ${duration(flightMs)} · fuel ${Resource("deuterium", fuel)} · speed
-        ${number(slowest(units, research))} · hold ${number(cargoSpace(units, research))}
+        ${number(slowest(units, research, traits))} · hold
+        ${number(cargoSpace(units, research, traits))}
     </p>`;
 
 // --- Galaxy --------------------------------------------------------------------
@@ -188,11 +191,15 @@ function Missions(req, view, { coordinate, planet, debris }) {
     ${debris && send("recycle")}`;
 }
 
-const Owner = (req, view, { ownerId, ownerName }) =>
-    ownerId === PIRATES || ownerId === view.player.id
-        ? ownerName
-        : html`${Status(view, ownerId)}
-          ${PageLink(at(req, view, `chat?with=${ownerId}`), ownerName)}`;
+const Owner = (req, view, { ownerId, ownerName, ownerFace }) =>
+    html`${Face(req, ownerFace)}
+    ${
+        ownerId === PIRATES || ownerId === view.player.id
+            ? ownerName
+            : html`${Status(view, ownerId)}
+              ${PageLink(at(req, view, `chat?with=${ownerId}`), ownerName)}`
+    }
+    ${ownerId === PIRATES && html`<small class="quiet">pirate</small>`}`;
 
 const galaxyUrl = (req, view, kind, { galaxy, system }) =>
     at(req, view, `galaxy?view=${kind}&galaxy=${galaxy}&system=${system}`);
@@ -345,9 +352,18 @@ const Loyalty = ({ from, to, conquered, full }) =>
     html`${from} → ${to} ${conquered && "· the planet has a new commander"}
     ${full && "· not conquered: the attacker cannot hold more planets"}`;
 
-function BattleDetails(battle, details) {
+/** The two sides, face to face. */
+const Sides = (req, { attackerName, attackerFace, defenderName, defenderFace, words }) =>
+    html`<div class="sides">
+        ${Face(req, attackerFace, 64)} <b>${attackerName}</b>
+        <span class="quiet">against</span> ${Face(req, defenderFace, 64)} <b>${defenderName}</b>
+        ${words && html`<q>${words}</q>`}
+    </div>`;
+
+function BattleDetails(req, battle, details) {
     const { winner, lost, repaired, debris, loot, loyalty } = details;
-    return html`<dl class="details">
+    return html`${battle && Sides(req, battle)}
+        <dl class="details">
             ${Row("Winner", { attacker: battle?.attackerName, defender: battle?.defenderName, draw: "nobody" }[winner] ?? winner)}
             ${Row("Attacker lost", Units(lost.attacker))}
             ${Row("Defender lost", Units(lost.defender))} ${Row("Repaired", Units(repaired))}
@@ -390,9 +406,9 @@ export function Report(req, view) {
     const known = (value, show) => (value ? show(value) : html`<span class="quiet">unknown</span>`);
     const body =
         kind === "battle"
-            ? BattleDetails(battle, details)
+            ? BattleDetails(req, battle, details)
             : html`<dl class="details">
-                  ${details.owner && Row("Commander", details.owner)}
+                  ${details.owner && Row("Commander", html`${Face(req, details.face)} ${details.owner}${details.face && `, ${faceTitle(details.face)}`}`)}
                   ${details.resources && Row("Resources", Price(details.resources))}
                   ${"loyalty" in details && Row("Loyalty", details.loyalty)}
                   ${details.cargo && Row("Cargo", Price(details.cargo))}
@@ -432,7 +448,7 @@ export function RankingPanel(req, view) {
             html`<tr class="${row.id === player.id && "mine"}">
                 <td>${index + 1}</td>
                 <td>${Moved(row.moved)}</td>
-                <td>${Status(view, row.id)} ${row.name}</td>
+                <td>${Face(req, row.face)} ${Status(view, row.id)} ${row.name}</td>
                 <td>${number(row.total)}</td>
                 <td>${number(row.economy)}</td>
                 <td>${number(row.research)}</td>

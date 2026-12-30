@@ -5,6 +5,7 @@ import { start } from "tagline:workflow";
 import { costOf, missing, unitTime } from "../rules/build.js";
 import { showCoordinate } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
+import { CAPTAINS } from "../rules/people.js";
 import { advance, dueAt, QUEUE_LIMIT, startNext, usedFields, yardFinish } from "../rules/planet.js";
 import { add, covers, scale, subtract } from "../rules/resources.js";
 import { playerNow } from "./players.js";
@@ -16,12 +17,16 @@ import { PLANETS, read, refuse } from "./store.js";
 // Units one planet may hold with those on order: a battle fits its limits.
 export const MAX_UNITS = 10_000;
 
+/** The traits that count on a planet: a pirate captain's, or its owner's. */
+export const traitsAt = (planet, owner) =>
+    planet.captain ? CAPTAINS[planet.captain].traits : (owner?.traits ?? {});
+
 /** The planet as it is `now`, not saved: `{ planet, events }`, or null if there is none. */
 export function planetNow(tx, id, universe, now) {
     const stored = read(tx, PLANETS, id);
     if (!stored) return null;
-    const { research = {} } = playerNow(tx, stored.ownerId, now) ?? {};
-    return advance(stored, research, universe, now);
+    const owner = playerNow(tx, stored.ownerId, now);
+    return advance(stored, owner?.research ?? {}, universe, now, traitsAt(stored, owner));
 }
 
 /** Saves the planet, reports what `events` finished on it and updates open pages. */
@@ -79,7 +84,7 @@ export function orderBuilding(tx, { planetId, player, building, universe, now })
     const item = { id: randomUUID(), building, level, startedAt: null, finishesAt: null };
     planet = { ...planet, queue: [...planet.queue, item] };
     if (idle) {
-        planet = startNext(planet, universe, now);
+        planet = startNext(planet, universe, now, [], player.traits);
         planet = follow(planet, planetId, "build", planet.queue[0].finishesAt);
     }
     savePlanet(tx, planetId, planet, current.events);
@@ -99,7 +104,13 @@ export function cancelBuilding(tx, { planetId, player, itemId, universe, now }) 
     planet = { ...planet, queue };
     if (item.finishesAt !== null) {
         const refund = add(planet.resources, costOf(item.building, item.level));
-        planet = startNext({ ...planet, resources: refund }, universe, now, current.events);
+        planet = startNext(
+            { ...planet, resources: refund },
+            universe,
+            now,
+            current.events,
+            player.traits,
+        );
         if (planet.queue.length > 0)
             planet = follow(planet, planetId, "build", planet.queue[0].finishesAt);
     }
@@ -130,7 +141,7 @@ export function orderUnits(tx, { planetId, player, unit, count, universe, now })
         unit,
         count,
         delivered: 0,
-        unitMs: unitTime(unit, planet.buildings, universe),
+        unitMs: unitTime(unit, planet.buildings, universe, player.traits),
         startedAt: idle ? now : null,
     };
     planet = {

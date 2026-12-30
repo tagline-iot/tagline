@@ -121,7 +121,7 @@ test("messages are understood by their words, and a bot does not deny it is one"
         "No thanks.",
     );
     assert.match(
-        line("revenge", () => 0, { name: "Ann" }),
+        line("revenge", () => 0, { words: { name: "Ann" } }),
         /Ann/,
     );
 });

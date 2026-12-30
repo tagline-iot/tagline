@@ -17,12 +17,13 @@ import {
     winner,
 } from "../rules/combat.js";
 import { cargoSpace } from "../rules/fleet.js";
+import { CAPTAINS } from "../rules/people.js";
 import { randomFrom } from "../rules/random.js";
 import { add, fill, resources, scale, subtract, total } from "../rules/resources.js";
 import { handOver, shake } from "./conquest.js";
 import { tell } from "./live.js";
 import { endMission, join, turnBack } from "./missions.js";
-import { placeOf, planetNow, savePlanet } from "./planets.js";
+import { placeOf, planetNow, savePlanet, traitsAt } from "./planets.js";
 import { playerNow } from "./players.js";
 import { report } from "./reports.js";
 import { BATTLES, DEBRIS, MISSIONS, read } from "./store.js";
@@ -45,15 +46,19 @@ export function openBattle(tx, { missionId, mission, current }) {
         place: placeOf(planet),
         attackerId: mission.ownerId,
         attackerName: mission.ownerName,
+        attackerFace: attacker?.face ?? null,
         defenderId: planet.ownerId,
         defenderName: planet.ownerName,
+        defenderFace: planet.ownerFace ?? null,
+        // What a pirate captain has to say about it.
+        words: CAPTAINS[planet.captain]?.words ?? null,
         startedAt: mission.arrivesAt,
         endedAt: 0,
         start: { attacker: mission.units, defender: planet.units },
         state: {
             round: 0,
-            attacker: side(mission.units, attacker?.research),
-            defender: side(planet.units, defender?.research),
+            attacker: side(mission.units, attacker?.research, attacker?.traits),
+            defender: side(planet.units, defender?.research, traitsAt(planet, defender)),
         },
         rounds: [],
         result: null,
@@ -115,7 +120,7 @@ export function settleBattle(tx, { missionId, universe, now }) {
     let loot = resources();
     if (outcome === "attacker" && !conquered) {
         const research = attacker.research;
-        const free = cargoSpace(attacker.units, research) - total(mission.cargo);
+        const free = cargoSpace(attacker.units, research, attacker.traits) - total(mission.cargo);
         loot = fill(scale(planet.resources, LOOT_SHARE), Math.max(0, free));
     }
     const after = {

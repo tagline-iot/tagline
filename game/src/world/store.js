@@ -2,7 +2,7 @@
 //
 //   game_settings/universe       speeds and starting resources, written by deploy.sh
 //   game_accounts/<player id>    { hash }: the password, apart from the player
-//   game_players/<player id>     research, fleets in the air, home planet
+//   game_players/<player id>     race, character, research, fleets in the air, home
 //   game_planets/1-42-8          one per occupied coordinate, so an id is a place
 //   game_map/<galaxy>-<block>    what the map shows of each planet
 //   game_missions/<uuid>         one per fleet in the air, deleted when it lands

@@ -1,6 +1,7 @@
 // Flights: distance, speed, duration, fuel and cargo, after OGameX's
 // FleetMissionService and property services (MIT; see ../../LICENSE.ogamex).
 import { objectOf } from "./objects.js";
+import { boost } from "./people.js";
 
 export const GALAXIES = 3;
 export const SYSTEMS = 499;
@@ -34,8 +35,8 @@ export function distance(from, to) {
     return 5;
 }
 
-/** A ship's speed with the owner's research: the best engine it can use, and its bonus. */
-export function shipSpeed(id, research = {}) {
+/** A ship's speed with the owner's research and traits: the best engine it can use, and its bonus. */
+export function shipSpeed(id, research = {}, traits) {
     const ship = objectOf(id);
     let speed = ship.speed;
     let drive = Object.keys(ship.requires)
@@ -48,39 +49,48 @@ export function shipSpeed(id, research = {}) {
         }
     }
     const bonus = drive ? DRIVE_BONUS[drive] * (research[drive] ?? 0) : 0;
-    return speed + Math.trunc((speed * bonus) / 100);
+    return Math.trunc(boost(speed + Math.trunc((speed * bonus) / 100), traits, "speed"));
 }
 
 const ships = (units) => Object.entries(units).filter(([, count]) => count > 0);
 
-export const slowest = (units, research) =>
-    Math.min(...ships(units).map(([id]) => shipSpeed(id, research)));
+export const slowest = (units, research, traits) =>
+    Math.min(...ships(units).map(([id]) => shipSpeed(id, research, traits)));
 
 /** How long a flight takes, in ms. `percent` is the engines' throttle, 10 to 100. */
-export function flightTime(from, to, units, research, percent = 100, { fleetSpeed = 1 } = {}) {
-    const way = Math.sqrt((distance(from, to) * 10) / slowest(units, research));
+export function flightTime(
+    from,
+    to,
+    units,
+    research,
+    percent = 100,
+    { fleetSpeed = 1 } = {},
+    traits,
+) {
+    const way = Math.sqrt((distance(from, to) * 10) / slowest(units, research, traits));
     const seconds = Math.round(((35_000 / (percent / 10)) * way + 10) / fleetSpeed);
     return Math.max(1, seconds) * 1000;
 }
 
 /** The deuterium a flight burns, there and back. The universe's speed does not change it. */
-export function fuelFor(from, to, units, research, percent = 100) {
+export function fuelFor(from, to, units, research, percent = 100, traits) {
     const way = distance(from, to);
-    const seconds = flightTime(from, to, units, research, percent) / 1000;
+    const seconds = flightTime(from, to, units, research, percent, {}, traits) / 1000;
     let fuel = 0;
     for (const [id, count] of ships(units)) {
         const pace =
             (35_000 / Math.max(0.5, seconds - 10)) *
-            Math.sqrt((way * 10) / shipSpeed(id, research));
+            Math.sqrt((way * 10) / shipSpeed(id, research, traits));
         fuel += Math.max(1, ((objectOf(id).fuel * count * way) / 35_000) * (pace / 10 + 1) ** 2);
     }
     return Math.max(1, Math.round(fuel));
 }
 
-export function capacityOf(id, research = {}) {
+export function capacityOf(id, research = {}, traits) {
     const base = objectOf(id).capacity;
-    return base + Math.trunc((base * 5 * (research.hyperspace_technology ?? 0)) / 100);
+    const known = base + Math.trunc((base * 5 * (research.hyperspace_technology ?? 0)) / 100);
+    return Math.trunc(boost(known, traits, "hold"));
 }
 
-export const cargoSpace = (units, research) =>
-    ships(units).reduce((sum, [id, count]) => sum + capacityOf(id, research) * count, 0);
+export const cargoSpace = (units, research, traits) =>
+    ships(units).reduce((sum, [id, count]) => sum + capacityOf(id, research, traits) * count, 0);

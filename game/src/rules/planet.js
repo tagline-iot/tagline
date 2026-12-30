@@ -23,9 +23,9 @@ export const usedFields = (planet) =>
 
 export const yardFinish = (order) => order.startedAt + order.count * order.unitMs;
 
-function produceUntil(planet, research, universe, at) {
+function produceUntil(planet, research, universe, at, traits) {
     if (at <= planet.updatedAt) return planet;
-    const { perHour } = production(planet, research, universe);
+    const { perHour } = production(planet, research, universe, traits);
     return { ...planet, resources: accrue(planet, perHour, at - planet.updatedAt), updatedAt: at };
 }
 
@@ -33,13 +33,13 @@ function produceUntil(planet, research, universe, at) {
  * Starts the first building of the queue at `at`, paying for it. Buildings
  * the planet cannot pay for leave the queue and are added to `events`.
  */
-export function startNext(planet, universe, at, events = []) {
+export function startNext(planet, universe, at, events = [], traits = undefined) {
     const queue = [...planet.queue];
     while (queue.length > 0 && queue[0].finishesAt === null) {
         const { building, level } = queue[0];
         const cost = costOf(building, level);
         if (covers(planet.resources, cost)) {
-            const time = buildingTime(building, level, planet.buildings, universe);
+            const time = buildingTime(building, level, planet.buildings, universe, traits);
             queue[0] = { ...queue[0], startedAt: at, finishesAt: at + time };
             return { ...planet, resources: subtract(planet.resources, cost), queue };
         }
@@ -75,21 +75,21 @@ function deliver(planet, now, events) {
 }
 
 /** `{ planet, events }`: the planet `now`, and what finished since it was stored. */
-export function advance(stored, research, universe, now) {
+export function advance(stored, research, universe, now, traits) {
     const events = [];
     let planet = stored;
     while (planet.queue.length > 0 && planet.queue[0].finishesAt <= now) {
         const { building, level, finishesAt } = planet.queue[0];
-        planet = produceUntil(planet, research, universe, finishesAt);
+        planet = produceUntil(planet, research, universe, finishesAt, traits);
         planet = {
             ...planet,
             buildings: { ...planet.buildings, [building]: level },
             queue: planet.queue.slice(1),
         };
         events.push({ kind: "building", building, level, at: finishesAt });
-        planet = startNext(planet, universe, finishesAt, events);
+        planet = startNext(planet, universe, finishesAt, events, traits);
     }
-    planet = produceUntil(planet, research, universe, now);
+    planet = produceUntil(planet, research, universe, now, traits);
     planet = deliver(planet, now, events);
     return { planet, events };
 }

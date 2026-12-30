@@ -152,7 +152,7 @@ export function ideas({ planet, player, owned, character, universe, mayColonize 
         return found.push({ kind: "units", id, count: Math.min(count, most, 50) });
     };
 
-    const { energy } = production(planet, player.research, universe);
+    const { energy } = production(planet, player.research, universe, player.traits);
     if (energy.used > energy.produced) propose("solar_plant");
     for (const name of RESOURCES)
         if (planet.resources[name] >= 0.9 * limits[name]) propose(`${name}_store`);
@@ -199,7 +199,7 @@ export function raid({ planet, player, report, seed }) {
     // What is not known of the defender's research is taken to be like ours.
     let state = {
         round: 0,
-        attacker: side(fighters, player.research),
+        attacker: side(fighters, player.research, player.traits),
         defender: side(report.units, report.research ?? player.research),
     };
     const random = randomFrom(`${seed}:imagined`);
@@ -266,6 +266,31 @@ const LINES = {
     revenge: ["You will hear from me, {name}.", "That was not nice, {name}. My turn next."],
 };
 
+// What only one race would say.
+const VOICES = {
+    terran: { hello: ["Good to hear a voice out here, {name}."] },
+    vorrak: {
+        hello: ["Bare your teeth, {name}!", "Speak quickly. The hunt waits."],
+        threat: ["At last! Bring everything you have.", "I shall wear your hull plates."],
+    },
+    zikk: {
+        hello: ["We greet the one called {name}.", "The hive hears you."],
+        threat: ["We are many. You are one.", "Click. Click. Click."],
+    },
+    sylith: {
+        hello: ["Sun on your leaves, {name}."],
+        threat: ["Even gardens have thorns."],
+    },
+    quorl: {
+        hello: ["We noticed you a century ago, {name}."],
+        threat: ["We shall outlast this, too."],
+    },
+    axiom: {
+        hello: ["GREETING ACCEPTED, {name}."],
+        threat: ["THREAT LOGGED. PROBABILITY OF SUCCESS: 3 %."],
+    },
+};
+
 const TOPICS = [
     ["bot", /\b(bots?|cpu|computer|human|real person|ai)\b/i],
     ["peace", /\b(peace|truce|ally|alliance|friends?|nap|pact)\b/i],
@@ -278,8 +303,8 @@ const TOPICS = [
 /** What a message is about. */
 export const topicOf = (text) => TOPICS.find(([, words]) => words.test(text))?.[0] ?? "other";
 
-export function line(topic, random, words = {}) {
-    const lines = LINES[topic];
+export function line(topic, random, { words = {}, race } = {}) {
+    const lines = [...LINES[topic], ...(VOICES[race]?.[topic] ?? [])];
     const text = lines[Math.floor(random() * lines.length)];
     return text.replace(/\{(\w+)\}/g, (_, word) => words[word] ?? "");
 }

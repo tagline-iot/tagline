@@ -37,8 +37,9 @@ test("accounts: sign up, sign in, and what is refused", async () => {
         [1, 2, 3, 4].map(async () => {
             const twin = new Commander(world.server, "Twin");
             await twin.open("/register");
-            return (await twin.post("/register", { name: "Twin", password: "correct horse" }))
-                .status;
+            const who = { race: "sylith", character: "trader" };
+            const fields = { name: "Twin", password: "correct horse", ...who };
+            return (await twin.post("/register", fields)).status;
         }),
     );
     assert.deepEqual(twins.sort(), [303, 422, 422, 422]);

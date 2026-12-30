@@ -2,7 +2,7 @@
 // theirs has its stream open, and streamSubscribers() asks the hub. Nothing
 // is stored that a crash could leave wrong.
 //
-//   game_presence/<player id>  { name, seenAt }   when they last came or left
+//   game_presence/<player id>  { name, face, seenAt }   when they last came or left
 //
 // Changes are pushed to the `world` channel as events named "status-<player
 // id>" with the new mark as HTML, so that a page changes the marks it shows
@@ -10,6 +10,7 @@
 import { db } from "tagline:data";
 import { streamSubscribers } from "tagline:events";
 import { start } from "tagline:workflow";
+import { faceOf } from "../rules/people.js";
 import { playerChannel, tellWorld } from "./live.js";
 import { BOTS, PLAYERS, PRESENCE, read } from "./store.js";
 
@@ -51,9 +52,11 @@ export function pageChanged(tx, { id, kind, now, mark }) {
     }
     if (!isOnline(id)) return;
     const before = read(tx, PRESENCE, id);
-    tx.db.set(PRESENCE, id, { name: player.name, seenAt: now });
+    const face = faceOf(player);
+    tx.db.set(PRESENCE, id, { name: player.name, face, seenAt: now });
     tellWorld(tx, statusEvent(id), mark(true));
-    if (!before || before.seenAt < now - AWAY_MS) tellWorld(tx, "commanders");
+    if (!before || before.face !== face || before.seenAt < now - AWAY_MS)
+        tellWorld(tx, "commanders");
 }
 
 /** A while after a page was closed: if no other is open, the commander left. */

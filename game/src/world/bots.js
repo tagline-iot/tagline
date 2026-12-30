@@ -25,7 +25,7 @@ import { tell, tellWorld } from "./live.js";
 import { MAP_IDS } from "./map.js";
 import { fleetSlots, join, sendFleet } from "./missions.js";
 import { orderBuilding, orderUnits, planetNow } from "./planets.js";
-import { createPlayer, orderResearch, playerIdOf, playerNow } from "./players.js";
+import { chooseIdentity, createPlayer, orderResearch, playerIdOf, playerNow } from "./players.js";
 import { onlinePeople, statusEvent } from "./presence.js";
 import {
     BATTLES,
@@ -46,19 +46,20 @@ import {
 const MINUTE = 60_000;
 const ALL = "all";
 
+// Name, way to play (rules/bot.js), race and character.
 const NAMES = [
-    ["OldBoris", "miner"],
-    ["LunaTide", "raider"],
-    ["Tycho", "turtle"],
-    ["IronVega", "warlord"],
-    ["Kolibri", "miner"],
-    ["Marauder77", "raider"],
-    ["nebula_kat", "turtle"],
-    ["Sable", "warlord"],
-    ["Quasar", "raider"],
-    ["Mirabel", "miner"],
-    ["Dr_Orbit", "turtle"],
-    ["Hektor", "warlord"],
+    ["OldBoris", "miner", "terran", "overseer"],
+    ["LunaTide", "raider", "zikk", "scout"],
+    ["Tycho", "turtle", "axiom", "engineer"],
+    ["IronVega", "warlord", "vorrak", "admiral"],
+    ["Kolibri", "miner", "sylith", "trader"],
+    ["Marauder77", "raider", "terran", "admiral"],
+    ["nebula_kat", "turtle", "quorl", "scientist"],
+    ["Sable", "warlord", "zikk", "admiral"],
+    ["Quasar", "raider", "quorl", "scout"],
+    ["Mirabel", "miner", "sylith", "overseer"],
+    ["Dr_Orbit", "turtle", "terran", "scientist"],
+    ["Hektor", "warlord", "vorrak", "engineer"],
 ];
 export const MOST_BOTS = NAMES.length;
 
@@ -70,7 +71,7 @@ const everyone = (tx) => ({ ids: [], online: [], raids: {}, spokeAt: 0, ...read(
  */
 export function settleBots(tx, { count, universe, now }) {
     const all = everyone(tx);
-    NAMES.forEach(([name, character], index) => {
+    NAMES.forEach(([name, style, race, character], index) => {
         const id = playerIdOf(name);
         const bot = read(tx, BOTS, id);
         const playing = index < count;
@@ -78,10 +79,10 @@ export function settleBots(tx, { count, universe, now }) {
             if (bot.playing && !playing && bot.online) show(tx, id, false, now);
             tx.db.update(BOTS, id, { playing, online: playing && bot.online });
         } else if (playing && !read(tx, PLAYERS, id)) {
-            createPlayer(tx, { id, name }, { universe, now, bot: true });
+            createPlayer(tx, { id, name, race, character }, { universe, now, bot: true });
             all.ids.push(id);
             tx.db.create(BOTS, id, {
-                character,
+                character: style,
                 playing,
                 online: false,
                 until: 0,
@@ -108,7 +109,8 @@ function show(tx, id, online, now) {
     const all = everyone(tx);
     const others = all.online.filter((other) => other !== id);
     tx.db.set(BOTS, ALL, { ...all, online: online ? [...others, id] : others });
-    tx.db.set(PRESENCE, id, { name: read(tx, PLAYERS, id).name, seenAt: now });
+    const { name, face } = playerNow(tx, id, now);
+    tx.db.set(PRESENCE, id, { name, face, seenAt: now });
     tellWorld(tx, statusEvent(id), String(StatusMark(online)));
     if (online) tellWorld(tx, "commanders");
 }
@@ -131,7 +133,13 @@ export async function takeTurn(id, now) {
         const wait = (from, to) => now + between(random, from, to) * pace;
         // Written first: a turn that fails is not repeated at once.
         tx.db.update(BOTS, id, { turns: bot.turns + 1, nextAt: wait(5000, 25_000) });
-        const player = playerNow(tx, id, now);
+        let player = playerNow(tx, id, now);
+        if (!player.race) {
+            // From before there were races.
+            const [, , race, character] = NAMES.find(([name]) => playerIdOf(name) === id);
+            chooseIdentity(tx, { player, race, character, universe, now });
+            player = playerNow(tx, id, now);
+        }
         return { tx, id, bot, player, universe, random, wait, now };
     });
     const { bot, random, wait } = turn;
@@ -366,7 +374,7 @@ async function readReports(turn) {
 // --- Talk ----------------------------------------------------------------------------------------
 
 /** Says something to `to`, or to everyone; there, bots do not fill the room. */
-function speak({ id, now, random }, topic, { to, words, after } = {}) {
+function speak({ id, player, now, random }, topic, { to, words, after } = {}) {
     return firstOf([
         [
             `say ${topic}`,
@@ -376,7 +384,7 @@ function speak({ id, now, random }, topic, { to, words, after } = {}) {
                 say(tx, {
                     player: playerNow(tx, id, now),
                     to,
-                    text: line(topic, random, words),
+                    text: line(topic, random, { words, race: player.race }),
                     now,
                     show: (message) => String(Message(message)),
                     notify: (message, recipient) => String(MessageToast(LINKS, message, recipient)),

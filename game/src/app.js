@@ -20,6 +20,7 @@ import { RESOURCES } from "./rules/resources.js";
 import { Main, PAGES, Shell, SignIn } from "./views/layout.js";
 import * as chartViews from "./views/chart.js";
 import * as chatViews from "./views/chat.js";
+import { CommanderPage } from "./views/commander.js";
 import * as planetViews from "./views/planet.js";
 import * as spaceViews from "./views/space.js";
 import { AttackToast, Notice } from "./views/toasts.js";
@@ -45,7 +46,7 @@ import { say } from "./world/chat.js";
 import { tell } from "./world/live.js";
 import { recallFleet, sendFleet } from "./world/missions.js";
 import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
-import { orderResearch, playerNow, register } from "./world/players.js";
+import { chooseIdentity, orderResearch, playerNow, register } from "./world/players.js";
 import { whoIsThere } from "./world/presence.js";
 import { Refusal, universeOf } from "./world/store.js";
 
@@ -67,13 +68,21 @@ app.post("/login", async (req, res) => {
 app.get("/register", (req) => SignIn(req, { mode: "register" }));
 
 app.post("/register", async (req, res) => {
-    const { name, password } = req.body ?? {};
-    const again = (error) => res.status(422).send(SignIn(req, { mode: "register", name, error }));
+    const { name, password, race, character } = req.body ?? {};
+    const again = (error) =>
+        res.status(422).send(SignIn(req, { mode: "register", name, race, character, error }));
     if (String(password ?? "").length < 8) return again("A password has at least 8 characters.");
     const hash = await hashPassword(String(password));
     try {
         const player = transaction((tx) =>
-            register(tx, { name, hash, universe: universeOf(tx), now: Date.now() }),
+            register(tx, {
+                name,
+                hash,
+                race,
+                character,
+                universe: universeOf(tx),
+                now: Date.now(),
+            }),
         );
         await signIn(req, res, player.id);
     } catch (error) {
@@ -129,6 +138,7 @@ const CONTENT = {
         show: spaceViews.Reports,
     },
     ranking: { load: loadPoints, show: spaceViews.Ranking },
+    commander: { show: CommanderPage },
 };
 
 async function loadPoints() {
@@ -265,6 +275,19 @@ order("cancel", "buildings", (tx, to, req) =>
     cancelBuilding(tx, { ...to, itemId: req.body?.item }),
 );
 order("research", "research", (tx, to, req) => orderResearch(tx, { ...to, tech: req.body?.tech }));
+// Answered with a new document: the header shows who the player is.
+app.post("/p/:planet/identity", async (req, res) => {
+    const { race, character } = req.body ?? {};
+    try {
+        transaction((tx) => chooseIdentity(tx, { ...orderOf(tx, req), race, character }));
+    } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        res.status(422);
+        return showPage(req, res, "commander", { error: error.message });
+    }
+    return res.redirect(303, req.url(`/p/${req.params.planet}/commander`));
+});
+
 order("rename", "overview", (tx, to, req) => renamePlanet(tx, { ...to, name: req.body?.name }));
 
 order(
@@ -347,12 +370,13 @@ app.post("/p/:planet/estimate", (req) => {
     const target = parseCoordinate(to);
     const chosen = Object.values(units).some((count) => count > 0);
     if (!target || !chosen || !(percent >= 10 && percent <= 100)) return "";
-    const { research } = player;
+    const { research, traits } = player;
     return spaceViews.Estimate({
         units,
         research,
-        fuel: fuelFor(planet, target, units, research, percent),
-        flightMs: flightTime(planet, target, units, research, percent, universe),
+        traits,
+        fuel: fuelFor(planet, target, units, research, percent, traits),
+        flightMs: flightTime(planet, target, units, research, percent, universe, traits),
     });
 });
 

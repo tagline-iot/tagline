@@ -1,0 +1,101 @@
+// Who a commander is: the choice of race and character, and the page that
+// shows them, with everyone else there is to meet.
+import { html, raw } from "tagline:html";
+import { csrfField } from "tagline:htmx";
+import { captainFace, CAPTAINS, CHARACTERS, faceTitle, RACES, TRAITS } from "../rules/people.js";
+import { Face, Panel } from "./parts.js";
+
+const signed = (amount) => `${amount > 0 ? "+" : "−"}${Math.abs(amount)}`;
+
+/** Good and bad traits, each marked. */
+export const Traits = (traits) =>
+    html`<span class="traits"
+        >${Object.entries(traits).map(
+            ([name, amount]) =>
+                html`<span class="${amount > 0 ? "up" : "down"}"
+                    >${signed(amount)}${name !== "spying" && "%"} ${TRAITS[name]}</span
+                > `,
+        )}</span
+    >`;
+
+const Choice = (field, id, checked, picture, { title, about, traits }) =>
+    html`<label class="choice">
+        <input type="radio" name="${field}" value="${id}" required ${checked && html`checked`} />
+        <span class="pictures">${picture}</span>
+        <span><b>${title}</b> <small>${about}</small> ${Traits(traits)}</span>
+    </label>`;
+
+/**
+ * The fields of a form that chooses race and character. The pictures of the
+ * characters follow the race that is chosen: all are there, and the style
+ * below shows those of one race.
+ */
+export function IdentityFields(req, { race = "terran", character = "engineer" } = {}) {
+    const races = Object.keys(RACES);
+    const style = races.map(
+        (id) => `form:has([name=race][value=${id}]:checked) .of-${id} { display: block }`,
+    );
+    return html`<style>
+            ${raw(style.join("\n"))}
+        </style>
+        <fieldset class="choices">
+            <legend>Race</legend>
+            ${races.map((id) =>
+                Choice("race", id, id === race, Face(req, `${id}-overseer`, 64), RACES[id]),
+            )}
+        </fieldset>
+        <fieldset class="choices">
+            <legend>Character</legend>
+            ${Object.keys(CHARACTERS).map((id) =>
+                Choice(
+                    "character",
+                    id,
+                    id === character,
+                    races.map(
+                        (one) =>
+                            html`<span class="of-${one}">${Face(req, `${one}-${id}`, 64)}</span>`,
+                    ),
+                    CHARACTERS[id],
+                ),
+            )}
+        </fieldset>`;
+}
+
+const Person = (req, face, { title, about, traits }) =>
+    html`<article class="card">
+        ${Face(req, face, 64)}
+        <h3>${title}</h3>
+        <p class="quiet">${about}</p>
+        ${Traits(traits)}
+    </article>`;
+
+export function CommanderPage(req, view) {
+    const { player } = view;
+    const me = player.race
+        ? html`<div class="planet">
+              ${Face(req, player.face, 128)}
+              <dl>
+                  <dt>Race and character</dt>
+                  <dd>${faceTitle(player.face)}</dd>
+                  <dt>Traits</dt>
+                  <dd>${Traits(player.traits)}</dd>
+              </dl>
+          </div>`
+        : html`<form method="post" action="${req.url(`/p/${view.id}/identity`)}">
+              ${csrfField(req)}
+              <p>Who are you? You can choose once.</p>
+              ${IdentityFields(req)}
+              <button class="main">This is me</button>
+          </form>`;
+    const all = (people, face) =>
+        html`<div class="cards">
+            ${Object.entries(people).map(([id, person]) => Person(req, face(id), person))}
+        </div>`;
+    return html`${Panel(player.name, me)}
+        <h2>Races</h2>
+        ${all(RACES, (id) => `${id}-overseer`)}
+        <h2>Characters</h2>
+        ${all(CHARACTERS, (id) => `${player.race ?? "terran"}-${id}`)}
+        <h2>Pirate captains</h2>
+        ${all(CAPTAINS, captainFace)}`;
+}

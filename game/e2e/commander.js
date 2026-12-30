@@ -10,10 +10,14 @@ export class Commander {
         this.events = [];
     }
 
-    static async register(server, name, { password = "correct horse" } = {}) {
+    static async register(
+        server,
+        name,
+        { password = "correct horse", race = "terran", character = "engineer" } = {},
+    ) {
         const commander = new Commander(server, name);
         await commander.open("/register");
-        const answer = await commander.post("/register", { name, password });
+        const answer = await commander.post("/register", { name, password, race, character });
         if (answer.status !== 303)
             throw new Error(`register ${name}: ${answer.status} ${answer.text}`);
         await commander.home();

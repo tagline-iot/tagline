@@ -3,6 +3,7 @@
 // players there are.
 import { db } from "tagline:data";
 import { publish } from "tagline:events";
+import { faceOf } from "../rules/people.js";
 import { score } from "../rules/score.js";
 import { WORLD_CHANNEL } from "../world/live.js";
 import { MISSIONS, PIRATES, PLANETS, PLAYERS, RANKINGS } from "../world/store.js";
@@ -32,7 +33,8 @@ export async function handler() {
     for await (const { id, data } of every(PLAYERS)) {
         if (id === PIRATES) continue;
         const points = score({ ...of(id), research: data.research });
-        players.push({ id, name: data.name, planets: of(id).planets.length, ...points });
+        const planets = of(id).planets.length;
+        players.push({ id, name: data.name, face: faceOf(data), planets, ...points });
     }
     players.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 

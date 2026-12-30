@@ -647,3 +647,84 @@ fieldset {
         grid-template: "head" "room" "rooms" "people" / minmax(0, 1fr);
     }
 }
+
+/* Faces, and the choice of one. */
+.face {
+    display: inline-block;
+    vertical-align: middle;
+    line-height: 0;
+}
+.people .face,
+td .face,
+header .face {
+    margin-right: 4px;
+}
+.card .face {
+    grid-row: span 3;
+}
+.traits {
+    display: block;
+}
+.traits span {
+    margin-right: 8px;
+    white-space: nowrap;
+}
+.traits .up {
+    color: var(--good);
+}
+.traits .down {
+    color: var(--alarm);
+}
+.gate:has(.register) {
+    max-width: 1000px;
+    margin: 4vh auto;
+}
+.gate .choice input {
+    width: auto;
+}
+.choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+}
+.choice {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 4px 10px;
+    align-content: start;
+    padding: 8px;
+    cursor: pointer;
+    border: 2px solid transparent;
+}
+.choice input {
+    position: absolute;
+    opacity: 0;
+}
+.choice:hover {
+    background: var(--panel);
+}
+.choice:has(:checked) {
+    border-color: var(--accent);
+}
+.choice:has(:focus-visible) {
+    outline: 2px solid var(--accent);
+}
+.choice b,
+.choice small {
+    display: block;
+}
+.pictures [class^="of-"] {
+    display: none;
+}
+.sides {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin: 10px 0;
+}
+.sides q {
+    flex-basis: 100%;
+    color: var(--quiet);
+}

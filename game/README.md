@@ -83,6 +83,32 @@ former owner's fleets that are away fly to their homeworld.
 
 A homeworld cannot be conquered. Pirates' planets can.
 
+## Races, characters and captains
+
+A new commander chooses a race and a character, once. Their traits add up, and
+the picture is drawn from both. The Commander page lists everyone with their
+numbers. Commanders from before there were races choose there, too.
+
+| Race | Good at | Bad at |
+| --- | --- | --- |
+| Terrans | A little of research, shipyard and cargo | |
+| Vorrak | Attack, hull | Research |
+| Zikk | Shipyard, flight speed | Hull, shields |
+| Sylith | Deuterium, crystal | Attack |
+| Quorl | Crystal, shields | Flight speed |
+| Axiom | Construction, energy | Deuterium |
+
+The characters are admiral, engineer, scientist, trader, scout and overseer.
+Computer players have races, too, and some speak like it.
+
+Pirate planets belong to captains: Redbeard Vox comes with fighters, Mother
+Static with guns, The Magpie with full stores and few guards, Captain Null
+with cruisers and Broodqueen Ixx with a swarm.
+
+All of them are data in [src/rules/people.js](src/rules/people.js). To add
+one, write an entry there, draw it in [tools/sprites.js](tools/sprites.js) and
+run `bun run sprites`.
+
 ## Computer players
 
 Some commanders are played by the computer and carry the mark **CPU**. They
@@ -116,7 +142,7 @@ wakes them.
 ## Layout
 
 ```text
-src/rules/     prices, times, production, combat, loyalty: pure functions
+src/rules/     prices, times, production, combat, loyalty, races: pure functions
 src/world/     what may happen, and the documents it changes
 src/views/     HTML
 src/web/       sessions, and loading what pages show

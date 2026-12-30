@@ -5,6 +5,8 @@ import { streamToken } from "tagline:events";
 import { parseCoordinate, showCoordinate } from "../rules/fleet.js";
 import { playerChannel } from "../world/live.js";
 import { Unread } from "./chat.js";
+import { IdentityFields } from "./commander.js";
+import { Face } from "./parts.js";
 
 export const PAGES = {
     overview: "Overview",
@@ -17,6 +19,7 @@ export const PAGES = {
     chat: "Chat",
     reports: "Reports",
     ranking: "Ranking",
+    commander: "Commander",
 };
 
 const document = (req, title, body, options = {}) =>
@@ -63,7 +66,16 @@ const Planets = (req, view) =>
 export const Main = (req, view, body, { notice, error } = {}) =>
     html`${Menu(req, view)} ${Planets(req, view)} ${view.hud}
     ${notice && html`<p class="notice" role="status">${notice}</p>`}
-    ${error && html`<p class="notice error" role="alert">${error}</p>`} ${body}`;
+    ${error && html`<p class="notice error" role="alert">${error}</p>`}
+    ${
+        !view.player.race &&
+        view.page !== "commander" &&
+        html`<p class="notice">
+            There are races now, and you may
+            ${PageLink(req.url(`/p/${view.id}/commander`), "choose yours")}.
+        </p>`
+    }
+    ${body}`;
 
 /** The whole document, with the player's stream connected around #main. */
 export const Shell = (req, view, main) => {
@@ -80,7 +92,9 @@ export const Shell = (req, view, main) => {
             <header>
                 <strong class="logo">STAR SETTLERS</strong>
                 <form method="post" action="${req.url("/logout")}">
-                    ${csrfField(req)} <span>${view.player.name}</span> <button>Sign out</button>
+                    ${csrfField(req)}
+                    ${PageLink(req.url(`/p/${view.id}/commander`), html`${Face(req, view.player.face)} ${view.player.name}`)}
+                    <button>Sign out</button>
                 </form>
             </header>
             <ol id="toasts" ${hx({ sseSwap: "toast", swap: "afterbegin" })}></ol>
@@ -97,13 +111,13 @@ export const Shell = (req, view, main) => {
     );
 };
 
-export const SignIn = (req, { name = "", error, mode = "login" } = {}) =>
+export const SignIn = (req, { name = "", error, mode = "login", race, character } = {}) =>
     document(
         req,
         mode === "login" ? "Sign in" : "New commander",
         html`<main class="gate">
             <h1 class="logo">STAR SETTLERS</h1>
-            <form class="panel" method="post" action="${req.url(`/${mode}`)}">
+            <form class="panel ${mode}" method="post" action="${req.url(`/${mode}`)}">
                 ${csrfField(req)}
                 <h2>${mode === "login" ? "Sign in" : "New commander"}</h2>
                 ${error && html`<p class="notice error" role="alert">${error}</p>`}
@@ -120,6 +134,7 @@ export const SignIn = (req, { name = "", error, mode = "login" } = {}) =>
                         autocomplete="${mode === "login" ? "current-password" : "new-password"}"
                         required
                 /></label>
+                ${mode === "register" && IdentityFields(req, { race, character })}
                 <button class="main">${mode === "login" ? "Sign in" : "Settle a planet"}</button>
                 ${
                     mode === "login"

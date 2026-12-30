@@ -141,14 +141,22 @@ export function sendFleet(tx, order) {
     const cargo = { ...resources(), ...order.cargo };
     if (Object.values(cargo).some((amount) => !Number.isSafeInteger(amount) || amount < 0))
         refuse("Cargo is counted in whole units.");
-    if (total(cargo) > cargoSpace(units, player.research))
+    if (total(cargo) > cargoSpace(units, player.research, player.traits))
         refuse("The cargo does not fit in these ships.");
-    const fuel = fuelFor(planet, target, units, player.research, percent);
+    const fuel = fuelFor(planet, target, units, player.research, percent, player.traits);
     const taken = add(cargo, resources(0, 0, fuel));
     if (!covers(planet.resources, taken))
         refuse(`Not enough resources: the flight burns ${fuel} deuterium.`);
 
-    const flightMs = flightTime(planet, target, units, player.research, percent, universe);
+    const flightMs = flightTime(
+        planet,
+        target,
+        units,
+        player.research,
+        percent,
+        universe,
+        player.traits,
+    );
     const missionId = randomUUID();
     const run = randomUUID();
     const mission = {
@@ -314,7 +322,8 @@ const ARRIVALS = {
         const { planet } = current;
         const owner = playerNow(tx, planet.ownerId, at);
         const probes = mission.units.espionage_probe;
-        const level = (who) => who?.research?.espionage_technology ?? 0;
+        const level = (who) =>
+            (who?.research?.espionage_technology ?? 0) + (who?.traits?.spying ?? 0);
         // More probes and better technology than the target's see more.
         const insight = probes + level(playerNow(tx, mission.ownerId, at)) - level(owner);
         report(tx, `${missionId}-arrived`, mission.ownerId, {
@@ -323,6 +332,7 @@ const ARRIVALS = {
             at,
             target: mission.to,
             owner: planet.ownerName,
+            face: planet.ownerFace ?? null,
             resources: planet.resources,
             loyalty: Math.floor(loyaltyAt(planet, universe, at)),
             units: insight >= 2 ? planet.units : null,
@@ -364,8 +374,10 @@ const ARRIVALS = {
     recycle(arrival) {
         const { tx, missionId, mission, at, player } = arrival;
         const field = read(tx, DEBRIS, mission.to);
-        const free = cargoSpace(mission.units, player.research) - total(mission.cargo);
-        const recyclers = capacityOf("recycler", player.research) * (mission.units.recycler ?? 0);
+        const free =
+            cargoSpace(mission.units, player.research, player.traits) - total(mission.cargo);
+        const recyclers =
+            capacityOf("recycler", player.research, player.traits) * (mission.units.recycler ?? 0);
         const taken = fill({ ...resources(), ...field }, Math.min(free, recyclers));
         if (field) {
             const left = subtract({ ...resources(), ...field }, taken);

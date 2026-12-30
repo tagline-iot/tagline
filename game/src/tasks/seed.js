@@ -7,6 +7,7 @@
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { planetId } from "../rules/fleet.js";
+import { captainFace, captainOf, CAPTAINS } from "../rules/people.js";
 import { between, randomFrom } from "../rules/random.js";
 import { haveBots, MOST_BOTS, settleBots } from "../world/bots.js";
 import { foundPlanet } from "../world/players.js";
@@ -49,17 +50,23 @@ export async function handler({ systems = 20, bots = null } = {}) {
             const random = randomFrom(`pirates-${system}`);
             const position = PLACES[between(random, 0, PLACES.length - 1)];
             const coordinate = { galaxy: 1, system, position };
-            if (read(tx, PLANETS, planetId(coordinate))) continue;
+            const captain = captainOf(randomFrom(`captain-${system}`));
+            const { title, base, hoard, garrison: guards } = CAPTAINS[captain];
+            const leader = { captain, ownerName: title, ownerFace: captainFace(captain) };
+            const there = read(tx, PLANETS, planetId(coordinate));
+            if (there) {
+                // From before pirates had captains; it keeps its guards.
+                if (there.ownerId === PIRATES && !there.captain)
+                    tx.db.update(PLANETS, planetId(coordinate), leader);
+                continue;
+            }
             // Stronger the further out.
             const strength = 1 + Math.floor(system / 4);
-            const garrison = {
-                rocket_launcher: strength * between(random, 2, 5),
-                light_fighter: strength * between(random, 1, 4),
-                ...(strength > 2 && { light_laser: strength * 2, cruiser: strength }),
-            };
+            const garrison = guards(strength, (from, to) => between(random, from, to));
             foundPlanet(tx, coordinate, pirates, {
-                name: `Hideout ${system}`,
-                resources: { metal: 5000, crystal: 3000, deuterium: 1000 },
+                ...leader,
+                name: `${base} ${system}`,
+                resources: { metal: 5000 * hoard, crystal: 3000 * hoard, deuterium: 1000 * hoard },
                 buildings: {
                     metal_mine: 5 + strength,
                     crystal_mine: 4 + strength,

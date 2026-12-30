@@ -5,6 +5,7 @@ import { costOf, missing, researchTime } from "../rules/build.js";
 import { GALAXIES, planetId, SYSTEMS } from "../rules/fleet.js";
 import { survey } from "../rules/galaxy.js";
 import { objectOf } from "../rules/objects.js";
+import { CHARACTERS, faceOf, RACES, traitsOf } from "../rules/people.js";
 import { covers, subtract } from "../rules/resources.js";
 import { randomFrom } from "../rules/random.js";
 import { tell } from "./live.js";
@@ -21,15 +22,18 @@ export function playerIdOf(name) {
     return NAME.test(text) ? text.toLowerCase() : null;
 }
 
-/** The player with a finished research applied, not saved; `finished` names it. */
+/**
+ * The player with a finished research applied, not saved; `finished` names it.
+ * `traits` and `face` follow from race and character.
+ */
 export function playerNow(tx, id, now) {
     const stored = read(tx, PLAYERS, id);
     if (!stored) return null;
+    const player = { id, ...stored, traits: traitsOf(stored), face: faceOf(stored) };
     const { researching } = stored;
-    if (!researching || researching.finishesAt > now) return { id, ...stored };
+    if (!researching || researching.finishesAt > now) return player;
     return {
-        id,
-        ...stored,
+        ...player,
         research: { ...stored.research, [researching.tech]: researching.level },
         researching: null,
         finished: researching,
@@ -57,6 +61,7 @@ export function foundPlanet(
     tx.db.create(PLANETS, id, {
         ownerId: owner.id,
         ownerName: owner.name,
+        ownerFace: owner.face ?? null,
         ...coordinate,
         name,
         home,
@@ -95,14 +100,20 @@ function findHome(tx) {
     }
 }
 
+function checkIdentity(race, character) {
+    if (!Object.hasOwn(RACES, race)) refuse("Choose one of the races.");
+    if (!Object.hasOwn(CHARACTERS, character)) refuse("Choose one of the characters.");
+}
+
 /** Creates the account, the player and the home planet. */
-export function register(tx, { name, hash, universe, now }) {
+export function register(tx, { name, hash, race, character, universe, now }) {
     const id = playerIdOf(name);
     if (!id) refuse("A name has 3 to 20 letters, digits, - or _, and starts with a letter.");
     // Pirates and computer players have no account, but a name.
     if (id === PIRATES || read(tx, ACCOUNTS, id) || read(tx, PLAYERS, id))
         refuse("That name is taken.");
-    const player = { id, name: String(name).trim() };
+    checkIdentity(race, character);
+    const player = { id, name: String(name).trim(), race, character };
     tx.db.create(ACCOUNTS, id, { hash });
     const home = createPlayer(tx, player, { universe, now });
     report(tx, `${id}-welcome`, id, {
@@ -115,11 +126,12 @@ export function register(tx, { name, hash, universe, now }) {
 }
 
 /** The player and the home planet; returns the planet's id. */
-export function createPlayer(tx, { id, name }, { universe, now, bot = false }) {
+export function createPlayer(tx, player, { universe, now, bot = false }) {
+    const { id, name, race, character } = player;
     const home = foundPlanet(
         tx,
         findHome(tx),
-        { id, name },
+        { id, name, face: faceOf(player) },
         {
             name: "Homeworld",
             home: true,
@@ -129,6 +141,8 @@ export function createPlayer(tx, { id, name }, { universe, now, bot = false }) {
     );
     tx.db.create(PLAYERS, id, {
         name,
+        race,
+        character,
         home,
         planets: [home],
         research: {},
@@ -140,6 +154,22 @@ export function createPlayer(tx, { id, name }, { universe, now, bot = false }) {
     });
     chart(tx, home, read(tx, PLANETS, home));
     return home;
+}
+
+/**
+ * Gives a race and a character to a player from before there were any. Once:
+ * whoever has them keeps them.
+ */
+export function chooseIdentity(tx, { player, race, character, universe, now }) {
+    if (player.race) refuse("You have chosen already.");
+    checkIdentity(race, character);
+    // What was produced until now was produced without the traits.
+    for (const id of player.planets) {
+        const current = planetNow(tx, id, universe, now);
+        const planet = { ...current.planet, ownerFace: faceOf({ race, character }) };
+        savePlanet(tx, id, planet, current.events);
+    }
+    updatePlayer(tx, player.id, { race, character });
 }
 
 /** Starts a research in the laboratory of one planet, which pays for it. */
@@ -155,7 +185,8 @@ export function orderResearch(tx, { planetId: from, player, tech, universe, now 
     const cost = costOf(tech, level);
     if (!covers(planet.resources, cost))
         refuse(`Not enough resources for ${objectOf(tech).title} level ${level}.`);
-    const finishesAt = now + researchTime(tech, level, planet.buildings.research_lab, universe);
+    const finishesAt =
+        now + researchTime(tech, level, planet.buildings.research_lab, universe, player.traits);
     savePlanet(tx, from, { ...planet, resources: subtract(planet.resources, cost) }, events);
     followResearch(tx, player.id, { tech, level, startedAt: now, finishesAt });
 }

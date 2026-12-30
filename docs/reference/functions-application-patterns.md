@@ -612,7 +612,7 @@ platform, with tests:
   starts one on a free port and in a new directory and deploys to it;
   [e2e/commander.js](../../game/e2e/commander.js) is a browser without a
   screen: cookies, CSRF token, htmx requests and the stream.
-  `make tagline-game-e2e` runs eight files side by side.
+  `make tagline-game-e2e` runs nine files side by side.
 - **Some pages in a real browser.** [e2e/browser.test.js](../../game/e2e/browser.test.js)
   drives Firefox without a window through
   [e2e/browser.js](../../game/e2e/browser.js), which needs no package. It opens

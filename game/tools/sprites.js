@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { DEFENSES, RESEARCH, SHIPS } from "../src/rules/objects.js";
+import { CAPTAINS, CHARACTERS, RACES } from "../src/rules/people.js";
 import { randomFrom } from "../src/rules/random.js";
 
 const OUT = new URL("../assets/sprites/", import.meta.url);
@@ -319,7 +320,259 @@ function research(id, index) {
     canvas.save(id);
 }
 
+// --- Faces: a head of the race, in what the character wears ------------------------------
+
+/** Two eyes, at the same place in every face so that glasses and visors fit. */
+function eyes(c, white, pupil) {
+    for (const x of [11, 18]) {
+        c.rect(x, 14, 3, 2, white);
+        c.rect(x + 1, 14, 1, 2, pupil);
+    }
+}
+
+function ball(c, x, y, r, color) {
+    c.disc(x, y, r, shade(color, 0.7));
+    c.disc(x - 1, y - 1, r - 1, color);
+}
+
+const HEADS = {
+    terran: (c, skin = "#d9a27a", hair = "#5b3a26") => {
+        c.rect(13, 21, 6, 5, shade(skin, 0.75));
+        ball(c, 16, 14.5, 7.5, skin);
+        c.rect(9, 7, 14, 4, hair);
+        c.rect(8, 9, 2, 6, hair);
+        c.rect(22, 9, 2, 6, hair);
+        eyes(c, "#ffffff", "#2a4a7a");
+        c.rect(15, 16, 2, 2, shade(skin, 0.75));
+        c.rect(13, 20, 6, 1, "#8a4a3a");
+    },
+    vorrak: (c, skin = "#5f9a45") => {
+        c.rect(12, 20, 8, 6, shade(skin, 0.7));
+        ball(c, 16, 13, 7.5, skin);
+        c.block(10, 16, 12, 6, skin);
+        for (const x of [10, 13, 16, 19])
+            c.rect(x, 3 + Math.round(Math.abs(x - 14.5) / 3), 2, 4, "#c9582f");
+        eyes(c, "#ffd34d", "#7a1010");
+        c.rect(12, 17, 1, 1, "#22381a");
+        c.rect(19, 17, 1, 1, "#22381a");
+        c.rect(10, 19, 12, 1, "#22381a");
+        for (const x of [11, 14, 17, 20]) c.rect(x, 20, 1, 2, "#f4f0dc");
+    },
+    zikk: (c, skin = "#c07a2c") => {
+        c.rect(14, 21, 4, 5, shade(skin, 0.6));
+        for (let y = 0; y < 14; y += 1) {
+            const half = Math.round(8 - y * 0.42);
+            c.rect(16 - half, 8 + y, half * 2, 1, shade(skin, y % 4 === 3 ? 0.75 : 1));
+        }
+        for (const [x, way] of [
+            [12, -1],
+            [19, 1],
+        ])
+            for (let n = 0; n < 6; n += 1) c.set(x + Math.round((way * n) / 2), 7 - n, "#3a220c");
+        c.disc(11, 13.5, 3.2, "#7a1f3d");
+        c.disc(20, 13.5, 3.2, "#7a1f3d");
+        c.rect(10, 12, 1, 1, "#ff9fc0");
+        c.rect(19, 12, 1, 1, "#ff9fc0");
+        c.rect(13, 21, 2, 3, "#3a220c");
+        c.rect(17, 21, 2, 3, "#3a220c");
+    },
+    sylith: (c, skin = "#8fcf8a", petals = "#e87fb0") => {
+        c.rect(14, 20, 4, 6, "#4a7d3f");
+        for (let n = 0; n < 9; n += 1) {
+            const angle = Math.PI * (1 + n / 8);
+            const [x, y] = [16 + Math.cos(angle) * 9, 13 + Math.sin(angle) * 8];
+            c.disc(x, y, 2.6, n % 2 ? petals : shade(petals, 0.8));
+        }
+        ball(c, 16, 14, 7, skin);
+        eyes(c, "#103018", "#c8ffd0");
+        c.rect(14, 19, 4, 1, "#3f6b38");
+    },
+    quorl: (c, skin = "#58b8dc") => {
+        const tones = [1.35, 1.1, 0.85, 0.65];
+        for (let y = 4; y < 26; y += 1) {
+            const half = Math.round(y < 14 ? 2 + (y - 4) * 0.65 : 8.5 - (y - 14) * 0.45);
+            for (let x = -half; x < half; x += 1) {
+                const facet = (x < 0 ? 0 : 2) + ((y + Math.abs(x)) % 9 < 4 ? 0 : 1);
+                c.set(16 + x, y, shade(skin, tones[facet]));
+            }
+        }
+        c.rect(11, 14, 3, 2, "#ffffff");
+        c.rect(18, 14, 3, 2, "#ffffff");
+        c.rect(15, 19, 2, 1, "#e8fbff");
+    },
+    axiom: (c, skin = "#93a0b8") => {
+        c.rect(14, 21, 4, 5, DARK);
+        c.rect(15, 2, 2, 5, STEEL);
+        c.rect(14, 1, 4, 2, "#ff5a5a");
+        c.block(8, 6, 16, 16, skin);
+        c.block(6, 11, 2, 6, DARK);
+        c.block(24, 11, 2, 6, DARK);
+        c.rect(10, 13, 12, 4, "#161c2e");
+        c.rect(11, 14, 3, 2, "#ff5a5a");
+        c.rect(18, 14, 3, 2, "#ff5a5a");
+        for (let x = 11; x < 21; x += 2) c.rect(x, 19, 1, 2, "#161c2e");
+    },
+};
+
+const COATS = {
+    admiral: ["#2b3f8c", "#1b2140"],
+    engineer: ["#c9641f", "#33231a"],
+    scientist: ["#dfe6f0", "#1d3440"],
+    trader: ["#7a2f5e", "#2e1c33"],
+    scout: ["#3f6b4a", "#16302a"],
+    overseer: ["#6b5a2f", "#2b2718"],
+};
+
+/** What a character wears over the head. */
+const GEAR = {
+    admiral: (c) => {
+        c.block(8, 3, 16, 5, "#2b3f8c");
+        c.rect(7, 8, 18, 2, "#141a33");
+        c.rect(14, 4, 4, 3, GLOW);
+        c.rect(6, 26, 5, 2, GLOW);
+        c.rect(21, 26, 5, 2, GLOW);
+    },
+    engineer: (c) => {
+        for (let y = 2; y < 9; y += 1) {
+            const half = Math.round(Math.sqrt(64 - (9 - y) ** 2));
+            c.rect(16 - half, y, half * 2, 1, y < 5 ? "#ffd566" : "#ffc233");
+        }
+        c.rect(6, 9, 20, 2, "#d99a1a");
+        c.rect(15, 2, 2, 7, "#fff0b0");
+    },
+    scientist: (c) => {
+        for (const x of [9, 17]) {
+            c.rect(x, 12, 6, 1, "#e8eef8");
+            c.rect(x, 17, 6, 1, "#e8eef8");
+            c.rect(x, 12, 1, 6, "#e8eef8");
+            c.rect(x + 5, 12, 1, 6, "#e8eef8");
+        }
+        c.rect(15, 14, 2, 1, "#e8eef8");
+    },
+    trader: (c) => {
+        c.block(10, 1, 12, 6, "#5a2146");
+        c.rect(5, 7, 22, 2, "#3c1530");
+        c.rect(10, 5, 12, 2, GLOW);
+        for (const [x, y] of [
+            [11, 25],
+            [13, 27],
+            [16, 28],
+            [18, 27],
+            [20, 25],
+        ])
+            c.rect(x, y, 2, 2, GLOW);
+    },
+    scout: (c) => {
+        c.block(7, 12, 18, 5, "#3fd0c0");
+        c.rect(9, 13, 6, 1, "#e0fffa");
+        c.rect(5, 13, 2, 3, DARK);
+        c.rect(25, 13, 2, 3, DARK);
+    },
+    overseer: (c) => {
+        c.rect(5, 12, 3, 6, "#2b2f3d");
+        c.rect(24, 12, 3, 6, "#2b2f3d");
+        c.rect(6, 4, 20, 2, "#2b2f3d");
+        c.rect(5, 5, 2, 8, "#2b2f3d");
+        c.rect(25, 5, 2, 8, "#2b2f3d");
+        c.rect(7, 19, 5, 1, "#2b2f3d");
+        c.rect(12, 19, 2, 2, "#ff5a5a");
+    },
+};
+
+const FRAME = "#0b1020";
+
+/** A framed picture: the background, the shoulders, then what `draw` adds. */
+function portrait(name, [coat, back], draw) {
+    const canvas = new Canvas(32);
+    for (let y = 0; y < 32; y += 1)
+        for (let x = 0; x < 32; x += 1)
+            canvas.set(x, y, shade(back, 1.5 - y / 40 + (DITHER[(y % 4) * 4 + (x % 4)] - 8) / 60));
+    canvas.disc(16, 34, 12, shade(coat, 0.75));
+    canvas.disc(15, 34, 11, coat);
+    draw(canvas);
+    for (let n = 0; n < 32; n += 1)
+        for (const [x, y] of [
+            [n, 0],
+            [n, 31],
+            [0, n],
+            [31, n],
+        ])
+            canvas.set(x, y, FRAME);
+    canvas.save(`face-${name}`);
+}
+
+const PIRATE_COATS = {
+    vox: ["#5a1d1d", "#2e1410"],
+    static: ["#3a3f5c", "#10263a"],
+    magpie: ["#20222e", "#3d3a14"],
+    null: ["#15171f", "#0d1f17"],
+    ixx: ["#4a1f5e", "#2a0f2e"],
+};
+const PIRATE_HEADS = {
+    vox: (c) => {
+        HEADS.terran(c, "#c98a64", "#b5361c");
+        c.disc(16, 21, 6, "#b5361c");
+        c.rect(13, 18, 6, 1, "#5b1a10");
+        c.rect(9, 11, 15, 1, "#111111");
+        c.rect(17, 12, 5, 5, "#111111");
+        c.rect(23, 17, 2, 2, GLOW);
+    },
+    static: (c) => {
+        HEADS.terran(c, "#c9b0a0", "#dfe6f0");
+        for (const [x, y] of [
+            [5, 6],
+            [8, 3],
+            [13, 2],
+            [18, 2],
+            [23, 3],
+            [26, 6],
+        ])
+            c.disc(x, y + 3, 2.6, "#dfe6f0");
+        c.rect(5, 12, 4, 7, "#ff9b3d");
+        c.rect(23, 12, 4, 7, "#ff9b3d");
+        for (const [x, y] of [
+            [3, 4],
+            [28, 4],
+            [2, 9],
+            [29, 9],
+        ])
+            c.rect(x, y, 1, 3, "#8ff0ff");
+    },
+    magpie: (c) => {
+        ball(c, 16, 13, 8, "#2b2f45");
+        c.disc(16, 19, 5, "#e8eef8");
+        eyes(c, "#ffffff", "#111111");
+        for (let n = 0; n < 6; n += 1) c.rect(13 + Math.floor(n / 2), 17 + n, 6 - n, 1, GLOW);
+        c.rect(12, 3, 2, 4, "#4a5178");
+        c.rect(16, 2, 2, 4, "#4a5178");
+        c.rect(12, 27, 8, 2, GLOW);
+        c.rect(15, 28, 2, 2, "#ff5a8a");
+    },
+    null: (c) => {
+        c.disc(16, 14, 11, "#262a38");
+        c.rect(5, 14, 22, 14, "#262a38");
+        c.disc(16, 15, 7.5, "#05070b");
+        c.rect(9, 15, 14, 9, "#05070b");
+        c.rect(11, 14, 3, 2, "#57e39b");
+        c.rect(18, 14, 3, 2, "#57e39b");
+    },
+    ixx: (c) => {
+        HEADS.zikk(c, "#9a4fc0");
+        c.rect(10, 5, 12, 3, GLOW);
+        for (const x of [10, 15, 20]) c.rect(x, 2, 2, 4, GLOW);
+        c.rect(15, 5, 2, 2, "#ff5a5a");
+    },
+};
+
 mkdirSync(OUT, { recursive: true });
+for (const race of Object.keys(RACES))
+    for (const character of Object.keys(CHARACTERS))
+        portrait(`${race}-${character}`, COATS[character], (canvas) => {
+            HEADS[race](canvas);
+            GEAR[character](canvas);
+        });
+for (const captain of Object.keys(CAPTAINS))
+    portrait(`captain-${captain}`, PIRATE_COATS[captain], PIRATE_HEADS[captain]);
 Object.keys(PLANETS).forEach(planet);
 for (const [id, draw] of Object.entries(BUILDINGS)) {
     const canvas = new Canvas(24);

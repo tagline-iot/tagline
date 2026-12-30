@@ -32,6 +32,16 @@ test("they come online, are marked, and build by themselves", async () => {
     assert.match((await ann.get(table)).text, /class="cpu"/);
 });
 
+test("one from before there were races gets its own", async () => {
+    const { race, character } = await document("game_players", "oldboris");
+    await world.server.patch("game_players", "oldboris", { race: null, character: null });
+    await until(async () => (await document("game_players", "oldboris")).race === race, {
+        seconds: 30,
+        what: "a race",
+    });
+    assert.equal((await document("game_players", "oldboris")).character, character);
+});
+
 test("nobody can sign in or sign up as one", async () => {
     const thief = new Commander(world.server, "LunaTide");
     await thief.open("/register");

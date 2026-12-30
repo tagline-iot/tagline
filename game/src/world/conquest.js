@@ -57,6 +57,8 @@ export function handOver(tx, { mission, planet, survivors, now }) {
         ...planet,
         ownerId: winner.id,
         ownerName: winner.name,
+        ownerFace: winner.face,
+        captain: null,
         loyalty: { value: NEW_LOYALTY, at: now },
         units: join(planet.units, without(survivors, { governor_ship: 1 })),
         resources: add(planet.resources, mission.cargo),
