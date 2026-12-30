@@ -12,6 +12,7 @@
 //   game_presence/<player id>    when a commander came or left last
 //   game_messages/<uuid>         a chat message
 //   game_chats/<player id>       a player's conversations and unread messages
+//   game_bots/<player id>        what a computer player has in mind
 //   game_rankings/current        the leaderboard, written by its cron job
 //
 // Everything that changes the world runs in a transaction, and takes the
@@ -28,6 +29,7 @@ export const REPORTS = "game_reports";
 export const PRESENCE = "game_presence";
 export const MESSAGES = "game_messages";
 export const CHATS = "game_chats";
+export const BOTS = "game_bots";
 export const RANKINGS = "game_rankings";
 
 /** The owner of planets that no player holds. */
@@ -42,6 +44,8 @@ const DEFAULTS = {
     startResources: { metal: 500, crystal: 500, deuterium: 0 },
     debrisHours: 72,
     reportDays: 7,
+    // Multiplies the pauses of computer players; tests make them short.
+    botPace: 1,
 };
 
 export const read = (tx, collection, id) => tx.db.get(collection, id)?.data ?? null;

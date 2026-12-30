@@ -395,6 +395,13 @@ fieldset {
 .status i.online {
     background: var(--good);
 }
+.cpu {
+    margin: 0 4px;
+    padding: 0 4px;
+    font-size: 14px;
+    color: var(--quiet);
+    border: 1px solid var(--edge-light);
+}
 .badge {
     padding: 2px 7px;
     font-weight: normal;

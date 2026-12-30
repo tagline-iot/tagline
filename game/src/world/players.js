@@ -99,26 +99,12 @@ function findHome(tx) {
 export function register(tx, { name, hash, universe, now }) {
     const id = playerIdOf(name);
     if (!id) refuse("A name has 3 to 20 letters, digits, - or _, and starts with a letter.");
-    if (id === PIRATES || read(tx, ACCOUNTS, id)) refuse("That name is taken.");
+    // Pirates and computer players have no account, but a name.
+    if (id === PIRATES || read(tx, ACCOUNTS, id) || read(tx, PLAYERS, id))
+        refuse("That name is taken.");
     const player = { id, name: String(name).trim() };
     tx.db.create(ACCOUNTS, id, { hash });
-    const home = foundPlanet(tx, findHome(tx), player, {
-        name: "Homeworld",
-        home: true,
-        resources: universe.startResources,
-        now,
-    });
-    tx.db.create(PLAYERS, id, {
-        name: player.name,
-        home,
-        planets: [home],
-        research: {},
-        researching: null,
-        fleets: 0,
-        dueAt: 0,
-        createdAt: now,
-    });
-    chart(tx, home, read(tx, PLANETS, home));
+    const home = createPlayer(tx, player, { universe, now });
     report(tx, `${id}-welcome`, id, {
         kind: "welcome",
         title: `Welcome, commander ${player.name}`,
@@ -126,6 +112,34 @@ export function register(tx, { name, hash, universe, now }) {
         planetId: home,
     });
     return { ...player, home };
+}
+
+/** The player and the home planet; returns the planet's id. */
+export function createPlayer(tx, { id, name }, { universe, now, bot = false }) {
+    const home = foundPlanet(
+        tx,
+        findHome(tx),
+        { id, name },
+        {
+            name: "Homeworld",
+            home: true,
+            resources: universe.startResources,
+            now,
+        },
+    );
+    tx.db.create(PLAYERS, id, {
+        name,
+        home,
+        planets: [home],
+        research: {},
+        researching: null,
+        fleets: 0,
+        dueAt: 0,
+        createdAt: now,
+        ...(bot && { bot }),
+    });
+    chart(tx, home, read(tx, PLANETS, home));
+    return home;
 }
 
 /** Starts a research in the laboratory of one planet, which pays for it. */

@@ -2,12 +2,15 @@
 # Deploys Star Settlers to a tenant of a running tagline server.
 #
 #   export TAGLINE_URL=http://127.0.0.1:9080 TAGLINE_ADMIN_USER=admin TAGLINE_ADMIN_PASS=admin
-#   game/deploy.sh [--tenant <t>] [--speed <n>] [--pirates <systems>] [--round-ms <n>]
+#   game/deploy.sh [--tenant <t>] [--speed <n>] [--pirates <systems>] [--bots <n>] [--round-ms <n>]
 #
 # --speed (default 100) is how much faster than real time the universe runs:
 # buildings, research, production and flights. It is kept in the document
 # game_settings/universe, so running this again with another speed changes a
 # running universe; without --speed an existing universe keeps its settings.
+#
+# --bots (0 to 12) is how many computer players take part: 6 in a new universe,
+# and as many as before in an existing one.
 #
 # Running it again deploys new versions of what changed and keeps the world.
 set -euo pipefail
@@ -17,14 +20,15 @@ fn=${TAGLINE_FN:-$here/../functions/zig-out/bin/tagline-fn}
 export TAGLINE_URL=${TAGLINE_URL:-http://127.0.0.1:9080}
 export TAGLINE_ADMIN_USER=${TAGLINE_ADMIN_USER:-admin}
 export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
-tenant=game speed='' pirates=20 round_ms=2000
+tenant=game speed='' pirates=20 round_ms=2000 bots=null
 
 while (($#)); do
     case "$1" in
-    -h | --help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --tenant) tenant=${2:?--tenant needs a value}; shift 2 ;;
     --speed) speed=${2:?--speed needs a value}; shift 2 ;;
     --pirates) pirates=${2:?--pirates needs a value}; shift 2 ;;
+    --bots) bots=${2:?--bots needs a value}; shift 2 ;;
     --round-ms) round_ms=${2:?--round-ms needs a value}; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
@@ -107,7 +111,7 @@ starts=(--workflow game-queue --workflow game-return --workflow game-mission)
 step "Web app, trigger and jobs"
 quiet "$fn" deploy "$tenant" game "$here/src/app.js" --request --public "${world[@]}" "${starts[@]}" \
     --documents game_accounts=rw --documents game_settings=rw --documents game_rankings=r \
-    --documents game_messages=rw --documents game_chats=rw --documents game_presence=r \
+    --documents game_messages=rw --documents game_chats=rw --documents game_presence=r --documents game_bots=r \
     --publish stream:world --secret game-session-key --secret game-csrf \
     --cpu-ms 300 --memory-mb 32 --concurrency 16 --description "Star Settlers: the web app"
 quiet "$fn" deploy "$tenant" game-notify "$here/src/tasks/notify.js" --on game_reports:create \
@@ -125,10 +129,15 @@ quiet "$fn" worker deploy "$tenant" game-leaderboard "$here/src/tasks/leaderboar
     --memory-mb 128 --description "Counts points and writes the ranking"
 quiet "$fn" deploy "$tenant" game-seed "$here/src/tasks/seed.js" --http --cpu-ms 2000 \
     --documents game_players=rw --documents game_planets=rw --documents game_settings=rw \
-    --documents game_map=rw --memory-mb 64 \
-    --description "Founds the pirates' planets"
+    --documents game_map=rw --documents game_bots=rw --documents game_presence=rw --memory-mb 64 \
+    --publish stream:world --description "Founds pirates and computer players"
+quiet "$fn" deploy "$tenant" game-bots "$here/src/tasks/bots.js" --every 5 --documents game_settings=r \
+    "${world[@]}" "${starts[@]}" --documents game_messages=rw --documents game_chats=rw \
+    --documents game_presence=rw --documents game_rankings=r --documents game_bots=rw \
+    --publish stream:world --cpu-ms 3000 --timeout-ms 20000 --memory-mb 64 --concurrency 1 \
+    --description "Computer players take their turns"
 
-step "Pirates"
-"$fn" invoke "$tenant" game-seed "{\"systems\": $pirates}"
+step "Pirates and computer players"
+"$fn" invoke "$tenant" game-seed "{\"systems\": $pirates, \"bots\": $bots}"
 
 printf '\nOpen %s/fn/%s/game/\n' "$TAGLINE_URL" "$tenant"

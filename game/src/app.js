@@ -46,7 +46,7 @@ import { tell } from "./world/live.js";
 import { recallFleet, sendFleet } from "./world/missions.js";
 import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
 import { orderResearch, playerNow, register } from "./world/players.js";
-import { onlineNow } from "./world/presence.js";
+import { whoIsThere } from "./world/presence.js";
 import { Refusal, universeOf } from "./world/store.js";
 
 const app = new Router();
@@ -132,7 +132,7 @@ const CONTENT = {
 };
 
 async function loadPoints() {
-    return { ranking: await loadRanking(), online: onlineNow() };
+    return { ranking: await loadRanking(), ...(await whoIsThere()) };
 }
 
 async function loadChat(view) {

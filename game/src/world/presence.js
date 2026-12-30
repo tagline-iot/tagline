@@ -7,21 +7,31 @@
 // Changes are pushed to the `world` channel as events named "status-<player
 // id>" with the new mark as HTML, so that a page changes the marks it shows
 // without asking the server.
+import { db } from "tagline:data";
 import { streamSubscribers } from "tagline:events";
 import { start } from "tagline:workflow";
 import { playerChannel, tellWorld } from "./live.js";
-import { PLAYERS, PRESENCE, read } from "./store.js";
+import { BOTS, PLAYERS, PRESENCE, read } from "./store.js";
 
 // Someone who was away longer has left the lists of open pages.
 const AWAY_MS = 10 * 60_000;
 
-/** The ids of all commanders who are online. */
-export const onlineNow = () =>
+/** The ids of the people who are online. */
+export const onlinePeople = () =>
     new Set(
         Object.keys(streamSubscribers(playerChannel("*"))).map((channel) =>
             channel.slice(playerChannel("").length),
         ),
     );
+
+/**
+ * `{ online, bots }`, both sets of ids, for the marks of commanders. Computer
+ * players have no page open; world/bots.js notes which of them are playing.
+ */
+export async function whoIsThere() {
+    const bots = (await db.get(BOTS, "all"))?.data ?? { ids: [], online: [] };
+    return { online: new Set([...onlinePeople(), ...bots.online]), bots: new Set(bots.ids) };
+}
 
 export function isOnline(id) {
     const channel = playerChannel(id);

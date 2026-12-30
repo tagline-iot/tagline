@@ -38,6 +38,7 @@ private window, find the first one under Galaxy, and attack.
 | `--tenant` | `game` | The tenant to deploy to |
 | `--speed` | 100 | How much faster than real time the universe runs |
 | `--pirates` | 20 | Systems with a planet of pirates |
+| `--bots` | 6 in a new universe, then unchanged | Computer players, 0 to 12 |
 | `--round-ms` | 2000 | Pause between the rounds of a battle; set together with `--speed` |
 
 Running it again deploys what changed and keeps the world.
@@ -81,6 +82,28 @@ being built is lost. It starts with a loyalty of 50 to you, so defend it. The
 former owner's fleets that are away fly to their homeworld.
 
 A homeworld cannot be conquered. Pirates' planets can.
+
+## Computer players
+
+Some commanders are played by the computer and carry the mark **CPU**. They
+play by your rules: they pay the same prices, wait the same times and give
+their orders through the same functions. They know only what their own pages
+would show, so they send probes before they attack.
+
+- They come online for some minutes, do one thing at a time with pauses in
+  between, and leave again.
+- Each has a character: miner, raider, warlord or turtle.
+- Write to one and it answers. It may agree to a truce of two hours if you ask
+  for peace, and it says that it is a computer player when asked.
+- Attack one and it remembers you for an hour.
+- They leave you alone while you are offline or a beginner (fewer than 30
+  points, or fewer than 30% of theirs), and for 15 minutes after any of them
+  has raided you. If you attacked first, only being offline or a beginner
+  protects you, and the pause is 5 minutes.
+- They do not conquer planets.
+
+`--bots 0` sends them all to sleep. Their planets stay, and a later `--bots`
+wakes them.
 
 ## Test and measure it
 

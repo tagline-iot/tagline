@@ -6,7 +6,7 @@ import { conversationsOf, markRead, roomOf, unreadOf } from "../world/chat.js";
 import { MAP_IDS } from "../world/map.js";
 import { planetNow } from "../world/planets.js";
 import { playerNow } from "../world/players.js";
-import { onlineNow } from "../world/presence.js";
+import { whoIsThere } from "../world/presence.js";
 import {
     BATTLES,
     DEBRIS,
@@ -68,7 +68,7 @@ function systemOf({ id, query }) {
 export async function loadSystem(view) {
     const { galaxy, system } = systemOf(view);
     const places = await loadPlaces(everyPosition(galaxy, system));
-    return { galaxy, system, places, online: onlineNow() };
+    return { galaxy, system, places, ...(await whoIsThere()) };
 }
 
 async function loadPlaces(coordinates) {
@@ -88,7 +88,7 @@ export async function loadPlace({ query }) {
     const coordinate = parseCoordinate(query.at);
     if (!coordinate) throw new HttpError(404, "no such place");
     const [place] = await loadPlaces([coordinate]);
-    return { place, online: onlineNow() };
+    return { place, ...(await whoIsThere()) };
 }
 
 /** Every planet there is, with what the map shows of it. */
@@ -151,7 +151,7 @@ export const loadConversations = (view) => ({
 /** Those who were here last, and who of them is now. */
 export async function loadCommanders() {
     const { docs } = await db.query(PRESENCE, { orderBy: ["seenAt", "desc"], limit: 50 });
-    return { commanders: docs, online: onlineNow() };
+    return { commanders: docs, ...(await whoIsThere()) };
 }
 
 export const loadRanking = async () => (await db.get(RANKINGS, "current"))?.data ?? null;

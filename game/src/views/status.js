@@ -12,8 +12,8 @@ export const StatusMark = (online) => {
 /** The mark of a player; it has to be inside World(). */
 export const Status = (view, id) =>
     html`<span class="status" ${hx({ sseSwap: statusEvent(id), target: "this", swap: "innerHTML" })}
-        >${StatusMark(id === view.player.id || view.online.has(id))}</span
-    >`;
+            >${StatusMark(id === view.player.id || view.online.has(id))}</span
+        >${view.bots.has(id) && html`<small class="cpu" title="Computer player">CPU</small>`}`;
 
 /**
  * What follows the `world` channel: only the pages that show something of it,

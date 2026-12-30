@@ -10,9 +10,9 @@ setDefaultTimeout(100_000);
 export const world = { server: null };
 
 /** Starts the file's server before its tests and stops it after them. */
-export function useServer({ speed = 5000, env } = {}) {
+export function useServer({ speed = 5000, env, deploy: more = [] } = {}) {
     beforeAll(async () => {
-        const deploy = ["--speed", String(speed), "--round-ms", "200", "--pirates", "8"];
+        const deploy = ["--speed", String(speed), "--round-ms", "200", "--pirates", "8", ...more];
         world.server = await Server.start({ deploy, env });
     });
     afterAll(() => world.server?.stop());

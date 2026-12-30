@@ -2,13 +2,16 @@
 // calling it again adds only what is missing. It also draws the map anew.
 //
 //   { "systems": 20 }   systems 1 to 20 of galaxy 1 get a pirate planet each
+//   { "bots": 6 }       so many computer players take part; without it, 6 in
+//                       a world that has none yet, and otherwise no change
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { planetId } from "../rules/fleet.js";
 import { between, randomFrom } from "../rules/random.js";
+import { haveBots, MOST_BOTS, settleBots } from "../world/bots.js";
 import { foundPlanet } from "../world/players.js";
 import { rebuildMap } from "../world/map.js";
-import { PIRATES, PLANETS, PLAYERS, read } from "../world/store.js";
+import { PIRATES, PLANETS, PLAYERS, read, universeOf } from "../world/store.js";
 
 const PLACES = [3, 7, 11, 12, 13];
 
@@ -23,9 +26,11 @@ async function everyPlanet() {
     return docs;
 }
 
-export async function handler({ systems = 20 } = {}) {
+export async function handler({ systems = 20, bots = null } = {}) {
     if (!Number.isInteger(systems) || systems < 0 || systems > 100)
         return { statusCode: 400, body: { error: "systems is 0 to 100" } };
+    if (bots !== null && !(Number.isInteger(bots) && bots >= 0 && bots <= MOST_BOTS))
+        return { statusCode: 400, body: { error: `bots is 0 to ${MOST_BOTS}` } };
     const now = Date.now();
     const founded = transaction((tx) => {
         const pirates = { id: PIRATES, name: "Pirates" };
@@ -70,6 +75,10 @@ export async function handler({ systems = 20 } = {}) {
             count += 1;
         }
         return count;
+    });
+    transaction((tx) => {
+        if (bots === null && haveBots(tx)) return;
+        settleBots(tx, { count: bots ?? 6, universe: universeOf(tx), now });
     });
     // Read in several steps, so in a transaction of its own; a planet founded
     // in between is missed until the next deployment, and only on the map.

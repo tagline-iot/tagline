@@ -41,7 +41,7 @@ export class Server {
         };
         try {
             await server.boot();
-            await server.run([join(root, "game/deploy.sh"), ...deploy]);
+            await server.run([join(root, "game/deploy.sh"), "--bots", "0", ...deploy]);
         } catch (error) {
             await server.stop();
             throw error;

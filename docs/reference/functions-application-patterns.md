@@ -503,6 +503,21 @@ that a function can publish values more often only while someone looks.
   writes one document. The page reads that one, however many players there are.
 - `--concurrency 1` keeps a slow job from overlapping with itself.
 
+One schedule can also play many parts that each have their own pace. The
+computer players of the game are documents with a `nextAt`;
+[tasks/bots.js](../../game/src/tasks/bots.js) runs every 5 seconds and lets
+those that are due take a turn. Three things keep it safe:
+
+- The turn writes the next `nextAt` before it does anything else, so one that
+  fails is not repeated at once and does not hold back the others.
+- A run takes only a few turns, which keeps it inside the CPU and event limits.
+- What a bot *wants* is a pure function in
+  [rules/bot.js](../../game/src/rules/bot.js), and what it *does* goes through
+  the same order functions as a request from a person. A wrong idea is a
+  `Refusal`, not a broken world.
+
+Simulated devices for testing a tenant can be built the same way.
+
 Do not use a schedule for single deadlines. A workflow is exact and costs
 nothing while it waits.
 
@@ -597,7 +612,7 @@ platform, with tests:
   starts one on a free port and in a new directory and deploys to it;
   [e2e/commander.js](../../game/e2e/commander.js) is a browser without a
   screen: cookies, CSRF token, htmx requests and the stream.
-  `make tagline-game-e2e` runs seven files side by side.
+  `make tagline-game-e2e` runs eight files side by side.
 - **Some pages in a real browser.** [e2e/browser.test.js](../../game/e2e/browser.test.js)
   drives Firefox without a window through
   [e2e/browser.js](../../game/e2e/browser.js), which needs no package. It opens
