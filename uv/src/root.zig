@@ -31,13 +31,56 @@ pub const BlockingTcp = @import("blocking_tcp.zig").BlockingTcp;
 /// A socket read and written without waiting, for tests that play a peer.
 pub const Socket = @import("socket.zig").Socket;
 
-/// The failures this wrapper names; any other libuv failure is `Unexpected`.
+/// What a libuv call fails with, by name. Every fallible call returns it
+/// (or a set that includes it), and `errorOf` names a callback's negative
+/// status the same way. A code with no name here is `Unexpected`;
+/// `errorName` gives libuv's name for it.
 pub const Error = error{
+    /// EACCES, EPERM.
+    AccessDenied,
+    /// EADDRINUSE.
     AddressInUse,
+    /// EADDRNOTAVAIL: no local interface has the address.
+    AddressNotAvailable,
+    /// EAFNOSUPPORT, or a socket of an address family this wrapper cannot read.
+    AddressFamilyNotSupported,
+    /// EISCONN.
+    AlreadyConnected,
+    /// EBUSY, as `Loop.close` with handles still open.
+    Busy,
+    /// ECANCELED: the handle was closed first.
+    Canceled,
+    /// The peer is gone: EOF, EPIPE, ECONNRESET, ECONNABORTED.
     ConnectionClosed,
+    /// ECONNREFUSED.
+    ConnectionRefused,
+    /// ENOENT.
+    FileNotFound,
+    /// EHOSTUNREACH.
+    HostUnreachable,
+    /// EINVAL, including a socket path too long to use whole.
+    InvalidArgument,
+    /// EMSGSIZE: a datagram too large to send.
+    MessageTooLong,
+    /// ENAMETOOLONG.
+    NameTooLong,
+    /// ENETUNREACH.
+    NetworkUnreachable,
+    /// ENOTCONN.
+    NotConnected,
+    /// ENOMEM, ENOBUFS.
+    OutOfMemory,
+    /// EPROTO: a TLS failure.
+    ProtocolFailure,
+    /// EMFILE, ENFILE: no descriptor left.
+    SystemResources,
+    /// ETIMEDOUT.
+    TimedOut,
+    /// ENOTSUP: TLS in a build without OpenSSL.
+    TlsUnavailable,
+    /// EAGAIN: the call would have to wait.
     WouldBlock,
     Unexpected,
-    TlsUnavailable,
 };
 
 /// Whether the shim was built with OpenSSL, so TLS listeners can be opened.
@@ -95,7 +138,7 @@ pub fn resolveTcp(loop: Loop, host: [:0]const u8, port: u16, out: []Address) err
 }
 
 /// The IPv4 address `address`:`port`, from a dotted literal.
-pub fn ip4(address: [:0]const u8, port: u16) !Address {
+pub fn ip4(address: [:0]const u8, port: u16) Error!Address {
     var result: Address = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
     try check(c.uv_ip4_addr(address.ptr, port, @ptrCast(&result.storage)));
     return result;
@@ -105,7 +148,7 @@ pub fn ip4(address: [:0]const u8, port: u16) !Address {
 pub const SocketAddress = c.sockaddr;
 
 /// The port of a socket's local address, from libuv's getsockname.
-fn localPortOf(comptime getsockname: anytype, handle: anytype) !u16 {
+fn localPortOf(comptime getsockname: anytype, handle: anytype) Error!u16 {
     var storage: c.sockaddr_storage = undefined;
     var len: c_int = @sizeOf(c.sockaddr_storage);
     try check(getsockname(handle, @ptrCast(&storage), &len));
@@ -113,7 +156,7 @@ fn localPortOf(comptime getsockname: anytype, handle: anytype) !u16 {
     return switch (raw.sa_family) {
         c.AF_INET => std.mem.bigToNative(u16, @as(*const c.sockaddr_in, @ptrCast(&storage)).sin_port),
         c.AF_INET6 => std.mem.bigToNative(u16, @as(*const c.sockaddr_in6, @ptrCast(&storage)).sin6_port),
-        else => error.Unexpected,
+        else => error.AddressFamilyNotSupported,
     };
 }
 
@@ -133,13 +176,13 @@ pub const Loop = struct {
     pub const WorkRequest = c.uv_work_t;
 
     /// A private loop, released with `close`.
-    pub fn init(storage: *Storage) !Loop {
+    pub fn init(storage: *Storage) Error!Loop {
         try check(c.uv_loop_init(storage));
         return .{ .handle = storage };
     }
 
     /// Fails while handles are open: close them and run the loop first.
-    pub fn close(self: Loop) !void {
+    pub fn close(self: Loop) Error!void {
         try check(c.uv_loop_close(self.handle));
     }
 
@@ -155,7 +198,7 @@ pub const Loop = struct {
         request: *WorkRequest,
         comptime work: fn (*WorkRequest) void,
         comptime after: fn (*WorkRequest) void,
-    ) !void {
+    ) Error!void {
         const Wrapper = struct {
             fn onWork(raw: ?*c.uv_work_t) callconv(.c) void {
                 work(raw.?);
@@ -168,8 +211,9 @@ pub const Loop = struct {
     }
 
     /// libuv's process-wide default loop; it is never closed.
-    pub fn default() !Loop {
-        return .{ .handle = c.uv_default_loop() orelse return error.LoopUnavailable };
+    pub fn default() Error!Loop {
+        // libuv fails to create it only without memory.
+        return .{ .handle = c.uv_default_loop() orelse return error.OutOfMemory };
     }
 
     /// Runs the loop in `mode`. libuv's `uv_run` cannot fail: it returns
@@ -264,7 +308,7 @@ pub const Tcp = struct {
     pub fn readStart(
         self: Tcp,
         comptime read_cb: fn (Tcp, i64, []const u8) void,
-    ) !void {
+    ) Error!void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, data: [*c]const u8, len: usize, status: i64) callconv(.c) void {
                 read_cb(.{ .handle = raw_tcp.? }, status, if (data == null) "" else data[0..len]);
@@ -280,7 +324,7 @@ pub const Tcp = struct {
     }
 
     /// Copies `data` into the write queue (TLS: encrypts it now).
-    pub fn write(self: Tcp, data: []const u8) !void {
+    pub fn write(self: Tcp, data: []const u8) Error!void {
         try check(lw.lw_tcp_write_copy(self.handle, data.ptr, data.len, null, null));
     }
 
@@ -301,7 +345,7 @@ pub const Tcp = struct {
 
     /// TLS close_notify, then a write-side TCP shutdown after the queued
     /// output; `on_done(tcp, status)` runs once.
-    pub fn shutdown(self: Tcp, comptime on_done: fn (Tcp, c_int) void) !void {
+    pub fn shutdown(self: Tcp, comptime on_done: fn (Tcp, c_int) void) Error!void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
                 on_done(.{ .handle = raw_tcp.? }, status);
@@ -312,23 +356,23 @@ pub const Tcp = struct {
 
     /// The verified peer certificate's DER, copied into `buffer`; null
     /// without one. `error.NoSpaceLeft` when it does not fit.
-    pub fn peerCertificateDer(self: Tcp, buffer: []u8) !?[]const u8 {
+    pub fn peerCertificateDer(self: Tcp, buffer: []u8) (Error || error{NoSpaceLeft})!?[]const u8 {
         const len = lw.lw_tcp_peer_certificate_der(self.handle, buffer.ptr, buffer.len);
-        if (len < 0) return error.Unexpected;
+        if (len < 0) return errorOf(@intCast(len));
         if (len == 0) return null;
         if (len > buffer.len) return error.NoSpaceLeft;
         return buffer[0..@intCast(len)];
     }
 
     /// The peer's IP address as text, in `buffer` (46 bytes fit IPv6).
-    pub fn peerIp(self: Tcp, buffer: []u8) ![]const u8 {
+    pub fn peerIp(self: Tcp, buffer: []u8) Error![]const u8 {
         try check(lw.lw_tcp_peer_ip(self.handle, buffer.ptr, buffer.len));
         return std.mem.sliceTo(buffer, 0);
     }
 
     /// `write`, then `on_done(tcp, status, len)` once the copy of `len`
     /// bytes reached the kernel or failed. On an error it does not run.
-    pub fn sendCopy(self: Tcp, data: []const u8, comptime on_done: fn (Tcp, c_int, usize) void) !void {
+    pub fn sendCopy(self: Tcp, data: []const u8, comptime on_done: fn (Tcp, c_int, usize) void) Error!void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int, len: usize) callconv(.c) void {
                 on_done(.{ .handle = raw_tcp.? }, status, len);
@@ -355,8 +399,9 @@ pub const ConnTimer = struct {
     handle: *lw.lw_timer,
 
     /// A timer on `tcp`'s loop; release it with `close`.
-    pub fn createForTcp(tcp: Tcp) !ConnTimer {
-        const handle = lw.lw_timer_new_for_tcp(tcp.handle) orelse return error.TimerInitFailed;
+    pub fn createForTcp(tcp: Tcp) error{OutOfMemory}!ConnTimer {
+        // The shim fails only to allocate: `uv_timer_init` cannot fail.
+        const handle = lw.lw_timer_new_for_tcp(tcp.handle) orelse return error.OutOfMemory;
         return .{ .handle = handle };
     }
 
@@ -411,7 +456,7 @@ pub const TcpListener = struct {
     }
 
     /// The bound local port (for a listener on port 0).
-    pub fn port(self: TcpListener) !u16 {
+    pub fn port(self: TcpListener) Error!u16 {
         const value = lw.lw_tcp_listener_port(self.handle);
         try check(value);
         return @intCast(value);
@@ -436,7 +481,7 @@ pub fn listenTcp(
     backlog: u31,
     tls: ?TlsServer,
     comptime on_accept: fn (Tcp, c_int) void,
-) !TcpListener {
+) Error!TcpListener {
     var listener: ?*lw.lw_tcp_listener = null;
     try check(lw.lw_tcp_listen(
         @ptrCast(loop.handle),
@@ -480,7 +525,7 @@ pub const Stream = struct {
     pub const ConnectRequest = c.uv_connect_t;
 
     /// An unconnected stream of `kind` in `storage`.
-    pub fn init(storage: *Storage, loop: Loop, kind: Kind) !Stream {
+    pub fn init(storage: *Storage, loop: Loop, kind: Kind) Error!Stream {
         try check(switch (kind) {
             .pipe => c.uv_pipe_init(loop.handle, &storage.pipe, 0),
             .tcp => c.uv_tcp_init(loop.handle, &storage.tcp),
@@ -490,7 +535,7 @@ pub const Stream = struct {
 
     /// Opens stdin when it is a terminal or a pipe. A regular file or
     /// /dev/null cannot be watched and fails.
-    pub fn openStdin(storage: *Storage, loop: Loop) !Stream {
+    pub fn openStdin(storage: *Storage, loop: Loop) (Error || error{Unwatchable})!Stream {
         switch (c.uv_guess_handle(0)) {
             c.UV_TTY => {
                 try check(c.uv_tty_init(loop.handle, &storage.tty, 0, 1));
@@ -502,7 +547,7 @@ pub const Stream = struct {
                 try check(c.uv_pipe_open(&storage.pipe, 0));
                 return self;
             },
-            else => return error.Unexpected,
+            else => return error.Unwatchable,
         }
     }
 
@@ -518,12 +563,14 @@ pub const Stream = struct {
     }
 
     /// Binds a `.pipe` stream to a filesystem path.
-    pub fn bindPath(self: Stream, path: [:0]const u8) !void {
-        try check(c.uv_pipe_bind(@ptrCast(self.handle), path.ptr));
+    /// A path too long for a socket address fails (`InvalidArgument`)
+    /// rather than binding a shortened one.
+    pub fn bindPath(self: Stream, path: []const u8) Error!void {
+        try check(c.uv_pipe_bind2(@ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE));
     }
 
     /// Binds a `.tcp` stream to an IPv4 or IPv6 literal.
-    pub fn bindIp(self: Stream, address: [:0]const u8, port: u16) !void {
+    pub fn bindIp(self: Stream, address: [:0]const u8, port: u16) Error!void {
         var addr4: c.sockaddr_in = undefined;
         if (c.uv_ip4_addr(address.ptr, port, &addr4) == 0)
             return check(c.uv_tcp_bind(@ptrCast(self.handle), @ptrCast(&addr4), 0));
@@ -534,7 +581,7 @@ pub const Stream = struct {
 
     /// `on_connection(listener, status)` announces a client. libuv stops
     /// polling the listener until the client is taken with `accept`.
-    pub fn listen(self: Stream, backlog: u31, comptime on_connection: fn (Stream, c_int) void) !void {
+    pub fn listen(self: Stream, backlog: u31, comptime on_connection: fn (Stream, c_int) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_stream_t, status: c_int) callconv(.c) void {
                 on_connection(.{ .handle = raw.? }, status);
@@ -544,24 +591,27 @@ pub const Stream = struct {
     }
 
     /// Takes the announced client into `client`, of the listener's kind.
-    pub fn accept(self: Stream, client: Stream) !void {
+    pub fn accept(self: Stream, client: Stream) Error!void {
         try check(c.uv_accept(self.handle, client.handle));
     }
 
-    /// Connects a `.pipe` stream; a failure reaches `on_connected`.
-    pub fn connectPath(self: Stream, request: *ConnectRequest, path: [:0]const u8, comptime on_connected: fn (Stream, c_int) void) void {
+    /// Connects a `.pipe` stream to the socket at `path`; the outcome
+    /// reaches `on_connected(stream, status)`. A path too long for a socket
+    /// address fails here (`InvalidArgument`), and then the callback does
+    /// not run.
+    pub fn connectPath(self: Stream, request: *ConnectRequest, path: []const u8, comptime on_connected: fn (Stream, c_int) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
                 on_connected(.{ .handle = @ptrCast(raw.?.handle) }, status);
             }
         };
-        c.uv_pipe_connect(request, @ptrCast(self.handle), path.ptr, Wrapper.callback);
+        try check(c.uv_pipe_connect2(request, @ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE, Wrapper.callback));
     }
 
     /// Connects a `.tcp` stream to `address`; the outcome reaches
     /// `on_connected(stream, status)`: 0, `econnrefused`, `etimedout`, or
     /// another failure (also when the stream is closed first).
-    pub fn connectTcp(self: Stream, request: *ConnectRequest, address: *const Address, comptime on_connected: fn (Stream, c_int) void) !void {
+    pub fn connectTcp(self: Stream, request: *ConnectRequest, address: *const Address, comptime on_connected: fn (Stream, c_int) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
                 on_connected(.{ .handle = @ptrCast(raw.?.handle) }, status);
@@ -571,13 +621,12 @@ pub const Stream = struct {
     }
 
     /// Reads into the buffer `alloc_cb` returns. `read_cb(stream, status,
-    /// data)`: status > 0 is the byte count, < 0 a failure or `eof`. Returns
-    /// the libuv status.
+    /// data)`: status > 0 is the byte count, < 0 a failure or `eof`.
     pub fn readStart(
         self: Stream,
         comptime alloc_cb: fn (Stream) []u8,
         comptime read_cb: fn (Stream, isize, []const u8) void,
-    ) c_int {
+    ) Error!void {
         const Wrapper = struct {
             fn alloc(raw: ?*c.uv_handle_t, _: usize, buf: ?*c.uv_buf_t) callconv(.c) void {
                 const mem = alloc_cb(.{ .handle = @ptrCast(raw.?) });
@@ -587,7 +636,7 @@ pub const Stream = struct {
                 read_cb(.{ .handle = raw.? }, nread, if (nread > 0) buf.?.base[0..@intCast(nread)] else "");
             }
         };
-        return c.uv_read_start(self.handle, Wrapper.alloc, Wrapper.read);
+        try check(c.uv_read_start(self.handle, Wrapper.alloc, Wrapper.read));
     }
 
     /// Stops reading until the next `readStart`.
@@ -596,36 +645,38 @@ pub const Stream = struct {
     }
 
     /// Writes what the socket takes now, without waiting: the byte count,
-    /// 0 when it would block, or a negative libuv status.
-    pub fn tryWrite(self: Stream, data: []const u8) isize {
+    /// 0 when it would block.
+    pub fn tryWrite(self: Stream, data: []const u8) Error!usize {
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
         const written = c.uv_try_write(self.handle, &buf, 1);
-        return if (written == c.UV_EAGAIN) 0 else written;
+        if (written == c.UV_EAGAIN) return 0;
+        try check(written);
+        return @intCast(written);
     }
 
     /// The descriptor, still owned by the stream.
-    pub fn fileno(self: Stream) !std.posix.fd_t {
+    pub fn fileno(self: Stream) Error!std.posix.fd_t {
         var fd: c.uv_os_fd_t = undefined;
         try check(c.uv_fileno(@ptrCast(self.handle), &fd));
         return @intCast(fd);
     }
 
     /// The local port of a bound or connected `.tcp` stream.
-    pub fn localPort(self: Stream) !u16 {
+    pub fn localPort(self: Stream) Error!u16 {
         return localPortOf(c.uv_tcp_getsockname, @as(*const c.uv_tcp_t, @ptrCast(self.handle)));
     }
 
     /// Writes `data`, which must stay valid with `request` until
-    /// `on_written(stream, status)` runs. Returns the libuv status; on a
-    /// failure the callback does not run.
-    pub fn write(self: Stream, request: *WriteRequest, data: []const u8, comptime on_written: fn (Stream, c_int) void) c_int {
+    /// `on_written(stream, status)` runs. On an error the callback does not
+    /// run.
+    pub fn write(self: Stream, request: *WriteRequest, data: []const u8, comptime on_written: fn (Stream, c_int) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_write_t, status: c_int) callconv(.c) void {
                 on_written(.{ .handle = @ptrCast(raw.?.handle) }, status);
             }
         };
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
-        return c.uv_write(request, self.handle, &buf, 1, Wrapper.callback);
+        try check(c.uv_write(request, self.handle, &buf, 1, Wrapper.callback));
     }
 
     /// Closes the stream; pending writes fail with a status.
@@ -642,7 +693,7 @@ pub const Udp = struct {
     pub const SendRequest = c.uv_udp_send_t;
 
     /// An unbound socket. Close it, then `destroy` it in the close callback.
-    pub fn init(allocator: std.mem.Allocator, loop: Loop) !Udp {
+    pub fn init(allocator: std.mem.Allocator, loop: Loop) Error!Udp {
         const handle = try allocator.create(c.uv_udp_t);
         errdefer allocator.destroy(handle);
 
@@ -672,32 +723,32 @@ pub const Udp = struct {
     }
 
     /// Binds to an IPv4 literal, with `SO_REUSEADDR`.
-    pub fn bindIp4(self: Udp, address: [:0]const u8, port: u16) !void {
+    pub fn bindIp4(self: Udp, address: [:0]const u8, port: u16) Error!void {
         var addr: c.sockaddr_in = undefined;
         try check(c.uv_ip4_addr(address.ptr, port, &addr));
         try check(c.uv_udp_bind(self.handle, @ptrCast(&addr), c.UV_UDP_REUSEADDR));
     }
 
     /// Binds to an IPv4 or IPv6 `sockaddr` (no `SO_REUSEADDR`).
-    pub fn bind(self: Udp, addr: *const SocketAddress) !void {
+    pub fn bind(self: Udp, addr: *const SocketAddress) Error!void {
         try check(c.uv_udp_bind(self.handle, addr, 0));
     }
 
     /// Adopts an existing, already bound datagram socket (`uv_udp_open`).
     /// Closing the handle closes `fd`.
-    pub fn open(self: Udp, fd: std.posix.socket_t) !void {
+    pub fn open(self: Udp, fd: std.posix.socket_t) Error!void {
         try check(c.uv_udp_open(self.handle, @intCast(fd)));
     }
 
     /// The descriptor, still owned by the handle.
-    pub fn fileno(self: Udp) !std.posix.socket_t {
+    pub fn fileno(self: Udp) Error!std.posix.socket_t {
         var fd: c.uv_os_fd_t = undefined;
         try check(c.uv_fileno(@ptrCast(self.handle), &fd));
         return @intCast(fd);
     }
 
     /// The bound local port (for a socket bound to port 0).
-    pub fn localPort(self: Udp) !u16 {
+    pub fn localPort(self: Udp) Error!u16 {
         return localPortOf(c.uv_udp_getsockname, self.handle);
     }
 
@@ -709,7 +760,7 @@ pub const Udp = struct {
         self: Udp,
         comptime alloc_cb: fn (Udp, usize) ?[]u8,
         comptime recv_cb: fn (Udp, isize, []u8, ?*const SocketAddress, c_uint) void,
-    ) !void {
+    ) Error!void {
         const Wrapper = struct {
             fn alloc(handle: ?*c.uv_handle_t, suggested_size: usize, buf: ?*c.uv_buf_t) callconv(.c) void {
                 const mem = alloc_cb(.{ .handle = @ptrCast(@alignCast(handle.?)) }, suggested_size) orelse {
@@ -741,19 +792,20 @@ pub const Udp = struct {
 
     /// Sends now without queueing: `error.WouldBlock` when the kernel
     /// buffer is full.
-    pub fn trySend(self: Udp, addr: *const SocketAddress, data: []const u8) !void {
+    pub fn trySend(self: Udp, addr: *const SocketAddress, data: []const u8) Error!void {
         var buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
         const written = c.uv_udp_try_send(self.handle, &buf, 1, addr);
-        if (written < 0) return writeError(written);
+        try check(written);
         if (@as(usize, @intCast(written)) != data.len) return error.WouldBlock;
     }
 
     /// Queues a datagram. `data` and `request` must stay valid until
-    /// `on_sent(request, status)` runs; on an error it does not run.
-    pub fn send(self: Udp, request: *SendRequest, addr: *const SocketAddress, data: []const u8, comptime on_sent: fn (*SendRequest, c_int) void) !void {
+    /// `on_sent(udp, request, status)` runs; on an error it does not run.
+    pub fn send(self: Udp, request: *SendRequest, addr: *const SocketAddress, data: []const u8, comptime on_sent: fn (Udp, *SendRequest, c_int) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_udp_send_t, status: c_int) callconv(.c) void {
-                on_sent(raw.?, status);
+                const req = raw.?;
+                on_sent(.{ .handle = req.handle.? }, req, status);
             }
         };
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
@@ -789,14 +841,14 @@ pub const Timer = struct {
     pub const Storage = c.uv_timer_t;
 
     /// A stopped timer in `storage`; release it with `close`.
-    pub fn init(storage: *Storage, loop: Loop) !Timer {
+    pub fn init(storage: *Storage, loop: Loop) Error!Timer {
         try check(c.uv_timer_init(loop.handle, storage));
         return .{ .handle = storage };
     }
 
     /// A timer that owns its storage; release it with `destroy`, never
     /// `close`.
-    pub fn create(allocator: std.mem.Allocator, loop: Loop) !Timer {
+    pub fn create(allocator: std.mem.Allocator, loop: Loop) Error!Timer {
         const owned = try Owned(Timer).create(allocator);
         errdefer allocator.destroy(owned);
         return init(&owned.storage, loop);
@@ -857,7 +909,7 @@ pub const Idle = struct {
     pub const Storage = c.uv_idle_t;
 
     /// A stopped idle handle in `storage`; release it with `close`.
-    pub fn init(storage: *Storage, loop: Loop) !Idle {
+    pub fn init(storage: *Storage, loop: Loop) Error!Idle {
         try check(c.uv_idle_init(loop.handle, storage));
         return .{ .handle = storage };
     }
@@ -904,7 +956,7 @@ pub const Async = struct {
     pub const Storage = c.uv_async_t;
 
     /// See `Timer.create`.
-    pub fn create(allocator: std.mem.Allocator, loop: Loop, comptime cb: fn (Async) void) !Async {
+    pub fn create(allocator: std.mem.Allocator, loop: Loop, comptime cb: fn (Async) void) Error!Async {
         const owned = try Owned(Async).create(allocator);
         errdefer allocator.destroy(owned);
         return init(&owned.storage, loop, cb);
@@ -917,7 +969,7 @@ pub const Async = struct {
 
     /// An async handle in `handle` that runs `cb` on the loop after `send`;
     /// release it with `close`.
-    pub fn init(handle: *Storage, loop: Loop, comptime cb: fn (Async) void) !Async {
+    pub fn init(handle: *Storage, loop: Loop, comptime cb: fn (Async) void) Error!Async {
         const Wrapper = struct {
             fn callback(raw_handle: ?*c.uv_async_t) callconv(.c) void {
                 cb(.{ .handle = raw_handle.? });
@@ -962,13 +1014,13 @@ pub const Signal = struct {
     pub const Storage = c.uv_signal_t;
 
     /// A watcher in `handle` that watches nothing until `start`.
-    pub fn init(handle: *Storage, loop: Loop) !Signal {
+    pub fn init(handle: *Storage, loop: Loop) Error!Signal {
         try check(c.uv_signal_init(loop.handle, handle));
         return .{ .handle = handle };
     }
 
     /// Watches for `signal_name`; `cb` gets the signal that arrived.
-    pub fn start(self: Signal, comptime cb: fn (Signal, std.posix.SIG) void, signal_name: std.posix.SIG) !void {
+    pub fn start(self: Signal, comptime cb: fn (Signal, std.posix.SIG) void, signal_name: std.posix.SIG) Error!void {
         const Wrapper = struct {
             fn callback(raw_handle: ?*c.uv_signal_t, received: c_int) callconv(.c) void {
                 cb(.{ .handle = raw_handle.? }, @fromBackingInt(@intCast(received)));
@@ -1005,24 +1057,38 @@ pub fn errorName(code: c_int) []const u8 {
     return std.mem.span(c.uv_err_name(code));
 }
 
-fn check(code: c_int) !void {
-    if (code >= 0) return;
+/// The error of a negative libuv status, such as a callback's.
+pub fn errorOf(code: c_int) Error {
+    std.debug.assert(code < 0);
     return switch (code) {
+        c.UV_EACCES, c.UV_EPERM => error.AccessDenied,
         c.UV_EADDRINUSE => error.AddressInUse,
-        c.UV_EPIPE, c.UV_ECONNRESET, c.UV_EOF => error.ConnectionClosed,
-        c.UV_EAGAIN => error.WouldBlock,
+        c.UV_EADDRNOTAVAIL => error.AddressNotAvailable,
+        c.UV_EAFNOSUPPORT => error.AddressFamilyNotSupported,
+        c.UV_EISCONN => error.AlreadyConnected,
+        c.UV_EBUSY => error.Busy,
+        c.UV_ECANCELED => error.Canceled,
+        c.UV_EOF, c.UV_EPIPE, c.UV_ECONNRESET, c.UV_ECONNABORTED => error.ConnectionClosed,
+        c.UV_ECONNREFUSED => error.ConnectionRefused,
+        c.UV_ENOENT => error.FileNotFound,
+        c.UV_EHOSTUNREACH => error.HostUnreachable,
+        c.UV_EINVAL => error.InvalidArgument,
+        c.UV_EMSGSIZE => error.MessageTooLong,
+        c.UV_ENAMETOOLONG => error.NameTooLong,
+        c.UV_ENETUNREACH => error.NetworkUnreachable,
+        c.UV_ENOTCONN => error.NotConnected,
+        c.UV_ENOMEM, c.UV_ENOBUFS => error.OutOfMemory,
+        c.UV_EPROTO => error.ProtocolFailure,
+        c.UV_EMFILE, c.UV_ENFILE => error.SystemResources,
+        c.UV_ETIMEDOUT => error.TimedOut,
         c.UV_ENOTSUP => error.TlsUnavailable,
+        c.UV_EAGAIN => error.WouldBlock,
         else => error.Unexpected,
     };
 }
 
-fn writeError(code: c_int) anyerror {
-    return switch (code) {
-        c.UV_EPIPE, c.UV_ECONNRESET, c.UV_EOF => error.ConnectionClosed,
-        c.UV_EAGAIN => error.WouldBlock,
-        c.UV_ENOTSUP => error.TlsUnavailable,
-        else => error.Unexpected,
-    };
+fn check(code: c_int) Error!void {
+    if (code < 0) return errorOf(code);
 }
 
 fn dataOf(comptime T: type, data: ?*anyopaque) ?*T {
@@ -1045,6 +1111,38 @@ test {
     std.testing.refAllDecls(stdin);
     _ = @import("blocking_tcp.zig");
     _ = @import("socket.zig");
+}
+
+test "errorOf names libuv statuses" {
+    try std.testing.expectEqual(error.ConnectionRefused, errorOf(c.UV_ECONNREFUSED));
+    try std.testing.expectEqual(error.ConnectionClosed, errorOf(c.UV_EOF));
+    try std.testing.expectEqual(error.AccessDenied, errorOf(c.UV_EPERM));
+    try std.testing.expectEqual(error.TimedOut, errorOf(c.UV_ETIMEDOUT));
+    try std.testing.expectEqual(error.Unexpected, errorOf(c.UV_E2BIG));
+    try check(0);
+    try std.testing.expectError(error.WouldBlock, check(c.UV_EAGAIN));
+}
+
+test "a socket path too long is refused rather than shortened" {
+    var loop_storage: Loop.Storage = undefined;
+    const loop = try Loop.init(&loop_storage);
+    const long_path: []const u8 = "/tmp/" ++ @as([200]u8, @splat('a'));
+    var server_storage: Stream.Storage = undefined;
+    const server = try Stream.init(&server_storage, loop, .pipe);
+    try std.testing.expectError(error.InvalidArgument, server.bindPath(long_path));
+    var client_storage: Stream.Storage = undefined;
+    const client = try Stream.init(&client_storage, loop, .pipe);
+    var request: Stream.ConnectRequest = undefined;
+    const Never = struct {
+        fn onConnected(_: Stream, _: c_int) void {
+            unreachable; // a refused path runs no callback
+        }
+    };
+    try std.testing.expectError(error.InvalidArgument, client.connectPath(&request, long_path, Never.onConnected));
+    server.close(null);
+    client.close(null);
+    loop.run(.default);
+    try loop.close();
 }
 
 test "a signal reaches its watcher by name" {

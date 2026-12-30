@@ -85,10 +85,10 @@ pub const BlockingTcp = struct {
         const stream = self.stream orelse return error.ConnectionClosed;
         if (bytes.len == 0) return;
         self.begin();
-        if (stream.write(&self.write_request, bytes, onWritten) < 0) {
+        stream.write(&self.write_request, bytes, onWritten) catch {
             self.closeStream();
             return error.ConnectionClosed;
-        }
+        };
         // On a timeout, closing cancels the write while `bytes` is valid.
         try self.wait(timeout_ms);
         if (!self.finished or self.status < 0) {
@@ -105,10 +105,10 @@ pub const BlockingTcp = struct {
         const stream = self.stream orelse return error.ConnectionClosed;
         self.begin();
         self.read_buffer = buffer;
-        if (stream.readStart(readBuffer, onRead) < 0) {
+        stream.readStart(readBuffer, onRead) catch {
             self.closeStream();
             return error.ConnectionClosed;
-        }
+        };
         self.wait(timeout_ms) catch |err| {
             stream.readStop();
             return err;

@@ -31,11 +31,11 @@ const Result = wire.Result;
 
 const List = std.DoublyLinkedList;
 
-/// `io` carries the libuv status.
+/// `io` carries the failure of the socket.
 pub const Error = union(enum) {
     frame: wire.Error,
     end_of_stream,
-    io: c_int,
+    io: uv.Error,
     timeout,
     closed,
 };
@@ -293,7 +293,7 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: u31)
     path_owned = false;
     const stream = self.socket.plain.stream;
     const failed: ListenError = blk: {
-        stream.bindPath(path_z) catch break :blk error.Uv;
+        stream.bindPath(path) catch break :blk error.Uv;
         self.bound = true;
         stream.listen(backlog, Listener.onConnection) catch break :blk error.Uv;
         fs.chmod(path_z, 0o600) catch break :blk error.SystemError;
@@ -622,7 +622,7 @@ const Connection = struct {
                     self.reading = true;
                 },
                 .plain => |stream| {
-                    if (stream.readStart(onAlloc, onRead) != 0) return self.close();
+                    stream.readStart(onAlloc, onRead) catch return self.close();
                     self.reading = true;
                 },
             }
@@ -719,10 +719,10 @@ const Connection = struct {
                 self.close();
             },
             .plain => |stream| {
-                if (stream.write(&self.write_req, self.out, onWrite) != 0) {
+                stream.write(&self.write_req, self.out, onWrite) catch {
                     self.freeOut();
                     self.close();
-                }
+                };
             },
         }
     }
@@ -849,8 +849,6 @@ pub const Client = struct {
     /// Connect to the Unix socket at `path`; calls made before the
     /// connection completes wait for it.
     pub fn connect(gpa: Allocator, loop: uv.Loop, clock: core.Clock, path: []const u8, options: ClientOptions) error{ OutOfMemory, Uv }!*Client {
-        const path_z = try gpa.dupeSentinel(u8, path, 0);
-        defer gpa.free(path_z);
         const self = try gpa.create(Client);
         self.* = .{ .gpa = gpa, .clock = clock, .limits = options.limits, .timeout_ns = options.timeout_ns };
         self.stream = uv.Stream.init(&self.storage, loop, .pipe) catch {
@@ -858,14 +856,16 @@ pub const Client = struct {
             return error.Uv;
         };
         self.stream.setData(self);
-        self.stream.connectPath(&self.connect_req, path_z, onConnect);
+        // A path that cannot be connected fails the calls, as a refused
+        // connection does.
+        self.stream.connectPath(&self.connect_req, path, onConnect) catch |err| self.shutdown(.{ .io = err });
         return self;
     }
 
     fn onConnect(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(Client).?;
         if (self.state == .closed) return;
-        if (status != 0) return self.shutdown(.{ .io = status });
+        if (status != 0) return self.shutdown(.{ .io = uv.errorOf(status) });
         self.state = .ready;
         self.next();
     }
@@ -884,15 +884,14 @@ pub const Client = struct {
         const current: *Client.Exchange = @fieldParentPtr("node", node);
         self.current = current;
         if (self.timeout_ns) |t| self.clock.sleep(&self.timer, t);
-        self.out = switch (encodeFrame(self.gpa, self.limits, current.request) catch return self.finish(.{ .err = .{ .io = uv.enomem } }, true)) {
+        self.out = switch (encodeFrame(self.gpa, self.limits, current.request) catch return self.finish(.{ .err = .{ .io = error.OutOfMemory } }, true)) {
             .ok => |bytes| bytes,
             .err => |e| return self.finish(.{ .err = e }, true),
         };
-        const rc = self.stream.write(&self.write_req, self.out, onWrite);
-        if (rc != 0) {
+        self.stream.write(&self.write_req, self.out, onWrite) catch |err| {
             self.freeOut();
-            self.finish(.{ .err = .{ .io = rc } }, true);
-        }
+            self.finish(.{ .err = .{ .io = err } }, true);
+        };
     }
 
     fn freeOut(self: *Client) void {
@@ -907,10 +906,9 @@ pub const Client = struct {
         const self = stream.getData(Client).?;
         self.freeOut();
         if (self.current == null) return; // timed out or closed meanwhile
-        if (status != 0) return self.finish(.{ .err = .{ .io = status } }, true);
+        if (status != 0) return self.finish(.{ .err = .{ .io = uv.errorOf(status) } }, true);
         if (self.takeReply()) return;
-        const rc = self.stream.readStart(onAlloc, onRead);
-        if (rc != 0) self.finish(.{ .err = .{ .io = rc } }, true);
+        self.stream.readStart(onAlloc, onRead) catch |err| self.finish(.{ .err = .{ .io = err } }, true);
     }
 
     fn onAlloc(stream: uv.Stream) []u8 {
@@ -921,8 +919,8 @@ pub const Client = struct {
         const self = stream.getData(Client).?;
         if (self.current == null) return;
         if (status == uv.eof) return self.finish(.{ .err = .end_of_stream }, true);
-        if (status < 0) return self.finish(.{ .err = .{ .io = @intCast(status) } }, true);
-        self.inbox.append(self.gpa, data) catch return self.finish(.{ .err = .{ .io = uv.enomem } }, true);
+        if (status < 0) return self.finish(.{ .err = .{ .io = uv.errorOf(@intCast(status)) } }, true);
+        self.inbox.append(self.gpa, data) catch return self.finish(.{ .err = .{ .io = error.OutOfMemory } }, true);
         _ = self.takeReply();
     }
 

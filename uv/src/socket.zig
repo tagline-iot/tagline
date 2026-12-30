@@ -39,7 +39,7 @@ pub const Socket = struct {
         const self = try create(allocator);
         errdefer self.close();
         const stream = try self.initStream(.pipe);
-        stream.connectPath(&self.connect_request, path, onConnected);
+        stream.connectPath(&self.connect_request, path, onConnected) catch return error.SocketFailed;
         try self.awaitConnect();
         return self;
     }
@@ -116,7 +116,7 @@ pub const Socket = struct {
         const stream = self.handle.stream;
         self.finished = false;
         self.read_buffer = buffer;
-        if (stream.readStart(readBuffer, onRead) < 0) return error.ConnectionClosed;
+        stream.readStart(readBuffer, onRead) catch return error.ConnectionClosed;
         self.loop.run(.nowait);
         stream.readStop();
         if (!self.finished) return null;
@@ -128,9 +128,7 @@ pub const Socket = struct {
     /// Writes what the socket takes now: the byte count, 0 when its send
     /// buffer is full.
     pub fn write(self: *Socket, bytes: []const u8) Error!usize {
-        const written = self.handle.stream.tryWrite(bytes);
-        if (written < 0) return error.ConnectionClosed;
-        return @intCast(written);
+        return self.handle.stream.tryWrite(bytes) catch error.ConnectionClosed;
     }
 
     fn create(allocator: Allocator) Error!*Socket {

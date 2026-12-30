@@ -11,7 +11,7 @@ zig build test
 The package exports the `uv` module. Importing it also links libuv and, when
 TLS is on, OpenSSL:
 
-- `Loop`, with `Timer`, `Async`, `Signal`, `Idle` and `Poll`;
+- `Loop`, with `Timer`, `Async`, `Signal` and `Idle`;
 - `Tcp` and `TcpListener` (`listenTcp`), with TLS through `TlsServer`;
 - `Stream`, for Unix sockets and stdin, and `Udp`;
 - `runtime.Runtime`: runs the task queue and timers of the `async` package
@@ -20,10 +20,16 @@ TLS is on, OpenSSL:
 - `stdin.Watcher`: reports when stdin ends, for processes whose parent stops
   them by closing it.
 
+Every fallible call returns `uv.Error`, which names libuv's failures
+(`ConnectionRefused`, `AddressInUse`, `TimedOut`, ...). A callback gets
+libuv's status instead: `uv.errorOf(status)` names a negative one the same
+way. Handles are small values, passed and stored by value; the notes at the
+top of `src/root.zig` give the conventions every handle follows.
+
 TLS is built in when `pkg-config` finds OpenSSL; `-Dopenssl=false` leaves it
 out. The translated C headers are private to the module, so other code cannot
 call libuv directly: add a missing operation to `src/root.zig`.
 
 The package has no application, logging, or protocol dependencies. System
-calls that need no loop (processes, bare sockets, files, random bytes) are in
-the `os` package (`../os`).
+calls that need no loop (processes, bare sockets, files, random bytes,
+ignoring SIGPIPE) are in the `os` package (`../os`).

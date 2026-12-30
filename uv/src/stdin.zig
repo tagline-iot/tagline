@@ -27,7 +27,7 @@ pub const Watcher = struct {
                 if (status < 0) on_end(source.getData(T).?);
             }
         };
-        if (stream.readStart(Callbacks.alloc, Callbacks.read) != 0) return error.Uv;
+        stream.readStart(Callbacks.alloc, Callbacks.read) catch return error.Uv;
     }
 
     /// Stops watching; `close` still releases the watcher.

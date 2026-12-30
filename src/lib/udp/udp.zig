@@ -187,7 +187,7 @@ const PendingSend = struct {
     on_complete: ?SendCallback,
 };
 
-fn onSend(request: *uv_mod.Udp.SendRequest, status: c_int) void {
+fn onSend(_: uv_mod.Udp, request: *uv_mod.Udp.SendRequest, status: c_int) void {
     const pending: *PendingSend = @fieldParentPtr("request", request);
     const callback = pending.on_complete;
     const allocator = pending.allocator;
