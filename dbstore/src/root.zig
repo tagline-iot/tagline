@@ -203,6 +203,15 @@ pub const Connection = struct {
         return c.sqlite3_get_autocommit(self.sqlite()) == 0;
     }
 
+    /// Ends the open transaction, undoing its changes; with none open, does
+    /// nothing. SQLite may already have rolled back on its own (after a
+    /// failed COMMIT, a full disk or an I/O error). A ROLLBACK that fails
+    /// leaves the transaction open, and the next BEGIN reports it.
+    pub fn rollback(self: Connection) void {
+        if (!self.inTransaction()) return;
+        self.exec("ROLLBACK;") catch {};
+    }
+
     /// Install `handler`, replacing any other; `null` removes it.
     pub fn setProgressHandler(self: Connection, instructions: c_int, handler: ?ProgressHandler, context: ?*anyopaque) void {
         c.sqlite3_progress_handler(self.sqlite(), instructions, handler, context);
@@ -756,6 +765,19 @@ test "inTransaction follows BEGIN and COMMIT" {
     try std.testing.expect(conn.inTransaction());
     try conn.exec("COMMIT;");
     try std.testing.expect(!conn.inTransaction());
+}
+
+test "rollback undoes an open transaction and does nothing without one" {
+    const conn = try Connection.open(":memory:");
+    defer conn.close();
+    conn.rollback();
+    try conn.exec("CREATE TABLE t (v INTEGER); BEGIN; INSERT INTO t VALUES (1);");
+    conn.rollback();
+    try std.testing.expect(!conn.inTransaction());
+    const count = try conn.prepare("SELECT count(*) FROM t;");
+    defer count.deinit();
+    try std.testing.expect(try count.next());
+    try std.testing.expectEqual(@as(i64, 0), count.readInt64(0));
 }
 
 test "a progress handler interrupts a long statement until it is removed" {
