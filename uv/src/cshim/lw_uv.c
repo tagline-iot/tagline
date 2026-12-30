@@ -29,6 +29,9 @@ struct lw_tcp {
     int shutdown_state; /* 0 none, 1 waiting for TLS output, 2 issued */
     void *shutdown_context;
     lw_tcp_shutdown_cb on_shutdown;
+    uv_connect_t connect_request;
+    void *connect_context;
+    lw_tcp_connect_cb on_connected;
 #if TAGLINE_HAS_OPENSSL
     SSL *ssl;
     uint8_t *tls_output;
@@ -41,7 +44,9 @@ struct lw_tcp {
 struct lw_tcp_listener {
     uv_tcp_t handle;
     void *accept_context;
+    /* One of the two: accept every client, or announce it (deferred). */
     lw_tcp_accept_cb on_accept;
+    lw_tcp_pending_cb on_pending;
     void *close_context;
     lw_tcp_listener_close_cb on_closed;
 #if TAGLINE_HAS_OPENSSL
@@ -243,23 +248,16 @@ static void listener_closed(uv_handle_t *handle) {
     free(listener);
 }
 
-static void tcp_accept(uv_stream_t *stream, int status) {
-    struct lw_tcp_listener *listener = stream->data;
-    if (status < 0) {
-        listener->on_accept(listener->accept_context, NULL, status);
-        return;
-    }
-
+/* Takes the waiting client into a new lw_tcp, with TLS when the listener
+ * has it. On a failure *out stays NULL. */
+static int accept_client(struct lw_tcp_listener *listener, struct lw_tcp **out) {
+    *out = NULL;
     struct lw_tcp *client = calloc(1, sizeof(*client));
-    if (client == NULL) {
-        listener->on_accept(listener->accept_context, NULL, UV_ENOMEM);
-        return;
-    }
-    const int init_status = uv_tcp_init(stream->loop, &client->handle);
+    if (client == NULL) return UV_ENOMEM;
+    const int init_status = uv_tcp_init(listener->handle.loop, &client->handle);
     if (init_status < 0) {
         free(client);
-        listener->on_accept(listener->accept_context, NULL, init_status);
-        return;
+        return init_status;
     }
     client->handle.data = client;
 #if TAGLINE_HAS_OPENSSL
@@ -267,8 +265,7 @@ static void tcp_accept(uv_stream_t *stream, int status) {
         client->ssl = SSL_new(listener->ssl_ctx);
         if (client->ssl == NULL) {
             uv_close((uv_handle_t *)&client->handle, tcp_closed);
-            listener->on_accept(listener->accept_context, NULL, UV_EPROTO);
-            return;
+            return UV_EPROTO;
         }
         BIO *read_bio = BIO_new(BIO_s_mem());
         BIO *write_bio = BIO_new(BIO_s_mem());
@@ -278,20 +275,39 @@ static void tcp_accept(uv_stream_t *stream, int status) {
             SSL_free(client->ssl);
             client->ssl = NULL;
             uv_close((uv_handle_t *)&client->handle, tcp_closed);
-            listener->on_accept(listener->accept_context, NULL, UV_ENOMEM);
-            return;
+            return UV_ENOMEM;
         }
         SSL_set_accept_state(client->ssl);
         SSL_set_bio(client->ssl, read_bio, write_bio);
     }
 #endif
-    const int accept_status = uv_accept(stream, (uv_stream_t *)&client->handle);
+    const int accept_status = uv_accept((uv_stream_t *)&listener->handle, (uv_stream_t *)&client->handle);
     if (accept_status < 0) {
         uv_close((uv_handle_t *)&client->handle, tcp_closed);
-        listener->on_accept(listener->accept_context, NULL, accept_status);
+        return accept_status;
+    }
+    *out = client;
+    return 0;
+}
+
+static void tcp_accept(uv_stream_t *stream, int status) {
+    struct lw_tcp_listener *listener = stream->data;
+    if (listener->on_pending != NULL) {
+        /* libuv polls the listener again once the owner accepts. */
+        listener->on_pending(listener->accept_context, listener, status);
         return;
     }
-    listener->on_accept(listener->accept_context, client, 0);
+    if (status < 0) {
+        listener->on_accept(listener->accept_context, NULL, status);
+        return;
+    }
+    struct lw_tcp *client = NULL;
+    status = accept_client(listener, &client);
+    listener->on_accept(listener->accept_context, client, status);
+}
+
+int lw_tcp_listener_accept(lw_tcp_listener *listener, lw_tcp **out) {
+    return accept_client(listener, out);
 }
 
 void lw_tcp_listener_close(lw_tcp_listener *listener, void *context, lw_tcp_listener_close_cb on_closed) {
@@ -309,6 +325,50 @@ int lw_tcp_peer_ip(lw_tcp *tcp, char *buffer, size_t capacity) {
     if (address.ss_family == AF_INET6) return uv_ip6_name((const struct sockaddr_in6 *)&address, buffer, capacity);
     if (address.ss_family == AF_INET) return uv_ip4_name((const struct sockaddr_in *)&address, buffer, capacity);
     return UV_EAFNOSUPPORT;
+}
+
+int lw_tcp_open(lw_loop *loop, lw_tcp **out) {
+    *out = NULL;
+    struct lw_tcp *tcp = calloc(1, sizeof(*tcp));
+    if (tcp == NULL) return UV_ENOMEM;
+    const int status = uv_tcp_init((uv_loop_t *)loop, &tcp->handle);
+    if (status < 0) {
+        free(tcp);
+        return status;
+    }
+    tcp->handle.data = tcp;
+    *out = tcp;
+    return 0;
+}
+
+int lw_tcp_bind(lw_tcp *tcp, const struct sockaddr *address) {
+    return uv_tcp_bind(&tcp->handle, address, 0);
+}
+
+static void tcp_connected(uv_connect_t *request, int status) {
+    struct lw_tcp *tcp = request->data;
+    if (tcp->on_connected != NULL) tcp->on_connected(tcp->connect_context, tcp, status);
+}
+
+int lw_tcp_connect(lw_tcp *tcp, const struct sockaddr *address, void *context, lw_tcp_connect_cb on_connected) {
+    tcp->connect_context = context;
+    tcp->on_connected = on_connected;
+    tcp->connect_request.data = tcp;
+    return uv_tcp_connect(&tcp->connect_request, &tcp->handle, address, tcp_connected);
+}
+
+int lw_tcp_fileno(lw_tcp *tcp) {
+    uv_os_fd_t fd;
+    const int status = uv_fileno((uv_handle_t *)&tcp->handle, &fd);
+    return status < 0 ? status : (int)fd;
+}
+
+int lw_tcp_try_write(lw_tcp *tcp, const void *data, size_t len) {
+#if TAGLINE_HAS_OPENSSL
+    if (tcp->ssl != NULL) return UV_EINVAL;
+#endif
+    const uv_buf_t buffer = uv_buf_init((char *)data, (unsigned int)len);
+    return uv_try_write((uv_stream_t *)&tcp->handle, &buffer, 1);
 }
 
 int lw_tcp_read_start(lw_tcp *tcp, void *context, lw_tcp_read_cb on_read) {
@@ -525,7 +585,7 @@ void lw_tls_server_free(lw_tls_server *server) {
     free(server);
 }
 
-int lw_tcp_listen(
+static int listen_on(
     lw_loop *loop,
     const char *address,
     uint16_t port,
@@ -533,6 +593,7 @@ int lw_tcp_listen(
     lw_tls_server *tls,
     void *context,
     lw_tcp_accept_cb on_accept,
+    lw_tcp_pending_cb on_pending,
     lw_tcp_listener **out_listener) {
 #if !TAGLINE_HAS_OPENSSL
     if (tls != NULL) return UV_ENOTSUP;
@@ -551,6 +612,7 @@ int lw_tcp_listen(
     listener->handle.data = listener;
     listener->accept_context = context;
     listener->on_accept = on_accept;
+    listener->on_pending = on_pending;
 #if TAGLINE_HAS_OPENSSL
     if (tls != NULL) {
         SSL_CTX_up_ref(tls->ctx);
@@ -568,14 +630,46 @@ int lw_tcp_listen(
     return 0;
 }
 
-int lw_tcp_listener_port(lw_tcp_listener *listener) {
+int lw_tcp_listen(
+    lw_loop *loop,
+    const char *address,
+    uint16_t port,
+    int backlog,
+    lw_tls_server *tls,
+    void *context,
+    lw_tcp_accept_cb on_accept,
+    lw_tcp_listener **out_listener) {
+    return listen_on(loop, address, port, backlog, tls, context, on_accept, NULL, out_listener);
+}
+
+int lw_tcp_listen_deferred(
+    lw_loop *loop,
+    const char *address,
+    uint16_t port,
+    int backlog,
+    lw_tls_server *tls,
+    void *context,
+    lw_tcp_pending_cb on_pending,
+    lw_tcp_listener **out_listener) {
+    return listen_on(loop, address, port, backlog, tls, context, NULL, on_pending, out_listener);
+}
+
+static int local_port(const uv_tcp_t *handle) {
     struct sockaddr_storage address;
     int length = sizeof(address);
-    const int status = uv_tcp_getsockname(&listener->handle, (struct sockaddr *)&address, &length);
+    const int status = uv_tcp_getsockname(handle, (struct sockaddr *)&address, &length);
     if (status != 0) return status;
     if (address.ss_family == AF_INET) return ntohs(((struct sockaddr_in *)&address)->sin_port);
     if (address.ss_family == AF_INET6) return ntohs(((struct sockaddr_in6 *)&address)->sin6_port);
     return UV_EAFNOSUPPORT;
+}
+
+int lw_tcp_listener_port(lw_tcp_listener *listener) {
+    return local_port(&listener->handle);
+}
+
+int lw_tcp_local_port(lw_tcp *tcp) {
+    return local_port(&tcp->handle);
 }
 
 int64_t lw_tcp_peer_certificate_der(lw_tcp *tcp, uint8_t *buffer, size_t capacity) {

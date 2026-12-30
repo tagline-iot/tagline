@@ -181,19 +181,6 @@ pub fn resolveTcp(loop: Loop, host: [:0]const u8, port: u16, out: []Address) err
     return out[0..count];
 }
 
-/// The port of a socket's local address, from libuv's getsockname.
-fn localPortOf(comptime getsockname: anytype, handle: anytype) Error!u16 {
-    var storage: c.sockaddr_storage = undefined;
-    var len: c_int = @sizeOf(c.sockaddr_storage);
-    try check(getsockname(handle, @ptrCast(&storage), &len));
-    const raw: *const c.sockaddr = @ptrCast(&storage);
-    return switch (raw.sa_family) {
-        c.AF_INET => std.mem.bigToNative(u16, @as(*const c.sockaddr_in, @ptrCast(&storage)).sin_port),
-        c.AF_INET6 => std.mem.bigToNative(u16, @as(*const c.sockaddr_in6, @ptrCast(&storage)).sin6_port),
-        else => error.AddressFamilyNotSupported,
-    };
-}
-
 /// Monotonic nanoseconds.
 pub fn hrtime() u64 {
     return c.uv_hrtime();
@@ -337,10 +324,62 @@ pub const TlsServer = struct {
     }
 };
 
-/// An accepted TCP connection, plaintext or TLS. Each callback has its own
-/// owner.
+/// A TCP connection, plaintext or TLS: accepted by a `TcpListener`, or
+/// opened with `open` and connected. The C shim owns its memory and frees
+/// it after its close callback. Each callback has its own owner.
 pub const Tcp = struct {
     handle: *lw.lw_tcp,
+
+    /// An unconnected plaintext connection on `event_loop`, to `connect` or
+    /// `bind`; release it with `close`.
+    pub fn open(event_loop: Loop) Error!Tcp {
+        var handle: ?*lw.lw_tcp = null;
+        try check(lw.lw_tcp_open(@ptrCast(event_loop.handle), &handle));
+        return .{ .handle = handle.? };
+    }
+
+    /// Binds to `address` (no `SO_REUSEADDR`).
+    pub fn bind(self: Tcp, address: Address) Error!void {
+        const raw = RawAddress.of(address);
+        try check(lw.lw_tcp_bind(self.handle, @ptrCast(&raw.any)));
+    }
+
+    /// Connects to `address`; the outcome reaches
+    /// `on_connected(owner, tcp, result)`: success, `ConnectionRefused`,
+    /// `TimedOut`, or another failure (`Canceled` when the connection is
+    /// closed first). On an error here the callback does not run.
+    pub fn connect(self: Tcp, address: Address, owner: anytype, comptime on_connected: fn (@TypeOf(owner), Tcp, Error!void) void) Error!void {
+        const Wrapper = struct {
+            fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
+                on_connected(restore(@TypeOf(owner), context), .{ .handle = raw_tcp.? }, check(status));
+            }
+        };
+        const raw = RawAddress.of(address);
+        try check(lw.lw_tcp_connect(self.handle, @ptrCast(&raw.any), erase(owner), Wrapper.callback));
+    }
+
+    /// The local port of a bound or connected socket.
+    pub fn localPort(self: Tcp) Error!u16 {
+        const value = lw.lw_tcp_local_port(self.handle);
+        try check(value);
+        return @intCast(value);
+    }
+
+    /// The descriptor, still owned by the connection.
+    pub fn fileno(self: Tcp) Error!std.posix.fd_t {
+        const value = lw.lw_tcp_fileno(self.handle);
+        try check(value);
+        return @intCast(value);
+    }
+
+    /// Writes what the socket takes now, without queueing: the byte count,
+    /// 0 when it would block. Plaintext only: TLS is `InvalidArgument`.
+    pub fn tryWrite(self: Tcp, data: []const u8) Error!usize {
+        const written = lw.lw_tcp_try_write(self.handle, data.ptr, data.len);
+        if (written == c.UV_EAGAIN) return 0;
+        try check(written);
+        return @intCast(written);
+    }
 
     /// Calls `read_cb(owner, tcp, result)` for what arrives; a failure is
     /// the owner's to answer by closing (a TLS failure is
@@ -449,10 +488,19 @@ pub const Tcp = struct {
     }
 };
 
-/// A listening TCP socket that accepts `Tcp` connections by itself
-/// (`listenTcp`), with TLS when it was given a `TlsServer`.
+/// A listening TCP socket, with TLS when it was given a `TlsServer`. One
+/// from `listenTcp` accepts every client; one from `listenTcpDeferred`
+/// waits for `accept`.
 pub const TcpListener = struct {
     handle: *lw.lw_tcp_listener,
+
+    /// Takes the client `listenTcpDeferred` announced. The listener polls
+    /// again once it is taken.
+    pub fn accept(self: TcpListener) Error!Tcp {
+        var client: ?*lw.lw_tcp = null;
+        try check(lw.lw_tcp_listener_accept(self.handle, &client));
+        return .{ .handle = client.? };
+    }
 
     /// The bound local port (for a listener on port 0).
     pub fn port(self: TcpListener) Error!u16 {
@@ -478,8 +526,8 @@ pub const TcpListener = struct {
 };
 
 /// Listens on an IPv4 or IPv6 literal, with TLS when `tls` is given, and
-/// calls `on_accept(owner, tcp)` for each connection. A failed accept is not
-/// reported: the listener goes on listening.
+/// accepts every client: `on_accept(owner, tcp)` gets each connection. A
+/// failed accept is not reported: the listener goes on listening.
 pub fn listenTcp(
     loop: Loop,
     address: [:0]const u8,
@@ -509,32 +557,56 @@ pub fn listenTcp(
     return .{ .handle = listener.? };
 }
 
-/// A byte stream in caller storage: a Unix socket, a plaintext TCP socket
-/// whose owner decides when to accept, or stdin. `Tcp` is the TLS-capable
-/// connection that a `TcpListener` accepts by itself. Its handle callbacks
-/// share one owner; a `write` or a connect has its own.
+/// Listens like `listenTcp`, but only announces a client:
+/// `on_pending(owner, listener, result)` runs, and libuv stops polling the
+/// listener until `accept` takes it. A server that is full leaves clients
+/// waiting in the backlog.
+pub fn listenTcpDeferred(
+    loop: Loop,
+    address: [:0]const u8,
+    port: u16,
+    backlog: u31,
+    tls: ?TlsServer,
+    owner: anytype,
+    comptime on_pending: fn (@TypeOf(owner), TcpListener, Error!void) void,
+) Error!TcpListener {
+    const Wrapper = struct {
+        fn callback(context: ?*anyopaque, raw_listener: ?*lw.lw_tcp_listener, status: c_int) callconv(.c) void {
+            on_pending(restore(@TypeOf(owner), context), .{ .handle = raw_listener.? }, check(status));
+        }
+    };
+    var listener: ?*lw.lw_tcp_listener = null;
+    try check(lw.lw_tcp_listen_deferred(
+        @ptrCast(loop.handle),
+        address.ptr,
+        port,
+        backlog,
+        if (tls) |t| t.handle else null,
+        erase(owner),
+        Wrapper.callback,
+        &listener,
+    ));
+    return .{ .handle = listener.? };
+}
+
+/// A Unix socket or stdin, in caller storage (TCP is `Tcp`). Its handle
+/// callbacks share one owner; a `write` or a connect has its own.
 pub const Stream = struct {
     handle: *c.uv_stream_t,
 
-    /// The memory of a stream of any kind, in its owner.
+    /// The memory of a stream, in its owner.
     pub const Storage = extern union {
         pipe: c.uv_pipe_t,
-        tcp: c.uv_tcp_t,
         tty: c.uv_tty_t,
     };
-    /// A Unix socket (`pipe`) or a plaintext TCP socket.
-    pub const Kind = enum { pipe, tcp };
     /// The memory of one `write`, valid until its callback.
     pub const WriteRequest = c.uv_write_t;
     /// The memory of one connect, valid until its callback.
     pub const ConnectRequest = c.uv_connect_t;
 
-    /// An unconnected stream of `kind` in `storage`.
-    pub fn init(storage: *Storage, loop: Loop, kind: Kind) Error!Stream {
-        try check(switch (kind) {
-            .pipe => c.uv_pipe_init(loop.handle, &storage.pipe, 0),
-            .tcp => c.uv_tcp_init(loop.handle, &storage.tcp),
-        });
+    /// An unconnected Unix socket in `storage`.
+    pub fn init(storage: *Storage, loop: Loop) Error!Stream {
+        try check(c.uv_pipe_init(loop.handle, &storage.pipe, 0));
         const self: Stream = .{ .handle = @ptrCast(storage) };
         self.handle.data = null;
         return self;
@@ -551,7 +623,7 @@ pub const Stream = struct {
                 return self;
             },
             c.UV_NAMED_PIPE => {
-                const self = try init(storage, loop, .pipe);
+                const self = try init(storage, loop);
                 errdefer self.close();
                 try check(c.uv_pipe_open(&storage.pipe, 0));
                 return self;
@@ -560,21 +632,11 @@ pub const Stream = struct {
         }
     }
 
-    /// Binds a `.pipe` stream to a filesystem path.
-    /// A path too long for a socket address fails (`InvalidArgument`)
-    /// rather than binding a shortened one.
+    /// Binds the socket to a filesystem path. A path too long for a socket
+    /// address fails (`InvalidArgument`) rather than binding a shortened
+    /// one.
     pub fn bindPath(self: Stream, path: []const u8) Error!void {
         try check(c.uv_pipe_bind2(@ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE));
-    }
-
-    /// Binds a `.tcp` stream to an IPv4 or IPv6 literal.
-    pub fn bindIp(self: Stream, address: [:0]const u8, port: u16) Error!void {
-        var addr4: c.sockaddr_in = undefined;
-        if (c.uv_ip4_addr(address.ptr, port, &addr4) == 0)
-            return check(c.uv_tcp_bind(@ptrCast(self.handle), @ptrCast(&addr4), 0));
-        var addr6: c.sockaddr_in6 = undefined;
-        try check(c.uv_ip6_addr(address.ptr, port, &addr6));
-        try check(c.uv_tcp_bind(@ptrCast(self.handle), @ptrCast(&addr6), 0));
     }
 
     /// `on_connection(owner, listener, result)` announces a client, or a
@@ -590,12 +652,12 @@ pub const Stream = struct {
         try check(c.uv_listen(self.handle, backlog, Wrapper.callback));
     }
 
-    /// Takes the announced client into `client`, of the listener's kind.
+    /// Takes the announced client into `client`.
     pub fn accept(self: Stream, client: Stream) Error!void {
         try check(c.uv_accept(self.handle, client.handle));
     }
 
-    /// Connects a `.pipe` stream to the socket at `path`; the outcome
+    /// Connects to the socket at `path`; the outcome
     /// reaches `on_connected(owner, stream, result)`. A path too long for a
     /// socket address fails here (`InvalidArgument`), and then the callback
     /// does not run.
@@ -606,35 +668,13 @@ pub const Stream = struct {
         owner: anytype,
         comptime on_connected: fn (@TypeOf(owner), Stream, Error!void) void,
     ) Error!void {
-        request.data = erase(owner);
-        try check(c.uv_pipe_connect2(request, @ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE, connectCallback(@TypeOf(owner), on_connected)));
-    }
-
-    /// Connects a `.tcp` stream to `address`; the outcome reaches
-    /// `on_connected(owner, stream, result)`: success, `ConnectionRefused`,
-    /// `TimedOut`, or another failure (`Canceled` when the stream is closed
-    /// first).
-    pub fn connectTcp(
-        self: Stream,
-        request: *ConnectRequest,
-        address: Address,
-        owner: anytype,
-        comptime on_connected: fn (@TypeOf(owner), Stream, Error!void) void,
-    ) Error!void {
-        request.data = erase(owner);
-        const raw = RawAddress.of(address);
-        try check(c.uv_tcp_connect(request, @ptrCast(self.handle), &raw.any, connectCallback(@TypeOf(owner), on_connected)));
-    }
-
-    fn connectCallback(
-        comptime Owner: type,
-        comptime on_connected: fn (Owner, Stream, Error!void) void,
-    ) fn (?*c.uv_connect_t, c_int) callconv(.c) void {
-        return struct {
+        const Wrapper = struct {
             fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
-                on_connected(restore(Owner, raw.?.data), .{ .handle = @ptrCast(raw.?.handle) }, check(status));
+                on_connected(restore(@TypeOf(owner), raw.?.data), .{ .handle = @ptrCast(raw.?.handle) }, check(status));
             }
-        }.callback;
+        };
+        request.data = erase(owner);
+        try check(c.uv_pipe_connect2(request, @ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE, Wrapper.callback));
     }
 
     /// Reads into the buffer `alloc_cb(owner, stream)` returns, and calls
@@ -679,11 +719,6 @@ pub const Stream = struct {
         var fd: c.uv_os_fd_t = undefined;
         try check(c.uv_fileno(@ptrCast(self.handle), &fd));
         return @intCast(fd);
-    }
-
-    /// The local port of a bound or connected `.tcp` stream.
-    pub fn localPort(self: Stream) Error!u16 {
-        return localPortOf(c.uv_tcp_getsockname, @as(*const c.uv_tcp_t, @ptrCast(self.handle)));
     }
 
     /// Writes `data`, which must stay valid with `request` until
@@ -771,7 +806,11 @@ pub const Udp = struct {
 
     /// The bound local port (for a socket bound to port 0).
     pub fn localPort(self: Udp) Error!u16 {
-        return localPortOf(c.uv_udp_getsockname, self.handle);
+        var raw: RawAddress = undefined;
+        var len: c_int = @sizeOf(RawAddress);
+        try check(c.uv_udp_getsockname(self.handle, &raw.any, &len));
+        const address = RawAddress.toAddress(&raw.any) orelse return error.AddressFamilyNotSupported;
+        return address.getPort();
     }
 
     /// What a receive callback gets.
@@ -1199,10 +1238,10 @@ test "a socket path too long is refused rather than shortened" {
     const loop = try Loop.init(&loop_storage);
     const long_path: []const u8 = "/tmp/" ++ @as([200]u8, @splat('a'));
     var server_storage: Stream.Storage = undefined;
-    const server = try Stream.init(&server_storage, loop, .pipe);
+    const server = try Stream.init(&server_storage, loop);
     try std.testing.expectError(error.InvalidArgument, server.bindPath(long_path));
     var client_storage: Stream.Storage = undefined;
-    const client = try Stream.init(&client_storage, loop, .pipe);
+    const client = try Stream.init(&client_storage, loop);
     var request: Stream.ConnectRequest = undefined;
     var connected = false;
     const Never = struct {

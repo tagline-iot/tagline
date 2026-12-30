@@ -12,7 +12,9 @@ The package exports the `uv` module. Importing it also links libuv and, when
 TLS is on, OpenSSL:
 
 - `Loop`, with `Timer`, `Async`, `Signal` and `Idle`;
-- `Tcp` and `TcpListener` (`listenTcp`), with TLS through `TlsServer`;
+- `Tcp`, every TCP connection (accepted, or `open` and `connect`), and
+  `TcpListener` (`listenTcp`, or `listenTcpDeferred` for a server that
+  accepts when it has room), with TLS through `TlsServer`;
 - `Stream`, for Unix sockets and stdin, and `Udp`;
 - `runtime.Runtime`: runs the task queue and timers of the `async` package
   (`../async`) on a `Loop`;

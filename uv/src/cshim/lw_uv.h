@@ -12,8 +12,11 @@ typedef struct lw_loop lw_loop;
 typedef struct lw_tcp lw_tcp;
 typedef struct lw_tcp_listener lw_tcp_listener;
 typedef struct lw_tls_server lw_tls_server;
+struct sockaddr;
 
 typedef void (*lw_tcp_accept_cb)(void *context, lw_tcp *client, int status);
+typedef void (*lw_tcp_pending_cb)(void *context, lw_tcp_listener *listener, int status);
+typedef void (*lw_tcp_connect_cb)(void *context, lw_tcp *tcp, int status);
 typedef void (*lw_tcp_read_cb)(
     void *context,
     lw_tcp *tcp,
@@ -35,6 +38,20 @@ void lw_tcp_listener_close(
 
 /* Writes the peer's IP address as text, NUL-terminated; 0 or a libuv error. */
 int lw_tcp_peer_ip(lw_tcp *tcp, char *buffer, size_t capacity);
+/* An unconnected plaintext connection on loop, for lw_tcp_connect or
+ * lw_tcp_bind; release it with lw_tcp_close. */
+int lw_tcp_open(lw_loop *loop, lw_tcp **out);
+int lw_tcp_bind(lw_tcp *tcp, const struct sockaddr *address);
+/* on_connected runs once with the connect status (UV_ECANCELED when the
+ * connection is closed first); on an error return it does not run. */
+int lw_tcp_connect(lw_tcp *tcp, const struct sockaddr *address, void *context, lw_tcp_connect_cb on_connected);
+/* The bound port, or a negative libuv error. */
+int lw_tcp_local_port(lw_tcp *tcp);
+/* The descriptor, still owned by the connection, or a negative libuv error. */
+int lw_tcp_fileno(lw_tcp *tcp);
+/* Writes what the socket takes now: the byte count, UV_EAGAIN, or a libuv
+ * error; UV_EINVAL on a TLS connection. */
+int lw_tcp_try_write(lw_tcp *tcp, const void *data, size_t len);
 int lw_tcp_read_start(lw_tcp *tcp, void *context, lw_tcp_read_cb on_read);
 int lw_tcp_read_stop(lw_tcp *tcp);
 
@@ -95,6 +112,21 @@ int lw_tcp_listen(
     void *context,
     lw_tcp_accept_cb on_accept,
     lw_tcp_listener **out_listener);
+/* As lw_tcp_listen, but a client is only announced: on_pending runs with
+ * status 0, and the listener stops polling until lw_tcp_listener_accept
+ * takes the client, so a full server leaves clients in the backlog. */
+int lw_tcp_listen_deferred(
+    lw_loop *loop,
+    const char *address,
+    uint16_t port,
+    int backlog,
+    lw_tls_server *tls,
+    void *context,
+    lw_tcp_pending_cb on_pending,
+    lw_tcp_listener **out_listener);
+/* Takes the client lw_tcp_listen_deferred announced, with TLS when the
+ * listener has it. */
+int lw_tcp_listener_accept(lw_tcp_listener *listener, lw_tcp **out);
 /* The bound port, or a negative libuv error. */
 int lw_tcp_listener_port(lw_tcp_listener *listener);
 

@@ -20,15 +20,17 @@ pub const Socket = struct {
     loop: uv.Loop = undefined,
     stream_storage: uv.Stream.Storage = undefined,
     udp_storage: uv.Udp.Storage = undefined,
-    handle: union(enum) { none, stream: uv.Stream, udp: uv.Udp } = .none,
+    handle: union(enum) { none, stream: uv.Stream, tcp: uv.Tcp, udp: uv.Udp } = .none,
     connect_request: uv.Stream.ConnectRequest = undefined,
+    /// TCP bytes read beyond the last `read`'s buffer.
+    pending: std.ArrayList(u8) = .empty,
 
     // The connect or read in progress.
     finished: bool = false,
     /// How the connect ended.
     outcome: uv.Error!void = {},
-    /// What the read got.
-    read_result: uv.ReadResult = .end,
+    /// What the read put in `read_buffer`: the byte count, 0 at the end.
+    read_count: Error!usize = 0,
     read_buffer: []u8 = &.{},
 
     /// What `bind` opens.
@@ -41,8 +43,9 @@ pub const Socket = struct {
     pub fn connectPath(allocator: Allocator, path: [:0]const u8) Error!*Socket {
         const self = try create(allocator);
         errdefer self.close();
-        const stream = try self.initStream(.pipe);
-        stream.connectPath(&self.connect_request, path, self, onConnected) catch return error.SocketFailed;
+        const stream = uv.Stream.init(&self.stream_storage, self.loop) catch return error.SocketFailed;
+        self.handle = .{ .stream = stream };
+        stream.connectPath(&self.connect_request, path, self, onStreamConnected) catch return error.SocketFailed;
         try self.awaitConnect();
         return self;
     }
@@ -51,8 +54,8 @@ pub const Socket = struct {
     pub fn connectLoopback(allocator: Allocator, port: u16) Error!*Socket {
         const self = try create(allocator);
         errdefer self.close();
-        const stream = try self.initStream(.tcp);
-        stream.connectTcp(&self.connect_request, .{ .ip4 = .loopback(port) }, self, onConnected) catch return error.SocketFailed;
+        const tcp = try self.openTcp();
+        tcp.connect(.{ .ip4 = .loopback(port) }, self, onTcpConnected) catch return error.SocketFailed;
         try self.awaitConnect();
         return self;
     }
@@ -63,15 +66,15 @@ pub const Socket = struct {
     pub fn bindLoopback(allocator: Allocator, kind: Kind) Error!*Socket {
         const self = try create(allocator);
         errdefer self.close();
+        // No SO_REUSEADDR: a second bind of the port must fail.
         switch (kind) {
             .tcp => {
-                const stream = try self.initStream(.tcp);
-                stream.bindIp("127.0.0.1", 0) catch return error.SocketFailed;
+                const tcp = try self.openTcp();
+                tcp.bind(.{ .ip4 = .loopback(0) }) catch return error.SocketFailed;
             },
             .udp => {
                 const udp = uv.Udp.init(&self.udp_storage, self.loop) catch return error.SocketFailed;
                 self.handle = .{ .udp = udp };
-                // No SO_REUSEADDR: a second bind of the port must fail.
                 udp.bind(.{ .ip4 = .loopback(0) }) catch return error.SocketFailed;
             },
         }
@@ -83,10 +86,12 @@ pub const Socket = struct {
         switch (self.handle) {
             .none => {},
             .stream => |stream| stream.close(),
+            .tcp => |tcp| tcp.close(),
             .udp => |udp| udp.close(),
         }
         while (self.loop.alive()) self.loop.run(.once);
         self.loop.close() catch @panic("uv.Socket: a handle is still open on its loop");
+        self.pending.deinit(self.allocator);
         self.allocator.destroy(self);
     }
 
@@ -95,6 +100,7 @@ pub const Socket = struct {
         return switch (self.handle) {
             .none => unreachable,
             .stream => |stream| stream.fileno() catch unreachable,
+            .tcp => |tcp| tcp.fileno() catch unreachable,
             .udp => |udp| udp.fileno() catch unreachable,
         };
     }
@@ -102,8 +108,8 @@ pub const Socket = struct {
     /// The local port of a TCP or UDP socket.
     pub fn localPort(self: *const Socket) u16 {
         return switch (self.handle) {
-            .none => unreachable,
-            .stream => |stream| stream.localPort() catch unreachable,
+            .none, .stream => unreachable,
+            .tcp => |tcp| tcp.localPort() catch unreachable,
             .udp => |udp| udp.localPort() catch unreachable,
         };
     }
@@ -113,24 +119,39 @@ pub const Socket = struct {
     /// `ConnectionClosed`.
     pub fn read(self: *Socket, buffer: []u8) Error!?usize {
         std.debug.assert(buffer.len > 0);
-        const stream = self.handle.stream;
+        if (self.pending.items.len > 0) {
+            const n = @min(buffer.len, self.pending.items.len);
+            @memcpy(buffer[0..n], self.pending.items[0..n]);
+            self.pending.replaceRangeAssumeCapacity(0, n, &.{});
+            return n;
+        }
         self.finished = false;
         self.read_buffer = buffer;
-        stream.readStart(self, readBuffer, onRead) catch return error.ConnectionClosed;
-        self.loop.run(.nowait);
-        stream.readStop();
+        switch (self.handle) {
+            .stream => |stream| {
+                stream.readStart(self, readBuffer, onStreamRead) catch return error.ConnectionClosed;
+                self.loop.run(.nowait);
+                stream.readStop();
+            },
+            .tcp => |tcp| {
+                tcp.readStart(self, onTcpRead) catch return error.ConnectionClosed;
+                self.loop.run(.nowait);
+                tcp.readStop();
+            },
+            .none, .udp => unreachable,
+        }
         if (!self.finished) return null;
-        return switch (self.read_result) {
-            .data => |bytes| bytes.len,
-            .end => 0,
-            .failed => error.ConnectionClosed,
-        };
+        return try self.read_count;
     }
 
     /// Writes what the socket takes now: the byte count, 0 when its send
     /// buffer is full.
     pub fn write(self: *Socket, bytes: []const u8) Error!usize {
-        return self.handle.stream.tryWrite(bytes) catch error.ConnectionClosed;
+        return switch (self.handle) {
+            .stream => |stream| stream.tryWrite(bytes),
+            .tcp => |tcp| tcp.tryWrite(bytes),
+            .none, .udp => unreachable,
+        } catch error.ConnectionClosed;
     }
 
     fn create(allocator: Allocator) Error!*Socket {
@@ -143,10 +164,10 @@ pub const Socket = struct {
         return self;
     }
 
-    fn initStream(self: *Socket, kind: uv.Stream.Kind) Error!uv.Stream {
-        const stream = uv.Stream.init(&self.stream_storage, self.loop, kind) catch return error.SocketFailed;
-        self.handle = .{ .stream = stream };
-        return stream;
+    fn openTcp(self: *Socket) Error!uv.Tcp {
+        const tcp = uv.Tcp.open(self.loop) catch return error.SocketFailed;
+        self.handle = .{ .tcp = tcp };
+        return tcp;
     }
 
     fn awaitConnect(self: *Socket) Error!void {
@@ -157,7 +178,12 @@ pub const Socket = struct {
         };
     }
 
-    fn onConnected(self: *Socket, _: uv.Stream, result: uv.Error!void) void {
+    fn onStreamConnected(self: *Socket, _: uv.Stream, result: uv.Error!void) void {
+        self.finished = true;
+        self.outcome = result;
+    }
+
+    fn onTcpConnected(self: *Socket, _: uv.Tcp, result: uv.Error!void) void {
         self.finished = true;
         self.outcome = result;
     }
@@ -166,10 +192,33 @@ pub const Socket = struct {
         return self.read_buffer;
     }
 
-    fn onRead(self: *Socket, stream: uv.Stream, result: uv.ReadResult) void {
+    fn onStreamRead(self: *Socket, stream: uv.Stream, result: uv.ReadResult) void {
         self.finished = true;
-        self.read_result = result;
         stream.readStop();
+        self.read_count = countOf(result);
+    }
+
+    fn onTcpRead(self: *Socket, tcp: uv.Tcp, result: uv.ReadResult) void {
+        self.finished = true;
+        tcp.readStop();
+        self.read_count = switch (result) {
+            // The shim reads into its own buffer: keep what does not fit.
+            .data => |bytes| blk: {
+                const n = @min(bytes.len, self.read_buffer.len);
+                @memcpy(self.read_buffer[0..n], bytes[0..n]);
+                self.pending.appendSlice(self.allocator, bytes[n..]) catch break :blk error.OutOfMemory;
+                break :blk n;
+            },
+            else => countOf(result),
+        };
+    }
+
+    fn countOf(result: uv.ReadResult) Error!usize {
+        return switch (result) {
+            .data => |bytes| bytes.len,
+            .end => 0,
+            .failed => error.ConnectionClosed,
+        };
     }
 };
 
