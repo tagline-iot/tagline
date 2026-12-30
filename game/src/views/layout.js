@@ -16,11 +16,16 @@ export const PAGES = {
     defense: "Defense",
     fleet: "Fleet",
     galaxy: "Galaxy",
+    diplomacy: "Diplomacy",
+    market: "Market",
     chat: "Chat",
     reports: "Reports",
     ranking: "Ranking",
     commander: "Commander",
 };
+
+// Reached by the name in the header instead.
+const UNLISTED = new Set(["commander"]);
 
 const document = (req, title, body, options = {}) =>
     page(
@@ -46,11 +51,13 @@ export const PageLink = (path, label, { current = false } = {}) =>
 
 const Menu = (req, view) =>
     html`<nav id="menu">
-        ${Object.entries(PAGES).map(
-            ([id, label]) =>
-                html`${PageLink(req.url(`/p/${view.id}/${id}`), label, { current: id === view.page })}
-                ${id === "chat" && Unread(req, view)}`,
-        )}
+        ${Object.entries(PAGES)
+            .filter(([id]) => !UNLISTED.has(id))
+            .map(
+                ([id, label]) =>
+                    html`${PageLink(req.url(`/p/${view.id}/${id}`), label, { current: id === view.page })}
+                    ${id === "chat" && Unread(req, view)}`,
+            )}
     </nav>`;
 
 const Planets = (req, view) =>

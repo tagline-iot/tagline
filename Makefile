@@ -230,7 +230,7 @@ tagline-sdk-js-test: tagline-host-check-deps
 	@$(SDK_JS_BUILD) test -Dnode="$(NODE)"
 
 BUN ?= bun
-TAGLINE_GAME_E2E = $(addprefix tagline-game-e2e-,planet battle conquest fleet restart chat bots people browser)
+TAGLINE_GAME_E2E = $(addprefix tagline-game-e2e-,planet battle conquest fleet restart chat bots people diplomacy browser)
 .PHONY: $(TAGLINE_GAME_E2E)
 
 # The game (game/README.md): its rules, then the whole of it on servers of its

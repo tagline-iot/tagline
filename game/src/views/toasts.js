@@ -22,6 +22,14 @@ export const ReportToast = ({ kind, title }) => Toast(ALARMS.has(kind) ? "alarm"
 export const Notice = (text) =>
     html`<div hx-swap-oob="afterbegin:#toasts">${Toast("report", text)}</div>`;
 
+/** For the allies of someone who is attacked. */
+export const AllyToast = ({ ownerName, toName }, target) =>
+    Toast(
+        "alarm",
+        html`<b>Your ally ${target} is under attack!</b> A fleet of ${ownerName} flies to ${toName}.
+            Fleets on the mission Defend help, if they are there first.`,
+    );
+
 export const AttackToast = ({ ownerName, fromName, toName }) =>
     Toast(
         "alarm",

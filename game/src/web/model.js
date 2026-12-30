@@ -2,17 +2,27 @@
 import { db, transaction } from "tagline:data";
 import { HttpError } from "tagline:http";
 import { parseCoordinate, planetId } from "../rules/fleet.js";
-import { conversationsOf, markRead, roomOf, unreadOf } from "../world/chat.js";
+import {
+    ALLIANCE,
+    allianceRoom,
+    conversationsOf,
+    markRead,
+    roomOf,
+    unreadOf,
+} from "../world/chat.js";
+import { MEMBER_LIST } from "../world/diplomacy.js";
 import { MAP_IDS } from "../world/map.js";
 import { planetNow } from "../world/planets.js";
 import { playerNow } from "../world/players.js";
 import { whoIsThere } from "../world/presence.js";
 import {
+    ALLIANCES,
     BATTLES,
     DEBRIS,
     MAP,
     MESSAGES,
     MISSIONS,
+    OFFERS,
     PIRATES,
     PLANETS,
     PLAYERS,
@@ -125,6 +135,7 @@ export async function openReport(playerId, id) {
 export function loadPeer({ player, query }) {
     const id = query.with;
     if (!id) return { peer: null };
+    if (id === ALLIANCE && player.alliance) return { peer: { id, name: "Your alliance" } };
     const found =
         id === PIRATES || id === player.id ? null : transaction((tx) => read(tx, PLAYERS, id));
     if (!found) throw new HttpError(404, "no such commander");
@@ -134,9 +145,11 @@ export function loadPeer({ player, query }) {
 /** The latest messages of the room, newest first; reading them marks them read. */
 export async function loadLog(view) {
     const { peer } = loadPeer(view);
-    if (peer) transaction((tx) => markRead(tx, view.player.id, peer.id));
+    if (peer && peer.id !== ALLIANCE) transaction((tx) => markRead(tx, view.player.id, peer.id));
+    const { id, alliance } = view.player;
+    const room = peer?.id === ALLIANCE ? allianceRoom(alliance) : roomOf(id, peer?.id);
     const { docs } = await db.query(MESSAGES, {
-        where: [["room", "==", roomOf(view.player.id, peer?.id)]],
+        where: [["room", "==", room]],
         orderBy: ["at", "desc"],
         limit: 100,
     });
@@ -147,6 +160,22 @@ export const loadConversations = (view) => ({
     ...loadPeer(view),
     conversations: transaction((tx) => conversationsOf(tx, view.player.id)),
 });
+
+export async function loadAlliance({ player }) {
+    const found = player.alliance ? await db.get(ALLIANCES, player.alliance) : null;
+    return { alliance: found?.data ?? null };
+}
+
+export async function loadDiplomacy(view) {
+    const { docs } = await db.query(ALLIANCES, { limit: 100 });
+    const alliances = docs.filter(({ id }) => id !== MEMBER_LIST);
+    return { alliances, ...(await loadAlliance(view)), ...(await whoIsThere()) };
+}
+
+export async function loadOffers() {
+    const { docs } = await db.query(OFFERS, { orderBy: ["at", "desc"], limit: 100 });
+    return { offers: docs, ...(await whoIsThere()) };
+}
 
 /** Those who were here last, and who of them is now. */
 export async function loadCommanders() {

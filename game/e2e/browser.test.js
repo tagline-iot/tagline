@@ -64,7 +64,7 @@ inBrowser("every page stays as it was loaded", async () => {
     const pages = await tab.run(
         `return [...document.querySelectorAll("#menu > a")].map((link) => link.innerText)`,
     );
-    assert.equal(pages.length, 11);
+    assert.equal(pages.length, 12);
     // Everything that is on the page has to be there a while later, whether
     // the page came by a click or by its address.
     const parts = `return [...document.querySelectorAll("#main h2, #main form, #menu > a, .hud, .log, .tabs")]
@@ -76,7 +76,7 @@ inBrowser("every page stays as it was loaded", async () => {
             if (how === "address") await tab.open(await tab.run("return location.href"));
             await quiet(tab);
             const before = await tab.run(parts);
-            assert.ok(before.length > 12, `${page}: ${before}`);
+            assert.ok(before.length > 13, `${page}: ${before}`);
             await Bun.sleep(700);
             assert.deepEqual(await tab.run(parts), before, `${page} by ${how}`);
         }

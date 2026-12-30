@@ -52,6 +52,10 @@ export async function reportsOf(commander) {
     return reports.filter(({ data }) => data.playerId === commander.id);
 }
 
+/** Keeps a computer player at its desk: at a test's pace it would come and go all the time. */
+export const keepOnline = (id) =>
+    world.server.patch("game_bots", id, { online: true, until: Date.now() + 3_600_000 });
+
 /** The fields of the fleet form. */
 export const fleet = (type, to, ships, more = {}) => ({
     type,

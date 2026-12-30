@@ -13,17 +13,30 @@
 // and does nothing while it is away.
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
-import { CHARACTERS, fairGame, ideas, line, raid, topicOf } from "../rules/bot.js";
+import {
+    bestOffer,
+    CHARACTERS,
+    fairGame,
+    ideas,
+    line,
+    raid,
+    relief,
+    surplus,
+    topicOf,
+} from "../rules/bot.js";
+import { isPact } from "../rules/friends.js";
 import { distance, parseCoordinate, planetId, POSITIONS, showCoordinate } from "../rules/fleet.js";
 import { planetLimit } from "../rules/galaxy.js";
 import { between, randomFrom } from "../rules/random.js";
 import { Message, MessageToast } from "../views/chat.js";
 import { StatusMark } from "../views/status.js";
-import { AttackToast } from "../views/toasts.js";
+import { raiseAlarm } from "./alarm.js";
 import { conversationsOf, markRead, roomOf, say } from "./chat.js";
-import { tell, tellWorld } from "./live.js";
+import { alliesOf, entriesOf, negotiate } from "./diplomacy.js";
+import { tellWorld } from "./live.js";
 import { MAP_IDS } from "./map.js";
-import { fleetSlots, join, sendFleet } from "./missions.js";
+import { deal } from "./market.js";
+import { fleetSlots, isHostile, join, recallFleet, sendFleet } from "./missions.js";
 import { orderBuilding, orderUnits, planetNow } from "./planets.js";
 import { chooseIdentity, createPlayer, orderResearch, playerIdOf, playerNow } from "./players.js";
 import { onlinePeople, statusEvent } from "./presence.js";
@@ -33,11 +46,13 @@ import {
     MAP,
     MESSAGES,
     MISSIONS,
+    OFFERS,
     PIRATES,
     PLAYERS,
     PRESENCE,
     RANKINGS,
     read,
+    refuse,
     Refusal,
     REPORTS,
     universeOf,
@@ -166,6 +181,12 @@ export async function takeTurn(id, now) {
     }
     const news = await readReports(turn);
     if (await answer(turn)) return "answered";
+    const reply = decide(turn) ?? (await standBy(turn));
+    if (reply) return reply;
+    if (random() < 0.15) {
+        const traded = await trade(turn);
+        if (traded) return traded;
+    }
     if (random() < character.raids || news.wronged) {
         const sent = await sendOut(turn);
         if (sent) return sent;
@@ -243,10 +264,13 @@ async function sendOut(turn) {
         onlinePeople(),
     ];
     const map = Object.assign({}, ...blocks.map((block) => block?.data.planets));
-    const { planet, all } = transaction((tx) => ({
-        planet: planetNow(tx, from, universe, now).planet,
-        all: everyone(tx),
-    }));
+    const { planet, all, allies } = transaction((tx) => {
+        return {
+            planet: planetNow(tx, from, universe, now).planet,
+            all: everyone(tx),
+            allies: new Set(alliesOf(tx, player)),
+        };
+    });
     if (planet.battle) return null;
     const here = parseCoordinate(from);
     const pointsOf = (who) => ranking.find((row) => row.id === who)?.total ?? 0;
@@ -263,7 +287,7 @@ async function sendOut(turn) {
         const visits = { [to]: { ...bot.visits[to], [type]: now } };
         tx.db.update(BOTS, id, { visits });
         if (type !== "attack") return;
-        tell(tx, mission.targetOwnerId, "toast", String(AttackToast(mission)));
+        raiseAlarm(tx, mission, now);
         if (mission.targetOwnerId !== PIRATES)
             tx.db.update(BOTS, ALL, { raids: { [mission.targetOwnerId]: now } });
     };
@@ -280,6 +304,7 @@ async function sendOut(turn) {
         .filter(({ ownerId }) =>
             fairGame({
                 own: ownerId === id,
+                ally: allies.has(ownerId),
                 pirate: ownerId === PIRATES,
                 isBot: all.ids.includes(ownerId),
                 online: people.has(ownerId),
@@ -369,6 +394,126 @@ async function readReports(turn) {
         if (!isBot) speak(turn, "revenge", { to: attackerId, words: { name: attackerName } });
     }
     return { wronged };
+}
+
+// --- Friends and trade ----------------------------------------------------------------------
+
+/** Answers a pact or an invitation, or returns null. */
+function decide(turn) {
+    const { id, bot, player, random, now } = turn;
+    const { peace } = CHARACTERS[bot.character];
+    const asked = entriesOf(player.pacts).find(([, { status }]) => status === "asked");
+    if (asked) {
+        const [who, { name }] = asked;
+        const yes = !(bot.grudges[who] > now) && random() < peace;
+        const what = yes ? "pact" : "endPact";
+        const done = firstOf([
+            [what, (tx) => negotiate(tx, { what, player: playerNow(tx, id, now), who: name, now })],
+        ]);
+        if (done) speak(turn, yes ? "pact" : "war", { to: who });
+        return done;
+    }
+    const [invite] = entriesOf(player.invites);
+    if (!invite) return null;
+    const what = !player.alliance && random() < peace ? "apply" : "refuseInvite";
+    return firstOf([
+        [
+            what,
+            (tx) =>
+                negotiate(tx, { what, player: playerNow(tx, id, now), alliance: invite[0], now }),
+        ],
+    ]);
+}
+
+// How long a fleet stays with an ally after the last threat.
+const GUARD_MS = 2 * MINUTE;
+
+/** Helps an ally with a pact who is attacked, and calls the help home later. */
+async function standBy({ id, player, universe, now }) {
+    const partners = entriesOf(player.pacts).filter(([, pact]) => isPact(pact));
+    const own = await db.query(MISSIONS, { where: [["ownerId", "==", id]], limit: 50 });
+    const threats = [];
+    for (const [who] of partners.slice(0, 5)) {
+        const { docs } = await db.query(MISSIONS, {
+            where: [["targetOwnerId", "==", who]],
+            limit: 50,
+        });
+        threats.push(
+            ...docs
+                .map(({ data }) => data)
+                .filter(
+                    (data) => isHostile(data) && data.type !== "spy" && data.status === "outbound",
+                ),
+        );
+    }
+    const helping = own.docs.filter(
+        ({ data }) => data.type === "defend" && data.status !== "returning",
+    );
+    const idle = helping.find(
+        ({ data }) =>
+            data.status === "holding" &&
+            !data.battle &&
+            data.arrivesAt < now - GUARD_MS * universe.botPace &&
+            !threats.some(({ to }) => to === data.to),
+    );
+    if (idle)
+        return firstOf([["recall", (tx) => recallFleet(tx, { missionId: idle.id, player, now })]]);
+    const threat = threats.find(
+        ({ to, ownerId }) => ownerId !== id && !helping.some(({ data }) => data.to === to),
+    );
+    if (!threat || player.fleets >= fleetSlots(player)) return null;
+    return firstOf([
+        [
+            `defend ${threat.to}`,
+            (tx) => {
+                const { planet } = planetNow(tx, player.home, universe, now);
+                const units = relief(planet.units);
+                if (!units) refuse("There is nothing to send.");
+                const to = showCoordinate(parseCoordinate(threat.to));
+                const { mission } = sendFleet(tx, {
+                    planetId: player.home,
+                    player: playerNow(tx, id, now),
+                    type: "defend",
+                    to,
+                    units,
+                    percent: 100,
+                    universe,
+                    now,
+                });
+                if (mission.arrivesAt > threat.arrivesAt) refuse("It would come too late.");
+            },
+        ],
+    ]);
+}
+
+/** Takes a good offer on the market, or makes one. */
+async function trade({ id, player, universe, now }) {
+    const { docs } = await db.query(OFFERS, { orderBy: ["at", "desc"], limit: 50 });
+    const { home } = player;
+    const stores = transaction((tx) => planetNow(tx, home, universe, now).planet.resources);
+    const order = (what, more) => [
+        `${what} trade`,
+        (tx) =>
+            deal(tx, {
+                what,
+                ...more,
+                planetId: home,
+                player: playerNow(tx, id, now),
+                universe,
+                now,
+            }),
+    ];
+    const good = bestOffer(
+        docs.filter(({ data }) => data.sellerId !== id),
+        stores,
+    );
+    if (good) return firstOf([order("take", { offer: good.id })]);
+    const open = docs.filter(({ data }) => data.sellerId === id);
+    // An offer nobody took for long is taken back; the goods are wanted elsewhere.
+    const old = open.find(({ data }) => data.at < now - 20 * MINUTE);
+    if (old) return firstOf([order("withdraw", { offer: old.id })]);
+    const extra = open.length < 2 && surplus(stores);
+    return extra ? firstOf([order("offer", extra)]) : null;
 }
 
 // --- Talk ----------------------------------------------------------------------------------------

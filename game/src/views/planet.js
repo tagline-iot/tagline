@@ -8,6 +8,7 @@ import { BUILDINGS, DEFENSES, objectOf, RESEARCH, SHIPS } from "../rules/objects
 import { boost } from "../rules/people.js";
 import { usedFields, yardFinish } from "../rules/planet.js";
 import { covers, RESOURCES } from "../rules/resources.js";
+import { Identity } from "./commander.js";
 import {
     Action,
     Countdown,
@@ -134,8 +135,13 @@ export function Queues(req, view) {
 }
 
 export function Overview(req, view) {
+    return html`<div class="pair">${Identity(req, view)} ${PlanetPanel(req, view)}</div>
+        ${Queues(req, view)} ${view.fleets}`;
+}
+
+function PlanetPanel(req, view) {
     const { planet, universe, now } = view;
-    return html`${Panel(
+    return Panel(
         html`${planet.name} <small>[${showCoordinate(planet)}]</small>`,
         html`<div class="planet">
             ${Sprite(req, `planet-${planet.look}`, 128, planet.name)}
@@ -163,8 +169,7 @@ export function Overview(req, view) {
             </form>
         </div>`,
         planet.battle && html` <b class="alarm">under attack</b>`,
-    )}
-    ${Queues(req, view)} ${view.fleets}`;
+    );
 }
 
 const Needs = (needs) =>

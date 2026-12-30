@@ -163,12 +163,12 @@ header {
 #planets {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     margin: 6px 0;
 }
 #menu a,
 #planets a {
-    padding: 8px 10px;
+    padding: 8px 5px;
     font-size: 10px;
     text-decoration: none;
     background: var(--panel);
@@ -727,4 +727,23 @@ header .face {
 .sides q {
     flex-basis: 100%;
     color: var(--quiet);
+}
+
+.tag {
+    margin: 0 4px;
+    color: var(--accent);
+}
+.pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+    gap: 0 12px;
+}
+.line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+.people h3 {
+    margin: 12px 0 4px;
 }

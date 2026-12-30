@@ -13,6 +13,8 @@
 //   game_messages/<uuid>         a chat message
 //   game_chats/<player id>       a player's conversations and unread messages
 //   game_bots/<player id>        what a computer player has in mind
+//   game_alliances/<tag>         members, and who wants to be one (diplomacy.js)
+//   game_offers/<uuid>           what is on the market
 //   game_rankings/current        the leaderboard, written by its cron job
 //
 // Everything that changes the world runs in a transaction, and takes the
@@ -30,6 +32,8 @@ export const PRESENCE = "game_presence";
 export const MESSAGES = "game_messages";
 export const CHATS = "game_chats";
 export const BOTS = "game_bots";
+export const ALLIANCES = "game_alliances";
+export const OFFERS = "game_offers";
 export const RANKINGS = "game_rankings";
 
 /** The owner of planets that no player holds. */

@@ -6,6 +6,9 @@
 // state, fights one round with dice seeded by the round's number, and
 // writes the state back: a step that runs twice changes nothing the second
 // time.
+//
+// Fleets of allies that hold at the planet fight on its side, as one force with
+// its owner's research. The survivors are shared out by what each has sent.
 import {
     countUnits,
     debrisOf,
@@ -17,12 +20,21 @@ import {
     winner,
 } from "../rules/combat.js";
 import { cargoSpace } from "../rules/fleet.js";
+import { shareOut } from "../rules/friends.js";
 import { CAPTAINS } from "../rules/people.js";
 import { randomFrom } from "../rules/random.js";
 import { add, fill, resources, scale, subtract, total } from "../rules/resources.js";
 import { handOver, shake } from "./conquest.js";
 import { tell } from "./live.js";
-import { endMission, join, turnBack } from "./missions.js";
+import {
+    endMission,
+    guestsAt,
+    join,
+    partIfStrangers,
+    saveMission,
+    turnBack,
+    without,
+} from "./missions.js";
 import { placeOf, planetNow, savePlanet, traitsAt } from "./planets.js";
 import { playerNow } from "./players.js";
 import { report } from "./reports.js";
@@ -41,6 +53,8 @@ export function openBattle(tx, { missionId, mission, current }) {
     const { planet, events } = current;
     const attacker = playerNow(tx, mission.ownerId, mission.arrivesAt);
     const defender = playerNow(tx, planet.ownerId, mission.arrivesAt);
+    const guests = guestsAt(tx, mission.to);
+    const units = join(planet.units, ...guests.map(({ data }) => data.units));
     const battle = {
         planetId: mission.to,
         place: placeOf(planet),
@@ -52,19 +66,26 @@ export function openBattle(tx, { missionId, mission, current }) {
         defenderFace: planet.ownerFace ?? null,
         // What a pirate captain has to say about it.
         words: CAPTAINS[planet.captain]?.words ?? null,
+        guests: guests.map(({ id, data }) => ({
+            missionId: id,
+            ownerId: data.ownerId,
+            name: data.ownerName,
+            units: data.units,
+        })),
         startedAt: mission.arrivesAt,
         endedAt: 0,
-        start: { attacker: mission.units, defender: planet.units },
+        start: { attacker: mission.units, defender: units },
         state: {
             round: 0,
             attacker: side(mission.units, attacker?.research, attacker?.traits),
-            defender: side(planet.units, defender?.research, traitsAt(planet, defender)),
+            defender: side(units, defender?.research, traitsAt(planet, defender)),
         },
         rounds: [],
         result: null,
     };
     tx.db.create(BATTLES, missionId, battle);
     savePlanet(tx, mission.to, { ...planet, units: {}, battle: missionId }, events);
+    for (const { id, data } of guests) saveMission(tx, id, { ...data, battle: missionId });
     return { round: 0, over: isOver(battle.state), nextRoundAt: 0 };
 }
 
@@ -82,6 +103,8 @@ export function fightNext(tx, { missionId, round, universe, now, narrate }) {
     const text = narrate(next, fought.report);
     tell(tx, battle.attackerId, "toast", text);
     tell(tx, battle.defenderId, "toast", text);
+    for (const id of new Set(battle.guests?.map(({ ownerId }) => ownerId)))
+        tell(tx, id, "toast", text);
     return standing(next, now, universe);
 }
 
@@ -110,6 +133,12 @@ export function settleBattle(tx, { missionId, universe, now }) {
     const debris = debrisOf(lost.attacker, lost.defender);
     const outcome = winner(battle.state);
 
+    const guests = battle.guests ?? [];
+    const sent = guests.map(({ units }) => units);
+    // The planet's own share is what the guests have not sent.
+    const own = without(battle.start.defender, join(...sent));
+    const [kept, ...left] = shareOut(defender.units, [own, ...sent]);
+
     const { planet, events } = planetNow(tx, battle.planetId, universe, now);
     const survivors = attacker.units;
     const loyalty =
@@ -126,7 +155,7 @@ export function settleBattle(tx, { missionId, universe, now }) {
     const after = {
         ...planet,
         // Units the shipyard delivered during the battle are there already.
-        units: join(planet.units, defender.units, back),
+        units: join(planet.units, kept, back),
         resources: subtract(planet.resources, loot),
         battle: null,
         ...(loyalty && { loyalty: { value: loyalty.to, at: now } }),
@@ -143,6 +172,9 @@ export function settleBattle(tx, { missionId, universe, now }) {
     }
     const result = { winner: outcome, lost, repaired: back, debris, loot, loyalty };
     tx.db.set(BATTLES, missionId, { ...battle, result, endedAt: now });
+    guests.forEach((guest, index) =>
+        dismiss(tx, { missionId, battle, result, guest, units: left[index], now }),
+    );
 
     const fleet = { ...mission, units: survivors, cargo: add(mission.cargo, loot) };
     const { returnsAt } =
@@ -150,6 +182,24 @@ export function settleBattle(tx, { missionId, universe, now }) {
             ? turnBack(tx, missionId, fleet, now)
             : endMission(tx, missionId, fleet);
     return { missionId, returnsAt };
+}
+
+/** After the battle a guest holds on with what is left, or is no more. */
+function dismiss(tx, { missionId, battle, result, guest, units, now }) {
+    const outcome = { attacker: "defeat", defender: "victory", draw: "a draw" }[result.winner];
+    report(tx, `${missionId}-guest-${guest.missionId}`, guest.ownerId, {
+        kind: "battle",
+        title: `Your fleet defended ${battle.place}: ${outcome}`,
+        at: now,
+        battleId: missionId,
+        ...result,
+    });
+    const mission = read(tx, MISSIONS, guest.missionId);
+    if (!mission) return;
+    const fleet = { ...mission, units, battle: null };
+    if (countUnits(units) === 0) endMission(tx, guest.missionId, fleet);
+    else if (!partIfStrangers(tx, guest.missionId, fleet, now))
+        saveMission(tx, guest.missionId, fleet);
 }
 
 /** The report of a battle for one side of it. */

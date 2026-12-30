@@ -176,6 +176,15 @@ Let a thing be in exactly one document. A fleet leaves its planet in the
 transaction that creates the mission, and returns in the one that deletes it.
 No crash can then lose or double it.
 
+### Goods that are promised
+
+An offer on the game's market takes the goods out of the seller's stores in the
+transaction that posts it ([world/market.js](../../game/src/world/market.js)).
+Nothing can be sold twice, and taking the offer needs no check of the seller.
+Whoever deletes the offer document has it: of two buyers at the same moment,
+one finds it gone and gets a `Refusal`. The delivery is a workflow run of its
+own for each side.
+
 ### When a thing changes its owner
 
 A conquered planet goes to another player in one transaction
@@ -612,7 +621,7 @@ platform, with tests:
   starts one on a free port and in a new directory and deploys to it;
   [e2e/commander.js](../../game/e2e/commander.js) is a browser without a
   screen: cookies, CSRF token, htmx requests and the stream.
-  `make tagline-game-e2e` runs nine files side by side.
+  `make tagline-game-e2e` runs ten files side by side.
 - **Some pages in a real browser.** [e2e/browser.test.js](../../game/e2e/browser.test.js)
   drives Firefox without a window through
   [e2e/browser.js](../../game/e2e/browser.js), which needs no package. It opens

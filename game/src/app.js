@@ -21,18 +21,23 @@ import { Main, PAGES, Shell, SignIn } from "./views/layout.js";
 import * as chartViews from "./views/chart.js";
 import * as chatViews from "./views/chat.js";
 import { CommanderPage } from "./views/commander.js";
+import { DiplomacyPage, Standing } from "./views/diplomacy.js";
+import { MarketPage, Offers } from "./views/market.js";
 import * as planetViews from "./views/planet.js";
 import * as spaceViews from "./views/space.js";
-import { AttackToast, Notice } from "./views/toasts.js";
+import { Notice } from "./views/toasts.js";
 import { versioned } from "./web/assets.js";
 import { checkPassword, hashPassword, session, signedIn, signIn, signOut } from "./web/auth.js";
 import {
+    loadAlliance,
     loadCommanders,
     loadConversations,
+    loadDiplomacy,
     loadFlights,
     loadLog,
     loadMap,
     loadMissions,
+    loadOffers,
     loadPeer,
     loadPlace,
     loadRanking,
@@ -42,8 +47,10 @@ import {
     NoSuchPlanet,
     openReport,
 } from "./web/model.js";
+import { raiseAlarm } from "./world/alarm.js";
 import { say } from "./world/chat.js";
-import { tell } from "./world/live.js";
+import { negotiate } from "./world/diplomacy.js";
+import { deal } from "./world/market.js";
 import { recallFleet, sendFleet } from "./world/missions.js";
 import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
 import { chooseIdentity, orderResearch, playerNow, register } from "./world/players.js";
@@ -112,6 +119,7 @@ const CONTENT = {
         load: async (view) => ({
             missions: await loadMissions(view.player.id),
             rank: await rankOf(view.player.id),
+            ...(await loadAlliance(view)),
         }),
         show: (req, view) =>
             planetViews.Overview(req, { ...view, fleets: spaceViews.Fleets(req, view) }),
@@ -131,6 +139,14 @@ const CONTENT = {
             return { ...(await loadMap(view)), ...(await loadFlights(view)) };
         },
         show: spaceViews.GalaxyPage,
+    },
+    diplomacy: { load: loadDiplomacy, show: DiplomacyPage },
+    market: {
+        load: async (view) => ({
+            missions: await loadMissions(view.player.id),
+            ...(await loadOffers()),
+        }),
+        show: (req, view) => MarketPage(req, { ...view, fleets: spaceViews.Fleets(req, view) }),
     },
     chat: { load: loadChat, show: chatViews.Chat },
     reports: {
@@ -217,6 +233,8 @@ const PARTS = {
     map: { load: loadMap, show: chartViews.Planets },
     flights: { load: loadFlights, show: chartViews.Flights },
     place: { load: loadPlace, show: spaceViews.Place },
+    standing: { load: loadDiplomacy, show: Standing },
+    offers: { load: loadOffers, show: Offers },
     log: { load: loadLog, show: chatViews.Log },
     conversations: { load: loadConversations, show: chatViews.Conversations },
     commanders: { load: loadCommanders, show: chatViews.Commanders },
@@ -297,6 +315,29 @@ order(
         orderUnits(tx, { ...to, unit: req.body?.unit, count: Number(req.body?.count) }),
 );
 
+// `what` names the step: world/diplomacy.js and world/market.js have the lists.
+order("diplomacy", "diplomacy", (tx, to, { body }) =>
+    negotiate(tx, {
+        what: body?.what,
+        who: body?.who,
+        tag: body?.tag,
+        name: body?.name,
+        alliance: body?.alliance,
+        ...to,
+    }),
+);
+order("market", "market", (tx, to, { body }) =>
+    deal(tx, {
+        what: body?.what,
+        offer: body?.offer,
+        give: body?.give,
+        amount: body?.amount,
+        want: body?.want,
+        price: body?.price,
+        ...to,
+    }),
+);
+
 order("recall", "fleet", (tx, to, req) => {
     recallFleet(tx, { ...to, missionId: String(req.body?.mission) });
     return "The fleet turns around.";
@@ -304,8 +345,7 @@ order("recall", "fleet", (tx, to, req) => {
 
 function launch(tx, to, req) {
     const { mission } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
-    if (mission.type === "attack" || mission.type === "conquer")
-        tell(tx, mission.targetOwnerId, "toast", String(AttackToast(mission)));
+    raiseAlarm(tx, mission, to.now);
     return `The fleet is on its way to ${mission.toName}.`;
 }
 

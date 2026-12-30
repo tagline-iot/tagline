@@ -6,7 +6,7 @@ import { html, raw } from "tagline:html";
 import { placeAt } from "../rules/chart.js";
 import { GALAXIES, parseCoordinate, SYSTEMS } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
-import { MISSION_TYPES } from "../world/missions.js";
+import { isHostile, MISSION_NAMES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Live } from "./parts.js";
 
@@ -63,15 +63,17 @@ const largest = (units) =>
  */
 export function Flights(req, view) {
     const { missions, player } = view;
-    const list = missions.map(({ data: mission }) => {
+    // Those that hold somewhere do not fly.
+    const flying = missions.filter(({ data }) => data.status !== "holding");
+    const list = flying.map(({ data: mission }) => {
         const { type, status, flightMs, arrivesAt, returnsAt, units } = mission;
         const mine = mission.ownerId === player.id;
         const back = status === "returning";
         return {
-            title: `${MISSION_TYPES[type]}${back ? ", home in" : ""}`,
-            kind: mine ? "mine" : type === "transport" ? "other" : "hostile",
+            title: `${MISSION_NAMES[type]}${back ? ", home in" : ""}`,
+            kind: mine ? "mine" : isHostile(mission) ? "hostile" : "other",
             // What others send is not known until it arrives.
-            ship: mine ? largest(units) : null,
+            ship: mine ? (type === "trade" ? "small_cargo" : largest(units)) : null,
             from: placeAt(parseCoordinate(mission.from)),
             to: placeAt(parseCoordinate(mission.to)),
             end: back ? returnsAt : arrivesAt,

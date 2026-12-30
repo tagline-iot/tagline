@@ -1,6 +1,6 @@
 // The chat page: a log, the player's conversations, and who is there.
 import { html, hx } from "tagline:html";
-import { MAX_TEXT } from "../world/chat.js";
+import { ALLIANCE, MAX_TEXT } from "../world/chat.js";
 import { PageLink } from "./layout.js";
 import { Ago, Face, Live, Panel } from "./parts.js";
 import { Status, World } from "./status.js";
@@ -19,11 +19,13 @@ export const Message = ({ id, from, fromName, text, at: when }) =>
     </li>`;
 
 /** A note about a message for a recipient on another page. */
-export const MessageToast = (req, { from, fromName, text }, recipient) =>
-    html`<li class="toast report" data-chat="${from}">
-        <b>${fromName}</b> ${text}
-        ${PageLink(req.url(`/p/${recipient.home}/chat?with=${from}`), "answer")}
+export const MessageToast = (req, { from, fromName, to, text }, recipient) => {
+    const room = to === ALLIANCE ? ALLIANCE : from;
+    return html`<li class="toast report" data-chat="${room}">
+        <b>${fromName}</b> ${to === ALLIANCE && html`<small>to the alliance</small>`} ${text}
+        ${PageLink(req.url(`/p/${recipient.home}/chat?with=${room}`), "answer")}
     </li>`;
+};
 
 // Newest first; the style sheet turns the list around, so that it stays
 // scrolled to its end.
@@ -73,7 +75,7 @@ export const ChatForm = (req, view, { text = "", error, sent } = {}) =>
     </form>`;
 
 export function Conversations(req, view) {
-    const { conversations, peer, now } = view;
+    const { conversations, peer, player, now } = view;
     const row = (to, label, more, current) =>
         html`<li>${PageLink(at(req, view, to), label, { current })} ${more}</li>`;
     return Live(
@@ -83,6 +85,7 @@ export function Conversations(req, view) {
             "Rooms",
             html`<ul class="people">
                 ${row("chat", "Everyone", "", !peer)}
+                ${player.alliance && row(`chat?with=${ALLIANCE}`, "Your alliance", "", peer?.id === ALLIANCE)}
                 ${conversations.map(({ id, name, at: when, unread }) =>
                     row(
                         `chat?with=${id}`,
@@ -124,6 +127,13 @@ export function Commanders(req, view) {
     );
 }
 
+const Peer = (req, view) => {
+    const { peer } = view;
+    if (peer.id === ALLIANCE) return peer.name;
+    return html`${Status(view, peer.id)} ${peer.name}
+        <small>${PageLink(at(req, view, `diplomacy?with=${peer.name}`), "offer a pact")}</small>`;
+};
+
 /**
  * The room of everyone and the marks follow the `world` channel, a
  * conversation the player's own: it has to be outside World().
@@ -136,7 +146,7 @@ export function Chat(req, view) {
     return html`<div class="chat">
         ${World(
             req,
-            html`<h2>${peer ? html`${Status(view, peer.id)} ${peer.name}` : "Everyone"}</h2>
+            html`<h2>${peer ? Peer(req, view) : "Everyone"}</h2>
                 ${!peer && room}
                 <div class="commanders">${Commanders(req, view)}</div>`,
         )}

@@ -3,6 +3,7 @@
 import { html, raw } from "tagline:html";
 import { csrfField } from "tagline:htmx";
 import { captainFace, CAPTAINS, CHARACTERS, faceTitle, RACES, TRAITS } from "../rules/people.js";
+import { PageLink } from "./layout.js";
 import { Face, Panel } from "./parts.js";
 
 const signed = (amount) => `${amount > 0 ? "+" : "−"}${Math.abs(amount)}`;
@@ -68,6 +69,35 @@ const Person = (req, face, { title, about, traits }) =>
         <p class="quiet">${about}</p>
         ${Traits(traits)}
     </article>`;
+
+/** Who the player is, on the overview. */
+export const Identity = (req, view) => {
+    const { player, alliance } = view;
+    const link = (page, label) => PageLink(req.url(`/p/${view.id}/${page}`), label);
+    const [race, character] = [RACES[player.race], CHARACTERS[player.character]];
+    return Panel(
+        html`Commander ${player.name}`,
+        html`<div class="planet">
+            ${Face(req, player.face, 128)}
+            <dl>
+                <dt>Race</dt>
+                <dd>${race?.title ?? link("commander", "choose yours")}</dd>
+                ${
+                    character &&
+                    html`<dt>Character</dt>
+                        <dd>${character.title}</dd>
+                        <dt>Traits</dt>
+                        <dd>${Traits(player.traits)}</dd>`
+                }
+                <dt>Alliance</dt>
+                <dd>
+                    ${alliance ? html`[${alliance.tag}] ${alliance.name}` : "none"}
+                    ${link("diplomacy", "diplomacy")}
+                </dd>
+            </dl>
+        </div>`,
+    );
+};
 
 export function CommanderPage(req, view) {
     const { player } = view;

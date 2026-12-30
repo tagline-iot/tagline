@@ -6,6 +6,7 @@
 // what is built; what a goal still needs is found from the prerequisites, so
 // a list only names what matters. When all are reached, they grow.
 import { costOf, missing } from "./build.js";
+import { dealFor, WORTH } from "./friends.js";
 import { countUnits, fightRound, isOver, side, winner } from "./combat.js";
 import { production, storage } from "./economy.js";
 import { objectOf, SHIPS } from "./objects.js";
@@ -218,6 +219,35 @@ export function raid({ planet, player, report, seed }) {
     return units;
 }
 
+/** The ships to help an ally with, or null: half of the fighters. */
+export function relief(units) {
+    const ships = Object.fromEntries(
+        Object.entries(only(units, FIGHTERS)).map(([id, count]) => [id, Math.floor(count / 2)]),
+    );
+    return countUnits(ships) >= 3 ? ships : null;
+}
+
+// --- Trade ----------------------------------------------------------------------------
+
+/** The best of `offers` a planet can pay for without going short, or null. */
+export function bestOffer(offers, have) {
+    const fair = offers.filter(
+        ({ data }) => dealFor(data) >= 0.95 && data.price <= 0.5 * have[data.want],
+    );
+    return fair.sort((a, b) => dealFor(b.data) - dealFor(a.data))[0] ?? null;
+}
+
+/** What to offer when one resource piles up and another runs out, or null. */
+export function surplus(have) {
+    const [least, , most] = RESOURCES.toSorted((a, b) => have[a] / WORTH[a] - have[b] / WORTH[b]);
+    // Much more of one than of the other, by what they are worth.
+    if (have[most] < 4000 || have[most] / WORTH[most] < 3 * (have[least] / WORTH[least]))
+        return null;
+    const amount = Math.floor((have[most] * 0.25) / 100) * 100;
+    const price = Math.round((amount * WORTH[most]) / WORTH[least] / 50) * 50;
+    return { give: most, amount, want: least, price };
+}
+
 const MINUTE = 60_000;
 // Between two raids of any bots on the same person: a long time, and a short
 // one for the bot they attacked.
@@ -232,8 +262,8 @@ const WEAKER = 0.3;
  * while they are away, as beginners, or when a bot has just raided them.
  */
 export function fairGame(target) {
-    const { own, pirate, isBot, online, points, raidedAt, truceUntil, grudge, now } = target;
-    if (own) return false;
+    const { own, ally, pirate, isBot, online, points, raidedAt, truceUntil, grudge, now } = target;
+    if (own || ally) return false;
     if (pirate) return true;
     if (truceUntil > now) return false;
     if (isBot) return true;
@@ -248,9 +278,10 @@ export function fairGame(target) {
 const LINES = {
     hello: ["Hi {name}!", "Hello commander.", "Hey {name}, how is it going?", "o7"],
     peace: ["Deal. No attacks from me for a while.", "Fine, truce. Do not make me regret it."],
+    pact: ["Signed. Call me when they come.", "Your enemies are mine now."],
     war: ["Peace? With my fleet ready? No.", "Maybe when you are stronger.", "No thanks."],
     bot: ["I am a computer player, yes. I still play to win.", "CPU player here. Beep."],
-    trade: ["I could use crystal. Send a transport if you mean it.", "Not trading right now."],
+    trade: ["Put it on the market, I look there now and then.", "Make a fair offer on the market."],
     threat: ["Come and try.", "My defenses say hello.", "Big words, {name}."],
     thanks: ["You are welcome.", "Any time."],
     other: [

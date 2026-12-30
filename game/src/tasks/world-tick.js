@@ -5,12 +5,14 @@
 //   good, such as a task that kept throwing before a fixed version was
 //   deployed.
 // - Pirates rebuild what they lost.
+// - Offers that nobody took go back to their sellers.
 // - Old debris, reports, battles and chat messages are deleted.
 //
 // Each planet, player or mission is its own transaction, so one that fails
 // does not hold back the others, and players never wait for the whole tick.
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
+import { expireOffer } from "../world/market.js";
 import { reinforce, repairMission } from "../world/missions.js";
 import { planetNow, repairPlanet, savePlanet } from "../world/planets.js";
 import { repairPlayer } from "../world/players.js";
@@ -19,6 +21,7 @@ import {
     DEBRIS,
     MESSAGES,
     MISSIONS,
+    OFFERS,
     PIRATES,
     PLANETS,
     PLAYERS,
@@ -81,6 +84,13 @@ async function reinforcePirates(now) {
     return changed;
 }
 
+async function expireOffers(now, before) {
+    const { docs } = await db.query(OFFERS, { where: [["at", "<", before]], limit: REPAIRS });
+    for (const { id } of docs)
+        transaction((tx) => expireOffer(tx, { id, universe: universeOf(tx), now }));
+    return docs.length;
+}
+
 export async function handler() {
     const now = Date.now();
     const universe = transaction(universeOf);
@@ -89,6 +99,7 @@ export async function handler() {
         players: await overdue(PLAYERS, repairPlayer, now),
         missions: await overdue(MISSIONS, repairMission, now),
         pirates: await reinforcePirates(now),
+        offers: await expireOffers(now, now - universe.reportDays * 86_400_000),
         debris: await deleteOlder(DEBRIS, "updatedAt", now - universe.debrisHours * 3_600_000),
         reports: await deleteOlder(REPORTS, "at", now - universe.reportDays * 86_400_000),
         messages: await deleteOlder(MESSAGES, "at", now - universe.reportDays * 86_400_000),

@@ -109,6 +109,30 @@ All of them are data in [src/rules/people.js](src/rules/people.js). To add
 one, write an entry there, draw it in [tools/sprites.js](tools/sprites.js) and
 run `bun run sprites`.
 
+## Alliances and defense pacts
+
+The Diplomacy page has both.
+
+- An **alliance** has a tag that stands beside its members' names, a leader and
+  up to 20 members. Join by asking or by invitation. It has a chat room of its
+  own. When the leader leaves, the oldest member leads.
+- A **defense pact** is between two commanders and needs both to sign.
+
+Allies of either kind cannot attack, conquer or spy on each other, and hear at
+once when one of them is attacked. The mission **Defend** sends a fleet to an
+ally's planet, where it stays until you recall it and fights in every battle.
+It fights with the host's research and traits; the survivors are shared out by
+what each has sent. It takes one of your fleet slots. When the alliance or pact
+ends, the fleets go home.
+
+## Trade
+
+On the Market page you offer one resource for another. The goods leave your
+stores at once and come back if you withdraw the offer, or after a week. When
+someone takes it, convoys bring both sides their goods; they need no ships and
+no fleet slots. *Value* compares an offer with what mines yield. To give
+something away, use the mission Transport.
+
 ## Computer players
 
 Some commanders are played by the computer and carry the mark **CPU**. They
@@ -126,7 +150,11 @@ would show, so they send probes before they attack.
   points, or fewer than 30% of theirs), and for 15 minutes after any of them
   has raided you. If you attacked first, only being offline or a beginner
   protects you, and the pause is 5 minutes.
-- They do not conquer planets.
+- They answer offers of a pact and invitations to an alliance by their
+  character. With a pact, they send half of their fighters when you are
+  attacked, if these can be there in time.
+- They take fair offers on the market and make some of their own.
+- They do not conquer planets or found alliances.
 
 `--bots 0` sends them all to sleep. Their planets stay, and a later `--bots`
 wakes them.

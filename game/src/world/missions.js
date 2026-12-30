@@ -4,6 +4,11 @@
 //   mission = { type, ownerId, ownerName, from, to, targetOwnerId, units,
 //               cargo, status, departedAt, flightMs, arrivesAt, returnsAt, run }
 //   status  = "outbound" -> "fighting" (attack, conquer) -> "returning"
+//             "outbound" -> "holding" (defend) -> "returning"
+//
+// A fleet that holds stays at an ally's planet until it is called back, and
+// fights there: `battle` names the one it is in (world/battles.js).
+// A convoy of the market (type "trade") has no ships and ends where it arrives.
 //
 // Units and cargo leave the planet in the transaction that starts the
 // workflow, and come back in the one that deletes the mission, so ships are
@@ -20,6 +25,7 @@ import {
     planetId,
     showCoordinate,
 } from "../rules/fleet.js";
+import { areAllies } from "../rules/friends.js";
 import { planetLimit } from "../rules/galaxy.js";
 import { loyaltyAt } from "../rules/loyalty.js";
 import { objectOf, SHIPS } from "../rules/objects.js";
@@ -27,7 +33,7 @@ import { add, covers, fill, resources, subtract, total } from "../rules/resource
 import { openBattle } from "./battles.js";
 import { tell } from "./live.js";
 import { chart } from "./map.js";
-import { ownPlanet, placeOf, planetNow, savePlanet } from "./planets.js";
+import { MAX_UNITS, ownPlanet, placeOf, planetNow, savePlanet } from "./planets.js";
 import { foundPlanet, playerNow, updatePlayer } from "./players.js";
 import { report } from "./reports.js";
 import { DEBRIS, MISSIONS, PIRATES, PLANETS, PLAYERS, read, refuse } from "./store.js";
@@ -36,13 +42,22 @@ export const MISSION_TYPES = {
     attack: "Attack",
     transport: "Transport",
     deploy: "Deploy",
+    defend: "Defend",
     spy: "Espionage",
     colonize: "Colonize",
     conquer: "Conquer",
     recycle: "Recycle",
 };
 
+/** With those nobody can order. */
+export const MISSION_NAMES = { ...MISSION_TYPES, trade: "Trade convoy" };
+
 const HOSTILE = new Set(["attack", "conquer", "spy"]);
+const FRIENDLY = new Set(["transport", "defend", "trade"]);
+export const isHostile = ({ type }) => HOSTILE.has(type);
+
+// The allies' ships at one planet: with its own, a battle fits its limits.
+const MOST_GUESTS = MAX_UNITS / 2;
 
 export const fleetSlots = (player) => 1 + (player.research.computer_technology ?? 0);
 
@@ -64,16 +79,22 @@ export function without(units, taken) {
 export function saveMission(tx, id, mission) {
     tx.db.set(MISSIONS, id, { ...mission, dueAt: nextStop(mission) });
     tell(tx, mission.ownerId, "fleet");
-    if (HOSTILE.has(mission.type) || mission.type === "transport")
+    if (HOSTILE.has(mission.type) || FRIENDLY.has(mission.type))
         tell(tx, mission.targetOwnerId, "fleet");
 }
 
-const nextStop = ({ status, arrivesAt, returnsAt }) =>
-    status === "outbound" ? arrivesAt : (returnsAt ?? arrivesAt);
+/** When the repair job should worry; 0 for a fleet that waits for its owner. */
+function nextStop({ status, arrivesAt, returnsAt }) {
+    if (status === "holding") return 0;
+    return status === "outbound" ? arrivesAt : (returnsAt ?? arrivesAt);
+}
 
 /** The refusal a mission would meet at its target, or null. */
 function objection(tx, { type, player, units, target, planet }) {
     const mine = planet?.ownerId === player.id;
+    const owner = planet && { ...read(tx, PLAYERS, planet.ownerId), id: planet.ownerId };
+    const ally = !mine && owner && areAllies(player, owner);
+    if (ally && HOSTILE.has(type)) return `${owner.name} is your ally.`;
     switch (type) {
         case "attack":
             if (!planet) return "There is nothing to attack at that place.";
@@ -85,6 +106,12 @@ function objection(tx, { type, player, units, target, planet }) {
             return mine ? "You cannot spy on your own planet." : null;
         case "transport":
             return planet ? null : "There is no planet at that place.";
+        case "defend":
+            if (!planet) return "There is no planet at that place.";
+            if (mine) return "Use Deploy for your own planets.";
+            return ally
+                ? null
+                : "You can only defend allies: members of your alliance, or by a pact.";
         case "deploy":
             return mine ? null : "You can only deploy to your own planets.";
         case "colonize":
@@ -203,10 +230,72 @@ function flyHome(tx, missionId, mission, returnsAt) {
 export function recallFleet(tx, { missionId, player, now }) {
     const mission = read(tx, MISSIONS, missionId);
     if (mission?.ownerId !== player.id) refuse("That is not one of your fleets.");
+    if (mission.type === "trade") refuse("Convoys belong to the market.");
+    if (mission.battle) refuse("The fleet is in battle.");
+    if (mission.status === "holding")
+        return flyHome(tx, missionId, mission, now + mission.flightMs);
     if (mission.status !== "outbound" || mission.arrivesAt <= now)
         refuse("It is too late to call the fleet back.");
     // The run that waits for the arrival finds itself replaced and ends.
     flyHome(tx, missionId, mission, now + (now - mission.departedAt));
+}
+
+/** The fleets of allies that hold at a planet, as `[{ id, data }]`. */
+export function guestsAt(tx, planetId) {
+    const { docs } = tx.db.query(MISSIONS, { where: [["to", "==", planetId]], limit: 100 });
+    return docs.filter(({ data }) => data.status === "holding");
+}
+
+/** Sends a guest home if its owner and its host are not allies any more. */
+export function partIfStrangers(tx, id, mission, now) {
+    const owner = playerNow(tx, mission.ownerId, now);
+    const host = playerNow(tx, mission.targetOwnerId, now);
+    if (host && areAllies(owner, host)) return false;
+    flyHome(tx, id, mission, now + mission.flightMs);
+    return true;
+}
+
+/** After a pact or a membership has ended: guests of and at the player go home. */
+export function recallGuests(tx, playerId, now) {
+    for (const field of ["ownerId", "targetOwnerId"]) {
+        const { docs } = tx.db.query(MISSIONS, { where: [[field, "==", playerId]], limit: 100 });
+        for (const { id, data } of docs)
+            // Those in battle are looked at when it is over.
+            if (data.status === "holding" && !data.battle) partIfStrangers(tx, id, data, now);
+    }
+}
+
+// How fast the market's convoys are.
+const CONVOY = { ships: { small_cargo: 1 }, research: { combustion_drive: 5 } };
+
+/** A convoy between two planets, each `{ id, planet }`. */
+export function sendConvoy(tx, { from, to, cargo, universe, now }) {
+    const { ships, research } = CONVOY;
+    const flightMs = flightTime(from.planet, to.planet, ships, research, 100, universe);
+    const missionId = randomUUID();
+    const run = randomUUID();
+    const arrivesAt = now + flightMs;
+    saveMission(tx, missionId, {
+        type: "trade",
+        ownerId: from.planet.ownerId,
+        ownerName: from.planet.ownerName,
+        from: from.id,
+        fromName: placeOf(from.planet),
+        to: to.id,
+        toName: placeOf(to.planet),
+        targetOwnerId: to.planet.ownerId,
+        // Whose goods these are, whatever happens to the planet meanwhile.
+        buyerId: to.planet.ownerId,
+        units: {},
+        cargo,
+        status: "outbound",
+        departedAt: now,
+        flightMs,
+        arrivesAt,
+        returnsAt: null,
+        run,
+    });
+    start("game-mission", { missionId, arrivesAt }, { runId: run });
 }
 
 /** What the workflow goes on with: where the mission stands. */
@@ -219,10 +308,13 @@ const standing = (missionId, mission) => ({
 /** The fleet is gone: destroyed, or merged into a planet. */
 export function endMission(tx, missionId, mission) {
     tx.db.delete(MISSIONS, missionId);
-    const { fleets } = read(tx, PLAYERS, mission.ownerId);
-    updatePlayer(tx, mission.ownerId, { fleets: Math.max(0, fleets - 1) });
+    if (mission.type !== "trade") {
+        const { fleets } = read(tx, PLAYERS, mission.ownerId);
+        updatePlayer(tx, mission.ownerId, { fleets: Math.max(0, fleets - 1) });
+    }
     tell(tx, mission.ownerId, "fleet");
-    if (HOSTILE.has(mission.type)) tell(tx, mission.targetOwnerId, "fleet");
+    if (HOSTILE.has(mission.type) || FRIENDLY.has(mission.type))
+        tell(tx, mission.targetOwnerId, "fleet");
     return standing(missionId, null);
 }
 
@@ -271,6 +363,14 @@ function attack(arrival) {
         tellBoth(arrival, `${placeOf(current.planet)} is yours already; your fleet turns back`);
         return turnBack(tx, missionId, mission, at);
     }
+    const owner = playerNow(tx, current.planet.ownerId, at);
+    if (owner && areAllies(arrival.player, owner)) {
+        tellBoth(
+            arrival,
+            `${owner.name} is an ally now; the fleet of ${mission.ownerName} turns back`,
+        );
+        return turnBack(tx, missionId, mission, at);
+    }
     // One battle at a time: the workflow retries this error until the
     // planet is free (game-mission.json, state "arrive").
     if (current.planet.battle)
@@ -305,6 +405,53 @@ const ARRIVALS = {
         return turnBack(tx, missionId, { ...mission, cargo: resources() }, at);
     },
 
+    trade(arrival) {
+        const { tx, missionId, mission, at, universe } = arrival;
+        let { to } = mission;
+        let { current } = arrival;
+        if (current?.planet.ownerId !== mission.buyerId) {
+            to = read(tx, PLAYERS, mission.buyerId).home;
+            current = planetNow(tx, to, universe, at);
+        }
+        settle(tx, to, current, mission);
+        report(tx, `${missionId}-arrived`, mission.buyerId, {
+            kind: "trade",
+            title: `A convoy from ${mission.ownerName} arrived at ${placeOf(current.planet)}`,
+            at,
+            cargo: mission.cargo,
+        });
+        return endMission(tx, missionId, mission);
+    },
+
+    defend(arrival) {
+        const { tx, missionId, mission, at, current, player } = arrival;
+        const owner = current && playerNow(tx, current.planet.ownerId, at);
+        const back = (why) => {
+            tellBoth(
+                { ...arrival, current: null },
+                `Your fleet turns back from ${mission.toName}: ${why}`,
+            );
+            return turnBack(tx, missionId, mission, at);
+        };
+        if (!owner || !areAllies(player, owner)) return back("no ally lives there");
+        const guests = guestsAt(tx, mission.to).map(({ data }) => data.units);
+        if (countUnits(join(...guests, mission.units)) > MOST_GUESTS)
+            return back("the orbit is full of allies");
+        settle(tx, mission.to, current, { ...mission, units: {} });
+        const holding = {
+            ...mission,
+            cargo: resources(),
+            status: "holding",
+            targetOwnerId: owner.id,
+            battle: null,
+        };
+        saveMission(tx, missionId, holding);
+        tellBoth(arrival, `The fleet of ${mission.ownerName} defends ${placeOf(current.planet)}`, {
+            units: mission.units,
+        });
+        return standing(missionId, holding);
+    },
+
     deploy(arrival) {
         const { tx, missionId, mission, at, current } = arrival;
         if (current?.planet.ownerId !== mission.ownerId)
@@ -322,6 +469,7 @@ const ARRIVALS = {
         const { planet } = current;
         const owner = playerNow(tx, planet.ownerId, at);
         const probes = mission.units.espionage_probe;
+        const guests = guestsAt(tx, mission.to).map(({ data }) => data.units);
         const level = (who) =>
             (who?.research?.espionage_technology ?? 0) + (who?.traits?.spying ?? 0);
         // More probes and better technology than the target's see more.
@@ -335,7 +483,7 @@ const ARRIVALS = {
             face: planet.ownerFace ?? null,
             resources: planet.resources,
             loyalty: Math.floor(loyaltyAt(planet, universe, at)),
-            units: insight >= 2 ? planet.units : null,
+            units: insight >= 2 ? join(planet.units, ...guests) : null,
             buildings: insight >= 4 ? planet.buildings : null,
             research: insight >= 6 ? (owner?.research ?? {}) : null,
         });

@@ -11,7 +11,8 @@ import {
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
-import { fleetSlots, MISSION_TYPES } from "../world/missions.js";
+import { isPact } from "../rules/friends.js";
+import { fleetSlots, isHostile, MISSION_NAMES, MISSION_TYPES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Flights, Planets, Toolbar } from "./chart.js";
 import { PageLink } from "./layout.js";
@@ -35,26 +36,36 @@ const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
 
 // --- Fleets --------------------------------------------------------------------
 
-const STATUS = { outbound: "arrives in", fighting: "in battle", returning: "back in" };
+const STATUS = {
+    outbound: "arrives in",
+    fighting: "in battle",
+    holding: "on guard",
+    returning: "back in",
+};
+const COUNTED = new Set(["outbound", "returning"]);
+const canRecall = ({ type, status, battle }) =>
+    type !== "trade" && (status === "outbound" || (status === "holding" && !battle));
 
 /** The player's fleets, and those of others on their way to the player. */
 export function Fleets(req, view) {
     const { missions, player, now } = view;
     const rows = missions.map(({ id, data: mission }) => {
         const mine = mission.ownerId === player.id;
-        const hostile = !mine && mission.type !== "transport";
+        const hostile = !mine && isHostile(mission);
         const until = mission.status === "returning" ? mission.returnsAt : mission.arrivesAt;
         return html`<li class="${hostile && "alarm"}">
-            <b>${MISSION_TYPES[mission.type]}</b>
+            <b>${MISSION_NAMES[mission.type]}</b>
             <span>${mission.fromName} → ${mission.toName}</span>
             <span
-                >${STATUS[mission.status]}
-                ${mission.status !== "fighting" && Countdown(until, now)}</span
+                >${mission.battle ? STATUS.fighting : STATUS[mission.status]}
+                ${COUNTED.has(mission.status) && Countdown(until, now)}</span
             >
-            ${mine && Units(mission.units)}
+            ${mission.type === "trade" && Price(mission.cargo)}
+            ${mission.status === "holding" && !mine && html`<span>of ${mission.ownerName}</span>`}
+            ${(mine || mission.status === "holding") && mission.type !== "trade" && Units(mission.units)}
             ${
                 mine &&
-                mission.status === "outbound" &&
+                canRecall(mission) &&
                 Action(at(req, view, "recall"), "Recall", { mission: id }, { kind: "small" })
             }
         </li>`;
@@ -172,9 +183,15 @@ export const Estimate = ({ units, research, traits, fuel, flightMs }) =>
 const Close = (what) =>
     html`<button type="button" class="small close" data-close="${what}" title="Close">×</button>`;
 
+const isFriend = ({ player, tags }, id) =>
+    isPact(player.pacts?.[id]) ||
+    Boolean(player.alliance && tags.get(id)?.toLowerCase() === player.alliance);
+
 /** What can be done with a place: each opens the fleet form, filled in. */
 function Missions(req, view, { coordinate, planet, debris }) {
     const mine = planet?.ownerId === view.player.id;
+    const friend = planet && !mine && isFriend(view, planet.ownerId);
+    const other = planet && !mine && !friend;
     // Opens in the window over this page; without a script, the fleet page.
     const send = (type) => {
         const query = `type=${type}&to=${showCoordinate(coordinate)}`;
@@ -185,10 +202,9 @@ function Missions(req, view, { coordinate, planet, debris }) {
             >${type}</a
         >`;
     };
-    return html`${!planet && send("colonize")}
-    ${planet && !mine && html`${send("spy")} ${send("attack")}`}
-    ${planet && !mine && !planet.home && send("conquer")} ${planet && send("transport")}
-    ${debris && send("recycle")}`;
+    return html`${!planet && send("colonize")} ${friend && send("defend")}
+    ${other && html`${send("spy")} ${send("attack")}`} ${other && !planet.home && send("conquer")}
+    ${planet && send("transport")} ${debris && send("recycle")}`;
 }
 
 const Owner = (req, view, { ownerId, ownerName, ownerFace }) =>
@@ -365,6 +381,15 @@ function BattleDetails(req, battle, details) {
     return html`${battle && Sides(req, battle)}
         <dl class="details">
             ${Row("Winner", { attacker: battle?.attackerName, defender: battle?.defenderName, draw: "nobody" }[winner] ?? winner)}
+            ${
+                battle?.guests?.length > 0 &&
+                Row(
+                    "Defended by",
+                    battle.guests.map(
+                        ({ name, units }) => html`<div>${name}: ${Units(units)}</div>`,
+                    ),
+                )
+            }
             ${Row("Attacker lost", Units(lost.attacker))}
             ${Row("Defender lost", Units(lost.defender))} ${Row("Repaired", Units(repaired))}
             ${Row("Loot", Price(loot))} ${Row("Debris", Price(debris))}

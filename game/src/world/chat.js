@@ -1,4 +1,4 @@
-// Chat: one room for everyone, and conversations of two.
+// Chat: one room for everyone, one for each alliance, and conversations of two.
 //
 //   game_messages/<id>       { room, from, fromName, to, text, at }
 //   game_chats/<player id>   { recent, peers }: when they wrote lately, and
@@ -9,9 +9,12 @@
 // get a signal, and their pages load it again.
 import { randomUUID } from "tagline:crypto";
 import { tell, tellWorld } from "./live.js";
-import { CHATS, MESSAGES, PIRATES, PLAYERS, read, refuse } from "./store.js";
+import { ALLIANCES, CHATS, MESSAGES, PIRATES, PLAYERS, read, refuse } from "./store.js";
 
 export const WORLD_ROOM = "world";
+/** Stands for the player's alliance where the id of a player would be. */
+export const ALLIANCE = "@alliance";
+export const allianceRoom = (id) => `alliance:${id}`;
 export const MAX_TEXT = 300;
 const PEERS = 50;
 // At most 5 messages in 10 s.
@@ -41,8 +44,10 @@ export function say(tx, { player, to, text, now, show, notify }) {
         .trim();
     if (!clean) refuse("Write something first.");
     if (clean.length > MAX_TEXT) refuse(`A message has at most ${MAX_TEXT} characters.`);
-    const recipient = to ? read(tx, PLAYERS, to) : null;
-    if (to && (!recipient || to === PIRATES)) refuse("There is no such commander.");
+    const alliance = to === ALLIANCE;
+    if (alliance && !player.alliance) refuse("You are in no alliance.");
+    const recipient = to && !alliance ? read(tx, PLAYERS, to) : null;
+    if (to && !alliance && (!recipient || to === PIRATES)) refuse("There is no such commander.");
     if (to === player.id) refuse("You cannot write to yourself.");
 
     let mine = chatsOf(tx, player.id);
@@ -52,7 +57,7 @@ export function say(tx, { player, to, text, now, show, notify }) {
 
     const id = randomUUID();
     const message = {
-        room: roomOf(player.id, to),
+        room: alliance ? allianceRoom(player.alliance) : roomOf(player.id, to),
         from: player.id,
         fromName: player.name,
         to: to || null,
@@ -60,7 +65,13 @@ export function say(tx, { player, to, text, now, show, notify }) {
         at: now,
     };
     tx.db.create(MESSAGES, id, message);
-    if (recipient) {
+    if (alliance) {
+        for (const member of Object.keys(read(tx, ALLIANCES, player.alliance).members)) {
+            tell(tx, member, "dm");
+            if (member !== player.id)
+                tell(tx, member, "toast", notify(message, read(tx, PLAYERS, member)));
+        }
+    } else if (recipient) {
         const theirs = chatsOf(tx, to);
         const unread = (theirs.peers[player.id]?.unread ?? 0) + 1;
         tx.db.set(CHATS, to, remember(theirs, player.id, player.name, now, unread));

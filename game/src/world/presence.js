@@ -12,7 +12,8 @@ import { streamSubscribers } from "tagline:events";
 import { start } from "tagline:workflow";
 import { faceOf } from "../rules/people.js";
 import { playerChannel, tellWorld } from "./live.js";
-import { BOTS, PLAYERS, PRESENCE, read } from "./store.js";
+import { MEMBER_LIST } from "./diplomacy.js";
+import { ALLIANCES, BOTS, PLAYERS, PRESENCE, read } from "./store.js";
 
 // Someone who was away longer has left the lists of open pages.
 const AWAY_MS = 10 * 60_000;
@@ -26,12 +27,18 @@ export const onlinePeople = () =>
     );
 
 /**
- * `{ online, bots }`, both sets of ids, for the marks of commanders. Computer
+ * `{ online, bots, tags }` for the marks of commanders: two sets of ids, and
+ * the tag of the alliance by id. Computer
  * players have no page open; world/bots.js notes which of them are playing.
  */
 export async function whoIsThere() {
     const bots = (await db.get(BOTS, "all"))?.data ?? { ids: [], online: [] };
-    return { online: new Set([...onlinePeople(), ...bots.online]), bots: new Set(bots.ids) };
+    const { tags } = (await db.get(ALLIANCES, MEMBER_LIST))?.data ?? { tags: {} };
+    return {
+        online: new Set([...onlinePeople(), ...bots.online]),
+        bots: new Set(bots.ids),
+        tags: new Map(Object.entries(tags)),
+    };
 }
 
 export function isOnline(id) {

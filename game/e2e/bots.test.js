@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { Commander } from "./commander.js";
 import { until } from "./server.js";
-import { failures, rich, useServer, world } from "./support.js";
+import { failures, keepOnline, rich, useServer, world } from "./support.js";
 
 useServer({ deploy: ["--bots", "2"] });
 
@@ -64,6 +64,7 @@ test("one answers a message, and says what it is", async () => {
 
 test("a raider scouts before it attacks, and spares a beginner", async () => {
     const cat = await rich("Cat");
+    await keepOnline("lunatide");
     const { home } = await document("game_players", "lunatide");
     await world.server.patch("game_players", "lunatide", {
         research: { computer_technology: 4, espionage_technology: 8, weapon_technology: 5 },
