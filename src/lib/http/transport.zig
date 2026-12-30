@@ -65,14 +65,10 @@ pub const Connection = struct {
     deferred: ?*anyopaque = null,
     pending_writes: usize = 0,
     queued_write_bytes: usize = 0,
-    // Idle timer and the coordinated teardown it participates in. `timer` fires
-    // when the connection goes quiet; on any close, every owned uv handle (the
-    // tcp and, when present, the timer) is closed and the Connection is freed
-    // only once the last handle's close callback has run — tracked by
-    // `closing_handles`. `handles_closing` guards against starting teardown
-    // twice.
-    timer: ?uv_mod.ConnTimer = null,
-    closing_handles: usize = 0,
+    /// Fires when the connection goes quiet. It owns its memory, and a
+    /// destroyed timer never fires, so teardown waits only for the tcp.
+    timer: ?uv_mod.Timer = null,
+    /// Teardown started; it runs once.
     handles_closing: bool = false,
     /// Invoked when the idle timer fires. Set by the owning listener so it can
     /// remove the connection from its bookkeeping before closing it. When null,
@@ -92,7 +88,7 @@ pub const Connection = struct {
         };
         // Best-effort idle timer: if it can't be created the connection simply
         // runs without a timeout rather than refusing the client.
-        if (uv_mod.ConnTimer.createForTcp(tcp)) |timer| {
+        if (uv_mod.Timer.create(allocator, tcp.loop())) |timer| {
             self.timer = timer;
             self.touchTimer();
         } else |_| {}
@@ -106,35 +102,21 @@ pub const Connection = struct {
         if (self.pending_writes == 0) self.closeHandles();
     }
 
-    /// Begins closing every uv handle owned by the connection. Freeing the
-    /// Connection is deferred to `onHandleClosed` once the last handle's close
-    /// callback fires, so neither the tcp nor the timer can outlive it.
+    /// Destroys the timer and closes the tcp. The Connection is freed in
+    /// the tcp's close callback, so the tcp cannot outlive it.
     fn closeHandles(self: *Connection) void {
         if (self.handles_closing) return;
         self.handles_closing = true;
-        // Count all handles before closing any: libuv always defers close
-        // callbacks to a later loop turn, but counting up front keeps the
-        // teardown correct regardless of callback ordering.
-        self.closing_handles = 1; // tcp
-        if (self.timer != null) self.closing_handles += 1;
+        if (self.timer) |timer| timer.destroy();
+        self.timer = null;
         self.tcp.closeThen(self, onTcpClosed);
-        if (self.timer) |timer| timer.closeThen(self, onTimerClosed);
-    }
-
-    fn onHandleClosed(self: *Connection) void {
-        self.closing_handles -= 1;
-        if (self.closing_handles == 0) {
-            if (self.on_destroy) |callback| callback(self);
-            self.buf.deinit(self.allocator);
-            self.allocator.destroy(self);
-        }
     }
 
     /// (Re)arms the idle timer. Called on connection setup and on every read so
     /// an active client keeps its connection alive.
     pub fn touchTimer(self: *Connection) void {
         if (self.closed) return;
-        if (self.timer) |timer| timer.start(idle_timeout_ms, self, onTimerExpired);
+        if (self.timer) |timer| timer.start(idle_timeout_ms, 0, self, onTimerExpired);
     }
 
     pub fn appendRead(self: *Connection, data: []const u8) !ReadResult {
@@ -237,14 +219,12 @@ fn closeServerHandle(server: *ServerSocket, _: uv_mod.TcpListener) void {
 }
 
 fn onTcpClosed(conn: *Connection, _: uv_mod.Tcp) void {
-    conn.onHandleClosed();
+    if (conn.on_destroy) |callback| callback(conn);
+    conn.buf.deinit(conn.allocator);
+    conn.allocator.destroy(conn);
 }
 
-fn onTimerClosed(conn: *Connection, _: uv_mod.ConnTimer) void {
-    conn.onHandleClosed();
-}
-
-fn onTimerExpired(conn: *Connection, _: uv_mod.ConnTimer) void {
+fn onTimerExpired(conn: *Connection, _: uv_mod.Timer) void {
     if (conn.on_timeout) |cb| cb(conn) else conn.close();
 }
 

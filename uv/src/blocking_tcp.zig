@@ -65,7 +65,7 @@ pub const BlockingTcp = struct {
         var addresses: [16]uv.Address = undefined;
         const list = uv.resolveTcp(self.loop, host, port, &addresses) catch return error.UnknownHostName;
         var failure: Error = error.ConnectionRefused;
-        for (list) |*address| {
+        for (list) |address| {
             if (self.attempt(address, timeout_ms)) |_| return self else |err| failure = err;
         }
         return failure;
@@ -129,7 +129,7 @@ pub const BlockingTcp = struct {
         }
     }
 
-    fn attempt(self: *BlockingTcp, address: *const uv.Address, timeout_ms: u64) Error!void {
+    fn attempt(self: *BlockingTcp, address: uv.Address, timeout_ms: u64) Error!void {
         const stream = uv.Stream.init(&self.stream_storage, self.loop, .tcp) catch return error.SocketFailed;
         self.stream = stream;
         errdefer self.closeStream();

@@ -19,6 +19,7 @@ pub const Socket = struct {
     loop_storage: uv.Loop.Storage = undefined,
     loop: uv.Loop = undefined,
     stream_storage: uv.Stream.Storage = undefined,
+    udp_storage: uv.Udp.Storage = undefined,
     handle: union(enum) { none, stream: uv.Stream, udp: uv.Udp } = .none,
     connect_request: uv.Stream.ConnectRequest = undefined,
 
@@ -51,8 +52,7 @@ pub const Socket = struct {
         const self = try create(allocator);
         errdefer self.close();
         const stream = try self.initStream(.tcp);
-        const address = uv.ip4("127.0.0.1", port) catch return error.SocketFailed;
-        stream.connectTcp(&self.connect_request, &address, self, onConnected) catch return error.SocketFailed;
+        stream.connectTcp(&self.connect_request, .{ .ip4 = .loopback(port) }, self, onConnected) catch return error.SocketFailed;
         try self.awaitConnect();
         return self;
     }
@@ -69,11 +69,10 @@ pub const Socket = struct {
                 stream.bindIp("127.0.0.1", 0) catch return error.SocketFailed;
             },
             .udp => {
-                const udp = uv.Udp.init(allocator, self.loop) catch return error.SocketFailed;
+                const udp = uv.Udp.init(&self.udp_storage, self.loop) catch return error.SocketFailed;
                 self.handle = .{ .udp = udp };
                 // No SO_REUSEADDR: a second bind of the port must fail.
-                const address = uv.ip4("127.0.0.1", 0) catch return error.SocketFailed;
-                udp.bind(@ptrCast(&address.storage)) catch return error.SocketFailed;
+                udp.bind(.{ .ip4 = .loopback(0) }) catch return error.SocketFailed;
             },
         }
         return self;
@@ -87,7 +86,6 @@ pub const Socket = struct {
             .udp => |udp| udp.close(),
         }
         while (self.loop.alive()) self.loop.run(.once);
-        if (self.handle == .udp) self.handle.udp.destroy(self.allocator);
         self.loop.close() catch @panic("uv.Socket: a handle is still open on its loop");
         self.allocator.destroy(self);
     }

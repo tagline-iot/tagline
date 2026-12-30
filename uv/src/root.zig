@@ -2,9 +2,13 @@
 //! the TCP/TLS shim (`lw_uv_c`, cshim/lw_uv.h): callers use these types and
 //! never see a raw handle, a C callback or a libuv constant.
 //!
-//! A handle that lives in its owner takes `Storage` from it (`X.init(&storage,
-//! loop)`); that storage must not move or be freed before the close callback
-//! ran. `Timer` and `Async` can also own their storage: `create`/`destroy`.
+//! Handle memory follows one rule. A handle in its owner takes `Storage`
+//! from it (`X.init(&storage, loop)`), which must not move or be freed
+//! before the handle closed: free the owner in the `closeThen` callback.
+//! `Timer` and `Async`, which may outlive their owner, can also own their
+//! storage: `create(allocator, loop)`, then `destroy()`, which frees it on a
+//! later turn. `Tcp` and `TcpListener` belong to the C shim, which frees
+//! them after their close callback.
 //!
 //! Conventions every handle follows:
 //! - A handle (`Tcp`, `Stream`, `Timer`, ...) is a small value wrapping a
@@ -17,7 +21,7 @@
 //! - A libuv handle (`Stream`, `Udp`, `Timer`, `Idle`, `Async`, `Signal`)
 //!   has one owner for all its callbacks; a debug build checks that every
 //!   call passes the same one. A request (`write`, a connect, `Udp.send`)
-//!   and every callback of `Tcp`, `TcpListener` and `ConnTimer` has its own.
+//!   and every callback of `Tcp` and `TcpListener` has its own.
 //! - `close()` closes without telling anyone; `closeThen(owner, on_closed)`
 //!   calls back once the handle is released. Closing a handle that is
 //!   already closing does nothing: the second `on_closed` never runs, so
@@ -103,9 +107,56 @@ pub const RunMode = enum(c.uv_run_mode) {
     nowait = c.UV_RUN_NOWAIT,
 };
 
-/// An IPv4 or IPv6 socket address, as `resolveTcp` returns it.
-pub const Address = struct {
+/// An IPv4 or IPv6 address with a port: the standard library's, so it
+/// parses (`Address.parse("::1", 1700)`) and prints (`{f}`) as std does.
+pub const Address = std.Io.net.IpAddress;
+
+/// The C `sockaddr` of an `Address`, for libuv.
+const RawAddress = extern union {
+    any: c.sockaddr,
+    in: c.sockaddr_in,
+    in6: c.sockaddr_in6,
     storage: c.sockaddr_storage,
+
+    fn of(address: Address) RawAddress {
+        var raw: RawAddress = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
+        switch (address) {
+            .ip4 => |a| {
+                raw.in.sin_family = c.AF_INET;
+                raw.in.sin_port = std.mem.nativeToBig(u16, a.port);
+                @memcpy(std.mem.asBytes(&raw.in.sin_addr), &a.bytes);
+            },
+            .ip6 => |a| {
+                raw.in6.sin6_family = c.AF_INET6;
+                raw.in6.sin6_port = std.mem.nativeToBig(u16, a.port);
+                raw.in6.sin6_flowinfo = a.flow;
+                @memcpy(std.mem.asBytes(&raw.in6.sin6_addr), &a.bytes);
+                raw.in6.sin6_scope_id = a.interface.index;
+            },
+        }
+        return raw;
+    }
+
+    /// The `Address` of a C `sockaddr`; null for a family other than IPv4
+    /// and IPv6.
+    fn toAddress(raw: *const c.sockaddr) ?Address {
+        switch (raw.sa_family) {
+            c.AF_INET => {
+                const in: *const c.sockaddr_in = @ptrCast(@alignCast(raw));
+                return .{ .ip4 = .{ .bytes = std.mem.asBytes(&in.sin_addr).*, .port = std.mem.bigToNative(u16, in.sin_port) } };
+            },
+            c.AF_INET6 => {
+                const in6: *const c.sockaddr_in6 = @ptrCast(@alignCast(raw));
+                return .{ .ip6 = .{
+                    .bytes = std.mem.asBytes(&in6.sin6_addr).*,
+                    .port = std.mem.bigToNative(u16, in6.sin6_port),
+                    .flow = in6.sin6_flowinfo,
+                    .interface = .{ .index = in6.sin6_scope_id },
+                } };
+            },
+            else => return null,
+        }
+    }
 };
 
 /// The addresses of `host` for a TCP connection to `port`, at most
@@ -122,26 +173,13 @@ pub fn resolveTcp(loop: Loop, host: [:0]const u8, port: u16, out: []Address) err
     var count: usize = 0;
     var item = request.addrinfo;
     while (item != null and count < out.len) : (item = item.*.ai_next) {
-        const address = item.*.ai_addr;
-        const len: usize = @intCast(item.*.ai_addrlen);
-        if (address == null or len > @sizeOf(c.sockaddr_storage)) continue;
-        out[count] = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
-        @memcpy(std.mem.asBytes(&out[count].storage)[0..len], @as([*]const u8, @ptrCast(address))[0..len]);
+        const raw = item.*.ai_addr orelse continue;
+        out[count] = RawAddress.toAddress(raw) orelse continue;
         count += 1;
     }
     if (count == 0) return error.UnknownHostName;
     return out[0..count];
 }
-
-/// The IPv4 address `address`:`port`, from a dotted literal.
-pub fn ip4(address: [:0]const u8, port: u16) Error!Address {
-    var result: Address = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
-    try check(c.uv_ip4_addr(address.ptr, port, @ptrCast(&result.storage)));
-    return result;
-}
-
-/// A C `sockaddr`, as `Udp` receives and sends it.
-pub const SocketAddress = c.sockaddr;
 
 /// The port of a socket's local address, from libuv's getsockname.
 fn localPortOf(comptime getsockname: anytype, handle: anytype) Error!u16 {
@@ -328,6 +366,12 @@ pub const Tcp = struct {
         _ = lw.lw_tcp_read_stop(self.handle);
     }
 
+    /// The loop the connection runs on, for its other handles (such as an
+    /// idle timeout `Timer`).
+    pub fn loop(self: Tcp) Loop {
+        return .{ .handle = @ptrCast(@alignCast(lw.lw_tcp_loop(self.handle).?)) };
+    }
+
     /// Copies `data` into the write queue (TLS: encrypts it now).
     pub fn write(self: Tcp, data: []const u8) Error!void {
         try check(lw.lw_tcp_write_copy(self.handle, data.ptr, data.len, null, null));
@@ -402,42 +446,6 @@ pub const Tcp = struct {
             }
         };
         lw.lw_tcp_close(self.handle, erase(owner), Wrapper.callback);
-    }
-};
-
-/// One-shot timer bound to a connection's event loop. Used for idle timeouts:
-/// (re)start it on activity, and it fires once if the connection goes quiet.
-pub const ConnTimer = struct {
-    handle: *lw.lw_timer,
-
-    /// A timer on `tcp`'s loop; release it with `closeThen`.
-    pub fn createForTcp(tcp: Tcp) error{OutOfMemory}!ConnTimer {
-        // The shim fails only to allocate: `uv_timer_init` cannot fail.
-        const handle = lw.lw_timer_new_for_tcp(tcp.handle) orelse return error.OutOfMemory;
-        return .{ .handle = handle };
-    }
-
-    /// (Re)arms the timer to call `on_fire(owner, timer)` once after
-    /// `timeout_ms`. Calling it again while armed restarts the countdown. A
-    /// closing timer is not armed (see `Timer.start`).
-    pub fn start(self: ConnTimer, timeout_ms: u64, owner: anytype, comptime on_fire: fn (@TypeOf(owner), ConnTimer) void) void {
-        const Wrapper = struct {
-            fn callback(context: ?*anyopaque, raw_timer: ?*lw.lw_timer) callconv(.c) void {
-                on_fire(restore(@TypeOf(owner), context), .{ .handle = raw_timer.? });
-            }
-        };
-        _ = lw.lw_timer_start(self.handle, erase(owner), Wrapper.callback, timeout_ms);
-    }
-
-    /// Stops and closes the timer; `on_closed(owner, timer)` runs once it is
-    /// released.
-    pub fn closeThen(self: ConnTimer, owner: anytype, comptime on_closed: fn (@TypeOf(owner), ConnTimer) void) void {
-        const Wrapper = struct {
-            fn callback(context: ?*anyopaque, raw_timer: ?*lw.lw_timer, _: c_int) callconv(.c) void {
-                on_closed(restore(@TypeOf(owner), context), .{ .handle = raw_timer.? });
-            }
-        };
-        lw.lw_timer_close(self.handle, erase(owner), Wrapper.callback);
     }
 };
 
@@ -609,12 +617,13 @@ pub const Stream = struct {
     pub fn connectTcp(
         self: Stream,
         request: *ConnectRequest,
-        address: *const Address,
+        address: Address,
         owner: anytype,
         comptime on_connected: fn (@TypeOf(owner), Stream, Error!void) void,
     ) Error!void {
         request.data = erase(owner);
-        try check(c.uv_tcp_connect(request, @ptrCast(self.handle), @ptrCast(&address.storage), connectCallback(@TypeOf(owner), on_connected)));
+        const raw = RawAddress.of(address);
+        try check(c.uv_tcp_connect(request, @ptrCast(self.handle), &raw.any, connectCallback(@TypeOf(owner), on_connected)));
     }
 
     fn connectCallback(
@@ -708,36 +717,28 @@ pub const Stream = struct {
     }
 };
 
-/// A UDP socket whose handle memory comes from an allocator. Its handle
-/// callbacks share one owner; a `send` has its own.
+/// A UDP socket. Its handle callbacks share one owner; a `send` has its own.
 pub const Udp = struct {
     handle: *c.uv_udp_t,
 
+    /// The memory of a UDP socket in its owner.
+    pub const Storage = c.uv_udp_t;
     /// The memory of one `send`, valid until its callback.
     pub const SendRequest = c.uv_udp_send_t;
 
-    /// An unbound socket. Close it, then `destroy` it in the close callback.
-    pub fn init(allocator: std.mem.Allocator, loop: Loop) Error!Udp {
-        const handle = try allocator.create(c.uv_udp_t);
-        errdefer allocator.destroy(handle);
-
-        try check(c.uv_udp_init(loop.handle, handle));
-        handle.data = null;
-        return .{ .handle = handle };
+    /// An unbound socket in `storage`; release it with `close`.
+    pub fn init(storage: *Storage, loop: Loop) Error!Udp {
+        try check(c.uv_udp_init(loop.handle, storage));
+        storage.data = null;
+        return .{ .handle = storage };
     }
 
-    /// Frees the handle memory; only after the close callback ran.
-    pub fn destroy(self: Udp, allocator: std.mem.Allocator) void {
-        allocator.destroy(self.handle);
-    }
-
-    /// Closes the socket, which must then outlive the loop's next turns:
-    /// use `closeThen` to `destroy` it.
+    /// Closes the socket; pending sends fail with `Canceled`.
     pub fn close(self: Udp) void {
         closeHandle(self.handle, null);
     }
 
-    /// `close`, then `on_closed(owner, udp)`; `destroy` it there.
+    /// `close`, then `on_closed(owner, udp)` once libuv released it.
     pub fn closeThen(self: Udp, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Udp) void) void {
         closeHandleThen(Udp, self, owner, on_closed);
     }
@@ -749,9 +750,10 @@ pub const Udp = struct {
         try check(c.uv_udp_bind(self.handle, @ptrCast(&addr), c.UV_UDP_REUSEADDR));
     }
 
-    /// Binds to an IPv4 or IPv6 `sockaddr` (no `SO_REUSEADDR`).
-    pub fn bind(self: Udp, addr: *const SocketAddress) Error!void {
-        try check(c.uv_udp_bind(self.handle, addr, 0));
+    /// Binds to an IPv4 or IPv6 address (no `SO_REUSEADDR`).
+    pub fn bind(self: Udp, address: Address) Error!void {
+        const raw = RawAddress.of(address);
+        try check(c.uv_udp_bind(self.handle, &raw.any, 0));
     }
 
     /// Adopts an existing, already bound datagram socket (`uv_udp_open`).
@@ -777,13 +779,15 @@ pub const Udp = struct {
         /// A datagram (maybe empty), at the start of the buffer.
         datagram: struct {
             data: []u8,
-            sender: *const SocketAddress,
+            sender: Address,
             /// The datagram did not fit the buffer and was cut.
             truncated: bool,
         },
         /// Nothing more to read now.
         nothing,
-        /// The receive failed; with no buffer from `alloc_cb`, `OutOfMemory`.
+        /// The receive failed; with no buffer from `alloc_cb`,
+        /// `OutOfMemory`; from a sender that is not IPv4 or IPv6,
+        /// `AddressFamilyNotSupported`.
         failed: Error,
     };
 
@@ -810,17 +814,17 @@ pub const Udp = struct {
                 handle: ?*c.uv_udp_t,
                 nread: isize,
                 buf: ?*const c.uv_buf_t,
-                addr: ?*const SocketAddress,
+                addr: ?*const c.sockaddr,
                 flags: c_uint,
             ) callconv(.c) void {
                 const raw = buf.?;
                 const buffer: []u8 = if (raw.len == 0) &.{} else raw.base[0..raw.len];
                 const received: Received = if (nread < 0)
                     .{ .failed = errorOf(@intCast(nread)) }
-                else if (addr) |sender|
+                else if (addr) |raw_sender| if (RawAddress.toAddress(raw_sender)) |sender|
                     .{ .datagram = .{ .data = buffer[0..@intCast(nread)], .sender = sender, .truncated = flags & c.UV_UDP_PARTIAL != 0 } }
                 else
-                    .nothing;
+                    .{ .failed = error.AddressFamilyNotSupported } else .nothing;
                 recv_cb(restore(@TypeOf(owner), handle.?.data), .{ .handle = handle.? }, buffer, received);
             }
         };
@@ -836,19 +840,21 @@ pub const Udp = struct {
 
     /// Sends now without queueing: `error.WouldBlock` when the kernel
     /// buffer is full.
-    pub fn trySend(self: Udp, addr: *const SocketAddress, data: []const u8) Error!void {
+    pub fn trySend(self: Udp, address: Address, data: []const u8) Error!void {
         var buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
-        const written = c.uv_udp_try_send(self.handle, &buf, 1, addr);
+        const raw = RawAddress.of(address);
+        const written = c.uv_udp_try_send(self.handle, &buf, 1, &raw.any);
         try check(written);
         if (@as(usize, @intCast(written)) != data.len) return error.WouldBlock;
     }
 
-    /// Queues a datagram. `data` and `request` must stay valid until
-    /// `on_sent(owner, udp, result)` runs; on an error it does not run.
+    /// Queues a datagram to `address`, which libuv copies. `data` and
+    /// `request` must stay valid until `on_sent(owner, udp, result)` runs;
+    /// on an error it does not run.
     pub fn send(
         self: Udp,
         request: *SendRequest,
-        addr: *const SocketAddress,
+        address: Address,
         data: []const u8,
         owner: anytype,
         comptime on_sent: fn (@TypeOf(owner), Udp, Error!void) void,
@@ -860,7 +866,8 @@ pub const Udp = struct {
         };
         request.data = erase(owner);
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
-        try check(c.uv_udp_send(request, self.handle, &buf, 1, addr, Wrapper.callback));
+        const raw = RawAddress.of(address);
+        try check(c.uv_udp_send(request, self.handle, &buf, 1, &raw.any, Wrapper.callback));
     }
 };
 
@@ -1258,4 +1265,18 @@ test "a timer fires once, and its owner hears when it is closed" {
     loop.run(.default);
     try std.testing.expect(count.closed);
     try loop.close();
+}
+
+test "an address survives the trip through a C sockaddr" {
+    const addresses = [_]Address{
+        .{ .ip4 = .loopback(1700) },
+        try Address.parse("fe80::1", 443),
+    };
+    for (addresses) |address| {
+        const raw = RawAddress.of(address);
+        try std.testing.expect(RawAddress.toAddress(&raw.any).?.eql(&address));
+    }
+    var other: RawAddress = .{ .storage = std.mem.zeroes(c.sockaddr_storage) };
+    other.any.sa_family = c.AF_UNIX;
+    try std.testing.expectEqual(@as(?Address, null), RawAddress.toAddress(&other.any));
 }

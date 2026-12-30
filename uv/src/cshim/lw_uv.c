@@ -58,14 +58,6 @@ struct lw_write_request {
     uint8_t data[];
 };
 
-struct lw_timer {
-    uv_timer_t handle;
-    void *fire_context;
-    lw_timer_cb on_fire;
-    void *close_context;
-    lw_timer_close_cb on_closed;
-};
-
 int lw_tls_available(void) {
     return TAGLINE_HAS_OPENSSL;
 }
@@ -382,47 +374,8 @@ void lw_tcp_close(lw_tcp *tcp, void *context, lw_tcp_close_cb on_closed) {
     uv_close((uv_handle_t *)&tcp->handle, tcp_closed);
 }
 
-static void timer_fire(uv_timer_t *handle) {
-    struct lw_timer *timer = handle->data;
-    if (timer->on_fire != NULL) {
-        timer->on_fire(timer->fire_context, timer);
-    }
-}
-
-static void timer_closed(uv_handle_t *handle) {
-    struct lw_timer *timer = handle->data;
-    if (timer->on_closed != NULL) {
-        timer->on_closed(timer->close_context, timer, 0);
-    }
-    free(timer);
-}
-
-lw_timer *lw_timer_new_for_tcp(lw_tcp *tcp) {
-    if (tcp == NULL) return NULL;
-    struct lw_timer *timer = calloc(1, sizeof(*timer));
-    if (timer == NULL) return NULL;
-    const int status = uv_timer_init(tcp->handle.loop, &timer->handle);
-    if (status < 0) {
-        free(timer);
-        return NULL;
-    }
-    timer->handle.data = timer;
-    return timer;
-}
-
-
-int lw_timer_start(lw_timer *timer, void *context, lw_timer_cb on_fire, uint64_t timeout_ms) {
-    timer->fire_context = context;
-    timer->on_fire = on_fire;
-    /* uv_timer_start on an already-active timer restarts the countdown. */
-    return uv_timer_start(&timer->handle, timer_fire, timeout_ms, 0);
-}
-
-void lw_timer_close(lw_timer *timer, void *context, lw_timer_close_cb on_closed) {
-    if (timer == NULL || uv_is_closing((uv_handle_t *)&timer->handle)) return;
-    timer->close_context = context;
-    timer->on_closed = on_closed;
-    uv_close((uv_handle_t *)&timer->handle, timer_closed);
+lw_loop *lw_tcp_loop(lw_tcp *tcp) {
+    return (lw_loop *)tcp->handle.loop;
 }
 
 /* ------------------------------------------------------------------ */

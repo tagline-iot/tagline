@@ -161,8 +161,7 @@ pub const Listener = struct {
         var session = try newSession(gpa, config);
         errdefer session.deinit();
         const self = try make(gpa, loop, config, o, session);
-        var storage: posix.sockaddr.storage = undefined;
-        self.socket.bindAddress(toSockaddr(address, &storage)) catch |e| {
+        self.socket.bindAddress(toAddress(address)) catch |e| {
             self.release(false); // the errdefer frees the session
             return e;
         };
@@ -279,11 +278,7 @@ pub const Listener = struct {
                 return;
             },
         };
-        const source = fromSockaddr(datagram.sender) orelse {
-            logger.debug(log_source, "udp_ignored", "ignored datagram: invalid source", .{});
-            return;
-        };
-        self.handleDatagram(source, datagram.data);
+        self.handleDatagram(fromAddress(datagram.sender), datagram.data);
     }
 
     fn handleDatagram(self: *Listener, source: S.Address, datagram: []const u8) void {
@@ -363,8 +358,7 @@ pub const Listener = struct {
 
     /// Null when sent, otherwise the static failure reason.
     fn send(self: *Listener, destination: S.Address, datagram: []const u8) ?[]const u8 {
-        var storage: posix.sockaddr.storage = undefined;
-        const addr = toSockaddr(destination, &storage);
+        const addr = toAddress(destination);
         self.socket.trySend(addr, datagram) catch |e| switch (e) {
             // The kernel buffer is full: queue a copy instead.
             error.WouldBlock => self.socket.send(addr, datagram, null) catch |e2| return @errorName(e2),
@@ -412,30 +406,19 @@ fn packetName(datagram: []const u8) []const u8 {
     };
 }
 
-fn fromSockaddr(raw: *const uv.SocketAddress) ?S.Address {
-    switch (raw.sa_family) {
-        posix.AF.INET => {
-            const in: *const posix.sockaddr.in = @ptrCast(@alignCast(raw));
-            return S.Address.v(std.mem.asBytes(&in.addr), std.mem.bigToNative(u16, in.port));
-        },
-        posix.AF.INET6 => {
-            const in6: *const posix.sockaddr.in6 = @ptrCast(@alignCast(raw));
-            return S.Address.v(&in6.addr, std.mem.bigToNative(u16, in6.port));
-        },
-        else => return null,
-    }
+fn fromAddress(address: uv.Address) S.Address {
+    // Four or sixteen bytes and a u16 port are always a valid address.
+    return switch (address) {
+        .ip4 => |a| S.Address.v(&a.bytes, a.port).?,
+        .ip6 => |a| S.Address.v(&a.bytes, a.port).?,
+    };
 }
 
-fn toSockaddr(address: S.Address, storage: *posix.sockaddr.storage) *const uv.SocketAddress {
-    storage.* = std.mem.zeroes(posix.sockaddr.storage);
-    if (address.len == 4) {
-        const in: *posix.sockaddr.in = @ptrCast(@alignCast(storage));
-        in.* = .{ .port = std.mem.nativeToBig(u16, address.port), .addr = @bitCast(address.bytes[0..4].*) };
-    } else {
-        const in6: *posix.sockaddr.in6 = @ptrCast(@alignCast(storage));
-        in6.* = .{ .port = std.mem.nativeToBig(u16, address.port), .flowinfo = 0, .addr = address.bytes, .scope_id = 0 };
-    }
-    return @ptrCast(storage);
+fn toAddress(address: S.Address) uv.Address {
+    return if (address.len == 4)
+        .{ .ip4 = .{ .bytes = address.bytes[0..4].*, .port = address.port } }
+    else
+        .{ .ip6 = .{ .bytes = address.bytes, .port = address.port } };
 }
 
 // PORT STATUS

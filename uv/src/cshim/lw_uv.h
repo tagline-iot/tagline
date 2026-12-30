@@ -11,7 +11,6 @@
 typedef struct lw_loop lw_loop;
 typedef struct lw_tcp lw_tcp;
 typedef struct lw_tcp_listener lw_tcp_listener;
-typedef struct lw_timer lw_timer;
 typedef struct lw_tls_server lw_tls_server;
 
 typedef void (*lw_tcp_accept_cb)(void *context, lw_tcp *client, int status);
@@ -24,10 +23,8 @@ typedef void (*lw_tcp_read_cb)(
 typedef void (*lw_tcp_done_cb)(void *context, lw_tcp *tcp, int status, size_t len);
 typedef void (*lw_tcp_close_cb)(void *context, lw_tcp *tcp, int status);
 typedef void (*lw_tcp_listener_close_cb)(void *context, lw_tcp_listener *listener, int status);
-typedef void (*lw_timer_cb)(void *context, lw_timer *timer);
 typedef void (*lw_tcp_drain_cb)(void *context, lw_tcp *tcp);
 typedef void (*lw_tcp_shutdown_cb)(void *context, lw_tcp *tcp, int status);
-typedef void (*lw_timer_close_cb)(void *context, lw_timer *timer, int status);
 
 int lw_tls_available(void);
 
@@ -52,13 +49,8 @@ int lw_tcp_write_copy(
 /* Idempotent. The tcp allocation is released after on_closed returns. */
 void lw_tcp_close(lw_tcp *tcp, void *context, lw_tcp_close_cb on_closed);
 
-/* Creates a one-shot timer on the same event loop as `tcp`. NULL on failure. */
-lw_timer *lw_timer_new_for_tcp(lw_tcp *tcp);
-/* (Re)starts the timer as a one-shot firing after timeout_ms; calling again
- * while active restarts the countdown. */
-int lw_timer_start(lw_timer *timer, void *context, lw_timer_cb on_fire, uint64_t timeout_ms);
-/* Idempotent. The timer allocation is released after on_closed returns. */
-void lw_timer_close(lw_timer *timer, void *context, lw_timer_close_cb on_closed);
+/* The event loop the connection runs on. */
+lw_loop *lw_tcp_loop(lw_tcp *tcp);
 
 /*
  * TLS server contexts and their listeners (Basic Station WSS, D6 in

@@ -7,12 +7,13 @@ pub const SendStatus = union(enum) { sent, failed: uv_mod.Error };
 pub const SendCallback = *const fn (SendStatus) void;
 pub const Datagram = struct {
     data: []const u8,
-    peer: *const uv_mod.SocketAddress,
+    peer: uv_mod.Address,
 };
 
 const State = struct {
     allocator: std.mem.Allocator,
-    handle: uv_mod.Udp,
+    storage: uv_mod.Udp.Storage = undefined,
+    handle: uv_mod.Udp = undefined,
     /// The owner `recvStart` was given, for its callbacks; the handle's own
     /// owner is the state, which its close callback frees.
     receiver: ?*anyopaque = null,
@@ -26,8 +27,8 @@ pub const Socket = struct {
     pub fn create(allocator: std.mem.Allocator, loop: uv_mod.Loop) !Socket {
         const state = try allocator.create(State);
         errdefer allocator.destroy(state);
-        const handle = try uv_mod.Udp.init(allocator, loop);
-        state.* = .{ .allocator = allocator, .handle = handle };
+        state.* = .{ .allocator = allocator };
+        state.handle = try uv_mod.Udp.init(&state.storage, loop);
         return .{ .state = state };
     }
 
@@ -38,8 +39,8 @@ pub const Socket = struct {
         };
     }
 
-    /// Binds to an IPv4 or IPv6 `sockaddr`.
-    pub fn bindAddress(self: Socket, address: *const uv_mod.SocketAddress) BindError!void {
+    /// Binds to an IPv4 or IPv6 address.
+    pub fn bindAddress(self: Socket, address: uv_mod.Address) BindError!void {
         self.state.handle.bind(address) catch |err| switch (err) {
             error.AddressInUse => return error.AddressInUse,
             else => return error.BindFailed,
@@ -54,7 +55,7 @@ pub const Socket = struct {
 
     /// Sends now, without queueing: `error.WouldBlock` when the kernel
     /// buffer is full.
-    pub fn trySend(self: Socket, address: *const uv_mod.SocketAddress, data: []const u8) !void {
+    pub fn trySend(self: Socket, address: uv_mod.Address, data: []const u8) !void {
         try self.state.handle.trySend(address, data);
     }
 
@@ -91,7 +92,7 @@ pub const Socket = struct {
 
     /// Queues a copied datagram. `data` may be released immediately after this
     /// call; completion runs asynchronously on the libuv loop.
-    pub fn send(self: Socket, address: *const uv_mod.SocketAddress, data: []const u8, on_complete: ?SendCallback) !void {
+    pub fn send(self: Socket, address: uv_mod.Address, data: []const u8, on_complete: ?SendCallback) !void {
         const pending = try self.state.allocator.create(PendingSend);
         errdefer self.state.allocator.destroy(pending);
         const payload = try self.state.allocator.dupe(u8, data);
@@ -158,7 +159,7 @@ pub const Listener = struct {
         return if (self.data) |data| @ptrCast(@alignCast(data)) else null;
     }
 
-    pub fn send(self: *Listener, peer: *const uv_mod.SocketAddress, data: []const u8, on_complete: ?SendCallback) !void {
+    pub fn send(self: *Listener, peer: uv_mod.Address, data: []const u8, on_complete: ?SendCallback) !void {
         return self.socket.send(peer, data, on_complete);
     }
 };
@@ -193,8 +194,7 @@ fn onSend(pending: *PendingSend, _: uv_mod.Udp, result: uv_mod.Error!void) void 
     on_complete(.sent);
 }
 
-fn onClosed(state: *State, udp: uv_mod.Udp) void {
-    udp.destroy(state.allocator);
+fn onClosed(state: *State, _: uv_mod.Udp) void {
     state.allocator.destroy(state);
 }
 
