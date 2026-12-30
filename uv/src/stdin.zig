@@ -23,8 +23,11 @@ pub const Watcher = struct {
             fn alloc(_: uv.Stream) []u8 {
                 return &scratch;
             }
-            fn read(source: uv.Stream, status: isize, _: []const u8) void {
-                if (status < 0) on_end(source.getData(T).?);
+            fn read(source: uv.Stream, result: uv.ReadResult) void {
+                switch (result) {
+                    .data => {},
+                    .end, .failed => on_end(source.getData(T).?),
+                }
             }
         };
         stream.readStart(Callbacks.alloc, Callbacks.read) catch return error.Uv;

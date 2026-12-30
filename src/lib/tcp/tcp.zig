@@ -5,7 +5,7 @@ const uv_mod = @import("uv");
 pub const Connection = struct {
     allocator: std.mem.Allocator,
     tcp: uv_mod.Tcp,
-    on_data: *const fn (*Connection, i64, []const u8) void,
+    on_data: *const fn (*Connection, []const u8) void,
     /// The listener's `data` when the connection was accepted.
     data: ?*anyopaque = null,
     /// Null once closed.
@@ -49,12 +49,11 @@ pub const Listener = struct {
         loop: uv_mod.Loop,
         address: [:0]const u8,
         port: u16,
-        comptime on_data: fn (*Connection, i64, []const u8) void,
+        comptime on_data: fn (*Connection, []const u8) void,
     ) !*Listener {
         const Accept = struct {
-            fn call(tcp: uv_mod.Tcp, status: c_int) void {
+            fn call(tcp: uv_mod.Tcp) void {
                 const listener = tcp.getData(Listener) orelse return;
-                if (status < 0) return;
 
                 const connection = listener.allocator.create(Connection) catch {
                     tcp.close(null);
@@ -89,19 +88,18 @@ pub const Listener = struct {
     }
 };
 
-fn onSent(_: uv_mod.Tcp, _: c_int, _: usize) void {}
+fn onSent(_: uv_mod.Tcp, _: usize, _: uv_mod.Error!void) void {}
 
 fn onLastSent(tcp: uv_mod.Tcp) void {
     if (tcp.getData(Connection)) |connection| connection.close();
 }
 
-fn onRead(tcp: uv_mod.Tcp, status: i64, data: []const u8) void {
+fn onRead(tcp: uv_mod.Tcp, result: uv_mod.ReadResult) void {
     const connection = tcp.getData(Connection) orelse return;
-    if (status <= 0) {
-        connection.close();
-        return;
+    switch (result) {
+        .data => |bytes| connection.on_data(connection, bytes),
+        .end, .failed => connection.close(),
     }
-    connection.on_data(connection, status, data);
 }
 
 fn onClosed(tcp: uv_mod.Tcp) void {
@@ -109,7 +107,7 @@ fn onClosed(tcp: uv_mod.Tcp) void {
     connection.allocator.destroy(connection);
 }
 
-fn testOnData(_: *Connection, _: i64, _: []const u8) void {}
+fn testOnData(_: *Connection, _: []const u8) void {}
 
 test "TCP listener binds and closes" {
     const loop = try uv_mod.Loop.default();

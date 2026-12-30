@@ -38,7 +38,7 @@ const WssServer = struct {
     closed: bool = false,
     failure: ?anyerror = null,
 
-    fn onAccept(s: uv.Tcp, _: c_int) void {
+    fn onAccept(s: uv.Tcp) void {
         const self = s.getData(WssServer).?;
         self.stream = s;
         s.readStart(onRead) catch |err| {
@@ -46,9 +46,12 @@ const WssServer = struct {
         };
     }
 
-    fn onRead(tcp: uv.Tcp, status: i64, data: []const u8) void {
+    fn onRead(tcp: uv.Tcp, result: uv.ReadResult) void {
         const self = tcp.getData(WssServer).?;
-        if (status < 0) return;
+        const data = switch (result) {
+            .data => |bytes| bytes,
+            .end, .failed => return,
+        };
         self.input.appendSlice(gpa, data) catch unreachable;
         self.step() catch |err| {
             self.failure = err;
@@ -111,7 +114,7 @@ const WssServer = struct {
         };
     }
 
-    fn onShutdown(tcp: uv.Tcp, _: c_int) void {
+    fn onShutdown(tcp: uv.Tcp, _: uv.Error!void) void {
         tcp.getData(WssServer).?.shut_down = true;
         tcp.close(onClosed);
     }
@@ -196,7 +199,7 @@ const MutualServer = struct {
     peer_len: usize = 0,
     closed: bool = false,
 
-    fn onAccept(s: uv.Tcp, _: c_int) void {
+    fn onAccept(s: uv.Tcp) void {
         const self = s.getData(MutualServer).?;
         self.stream = s;
         s.readStart(onRead) catch {
@@ -204,10 +207,10 @@ const MutualServer = struct {
         };
     }
 
-    fn onRead(tcp: uv.Tcp, status: i64, _: []const u8) void {
+    fn onRead(tcp: uv.Tcp, result: uv.ReadResult) void {
         const self = tcp.getData(MutualServer).?;
         if (self.result != .waiting) return;
-        if (status < 0) {
+        if (result != .data) {
             self.result = .rejected;
         } else {
             self.result = .handshake;
@@ -284,11 +287,11 @@ const Idle = struct {
     reads: usize = 0,
     closed: bool = false,
 
-    fn onAccept(s: uv.Tcp, _: c_int) void {
+    fn onAccept(s: uv.Tcp) void {
         const self = s.getData(Idle).?;
         self.stream = s;
         s.readStart(struct {
-            fn read(tcp: uv.Tcp, _: i64, _: []const u8) void {
+            fn read(tcp: uv.Tcp, _: uv.ReadResult) void {
                 tcp.getData(Idle).?.reads += 1;
             }
         }.read) catch unreachable;

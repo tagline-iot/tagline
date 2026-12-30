@@ -28,8 +28,10 @@ pub const BlockingTcp = struct {
     // The operation in progress.
     finished: bool = false,
     expired: bool = false,
-    /// The libuv status, or the byte count of a read.
-    status: isize = 0,
+    /// How the connect or write ended.
+    outcome: uv.Error!void = {},
+    /// What the read got.
+    read_result: uv.ReadResult = .end,
     read_buffer: []u8 = &.{},
 
     /// What the calls fail with. A send or receive that fails closes the
@@ -91,10 +93,14 @@ pub const BlockingTcp = struct {
         };
         // On a timeout, closing cancels the write while `bytes` is valid.
         try self.wait(timeout_ms);
-        if (!self.finished or self.status < 0) {
+        if (!self.finished) {
             self.closeStream();
             return error.ConnectionClosed;
         }
+        self.outcome catch {
+            self.closeStream();
+            return error.ConnectionClosed;
+        };
     }
 
     /// Reads what arrives within `timeout_ms` into `buffer`: the byte
@@ -115,11 +121,13 @@ pub const BlockingTcp = struct {
         };
         stream.readStop();
         if (!self.finished) return null;
-        if (self.status < 0) {
-            self.closeStream();
-            return error.ConnectionClosed;
+        switch (self.read_result) {
+            .data => |bytes| return bytes.len,
+            .end, .failed => {
+                self.closeStream();
+                return error.ConnectionClosed;
+            },
         }
-        return @intCast(self.status);
     }
 
     fn attempt(self: *BlockingTcp, address: *const uv.Address, timeout_ms: u64) Error!void {
@@ -131,16 +139,17 @@ pub const BlockingTcp = struct {
         stream.connectTcp(&self.connect_request, address, onConnected) catch return error.SocketFailed;
         try self.wait(timeout_ms);
         if (!self.finished) return error.ConnectTimeout;
-        if (self.status == 0) return;
-        if (self.status == uv.econnrefused) return error.ConnectionRefused;
-        if (self.status == uv.etimedout) return error.ConnectTimeout;
-        return error.SocketFailed;
+        self.outcome catch |err| return switch (err) {
+            error.ConnectionRefused => error.ConnectionRefused,
+            error.TimedOut => error.ConnectTimeout,
+            else => error.SocketFailed,
+        };
     }
 
     fn begin(self: *BlockingTcp) void {
         self.finished = false;
         self.expired = false;
-        self.status = 0;
+        self.outcome = {};
     }
 
     /// Turns the loop until the operation finishes or `timeout_ms` passes.
@@ -167,28 +176,26 @@ pub const BlockingTcp = struct {
         timer.getData(BlockingTcp).?.expired = true;
     }
 
-    fn onConnected(stream: uv.Stream, status: c_int) void {
+    fn onConnected(stream: uv.Stream, result: uv.Error!void) void {
         const self = stream.getData(BlockingTcp).?;
         self.finished = true;
-        self.status = status;
+        self.outcome = result;
     }
 
-    fn onWritten(stream: uv.Stream, status: c_int) void {
+    fn onWritten(stream: uv.Stream, result: uv.Error!void) void {
         const self = stream.getData(BlockingTcp).?;
         self.finished = true;
-        self.status = status;
+        self.outcome = result;
     }
 
     fn readBuffer(stream: uv.Stream) []u8 {
         return stream.getData(BlockingTcp).?.read_buffer;
     }
 
-    fn onRead(stream: uv.Stream, nread: isize, _: []const u8) void {
-        // 0 is "nothing to read yet".
-        if (nread == 0) return;
+    fn onRead(stream: uv.Stream, result: uv.ReadResult) void {
         const self = stream.getData(BlockingTcp).?;
         self.finished = true;
-        self.status = nread;
+        self.read_result = result;
         stream.readStop();
     }
 };

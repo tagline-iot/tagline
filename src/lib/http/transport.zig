@@ -165,13 +165,13 @@ pub const Connection = struct {
     /// Queues a copied write. Closing is deferred until all queued writes have
     /// completed, so an HTTP error or WebSocket frame is never discarded by an
     /// immediate uv_close.
-    pub fn send(self: *Connection, data: []const u8, comptime on_done: fn (uv_mod.Tcp, c_int) void) !void {
+    pub fn send(self: *Connection, data: []const u8, comptime on_done: fn (uv_mod.Tcp, uv_mod.Error!void) void) !void {
         const Callback = struct {
-            fn callback(tcp: uv_mod.Tcp, status: c_int, data_len: usize) void {
+            fn callback(tcp: uv_mod.Tcp, data_len: usize, result: uv_mod.Error!void) void {
                 const conn = tcp.getData(Connection) orelse return;
                 conn.pending_writes -= 1;
                 conn.queued_write_bytes -= data_len;
-                on_done(tcp, status);
+                on_done(tcp, result);
                 if (conn.closed and conn.pending_writes == 0) conn.closeHandles();
             }
         };
@@ -204,7 +204,7 @@ pub fn initServerSocket(
     allocator: std.mem.Allocator,
     loop: uv_mod.Loop,
     runtime_config: *const Config,
-    comptime connection_cb: fn (uv_mod.Tcp, c_int) void,
+    comptime connection_cb: fn (uv_mod.Tcp) void,
     data: ?*anyopaque,
 ) InitError!*ServerSocket {
     const server = allocator.create(ServerSocket) catch return error.SocketOpenFailed;
@@ -257,7 +257,7 @@ fn onTimerExpired(timer: uv_mod.ConnTimer) void {
     if (conn.on_timeout) |cb| cb(conn) else conn.close();
 }
 
-fn writeCompleted(_: uv_mod.Tcp, _: c_int) void {}
+fn writeCompleted(_: uv_mod.Tcp, _: uv_mod.Error!void) void {}
 
 fn parseContentLength(headers: []const u8) !usize {
     var it = std.mem.tokenizeSequence(u8, headers, "\r\n");

@@ -24,8 +24,10 @@ pub const Socket = struct {
 
     // The connect or read in progress.
     finished: bool = false,
-    /// The libuv status, or the byte count of a read.
-    status: isize = 0,
+    /// How the connect ended.
+    outcome: uv.Error!void = {},
+    /// What the read got.
+    read_result: uv.ReadResult = .end,
     read_buffer: []u8 = &.{},
 
     /// What `bind` opens.
@@ -120,9 +122,11 @@ pub const Socket = struct {
         self.loop.run(.nowait);
         stream.readStop();
         if (!self.finished) return null;
-        if (self.status == uv.eof) return 0;
-        if (self.status < 0) return error.ConnectionClosed;
-        return @intCast(self.status);
+        return switch (self.read_result) {
+            .data => |bytes| bytes.len,
+            .end => 0,
+            .failed => error.ConnectionClosed,
+        };
     }
 
     /// Writes what the socket takes now: the byte count, 0 when its send
@@ -150,26 +154,26 @@ pub const Socket = struct {
 
     fn awaitConnect(self: *Socket) Error!void {
         while (!self.finished) self.loop.run(.once);
-        if (self.status == uv.econnrefused) return error.ConnectionRefused;
-        if (self.status < 0) return error.SocketFailed;
+        self.outcome catch |err| return switch (err) {
+            error.ConnectionRefused => error.ConnectionRefused,
+            else => error.SocketFailed,
+        };
     }
 
-    fn onConnected(stream: uv.Stream, status: c_int) void {
+    fn onConnected(stream: uv.Stream, result: uv.Error!void) void {
         const self = stream.getData(Socket).?;
         self.finished = true;
-        self.status = status;
+        self.outcome = result;
     }
 
     fn readBuffer(stream: uv.Stream) []u8 {
         return stream.getData(Socket).?.read_buffer;
     }
 
-    fn onRead(stream: uv.Stream, nread: isize, _: []const u8) void {
-        // 0 is "nothing to read yet".
-        if (nread == 0) return;
+    fn onRead(stream: uv.Stream, result: uv.ReadResult) void {
         const self = stream.getData(Socket).?;
         self.finished = true;
-        self.status = nread;
+        self.read_result = result;
         stream.readStop();
     }
 };

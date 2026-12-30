@@ -3,7 +3,7 @@ const std = @import("std");
 const uv_mod = @import("uv");
 
 pub const BindError = error{ AddressInUse, BindFailed };
-pub const SendStatus = union(enum) { sent, failed: c_int };
+pub const SendStatus = union(enum) { sent, failed: uv_mod.Error };
 pub const SendCallback = *const fn (SendStatus) void;
 pub const Datagram = struct {
     data: []const u8,
@@ -65,24 +65,23 @@ pub const Socket = struct {
         return if (self.state.data) |data| @ptrCast(@alignCast(data)) else null;
     }
 
+    /// Receives into the buffer `alloc_cb` returns (null for none).
+    /// `recv_cb(socket, buffer, received)` runs after every buffer, so the
+    /// owner gets each one back; `received` says what it holds.
     pub fn recvStart(
         self: Socket,
-        comptime alloc_cb: fn (*Socket, usize) ?[]u8,
-        comptime recv_cb: fn (*Socket, isize, []u8, ?*const uv_mod.SocketAddress, c_uint) void,
+        comptime alloc_cb: fn (Socket, usize) ?[]u8,
+        comptime recv_cb: fn (Socket, []u8, uv_mod.Udp.Received) void,
     ) !void {
         try self.state.handle.recvStart(
             struct {
                 fn alloc(handle: uv_mod.Udp, suggested_size: usize) ?[]u8 {
-                    const state = handle.getData(State).?;
-                    var socket = Socket{ .state = state };
-                    return alloc_cb(&socket, suggested_size);
+                    return alloc_cb(.{ .state = handle.getData(State).? }, suggested_size);
                 }
             }.alloc,
             struct {
-                fn recv(handle: uv_mod.Udp, nread: isize, buffer: []u8, address: ?*const uv_mod.SocketAddress, flags: c_uint) void {
-                    const state = handle.getData(State).?;
-                    var socket = Socket{ .state = state };
-                    recv_cb(&socket, nread, buffer, address, flags);
+                fn recv(handle: uv_mod.Udp, buffer: []u8, received: uv_mod.Udp.Received) void {
+                    recv_cb(.{ .state = handle.getData(State).? }, buffer, received);
                 }
             }.recv,
         );
@@ -167,17 +166,19 @@ pub const Listener = struct {
     }
 };
 
-fn allocateBuffer(socket: *Socket, suggested_size: usize) ?[]u8 {
+fn allocateBuffer(socket: Socket, suggested_size: usize) ?[]u8 {
     const self = socket.getData(Listener) orelse return null;
     return self.allocator.alloc(u8, suggested_size) catch null;
 }
 
-fn receive(socket: *Socket, nread: isize, buffer: []u8, address: ?*const uv_mod.SocketAddress, _: c_uint) void {
+fn receive(socket: Socket, buffer: []u8, received: uv_mod.Udp.Received) void {
     const self = socket.getData(Listener) orelse return;
     defer self.allocator.free(buffer);
-    if (nread <= 0) return;
-    const peer = address orelse return;
-    self.on_datagram(self, .{ .data = buffer[0..@intCast(nread)], .peer = peer });
+    switch (received) {
+        // An empty datagram carries nothing for a handler.
+        .datagram => |d| if (d.data.len > 0) self.on_datagram(self, .{ .data = d.data, .peer = d.sender }),
+        .nothing, .failed => {},
+    }
 }
 
 const PendingSend = struct {
@@ -187,13 +188,15 @@ const PendingSend = struct {
     on_complete: ?SendCallback,
 };
 
-fn onSend(_: uv_mod.Udp, request: *uv_mod.Udp.SendRequest, status: c_int) void {
+fn onSend(_: uv_mod.Udp, request: *uv_mod.Udp.SendRequest, result: uv_mod.Error!void) void {
     const pending: *PendingSend = @fieldParentPtr("request", request);
     const callback = pending.on_complete;
     const allocator = pending.allocator;
     allocator.free(pending.payload);
     allocator.destroy(pending);
-    if (callback) |on_complete| on_complete(if (status < 0) .{ .failed = status } else .sent);
+    const on_complete = callback orelse return;
+    result catch |err| return on_complete(.{ .failed = err });
+    on_complete(.sent);
 }
 
 fn onClosed(udp: uv_mod.Udp) void {

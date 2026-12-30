@@ -14,8 +14,8 @@
 //!   `getData(Owner)`, which must name the type that was attached.
 //! - `close` on a handle that is already closing does nothing: the second
 //!   `on_closed` never runs, so close each handle once.
-//! - Callback statuses are libuv's: 0 or a positive count is success, a
-//!   negative value a failure that `errorName` names.
+//! - A callback learns how its operation ended from its last argument:
+//!   `Error!void`, a `ReadResult` or a `Udp.Received`.
 
 const std = @import("std");
 const c = @import("uv_c");
@@ -32,9 +32,8 @@ pub const BlockingTcp = @import("blocking_tcp.zig").BlockingTcp;
 pub const Socket = @import("socket.zig").Socket;
 
 /// What a libuv call fails with, by name. Every fallible call returns it
-/// (or a set that includes it), and `errorOf` names a callback's negative
-/// status the same way. A code with no name here is `Unexpected`;
-/// `errorName` gives libuv's name for it.
+/// (or a set that includes it), and a callback gets it in its result. A
+/// libuv code with no name here is `Unexpected`.
 pub const Error = error{
     /// EACCES, EPERM.
     AccessDenied,
@@ -96,17 +95,6 @@ pub const RunMode = enum(c.uv_run_mode) {
     nowait = c.UV_RUN_NOWAIT,
 };
 
-/// Read statuses that callers tell apart from other failures.
-pub const eof: c_int = c.UV_EOF;
-/// A TLS failure on a read.
-pub const eproto: c_int = c.UV_EPROTO;
-/// Out of memory, as a callback status.
-pub const enomem: c_int = c.UV_ENOMEM;
-/// Connect statuses.
-pub const econnrefused: c_int = c.UV_ECONNREFUSED;
-/// A connection attempt that timed out.
-pub const etimedout: c_int = c.UV_ETIMEDOUT;
-
 /// An IPv4 or IPv6 socket address, as `resolveTcp` returns it.
 pub const Address = struct {
     storage: c.sockaddr_storage,
@@ -164,6 +152,25 @@ fn localPortOf(comptime getsockname: anytype, handle: anytype) Error!u16 {
 pub fn hrtime() u64 {
     return c.uv_hrtime();
 }
+
+/// What a read callback gets.
+pub const ReadResult = union(enum) {
+    /// Bytes that arrived; valid only during the callback.
+    data: []const u8,
+    /// The peer ended the stream (for TLS, with a close_notify).
+    end,
+    /// The stream failed; close it.
+    failed: Error,
+
+    /// A libuv read status and its bytes; null for a status of 0, which
+    /// reports nothing.
+    fn of(status: i64, bytes: []const u8) ?ReadResult {
+        if (status > 0) return .{ .data = bytes };
+        if (status == 0) return null;
+        if (status == c.UV_EOF) return .end;
+        return .{ .failed = errorOf(@intCast(status)) };
+    }
+};
 
 /// An event loop. Every handle belongs to one loop and is used only on the
 /// thread that runs it (`Async.send` excepted).
@@ -300,18 +307,18 @@ pub const Tcp = struct {
         return if (lw.lw_tcp_get_data(self.handle)) |ptr| @ptrCast(@alignCast(ptr)) else null;
     }
 
-    /// `read_cb(tcp, status, data)`: status > 0 is the byte count, < 0 a
-    /// failure the owner answers by closing. `eof` ends the stream (including
-    /// a TLS close_notify) and `eproto` is a TLS failure. The callback may run
-    /// before `readStart` returns when it resumes a TLS stream that has
-    /// buffered plaintext.
+    /// Calls `read_cb(tcp, result)` for what arrives; a failure is the
+    /// owner's to answer by closing (a TLS failure is `ProtocolFailure`).
+    /// The callback may run before `readStart` returns when it resumes a TLS
+    /// stream that has buffered plaintext.
     pub fn readStart(
         self: Tcp,
-        comptime read_cb: fn (Tcp, i64, []const u8) void,
+        comptime read_cb: fn (Tcp, ReadResult) void,
     ) Error!void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, data: [*c]const u8, len: usize, status: i64) callconv(.c) void {
-                read_cb(.{ .handle = raw_tcp.? }, status, if (data == null) "" else data[0..len]);
+                const result = ReadResult.of(status, if (data == null) "" else data[0..len]) orelse return;
+                read_cb(.{ .handle = raw_tcp.? }, result);
             }
         };
 
@@ -344,11 +351,11 @@ pub const Tcp = struct {
     }
 
     /// TLS close_notify, then a write-side TCP shutdown after the queued
-    /// output; `on_done(tcp, status)` runs once.
-    pub fn shutdown(self: Tcp, comptime on_done: fn (Tcp, c_int) void) Error!void {
+    /// output; `on_done(tcp, result)` runs once.
+    pub fn shutdown(self: Tcp, comptime on_done: fn (Tcp, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
-                on_done(.{ .handle = raw_tcp.? }, status);
+                on_done(.{ .handle = raw_tcp.? }, check(status));
             }
         };
         try check(lw.lw_tcp_shutdown(self.handle, null, Wrapper.callback));
@@ -370,12 +377,12 @@ pub const Tcp = struct {
         return std.mem.sliceTo(buffer, 0);
     }
 
-    /// `write`, then `on_done(tcp, status, len)` once the copy of `len`
+    /// `write`, then `on_done(tcp, len, result)` once the copy of `len`
     /// bytes reached the kernel or failed. On an error it does not run.
-    pub fn sendCopy(self: Tcp, data: []const u8, comptime on_done: fn (Tcp, c_int, usize) void) Error!void {
+    pub fn sendCopy(self: Tcp, data: []const u8, comptime on_done: fn (Tcp, usize, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int, len: usize) callconv(.c) void {
-                on_done(.{ .handle = raw_tcp.? }, status, len);
+                on_done(.{ .handle = raw_tcp.? }, len, check(status));
             }
         };
         try check(lw.lw_tcp_write_copy(self.handle, data.ptr, data.len, null, Wrapper.callback));
@@ -480,7 +487,7 @@ pub fn listenTcp(
     port: u16,
     backlog: u31,
     tls: ?TlsServer,
-    comptime on_accept: fn (Tcp, c_int) void,
+    comptime on_accept: fn (Tcp) void,
 ) Error!TcpListener {
     var listener: ?*lw.lw_tcp_listener = null;
     try check(lw.lw_tcp_listen(
@@ -496,11 +503,12 @@ pub fn listenTcp(
     return .{ .handle = listener.? };
 }
 
-fn acceptCallback(comptime on_accept: fn (Tcp, c_int) void) fn (?*anyopaque, ?*lw.lw_tcp, c_int) callconv(.c) void {
+fn acceptCallback(comptime on_accept: fn (Tcp) void) fn (?*anyopaque, ?*lw.lw_tcp, c_int) callconv(.c) void {
     return struct {
-        fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
-            // A failed accept has no TCP object, and callers ignore it.
-            on_accept(.{ .handle = raw_tcp orelse return }, status);
+        fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, _: c_int) callconv(.c) void {
+            // The shim reports a failed accept without a connection; the
+            // listener goes on listening, so there is nothing to tell.
+            on_accept(.{ .handle = raw_tcp orelse return });
         }
     }.callback;
 }
@@ -579,12 +587,13 @@ pub const Stream = struct {
         try check(c.uv_tcp_bind(@ptrCast(self.handle), @ptrCast(&addr6), 0));
     }
 
-    /// `on_connection(listener, status)` announces a client. libuv stops
-    /// polling the listener until the client is taken with `accept`.
-    pub fn listen(self: Stream, backlog: u31, comptime on_connection: fn (Stream, c_int) void) Error!void {
+    /// `on_connection(listener, result)` announces a client, or a failure
+    /// to take one. libuv stops polling the listener until the client is
+    /// taken with `accept`.
+    pub fn listen(self: Stream, backlog: u31, comptime on_connection: fn (Stream, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_stream_t, status: c_int) callconv(.c) void {
-                on_connection(.{ .handle = raw.? }, status);
+                on_connection(.{ .handle = raw.? }, check(status));
             }
         };
         try check(c.uv_listen(self.handle, backlog, Wrapper.callback));
@@ -596,36 +605,37 @@ pub const Stream = struct {
     }
 
     /// Connects a `.pipe` stream to the socket at `path`; the outcome
-    /// reaches `on_connected(stream, status)`. A path too long for a socket
+    /// reaches `on_connected(stream, result)`. A path too long for a socket
     /// address fails here (`InvalidArgument`), and then the callback does
     /// not run.
-    pub fn connectPath(self: Stream, request: *ConnectRequest, path: []const u8, comptime on_connected: fn (Stream, c_int) void) Error!void {
+    pub fn connectPath(self: Stream, request: *ConnectRequest, path: []const u8, comptime on_connected: fn (Stream, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
-                on_connected(.{ .handle = @ptrCast(raw.?.handle) }, status);
+                on_connected(.{ .handle = @ptrCast(raw.?.handle) }, check(status));
             }
         };
         try check(c.uv_pipe_connect2(request, @ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE, Wrapper.callback));
     }
 
     /// Connects a `.tcp` stream to `address`; the outcome reaches
-    /// `on_connected(stream, status)`: 0, `econnrefused`, `etimedout`, or
-    /// another failure (also when the stream is closed first).
-    pub fn connectTcp(self: Stream, request: *ConnectRequest, address: *const Address, comptime on_connected: fn (Stream, c_int) void) Error!void {
+    /// `on_connected(stream, result)`: success, `ConnectionRefused`,
+    /// `TimedOut`, or another failure (`Canceled` when the stream is closed
+    /// first).
+    pub fn connectTcp(self: Stream, request: *ConnectRequest, address: *const Address, comptime on_connected: fn (Stream, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
-                on_connected(.{ .handle = @ptrCast(raw.?.handle) }, status);
+                on_connected(.{ .handle = @ptrCast(raw.?.handle) }, check(status));
             }
         };
         try check(c.uv_tcp_connect(request, @ptrCast(self.handle), @ptrCast(&address.storage), Wrapper.callback));
     }
 
-    /// Reads into the buffer `alloc_cb` returns. `read_cb(stream, status,
-    /// data)`: status > 0 is the byte count, < 0 a failure or `eof`.
+    /// Reads into the buffer `alloc_cb` returns, and calls
+    /// `read_cb(stream, result)` for what arrives.
     pub fn readStart(
         self: Stream,
         comptime alloc_cb: fn (Stream) []u8,
-        comptime read_cb: fn (Stream, isize, []const u8) void,
+        comptime read_cb: fn (Stream, ReadResult) void,
     ) Error!void {
         const Wrapper = struct {
             fn alloc(raw: ?*c.uv_handle_t, _: usize, buf: ?*c.uv_buf_t) callconv(.c) void {
@@ -633,7 +643,8 @@ pub const Stream = struct {
                 buf.?.* = c.uv_buf_init(mem.ptr, @intCast(mem.len));
             }
             fn read(raw: ?*c.uv_stream_t, nread: isize, buf: ?*const c.uv_buf_t) callconv(.c) void {
-                read_cb(.{ .handle = raw.? }, nread, if (nread > 0) buf.?.base[0..@intCast(nread)] else "");
+                const result = ReadResult.of(nread, if (nread > 0) buf.?.base[0..@intCast(nread)] else "") orelse return;
+                read_cb(.{ .handle = raw.? }, result);
             }
         };
         try check(c.uv_read_start(self.handle, Wrapper.alloc, Wrapper.read));
@@ -667,19 +678,19 @@ pub const Stream = struct {
     }
 
     /// Writes `data`, which must stay valid with `request` until
-    /// `on_written(stream, status)` runs. On an error the callback does not
+    /// `on_written(stream, result)` runs. On an error the callback does not
     /// run.
-    pub fn write(self: Stream, request: *WriteRequest, data: []const u8, comptime on_written: fn (Stream, c_int) void) Error!void {
+    pub fn write(self: Stream, request: *WriteRequest, data: []const u8, comptime on_written: fn (Stream, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_write_t, status: c_int) callconv(.c) void {
-                on_written(.{ .handle = @ptrCast(raw.?.handle) }, status);
+                on_written(.{ .handle = @ptrCast(raw.?.handle) }, check(status));
             }
         };
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
         try check(c.uv_write(request, self.handle, &buf, 1, Wrapper.callback));
     }
 
-    /// Closes the stream; pending writes fail with a status.
+    /// Closes the stream; pending writes fail with `Canceled`.
     pub fn close(self: Stream, comptime on_closed: ?fn (Stream) void) void {
         closeHandle(Stream, self, on_closed);
     }
@@ -752,14 +763,28 @@ pub const Udp = struct {
         return localPortOf(c.uv_udp_getsockname, self.handle);
     }
 
-    /// Receives datagrams into the buffer `alloc_cb` returns (null drops
-    /// the datagram). `recv_cb(udp, nread, buffer, sender, flags)`: nread
-    /// > 0 is the datagram length, < 0 a failure; 0 with a null sender means
-    /// nothing more to read now.
+    /// What a receive callback gets.
+    pub const Received = union(enum) {
+        /// A datagram (maybe empty), at the start of the buffer.
+        datagram: struct {
+            data: []u8,
+            sender: *const SocketAddress,
+            /// The datagram did not fit the buffer and was cut.
+            truncated: bool,
+        },
+        /// Nothing more to read now.
+        nothing,
+        /// The receive failed; with no buffer from `alloc_cb`, `OutOfMemory`.
+        failed: Error,
+    };
+
+    /// Receives datagrams into the buffer `alloc_cb` returns (null for
+    /// none). `recv_cb(udp, buffer, received)` runs after every buffer, so
+    /// the owner gets each one back; `received` says what it holds.
     pub fn recvStart(
         self: Udp,
         comptime alloc_cb: fn (Udp, usize) ?[]u8,
-        comptime recv_cb: fn (Udp, isize, []u8, ?*const SocketAddress, c_uint) void,
+        comptime recv_cb: fn (Udp, []u8, Received) void,
     ) Error!void {
         const Wrapper = struct {
             fn alloc(handle: ?*c.uv_handle_t, suggested_size: usize, buf: ?*c.uv_buf_t) callconv(.c) void {
@@ -778,7 +803,14 @@ pub const Udp = struct {
                 flags: c_uint,
             ) callconv(.c) void {
                 const raw = buf.?;
-                recv_cb(.{ .handle = handle.? }, nread, raw.base[0..raw.len], addr, flags);
+                const buffer: []u8 = if (raw.len == 0) &.{} else raw.base[0..raw.len];
+                const received: Received = if (nread < 0)
+                    .{ .failed = errorOf(@intCast(nread)) }
+                else if (addr) |sender|
+                    .{ .datagram = .{ .data = buffer[0..@intCast(nread)], .sender = sender, .truncated = flags & c.UV_UDP_PARTIAL != 0 } }
+                else
+                    .nothing;
+                recv_cb(.{ .handle = handle.? }, buffer, received);
             }
         };
 
@@ -800,12 +832,12 @@ pub const Udp = struct {
     }
 
     /// Queues a datagram. `data` and `request` must stay valid until
-    /// `on_sent(udp, request, status)` runs; on an error it does not run.
-    pub fn send(self: Udp, request: *SendRequest, addr: *const SocketAddress, data: []const u8, comptime on_sent: fn (Udp, *SendRequest, c_int) void) Error!void {
+    /// `on_sent(udp, request, result)` runs; on an error it does not run.
+    pub fn send(self: Udp, request: *SendRequest, addr: *const SocketAddress, data: []const u8, comptime on_sent: fn (Udp, *SendRequest, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_udp_send_t, status: c_int) callconv(.c) void {
                 const req = raw.?;
-                on_sent(.{ .handle = req.handle.? }, req, status);
+                on_sent(.{ .handle = req.handle.? }, req, check(status));
             }
         };
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
@@ -1052,13 +1084,8 @@ pub const Signal = struct {
     }
 };
 
-/// The libuv name of a negative status, such as "ECONNRESET".
-pub fn errorName(code: c_int) []const u8 {
-    return std.mem.span(c.uv_err_name(code));
-}
-
 /// The error of a negative libuv status, such as a callback's.
-pub fn errorOf(code: c_int) Error {
+fn errorOf(code: c_int) Error {
     std.debug.assert(code < 0);
     return switch (code) {
         c.UV_EACCES, c.UV_EPERM => error.AccessDenied,
@@ -1087,6 +1114,7 @@ pub fn errorOf(code: c_int) Error {
     };
 }
 
+/// A libuv status as a result: success, or the named failure.
 fn check(code: c_int) Error!void {
     if (code < 0) return errorOf(code);
 }
@@ -1134,7 +1162,7 @@ test "a socket path too long is refused rather than shortened" {
     const client = try Stream.init(&client_storage, loop, .pipe);
     var request: Stream.ConnectRequest = undefined;
     const Never = struct {
-        fn onConnected(_: Stream, _: c_int) void {
+        fn onConnected(_: Stream, _: Error!void) void {
             unreachable; // a refused path runs no callback
         }
     };

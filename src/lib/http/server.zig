@@ -250,14 +250,15 @@ fn streamQueued(raw: *anyopaque) usize {
     return conn.queued_write_bytes;
 }
 
-fn onStreamWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    if (status >= 0) return;
-    const conn = tcp.getData(Connection) orelse return;
-    if (conn.response_data) |raw| {
-        const stream: *stream_mod.Stream = @ptrCast(@alignCast(raw));
-        stream.closed = true;
-    }
-    abandonConnection(conn);
+fn onStreamWritten(tcp: uv_mod.Tcp, result: uv_mod.Error!void) void {
+    result catch {
+        const conn = tcp.getData(Connection) orelse return;
+        if (conn.response_data) |raw| {
+            const stream: *stream_mod.Stream = @ptrCast(@alignCast(raw));
+            stream.closed = true;
+        }
+        abandonConnection(conn);
+    };
 }
 
 fn onStreamDestroyed(conn: *Connection) void {
@@ -295,8 +296,8 @@ fn streamFileResponse(conn: *Connection, response: *const Response, head_only: b
     return .responded;
 }
 
-fn onFileHeadersWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    if (status < 0) return closeStreamingConnection(tcp);
+fn onFileHeadersWritten(tcp: uv_mod.Tcp, result: uv_mod.Error!void) void {
+    result catch return closeStreamingConnection(tcp);
     const conn = tcp.getData(Connection) orelse return;
     const stream: *FileStream = @ptrCast(@alignCast(conn.response_data orelse return));
     if (stream.head_only or stream.remaining == 0) return finishFileStream(tcp, conn, stream);
@@ -313,8 +314,8 @@ fn sendNextFileChunk(tcp: uv_mod.Tcp, conn: *Connection, stream: *FileStream) vo
     conn.send(chunk[0..read], onFileChunkWritten) catch return closeStreamingConnection(tcp);
 }
 
-fn onFileChunkWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    if (status < 0) return closeStreamingConnection(tcp);
+fn onFileChunkWritten(tcp: uv_mod.Tcp, result: uv_mod.Error!void) void {
+    result catch return closeStreamingConnection(tcp);
     const conn = tcp.getData(Connection) orelse return;
     const stream: *FileStream = @ptrCast(@alignCast(conn.response_data orelse return));
     if (stream.remaining == 0) finishFileStream(tcp, conn, stream) else sendNextFileChunk(tcp, conn, stream);
@@ -379,8 +380,8 @@ fn detachDeferred(conn: *Connection) void {
     conn.deferred = null;
 }
 
-fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
-    _ = status;
+fn onResponseWritten(tcp: uv_mod.Tcp, _: uv_mod.Error!void) void {
+    // Written or not, the response is the last thing the connection does.
     const conn = tcp.getData(Connection) orelse return;
     const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
         conn.close();
@@ -389,9 +390,7 @@ fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
     closeAndRemove(state, conn);
 }
 
-fn onConnection(server_tcp: uv_mod.Tcp, status: c_int) void {
-    if (status < 0) return;
-
+fn onConnection(server_tcp: uv_mod.Tcp) void {
     const server_sock = server_tcp.getData(http_transport_mod.ServerSocket).?;
     const state: *Listener = @ptrCast(@alignCast(server_sock.data orelse return));
     const conn = Connection.create(state.app.allocator, server_tcp) catch return;
@@ -406,19 +405,16 @@ fn onConnection(server_tcp: uv_mod.Tcp, status: c_int) void {
     };
 }
 
-fn onRead(tcp: uv_mod.Tcp, nread: i64, buf: []const u8) void {
+fn onRead(tcp: uv_mod.Tcp, result: uv_mod.ReadResult) void {
     const conn = tcp.getData(Connection).?;
     const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
         conn.close();
         return;
     }));
-    if (nread < 0) {
-        closeAndRemove(state, conn);
-        return;
-    }
-    if (nread == 0) return;
-
-    const bytes = buf[0..@intCast(nread)];
+    const bytes = switch (result) {
+        .data => |bytes| bytes,
+        .end, .failed => return closeAndRemove(state, conn),
+    };
     if (conn.mode == .stream) {
         if (conn.response_data) |raw| deliverStreamData(@ptrCast(@alignCast(raw)), bytes);
         return;

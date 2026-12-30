@@ -267,24 +267,26 @@ pub const Listener = struct {
         return @intCast(self.clock.now());
     }
 
-    fn allocate(socket: *udp.Socket, _: usize) ?[]u8 {
+    fn allocate(socket: udp.Socket, _: usize) ?[]u8 {
         const self = socket.getData(Listener) orelse return null;
         return self.buffer;
     }
 
-    fn receive(socket: *udp.Socket, nread: isize, _: []u8, address: ?*const uv.SocketAddress, _: c_uint) void {
+    fn receive(socket: udp.Socket, _: []u8, received: uv.Udp.Received) void {
         const self = socket.getData(Listener) orelse return;
-        if (nread < 0) {
-            logger.warn(log_source, "udp_recv_failed", "receive failed", .{ .code = nread });
-            return;
-        }
-        // nread == 0 with no address: nothing more to read now.
-        const raw = address orelse return;
-        const source = fromSockaddr(raw) orelse {
+        const datagram = switch (received) {
+            .datagram => |d| d,
+            .nothing => return,
+            .failed => |err| {
+                logger.warn(log_source, "udp_recv_failed", "receive failed", .{ .error_name = @errorName(err) });
+                return;
+            },
+        };
+        const source = fromSockaddr(datagram.sender) orelse {
             logger.debug(log_source, "udp_ignored", "ignored datagram: invalid source", .{});
             return;
         };
-        self.handleDatagram(source, self.buffer[0..@intCast(nread)]);
+        self.handleDatagram(source, datagram.data);
     }
 
     fn handleDatagram(self: *Listener, source: S.Address, datagram: []const u8) void {

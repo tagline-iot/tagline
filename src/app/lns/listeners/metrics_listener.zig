@@ -48,7 +48,7 @@ pub const Listener = struct {
         self.tcp.deinit();
     }
 
-    fn onData(connection: *tcp.Connection, _: i64, _: []const u8) void {
+    fn onData(connection: *tcp.Connection, _: []const u8) void {
         const self = connection.getData(Listener).?;
         const response = self.respond() catch return connection.close();
         defer self.gpa.free(response);

@@ -21,9 +21,9 @@ TLS is on, OpenSSL:
   them by closing it.
 
 Every fallible call returns `uv.Error`, which names libuv's failures
-(`ConnectionRefused`, `AddressInUse`, `TimedOut`, ...). A callback gets
-libuv's status instead: `uv.errorOf(status)` names a negative one the same
-way. Handles are small values, passed and stored by value; the notes at the
+(`ConnectionRefused`, `AddressInUse`, `TimedOut`, ...). A callback learns
+how its operation ended from its last argument: an `Error!void`, a
+`uv.ReadResult` (`data`, `end` or `failed`) or a `uv.Udp.Received`. Handles are small values, passed and stored by value; the notes at the
 top of `src/root.zig` give the conventions every handle follows.
 
 TLS is built in when `pkg-config` finds OpenSSL; `-Dopenssl=false` leaves it
