@@ -328,17 +328,25 @@ test "test_frames" {
     try testing.expect(equal(try v.feed(bytes("ff ff ff ff"), 0), .{ .err = .{ .negative_length = -1 } }));
 }
 
+/// Runs every decoder over `data`, which may be any bytes: a decoder must
+/// reject what it cannot read with `error.Decode`, never crash.
 fn exercise(arena: std.mem.Allocator, data: []const u8) !void {
     for (vectors) |v| {
         var r = reader(data);
         _ = r.readValue(arena, v.value.wireType()) catch |e| if (e == error.OutOfMemory) return e;
         var s = reader(data);
-        s.skip(v.value.wireType()) catch {};
+        s.skip(v.value.wireType()) catch |err| switch (err) {
+            error.Decode => {},
+        };
     }
     var m = reader(data);
-    _ = W.readMessageHeader(&m) catch {};
+    _ = W.readMessageHeader(&m) catch |err| switch (err) {
+        error.Decode => {},
+    };
     var a = reader(data);
-    _ = W.ApplicationException.read(&a) catch {};
+    _ = W.ApplicationException.read(&a) catch |err| switch (err) {
+        error.Decode => {},
+    };
     var t = W.Frame.create(testing.allocator, W.default_limits);
     defer t.deinit();
     var offset: usize = 0;
