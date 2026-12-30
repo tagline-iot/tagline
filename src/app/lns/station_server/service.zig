@@ -229,9 +229,8 @@ pub fn init(self: *Service, gpa: Allocator, loop: ?uv.Loop, config: Config, call
             .loopback_plaintext => null,
         };
         const backlog: u31 = @intCast(@min(config.max_connections, std.math.maxInt(u31)));
-        const listener = uv.listenTcp(l, config.bind_address, config.bind_port, backlog, tls, onAccept) catch return error.Uv;
-        errdefer listener.close(null);
-        listener.setData(self);
+        const listener = uv.listenTcp(l, config.bind_address, config.bind_port, backlog, tls, self, onAccept) catch return error.Uv;
+        errdefer listener.close();
         self.port = listener.port() catch return error.Uv;
         self.listener = listener;
     }
@@ -254,7 +253,7 @@ pub fn listeningPort(self: *const Service) u16 {
 fn closeListener(self: *Service) void {
     if (self.listener) |l| {
         self.listener = null;
-        l.close(null);
+        l.close();
     }
 }
 
@@ -296,11 +295,9 @@ pub fn outboundWork(self: *const Service) usize {
     return self.outbound_work;
 }
 
-fn onAccept(tcp: uv.Tcp) void {
-    const self = tcp.getData(Service).?;
-    const transport = self.gpa.create(StreamTransport) catch return tcp.close(null);
+fn onAccept(self: *Service, tcp: uv.Tcp) void {
+    const transport = self.gpa.create(StreamTransport) catch return tcp.close();
     transport.* = .{ .stream = tcp, .gpa = self.gpa };
-    tcp.setData(transport);
     if (!self.admit(transport.transport())) transport.release();
 }
 
@@ -486,9 +483,8 @@ const StreamTransport = struct {
     }
 
     fn release(self: *StreamTransport) void {
-        self.stream.close(struct {
-            fn closed(tcp: uv.Tcp) void {
-                const t = tcp.getData(StreamTransport).?;
+        self.stream.closeThen(self, struct {
+            fn closed(t: *StreamTransport, _: uv.Tcp) void {
                 t.gpa.destroy(t);
             }
         }.closed);
@@ -497,17 +493,15 @@ const StreamTransport = struct {
     fn readStart(ctx: *anyopaque, conn: *Connection) void {
         const self = of(ctx);
         self.conn = conn;
-        self.stream.onDrain(onDrain);
-        self.stream.readStart(onRead) catch |err| conn.received(.{ .failed = err });
+        self.stream.onDrain(self, onDrain);
+        self.stream.readStart(self, onRead) catch |err| conn.received(.{ .failed = err });
     }
 
-    fn onRead(tcp: uv.Tcp, result: uv.ReadResult) void {
-        const self = tcp.getData(StreamTransport).?;
+    fn onRead(self: *StreamTransport, _: uv.Tcp, result: uv.ReadResult) void {
         if (self.conn) |conn| conn.received(result);
     }
 
-    fn onDrain(tcp: uv.Tcp) void {
-        const self = tcp.getData(StreamTransport).?;
+    fn onDrain(self: *StreamTransport, _: uv.Tcp) void {
         if (self.conn) |conn| conn.drained();
     }
 
@@ -526,11 +520,10 @@ const StreamTransport = struct {
 
     fn shutdown(ctx: *anyopaque, conn: *Connection) void {
         const self = of(ctx);
-        self.stream.shutdown(onShutdown) catch conn.shutdownDone();
+        self.stream.shutdown(self, onShutdown) catch conn.shutdownDone();
     }
 
-    fn onShutdown(tcp: uv.Tcp, _: uv.Error!void) void {
-        const self = tcp.getData(StreamTransport).?;
+    fn onShutdown(self: *StreamTransport, _: uv.Tcp, _: uv.Error!void) void {
         // Shut down or not, the connection then closes.
         if (self.conn) |conn| conn.shutdownDone();
     }
@@ -542,9 +535,8 @@ const StreamTransport = struct {
     fn close(ctx: *anyopaque, conn: *Connection) void {
         const self = of(ctx);
         _ = conn;
-        self.stream.close(struct {
-            fn closed(tcp: uv.Tcp) void {
-                const t = tcp.getData(StreamTransport).?;
+        self.stream.closeThen(self, struct {
+            fn closed(t: *StreamTransport, _: uv.Tcp) void {
                 const c = t.conn;
                 t.gpa.destroy(t);
                 if (c) |owner| owner.transportClosed();

@@ -173,11 +173,8 @@ pub const Relay = struct {
             .config = config,
         };
         errdefer self.io_backend.deinit();
-        self.async_handle = try uv_mod.Async.create(allocator, loop, onAsync);
-        errdefer {
-            self.async_handle.?.destroy();
-            loop.run(.nowait);
-        }
+        // The wakeup handle is opened by `start`, once the relay has the
+        // address its callbacks get.
         self.timer = try uv_mod.Timer.create(allocator, loop);
         return self;
     }
@@ -192,8 +189,12 @@ pub const Relay = struct {
             self.mutex.unlock(self.io_backend.io());
             return error.RelayStopped;
         }
-        self.async_handle.?.setData(self);
-        self.timer.?.setData(self);
+        if (self.async_handle == null) {
+            self.async_handle = uv_mod.Async.create(self.allocator, self.loop, self, onAsync) catch |err| {
+                self.mutex.unlock(self.io_backend.io());
+                return err;
+            };
+        }
         self.workers[0] = std.Thread.spawn(.{}, workerMain, .{ self, 0 }) catch |err| {
             self.mutex.unlock(self.io_backend.io());
             return err;
@@ -201,7 +202,7 @@ pub const Relay = struct {
         self.started = true;
         self.mutex.unlock(self.io_backend.io());
 
-        self.timer.?.start(onTimer, self.config.scan_interval_ms, self.config.scan_interval_ms);
+        self.timer.?.start(self.config.scan_interval_ms, self.config.scan_interval_ms, self, onTimer);
     }
 
     /// Coalesces with an outstanding scan and is safe before start and after stop.
@@ -435,12 +436,12 @@ pub const Relay = struct {
         }
     }
 
-    fn onAsync(async_handle: uv_mod.Async) void {
-        if (async_handle.getData(Relay)) |self| self.signalWorker();
+    fn onAsync(self: *Relay, _: uv_mod.Async) void {
+        self.signalWorker();
     }
 
-    fn onTimer(timer: uv_mod.Timer) void {
-        if (timer.getData(Relay)) |self| self.signalWorker();
+    fn onTimer(self: *Relay, _: uv_mod.Timer) void {
+        self.signalWorker();
     }
 };
 
@@ -478,14 +479,12 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
 
     var heartbeat: usize = 0;
     const Heartbeat = struct {
-        fn tick(timer: uv_mod.Timer) void {
-            const value: *usize = @ptrCast(@alignCast(timer.getData(usize).?));
+        fn tick(value: *usize, _: uv_mod.Timer) void {
             value.* += 1;
         }
     };
     var heartbeat_timer = try uv_mod.Timer.create(std.testing.allocator, loop);
-    heartbeat_timer.setData(&heartbeat);
-    heartbeat_timer.start(Heartbeat.tick, 1, 1);
+    heartbeat_timer.start(1, 1, &heartbeat, Heartbeat.tick);
     defer {
         heartbeat_timer.destroy();
         loop.run(.nowait);

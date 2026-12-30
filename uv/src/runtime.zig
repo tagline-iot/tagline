@@ -28,10 +28,8 @@ pub const Runtime = struct {
     pub fn init(self: *Runtime, loop: uv.Loop) !void {
         self.* = .{ .loop = loop };
         self.idle = try uv.Idle.init(&self.idle_storage, loop);
-        self.idle.setData(self);
         self.open_handles += 1;
         self.timer = try uv.Timer.init(&self.timer_storage, loop);
-        self.timer.setData(self);
         self.open_handles += 1;
         // Neither handle keeps the loop alive on its own: the loop exits when
         // only these remain, exactly like Eio_main.run returning.
@@ -49,16 +47,16 @@ pub const Runtime = struct {
     pub fn close(self: *Runtime, on_closed: ?*const fn (*Runtime) void) void {
         std.debug.assert(self.queue.isEmpty() and self.timers.earliest() == null);
         self.on_closed = on_closed;
-        self.idle.close(onIdleClosed);
-        self.timer.close(onTimerClosed);
+        self.idle.closeThen(self, onIdleClosed);
+        self.timer.closeThen(self, onTimerClosed);
     }
 
-    fn onIdleClosed(idle: uv.Idle) void {
-        idle.getData(Runtime).?.handleClosed();
+    fn onIdleClosed(self: *Runtime, _: uv.Idle) void {
+        self.handleClosed();
     }
 
-    fn onTimerClosed(timer: uv.Timer) void {
-        timer.getData(Runtime).?.handleClosed();
+    fn onTimerClosed(self: *Runtime, _: uv.Timer) void {
+        self.handleClosed();
     }
 
     fn handleClosed(self: *Runtime) void {
@@ -70,11 +68,10 @@ pub const Runtime = struct {
         const self: *Runtime = @fieldParentPtr("queue", queue);
         // An active idle handle makes uv_run poll with a zero timeout, so the
         // queue is drained on the next iteration without blocking on I/O.
-        self.idle.start(onIdle);
+        self.idle.start(self, onIdle);
     }
 
-    fn onIdle(idle: uv.Idle) void {
-        const self = idle.getData(Runtime).?;
+    fn onIdle(self: *Runtime, _: uv.Idle) void {
         _ = self.queue.drain();
         if (self.queue.isEmpty()) self.idle.stop();
     }
@@ -113,12 +110,11 @@ pub const Runtime = struct {
         // fires before its deadline (Eio's Mono deadlines are nanoseconds).
         const wait_ns = deadline -| now;
         const wait_ms = std.math.divCeil(u64, wait_ns, std.time.ns_per_ms) catch unreachable;
-        self.timer.start(onTimer, wait_ms, 0);
+        self.timer.start(wait_ms, 0, self, onTimer);
         self.timer.keepAlive(true); // a pending sleep keeps the loop alive
     }
 
-    fn onTimer(timer: uv.Timer) void {
-        const self = timer.getData(Runtime).?;
+    fn onTimer(self: *Runtime, _: uv.Timer) void {
         self.timers.postDue(uv.hrtime(), &self.queue);
         self.rearm();
     }

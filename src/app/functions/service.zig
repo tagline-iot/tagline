@@ -309,11 +309,9 @@ pub const Service = struct {
         // Platform administration functions have their own isolated state
         // namespace. This reserved functions tenant is not an LNS TenantId.
         try self.ensureTenant("_default");
-        self.async_handle = try uv_mod.Async.create(self.allocator, loop, onAsync);
-        self.async_handle.?.setData(self);
+        self.async_handle = try uv_mod.Async.create(self.allocator, loop, self, onAsync);
         self.timer = try uv_mod.Timer.create(self.allocator, loop);
-        self.timer.?.setData(self);
-        self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
+        self.timer.?.start(self.config.scheduler_interval_ms, self.config.scheduler_interval_ms, self, onTimer);
         try self.hub.start(loop);
         try self.debug_sessions.start(loop);
 
@@ -609,8 +607,7 @@ pub const Service = struct {
         }
     }
 
-    fn onAsync(handle: uv_mod.Async) void {
-        const self = handle.getData(Service) orelse return;
+    fn onAsync(self: *Service, _: uv_mod.Async) void {
         self.drainFinished();
     }
 
@@ -642,8 +639,7 @@ pub const Service = struct {
 
     // --- scheduler -----------------------------------------------------------
 
-    fn onTimer(timer: uv_mod.Timer) void {
-        const self = timer.getData(Service) orelse return;
+    fn onTimer(self: *Service, _: uv_mod.Timer) void {
         self.tick(time_mod.milliTimestamp());
     }
 

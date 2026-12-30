@@ -60,7 +60,6 @@ pub const BlockingTcp = struct {
             allocator.destroy(self);
             return error.SocketFailed;
         };
-        self.timer.setData(self);
         errdefer self.close();
 
         var addresses: [16]uv.Address = undefined;
@@ -75,7 +74,7 @@ pub const BlockingTcp = struct {
     /// Closes the connection and frees the client.
     pub fn close(self: *BlockingTcp) void {
         self.closeStream();
-        self.timer.close(null);
+        self.timer.close();
         self.drain();
         self.loop.close() catch @panic("BlockingTcp: a handle is still open on its loop");
         self.allocator.destroy(self);
@@ -87,7 +86,7 @@ pub const BlockingTcp = struct {
         const stream = self.stream orelse return error.ConnectionClosed;
         if (bytes.len == 0) return;
         self.begin();
-        stream.write(&self.write_request, bytes, onWritten) catch {
+        stream.write(&self.write_request, bytes, self, onDone) catch {
             self.closeStream();
             return error.ConnectionClosed;
         };
@@ -111,7 +110,7 @@ pub const BlockingTcp = struct {
         const stream = self.stream orelse return error.ConnectionClosed;
         self.begin();
         self.read_buffer = buffer;
-        stream.readStart(readBuffer, onRead) catch {
+        stream.readStart(self, readBuffer, onRead) catch {
             self.closeStream();
             return error.ConnectionClosed;
         };
@@ -132,11 +131,10 @@ pub const BlockingTcp = struct {
 
     fn attempt(self: *BlockingTcp, address: *const uv.Address, timeout_ms: u64) Error!void {
         const stream = uv.Stream.init(&self.stream_storage, self.loop, .tcp) catch return error.SocketFailed;
-        stream.setData(self);
         self.stream = stream;
         errdefer self.closeStream();
         self.begin();
-        stream.connectTcp(&self.connect_request, address, onConnected) catch return error.SocketFailed;
+        stream.connectTcp(&self.connect_request, address, self, onDone) catch return error.SocketFailed;
         try self.wait(timeout_ms);
         if (!self.finished) return error.ConnectTimeout;
         self.outcome catch |err| return switch (err) {
@@ -154,7 +152,7 @@ pub const BlockingTcp = struct {
 
     /// Turns the loop until the operation finishes or `timeout_ms` passes.
     fn wait(self: *BlockingTcp, timeout_ms: u64) Error!void {
-        self.timer.start(onExpired, timeout_ms, 0);
+        self.timer.start(timeout_ms, 0, self, onExpired);
         defer self.timer.stop();
         while (!self.finished and !self.expired) self.loop.run(.once);
     }
@@ -163,7 +161,7 @@ pub const BlockingTcp = struct {
     fn closeStream(self: *BlockingTcp) void {
         const stream = self.stream orelse return;
         self.stream = null;
-        stream.close(null);
+        stream.close();
         self.drain();
     }
 
@@ -172,28 +170,21 @@ pub const BlockingTcp = struct {
         while (self.loop.alive()) self.loop.run(.once);
     }
 
-    fn onExpired(timer: uv.Timer) void {
-        timer.getData(BlockingTcp).?.expired = true;
+    fn onExpired(self: *BlockingTcp, _: uv.Timer) void {
+        self.expired = true;
     }
 
-    fn onConnected(stream: uv.Stream, result: uv.Error!void) void {
-        const self = stream.getData(BlockingTcp).?;
+    /// Ends a connect or a write.
+    fn onDone(self: *BlockingTcp, _: uv.Stream, result: uv.Error!void) void {
         self.finished = true;
         self.outcome = result;
     }
 
-    fn onWritten(stream: uv.Stream, result: uv.Error!void) void {
-        const self = stream.getData(BlockingTcp).?;
-        self.finished = true;
-        self.outcome = result;
+    fn readBuffer(self: *BlockingTcp, _: uv.Stream) []u8 {
+        return self.read_buffer;
     }
 
-    fn readBuffer(stream: uv.Stream) []u8 {
-        return stream.getData(BlockingTcp).?.read_buffer;
-    }
-
-    fn onRead(stream: uv.Stream, result: uv.ReadResult) void {
-        const self = stream.getData(BlockingTcp).?;
+    fn onRead(self: *BlockingTcp, stream: uv.Stream, result: uv.ReadResult) void {
         self.finished = true;
         self.read_result = result;
         stream.readStop();

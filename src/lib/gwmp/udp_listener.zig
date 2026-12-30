@@ -148,7 +148,6 @@ pub const Listener = struct {
         errdefer uplinks.deinit(gpa);
         const socket = try udp.Socket.create(gpa, loop);
         self.* = .{ .gpa = gpa, .socket = socket, .clock = o.clock, .buffer = buffer, .queue_capacity = config.queue_capacity, .uplinks = uplinks, .on_transmit_ready = o.on_transmit_ready, .on_packet = o.on_packet, .session = session };
-        socket.setData(self);
         return self;
     }
 
@@ -241,7 +240,7 @@ pub const Listener = struct {
     /// Failures to send a reply are logged and do not stop receiving.
     pub fn run(self: *Listener) !void {
         if (self.running) return;
-        try self.socket.recvStart(allocate, receive);
+        try self.socket.recvStart(self, allocate, receive);
         self.running = true;
     }
 
@@ -267,13 +266,11 @@ pub const Listener = struct {
         return @intCast(self.clock.now());
     }
 
-    fn allocate(socket: udp.Socket, _: usize) ?[]u8 {
-        const self = socket.getData(Listener) orelse return null;
+    fn allocate(self: *Listener, _: udp.Socket, _: usize) ?[]u8 {
         return self.buffer;
     }
 
-    fn receive(socket: udp.Socket, _: []u8, received: uv.Udp.Received) void {
-        const self = socket.getData(Listener) orelse return;
+    fn receive(self: *Listener, _: udp.Socket, _: []u8, received: uv.Udp.Received) void {
         const datagram = switch (received) {
             .datagram => |d| d,
             .nothing => return,

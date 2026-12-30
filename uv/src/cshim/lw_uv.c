@@ -17,7 +17,6 @@ struct lw_loop {};
 
 struct lw_tcp {
     uv_tcp_t handle;
-    void *data;
     void *read_context;
     lw_tcp_read_cb on_read;
     uint8_t *read_buffer;
@@ -41,7 +40,6 @@ struct lw_tcp {
 
 struct lw_tcp_listener {
     uv_tcp_t handle;
-    void *data;
     void *accept_context;
     lw_tcp_accept_cb on_accept;
     void *close_context;
@@ -62,7 +60,6 @@ struct lw_write_request {
 
 struct lw_timer {
     uv_timer_t handle;
-    void *data;
     void *fire_context;
     lw_timer_cb on_fire;
     void *close_context;
@@ -273,7 +270,6 @@ static void tcp_accept(uv_stream_t *stream, int status) {
         return;
     }
     client->handle.data = client;
-    client->data = listener->data;
 #if TAGLINE_HAS_OPENSSL
     if (listener->ssl_ctx != NULL) {
         client->ssl = SSL_new(listener->ssl_ctx);
@@ -306,27 +302,11 @@ static void tcp_accept(uv_stream_t *stream, int status) {
     listener->on_accept(listener->accept_context, client, 0);
 }
 
-void lw_tcp_listener_set_data(lw_tcp_listener *listener, void *data) {
-    listener->data = data;
-}
-
-void *lw_tcp_listener_get_data(lw_tcp_listener *listener) {
-    return listener->data;
-}
-
 void lw_tcp_listener_close(lw_tcp_listener *listener, void *context, lw_tcp_listener_close_cb on_closed) {
     if (listener == NULL || uv_is_closing((uv_handle_t *)&listener->handle)) return;
     listener->close_context = context;
     listener->on_closed = on_closed;
     uv_close((uv_handle_t *)&listener->handle, listener_closed);
-}
-
-void lw_tcp_set_data(lw_tcp *tcp, void *data) {
-    tcp->data = data;
-}
-
-void *lw_tcp_get_data(lw_tcp *tcp) {
-    return tcp->data;
 }
 
 int lw_tcp_peer_ip(lw_tcp *tcp, char *buffer, size_t capacity) {
@@ -430,13 +410,6 @@ lw_timer *lw_timer_new_for_tcp(lw_tcp *tcp) {
     return timer;
 }
 
-void lw_timer_set_data(lw_timer *timer, void *data) {
-    timer->data = data;
-}
-
-void *lw_timer_get_data(lw_timer *timer) {
-    return timer->data;
-}
 
 int lw_timer_start(lw_timer *timer, void *context, lw_timer_cb on_fire, uint64_t timeout_ms) {
     timer->fire_context = context;

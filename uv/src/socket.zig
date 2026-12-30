@@ -41,7 +41,7 @@ pub const Socket = struct {
         const self = try create(allocator);
         errdefer self.close();
         const stream = try self.initStream(.pipe);
-        stream.connectPath(&self.connect_request, path, onConnected) catch return error.SocketFailed;
+        stream.connectPath(&self.connect_request, path, self, onConnected) catch return error.SocketFailed;
         try self.awaitConnect();
         return self;
     }
@@ -52,7 +52,7 @@ pub const Socket = struct {
         errdefer self.close();
         const stream = try self.initStream(.tcp);
         const address = uv.ip4("127.0.0.1", port) catch return error.SocketFailed;
-        stream.connectTcp(&self.connect_request, &address, onConnected) catch return error.SocketFailed;
+        stream.connectTcp(&self.connect_request, &address, self, onConnected) catch return error.SocketFailed;
         try self.awaitConnect();
         return self;
     }
@@ -83,8 +83,8 @@ pub const Socket = struct {
     pub fn close(self: *Socket) void {
         switch (self.handle) {
             .none => {},
-            .stream => |stream| stream.close(null),
-            .udp => |udp| udp.close(null),
+            .stream => |stream| stream.close(),
+            .udp => |udp| udp.close(),
         }
         while (self.loop.alive()) self.loop.run(.once);
         if (self.handle == .udp) self.handle.udp.destroy(self.allocator);
@@ -118,7 +118,7 @@ pub const Socket = struct {
         const stream = self.handle.stream;
         self.finished = false;
         self.read_buffer = buffer;
-        stream.readStart(readBuffer, onRead) catch return error.ConnectionClosed;
+        stream.readStart(self, readBuffer, onRead) catch return error.ConnectionClosed;
         self.loop.run(.nowait);
         stream.readStop();
         if (!self.finished) return null;
@@ -147,7 +147,6 @@ pub const Socket = struct {
 
     fn initStream(self: *Socket, kind: uv.Stream.Kind) Error!uv.Stream {
         const stream = uv.Stream.init(&self.stream_storage, self.loop, kind) catch return error.SocketFailed;
-        stream.setData(self);
         self.handle = .{ .stream = stream };
         return stream;
     }
@@ -160,18 +159,16 @@ pub const Socket = struct {
         };
     }
 
-    fn onConnected(stream: uv.Stream, result: uv.Error!void) void {
-        const self = stream.getData(Socket).?;
+    fn onConnected(self: *Socket, _: uv.Stream, result: uv.Error!void) void {
         self.finished = true;
         self.outcome = result;
     }
 
-    fn readBuffer(stream: uv.Stream) []u8 {
-        return stream.getData(Socket).?.read_buffer;
+    fn readBuffer(self: *Socket, _: uv.Stream) []u8 {
+        return self.read_buffer;
     }
 
-    fn onRead(stream: uv.Stream, result: uv.ReadResult) void {
-        const self = stream.getData(Socket).?;
+    fn onRead(self: *Socket, stream: uv.Stream, result: uv.ReadResult) void {
         self.finished = true;
         self.read_result = result;
         stream.readStop();

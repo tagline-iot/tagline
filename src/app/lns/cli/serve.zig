@@ -164,17 +164,15 @@ const Serve = struct {
         for (&self.signals, &self.signal_storage, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *storage, signum| {
             signal.* = try uv.Signal.init(storage, self.loop);
             self.signals_initialized += 1;
-            signal.setData(self);
-            try signal.start(onSignal, signum);
+            try signal.start(signum, self, onSignal);
         }
         const poll_timer = try uv.Timer.init(&self.poll_storage, self.loop);
         self.poll_timer = poll_timer;
-        poll_timer.setData(self);
-        poll_timer.start(onPoll, 10, 10);
+        poll_timer.start(10, 10, self, onPoll);
     }
 
     fn watchStdin(self: *Serve) void {
-        self.stdin.start(self.loop, Serve, self, requestStop) catch self.requestStop();
+        self.stdin.start(self.loop, self, requestStop) catch self.requestStop();
     }
 
     fn sampleGpsAnchor(self: *Serve, mono_ns: i64) ?ClassB.Anchor {
@@ -629,9 +627,9 @@ const Serve = struct {
 
     fn closeLoopHandles(self: *Serve) void {
         self.stdin.close();
-        if (self.poll_timer) |timer| timer.close(null);
+        if (self.poll_timer) |timer| timer.close();
         self.poll_timer = null;
-        for (self.signals[0..self.signals_initialized]) |signal| signal.close(null);
+        for (self.signals[0..self.signals_initialized]) |signal| signal.close();
         self.signals_initialized = 0;
         if (self.uv_runtime_initialized) {
             self.uv_runtime.close(null);
@@ -836,12 +834,12 @@ const Serve = struct {
         return result;
     }
 
-    fn onSignal(signal: uv.Signal, _: std.posix.SIG) void {
-        signal.getData(Serve).?.requestStop();
+    fn onSignal(self: *Serve, _: uv.Signal, _: std.posix.SIG) void {
+        self.requestStop();
     }
 
-    fn onPoll(timer: uv.Timer) void {
-        timer.getData(Serve).?.poll();
+    fn onPoll(self: *Serve, _: uv.Timer) void {
+        self.poll();
     }
 };
 

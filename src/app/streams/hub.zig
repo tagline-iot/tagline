@@ -258,11 +258,9 @@ pub const Hub = struct {
     pub fn start(self: *Hub, loop: uv_mod.Loop) !void {
         // libuv handles outlive `destroy` until their close callbacks run, so
         // they come from the C allocator rather than `self.allocator`.
-        self.async_handle = try uv_mod.Async.create(std.heap.c_allocator, loop, onAsync);
-        self.async_handle.?.setData(self);
+        self.async_handle = try uv_mod.Async.create(std.heap.c_allocator, loop, self, onAsync);
         self.timer = try uv_mod.Timer.create(std.heap.c_allocator, loop);
-        self.timer.?.setData(self);
-        self.timer.?.start(onTimer, self.config.heartbeat_ms, self.config.heartbeat_ms);
+        self.timer.?.start(self.config.heartbeat_ms, self.config.heartbeat_ms, self, onTimer);
     }
 
     /// Close every subscriber's stream and free everything. Publishers must
@@ -738,8 +736,7 @@ pub const Hub = struct {
         }
     }
 
-    fn onAsync(handle: uv_mod.Async) void {
-        const self = handle.getData(Hub) orelse return;
+    fn onAsync(self: *Hub, _: uv_mod.Async) void {
         self.lock();
         defer self.unlock();
         self.any_dirty = false;
@@ -755,8 +752,7 @@ pub const Hub = struct {
 
     /// Heartbeats keep proxies from timing out idle streams and reveal dead
     /// peers; idle channels are dropped.
-    fn onTimer(timer: uv_mod.Timer) void {
-        const self = timer.getData(Hub) orelse return;
+    fn onTimer(self: *Hub, _: uv_mod.Timer) void {
         self.lock();
         defer self.unlock();
         const now = self.config.clock();

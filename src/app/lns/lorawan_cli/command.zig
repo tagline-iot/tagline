@@ -363,13 +363,11 @@ const Server = struct {
         for (&self.signals, &self.signal_storage, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *storage, signum| {
             const s = try uv.Signal.init(storage, self.loop);
             signal.* = s;
-            s.setData(self);
-            try s.start(onSignal, signum);
+            try s.start(signum, self, onSignal);
         }
     }
 
-    fn onSignal(signal: uv.Signal, _: std.posix.SIG) void {
-        const self = signal.getData(Server) orelse return;
+    fn onSignal(self: *Server, _: uv.Signal, _: std.posix.SIG) void {
         self.interrupt();
     }
 
@@ -532,7 +530,7 @@ const Server = struct {
             self.listener = null;
         }
         if (self.lock) |*l| l.release();
-        for (self.signals) |signal| if (signal) |s| s.close(null);
+        for (self.signals) |signal| if (signal) |s| s.close();
         self.runtime.close(null);
     }
 

@@ -21,10 +21,25 @@ TLS is on, OpenSSL:
   them by closing it.
 
 Every fallible call returns `uv.Error`, which names libuv's failures
-(`ConnectionRefused`, `AddressInUse`, `TimedOut`, ...). A callback learns
-how its operation ended from its last argument: an `Error!void`, a
-`uv.ReadResult` (`data`, `end` or `failed`) or a `uv.Udp.Received`. Handles are small values, passed and stored by value; the notes at the
-top of `src/root.zig` give the conventions every handle follows.
+(`ConnectionRefused`, `AddressInUse`, `TimedOut`, ...).
+
+A call that takes a callback takes its owner just before it: a pointer that
+the callback gets back with its type, so no callback casts. The handle
+comes next, then how the operation ended: an `Error!void`, a
+`uv.ReadResult` (`data`, `end` or `failed`) or a `uv.Udp.Received`.
+
+```zig
+self.timer.start(100, 100, self, onTimer);
+
+fn onTimer(self: *Relay, _: uv.Timer) void {
+    self.tick();
+}
+```
+
+`close()` closes a handle; `closeThen(owner, on_closed)` also calls back
+once libuv released it. Handles are small values, passed and stored by
+value; the notes at the top of `src/root.zig` give the conventions every
+handle follows.
 
 TLS is built in when `pkg-config` finds OpenSSL; `-Dopenssl=false` leaves it
 out. The translated C headers are private to the module, so other code cannot

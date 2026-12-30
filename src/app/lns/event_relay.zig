@@ -30,8 +30,7 @@ pub const Relay = struct {
         const timer = try uv.Timer.create(allocator, loop);
         errdefer timer.destroy();
         self.* = .{ .allocator = allocator, .connection = connection, .functions = functions, .api_key = api_key, .timer = timer };
-        self.timer.setData(self);
-        self.timer.start(onTimer, 0, 100);
+        self.timer.start(0, 100, self, onTimer);
         return self;
     }
 
@@ -55,8 +54,7 @@ pub const Relay = struct {
         try self.tenants.append(self.allocator, .{ .id = id, .cursor = cursor });
     }
 
-    fn onTimer(timer: uv.Timer) void {
-        const self = timer.getData(Relay) orelse return;
+    fn onTimer(self: *Relay, _: uv.Timer) void {
         self.ticks += 1;
         if (self.ticks == 1) logger.info("lns_event_relay", "started", "LNS tenant event relay started", .{});
         if (self.ticks % 240 == 1 and !self.discovering) self.discover(null);

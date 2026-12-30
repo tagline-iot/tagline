@@ -31,15 +31,11 @@ typedef void (*lw_timer_close_cb)(void *context, lw_timer *timer, int status);
 
 int lw_tls_available(void);
 
-void lw_tcp_listener_set_data(lw_tcp_listener *listener, void *data);
-void *lw_tcp_listener_get_data(lw_tcp_listener *listener);
 void lw_tcp_listener_close(
     lw_tcp_listener *listener,
     void *context,
     lw_tcp_listener_close_cb on_closed);
 
-void lw_tcp_set_data(lw_tcp *tcp, void *data);
-void *lw_tcp_get_data(lw_tcp *tcp);
 /* Writes the peer's IP address as text, NUL-terminated; 0 or a libuv error. */
 int lw_tcp_peer_ip(lw_tcp *tcp, char *buffer, size_t capacity);
 int lw_tcp_read_start(lw_tcp *tcp, void *context, lw_tcp_read_cb on_read);
@@ -58,8 +54,6 @@ void lw_tcp_close(lw_tcp *tcp, void *context, lw_tcp_close_cb on_closed);
 
 /* Creates a one-shot timer on the same event loop as `tcp`. NULL on failure. */
 lw_timer *lw_timer_new_for_tcp(lw_tcp *tcp);
-void lw_timer_set_data(lw_timer *timer, void *data);
-void *lw_timer_get_data(lw_timer *timer);
 /* (Re)starts the timer as a one-shot firing after timeout_ms; calling again
  * while active restarts the countdown. */
 int lw_timer_start(lw_timer *timer, void *context, lw_timer_cb on_fire, uint64_t timeout_ms);

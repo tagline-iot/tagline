@@ -5,15 +5,23 @@
 //! A handle that lives in its owner takes `Storage` from it (`X.init(&storage,
 //! loop)`); that storage must not move or be freed before the close callback
 //! ran. `Timer` and `Async` can also own their storage: `create`/`destroy`.
-//! `close(null)` closes without a notification.
 //!
 //! Conventions every handle follows:
 //! - A handle (`Tcp`, `Stream`, `Timer`, ...) is a small value wrapping a
 //!   pointer: pass and store it by value. Callbacks get it by value too.
-//! - `setData(ptr)` attaches the owner; a callback gets it back with
-//!   `getData(Owner)`, which must name the type that was attached.
-//! - `close` on a handle that is already closing does nothing: the second
-//!   `on_closed` never runs, so close each handle once.
+//! - A call that takes a callback takes its owner just before it: a
+//!   single-item pointer that the callback gets back, typed, as its first
+//!   argument. The handle comes next, then how the operation ended:
+//!   `timer.start(100, 0, self, onTimer)` calls
+//!   `fn onTimer(self: *Relay, timer: Timer) void`.
+//! - A libuv handle (`Stream`, `Udp`, `Timer`, `Idle`, `Async`, `Signal`)
+//!   has one owner for all its callbacks; a debug build checks that every
+//!   call passes the same one. A request (`write`, a connect, `Udp.send`)
+//!   and every callback of `Tcp`, `TcpListener` and `ConnTimer` has its own.
+//! - `close()` closes without telling anyone; `closeThen(owner, on_closed)`
+//!   calls back once the handle is released. Closing a handle that is
+//!   already closing does nothing: the second `on_closed` never runs, so
+//!   close each handle once.
 //! - A callback learns how its operation ended from its last argument:
 //!   `Error!void`, a `ReadResult` or a `Udp.Received`.
 
@@ -291,38 +299,28 @@ pub const TlsServer = struct {
     }
 };
 
-/// An accepted TCP connection, plaintext or TLS. Until `setData`, its data is
-/// the listener's.
+/// An accepted TCP connection, plaintext or TLS. Each callback has its own
+/// owner.
 pub const Tcp = struct {
     handle: *lw.lw_tcp,
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Tcp, data: ?*anyopaque) void {
-        lw.lw_tcp_set_data(self.handle, data);
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Tcp, comptime T: type) ?*T {
-        return if (lw.lw_tcp_get_data(self.handle)) |ptr| @ptrCast(@alignCast(ptr)) else null;
-    }
-
-    /// Calls `read_cb(tcp, result)` for what arrives; a failure is the
-    /// owner's to answer by closing (a TLS failure is `ProtocolFailure`).
-    /// The callback may run before `readStart` returns when it resumes a TLS
-    /// stream that has buffered plaintext.
+    /// Calls `read_cb(owner, tcp, result)` for what arrives; a failure is
+    /// the owner's to answer by closing (a TLS failure is
+    /// `ProtocolFailure`). The callback may run before `readStart` returns
+    /// when it resumes a TLS stream that has buffered plaintext.
     pub fn readStart(
         self: Tcp,
-        comptime read_cb: fn (Tcp, ReadResult) void,
+        owner: anytype,
+        comptime read_cb: fn (@TypeOf(owner), Tcp, ReadResult) void,
     ) Error!void {
         const Wrapper = struct {
-            fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, data: [*c]const u8, len: usize, status: i64) callconv(.c) void {
+            fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, data: [*c]const u8, len: usize, status: i64) callconv(.c) void {
                 const result = ReadResult.of(status, if (data == null) "" else data[0..len]) orelse return;
-                read_cb(.{ .handle = raw_tcp.? }, result);
+                read_cb(restore(@TypeOf(owner), context), .{ .handle = raw_tcp.? }, result);
             }
         };
 
-        try check(lw.lw_tcp_read_start(self.handle, null, Wrapper.callback));
+        try check(lw.lw_tcp_read_start(self.handle, erase(owner), Wrapper.callback));
     }
 
     /// Stops reading until the next `readStart`.
@@ -340,25 +338,26 @@ pub const Tcp = struct {
         return lw.lw_tcp_unflushed(self.handle);
     }
 
-    /// `on_drain` runs each time all written bytes reached the kernel.
-    pub fn onDrain(self: Tcp, comptime on_drain: fn (Tcp) void) void {
+    /// `on_drain(owner, tcp)` runs each time all written bytes reached the
+    /// kernel.
+    pub fn onDrain(self: Tcp, owner: anytype, comptime on_drain: fn (@TypeOf(owner), Tcp) void) void {
         const Wrapper = struct {
-            fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp) callconv(.c) void {
-                on_drain(.{ .handle = raw_tcp.? });
+            fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp) callconv(.c) void {
+                on_drain(restore(@TypeOf(owner), context), .{ .handle = raw_tcp.? });
             }
         };
-        lw.lw_tcp_on_drain(self.handle, null, Wrapper.callback);
+        lw.lw_tcp_on_drain(self.handle, erase(owner), Wrapper.callback);
     }
 
     /// TLS close_notify, then a write-side TCP shutdown after the queued
-    /// output; `on_done(tcp, result)` runs once.
-    pub fn shutdown(self: Tcp, comptime on_done: fn (Tcp, Error!void) void) Error!void {
+    /// output; `on_done(owner, tcp, result)` runs once.
+    pub fn shutdown(self: Tcp, owner: anytype, comptime on_done: fn (@TypeOf(owner), Tcp, Error!void) void) Error!void {
         const Wrapper = struct {
-            fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
-                on_done(.{ .handle = raw_tcp.? }, check(status));
+            fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int) callconv(.c) void {
+                on_done(restore(@TypeOf(owner), context), .{ .handle = raw_tcp.? }, check(status));
             }
         };
-        try check(lw.lw_tcp_shutdown(self.handle, null, Wrapper.callback));
+        try check(lw.lw_tcp_shutdown(self.handle, erase(owner), Wrapper.callback));
     }
 
     /// The verified peer certificate's DER, copied into `buffer`; null
@@ -377,26 +376,32 @@ pub const Tcp = struct {
         return std.mem.sliceTo(buffer, 0);
     }
 
-    /// `write`, then `on_done(tcp, len, result)` once the copy of `len`
-    /// bytes reached the kernel or failed. On an error it does not run.
-    pub fn sendCopy(self: Tcp, data: []const u8, comptime on_done: fn (Tcp, usize, Error!void) void) Error!void {
+    /// `write`, then `on_done(owner, tcp, len, result)` once the copy of
+    /// `len` bytes reached the kernel or failed. On an error it does not
+    /// run.
+    pub fn sendCopy(self: Tcp, data: []const u8, owner: anytype, comptime on_done: fn (@TypeOf(owner), Tcp, usize, Error!void) void) Error!void {
         const Wrapper = struct {
-            fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int, len: usize) callconv(.c) void {
-                on_done(.{ .handle = raw_tcp.? }, len, check(status));
+            fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, status: c_int, len: usize) callconv(.c) void {
+                on_done(restore(@TypeOf(owner), context), .{ .handle = raw_tcp.? }, len, check(status));
             }
         };
-        try check(lw.lw_tcp_write_copy(self.handle, data.ptr, data.len, null, Wrapper.callback));
+        try check(lw.lw_tcp_write_copy(self.handle, data.ptr, data.len, erase(owner), Wrapper.callback));
     }
 
-    /// Closes the connection, dropping unwritten output; `on_closed` runs
-    /// once libuv released it (see the module notes on closing).
-    pub fn close(self: Tcp, comptime on_closed: ?fn (Tcp) void) void {
-        const Callback = struct {
-            fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, _: c_int) callconv(.c) void {
-                on_closed.?(.{ .handle = raw_tcp.? });
+    /// Closes the connection, dropping unwritten output.
+    pub fn close(self: Tcp) void {
+        lw.lw_tcp_close(self.handle, null, null);
+    }
+
+    /// `close`, then `on_closed(owner, tcp)` once libuv released it (see
+    /// the module notes on closing).
+    pub fn closeThen(self: Tcp, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Tcp) void) void {
+        const Wrapper = struct {
+            fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, _: c_int) callconv(.c) void {
+                on_closed(restore(@TypeOf(owner), context), .{ .handle = raw_tcp.? });
             }
         };
-        lw.lw_tcp_close(self.handle, null, if (on_closed == null) null else Callback.callback);
+        lw.lw_tcp_close(self.handle, erase(owner), Wrapper.callback);
     }
 };
 
@@ -405,44 +410,34 @@ pub const Tcp = struct {
 pub const ConnTimer = struct {
     handle: *lw.lw_timer,
 
-    /// A timer on `tcp`'s loop; release it with `close`.
+    /// A timer on `tcp`'s loop; release it with `closeThen`.
     pub fn createForTcp(tcp: Tcp) error{OutOfMemory}!ConnTimer {
         // The shim fails only to allocate: `uv_timer_init` cannot fail.
         const handle = lw.lw_timer_new_for_tcp(tcp.handle) orelse return error.OutOfMemory;
         return .{ .handle = handle };
     }
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: ConnTimer, data: ?*anyopaque) void {
-        lw.lw_timer_set_data(self.handle, data);
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: ConnTimer, comptime T: type) ?*T {
-        return if (lw.lw_timer_get_data(self.handle)) |ptr| @ptrCast(@alignCast(ptr)) else null;
-    }
-
-    /// (Re)arms the timer to fire once after `timeout_ms`. Calling it again
-    /// while armed restarts the countdown. A closing timer is not armed (see
-    /// `Timer.start`).
-    pub fn start(self: ConnTimer, comptime on_fire: fn (ConnTimer) void, timeout_ms: u64) void {
-        const Callback = struct {
-            fn callback(_: ?*anyopaque, raw_timer: ?*lw.lw_timer) callconv(.c) void {
-                on_fire(.{ .handle = raw_timer.? });
+    /// (Re)arms the timer to call `on_fire(owner, timer)` once after
+    /// `timeout_ms`. Calling it again while armed restarts the countdown. A
+    /// closing timer is not armed (see `Timer.start`).
+    pub fn start(self: ConnTimer, timeout_ms: u64, owner: anytype, comptime on_fire: fn (@TypeOf(owner), ConnTimer) void) void {
+        const Wrapper = struct {
+            fn callback(context: ?*anyopaque, raw_timer: ?*lw.lw_timer) callconv(.c) void {
+                on_fire(restore(@TypeOf(owner), context), .{ .handle = raw_timer.? });
             }
         };
-        _ = lw.lw_timer_start(self.handle, null, Callback.callback, timeout_ms);
+        _ = lw.lw_timer_start(self.handle, erase(owner), Wrapper.callback, timeout_ms);
     }
 
-    /// Stops and closes the timer; `on_closed` runs once it is released.
-    pub fn close(self: ConnTimer, comptime on_closed: fn (ConnTimer) void) void {
-        const Callback = struct {
-            fn callback(_: ?*anyopaque, raw_timer: ?*lw.lw_timer, _: c_int) callconv(.c) void {
-                on_closed(.{ .handle = raw_timer.? });
+    /// Stops and closes the timer; `on_closed(owner, timer)` runs once it is
+    /// released.
+    pub fn closeThen(self: ConnTimer, owner: anytype, comptime on_closed: fn (@TypeOf(owner), ConnTimer) void) void {
+        const Wrapper = struct {
+            fn callback(context: ?*anyopaque, raw_timer: ?*lw.lw_timer, _: c_int) callconv(.c) void {
+                on_closed(restore(@TypeOf(owner), context), .{ .handle = raw_timer.? });
             }
         };
-        lw.lw_timer_close(self.handle, null, Callback.callback);
+        lw.lw_timer_close(self.handle, erase(owner), Wrapper.callback);
     }
 };
 
@@ -450,17 +445,6 @@ pub const ConnTimer = struct {
 /// (`listenTcp`), with TLS when it was given a `TlsServer`.
 pub const TcpListener = struct {
     handle: *lw.lw_tcp_listener,
-
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: TcpListener, data: ?*anyopaque) void {
-        lw.lw_tcp_listener_set_data(self.handle, data);
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: TcpListener, comptime T: type) ?*T {
-        return if (lw.lw_tcp_listener_get_data(self.handle)) |ptr| @ptrCast(@alignCast(ptr)) else null;
-    }
 
     /// The bound local port (for a listener on port 0).
     pub fn port(self: TcpListener) Error!u16 {
@@ -470,25 +454,39 @@ pub const TcpListener = struct {
     }
 
     /// Stops listening; connections already accepted stay open.
-    pub fn close(self: TcpListener, comptime on_closed: ?fn (TcpListener) void) void {
-        const Callback = struct {
-            fn callback(_: ?*anyopaque, raw_listener: ?*lw.lw_tcp_listener, _: c_int) callconv(.c) void {
-                on_closed.?(.{ .handle = raw_listener.? });
+    pub fn close(self: TcpListener) void {
+        lw.lw_tcp_listener_close(self.handle, null, null);
+    }
+
+    /// `close`, then `on_closed(owner, listener)` once libuv released it.
+    pub fn closeThen(self: TcpListener, owner: anytype, comptime on_closed: fn (@TypeOf(owner), TcpListener) void) void {
+        const Wrapper = struct {
+            fn callback(context: ?*anyopaque, raw_listener: ?*lw.lw_tcp_listener, _: c_int) callconv(.c) void {
+                on_closed(restore(@TypeOf(owner), context), .{ .handle = raw_listener.? });
             }
         };
-        lw.lw_tcp_listener_close(self.handle, null, if (on_closed == null) null else Callback.callback);
+        lw.lw_tcp_listener_close(self.handle, erase(owner), Wrapper.callback);
     }
 };
 
-/// Listens on an IPv4 or IPv6 literal, with TLS when `tls` is given.
+/// Listens on an IPv4 or IPv6 literal, with TLS when `tls` is given, and
+/// calls `on_accept(owner, tcp)` for each connection. A failed accept is not
+/// reported: the listener goes on listening.
 pub fn listenTcp(
     loop: Loop,
     address: [:0]const u8,
     port: u16,
     backlog: u31,
     tls: ?TlsServer,
-    comptime on_accept: fn (Tcp) void,
+    owner: anytype,
+    comptime on_accept: fn (@TypeOf(owner), Tcp) void,
 ) Error!TcpListener {
+    const Wrapper = struct {
+        fn callback(context: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, _: c_int) callconv(.c) void {
+            // The shim reports a failed accept without a connection.
+            on_accept(restore(@TypeOf(owner), context), .{ .handle = raw_tcp orelse return });
+        }
+    };
     var listener: ?*lw.lw_tcp_listener = null;
     try check(lw.lw_tcp_listen(
         @ptrCast(loop.handle),
@@ -496,26 +494,17 @@ pub fn listenTcp(
         port,
         backlog,
         if (tls) |t| t.handle else null,
-        null,
-        acceptCallback(on_accept),
+        erase(owner),
+        Wrapper.callback,
         &listener,
     ));
     return .{ .handle = listener.? };
 }
 
-fn acceptCallback(comptime on_accept: fn (Tcp) void) fn (?*anyopaque, ?*lw.lw_tcp, c_int) callconv(.c) void {
-    return struct {
-        fn callback(_: ?*anyopaque, raw_tcp: ?*lw.lw_tcp, _: c_int) callconv(.c) void {
-            // The shim reports a failed accept without a connection; the
-            // listener goes on listening, so there is nothing to tell.
-            on_accept(.{ .handle = raw_tcp orelse return });
-        }
-    }.callback;
-}
-
 /// A byte stream in caller storage: a Unix socket, a plaintext TCP socket
 /// whose owner decides when to accept, or stdin. `Tcp` is the TLS-capable
-/// connection that a `TcpListener` accepts by itself.
+/// connection that a `TcpListener` accepts by itself. Its handle callbacks
+/// share one owner; a `write` or a connect has its own.
 pub const Stream = struct {
     handle: *c.uv_stream_t,
 
@@ -538,7 +527,9 @@ pub const Stream = struct {
             .pipe => c.uv_pipe_init(loop.handle, &storage.pipe, 0),
             .tcp => c.uv_tcp_init(loop.handle, &storage.tcp),
         });
-        return .{ .handle = @ptrCast(storage) };
+        const self: Stream = .{ .handle = @ptrCast(storage) };
+        self.handle.data = null;
+        return self;
     }
 
     /// Opens stdin when it is a terminal or a pipe. A regular file or
@@ -547,27 +538,18 @@ pub const Stream = struct {
         switch (c.uv_guess_handle(0)) {
             c.UV_TTY => {
                 try check(c.uv_tty_init(loop.handle, &storage.tty, 0, 1));
-                return .{ .handle = @ptrCast(storage) };
+                const self: Stream = .{ .handle = @ptrCast(storage) };
+                self.handle.data = null;
+                return self;
             },
             c.UV_NAMED_PIPE => {
                 const self = try init(storage, loop, .pipe);
-                errdefer self.close(null);
+                errdefer self.close();
                 try check(c.uv_pipe_open(&storage.pipe, 0));
                 return self;
             },
             else => return error.Unwatchable,
         }
-    }
-
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Stream, data: ?*anyopaque) void {
-        self.handle.data = data;
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Stream, comptime T: type) ?*T {
-        return dataOf(T, self.handle.data);
     }
 
     /// Binds a `.pipe` stream to a filesystem path.
@@ -587,15 +569,16 @@ pub const Stream = struct {
         try check(c.uv_tcp_bind(@ptrCast(self.handle), @ptrCast(&addr6), 0));
     }
 
-    /// `on_connection(listener, result)` announces a client, or a failure
-    /// to take one. libuv stops polling the listener until the client is
-    /// taken with `accept`.
-    pub fn listen(self: Stream, backlog: u31, comptime on_connection: fn (Stream, Error!void) void) Error!void {
+    /// `on_connection(owner, listener, result)` announces a client, or a
+    /// failure to take one. libuv stops polling the listener until the
+    /// client is taken with `accept`.
+    pub fn listen(self: Stream, backlog: u31, owner: anytype, comptime on_connection: fn (@TypeOf(owner), Stream, Error!void) void) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_stream_t, status: c_int) callconv(.c) void {
-                on_connection(.{ .handle = raw.? }, check(status));
+                on_connection(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.? }, check(status));
             }
         };
+        attach(self.handle, owner);
         try check(c.uv_listen(self.handle, backlog, Wrapper.callback));
     }
 
@@ -605,48 +588,65 @@ pub const Stream = struct {
     }
 
     /// Connects a `.pipe` stream to the socket at `path`; the outcome
-    /// reaches `on_connected(stream, result)`. A path too long for a socket
-    /// address fails here (`InvalidArgument`), and then the callback does
-    /// not run.
-    pub fn connectPath(self: Stream, request: *ConnectRequest, path: []const u8, comptime on_connected: fn (Stream, Error!void) void) Error!void {
-        const Wrapper = struct {
-            fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
-                on_connected(.{ .handle = @ptrCast(raw.?.handle) }, check(status));
-            }
-        };
-        try check(c.uv_pipe_connect2(request, @ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE, Wrapper.callback));
+    /// reaches `on_connected(owner, stream, result)`. A path too long for a
+    /// socket address fails here (`InvalidArgument`), and then the callback
+    /// does not run.
+    pub fn connectPath(
+        self: Stream,
+        request: *ConnectRequest,
+        path: []const u8,
+        owner: anytype,
+        comptime on_connected: fn (@TypeOf(owner), Stream, Error!void) void,
+    ) Error!void {
+        request.data = erase(owner);
+        try check(c.uv_pipe_connect2(request, @ptrCast(self.handle), path.ptr, path.len, c.UV_PIPE_NO_TRUNCATE, connectCallback(@TypeOf(owner), on_connected)));
     }
 
     /// Connects a `.tcp` stream to `address`; the outcome reaches
-    /// `on_connected(stream, result)`: success, `ConnectionRefused`,
+    /// `on_connected(owner, stream, result)`: success, `ConnectionRefused`,
     /// `TimedOut`, or another failure (`Canceled` when the stream is closed
     /// first).
-    pub fn connectTcp(self: Stream, request: *ConnectRequest, address: *const Address, comptime on_connected: fn (Stream, Error!void) void) Error!void {
-        const Wrapper = struct {
-            fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
-                on_connected(.{ .handle = @ptrCast(raw.?.handle) }, check(status));
-            }
-        };
-        try check(c.uv_tcp_connect(request, @ptrCast(self.handle), @ptrCast(&address.storage), Wrapper.callback));
+    pub fn connectTcp(
+        self: Stream,
+        request: *ConnectRequest,
+        address: *const Address,
+        owner: anytype,
+        comptime on_connected: fn (@TypeOf(owner), Stream, Error!void) void,
+    ) Error!void {
+        request.data = erase(owner);
+        try check(c.uv_tcp_connect(request, @ptrCast(self.handle), @ptrCast(&address.storage), connectCallback(@TypeOf(owner), on_connected)));
     }
 
-    /// Reads into the buffer `alloc_cb` returns, and calls
-    /// `read_cb(stream, result)` for what arrives.
+    fn connectCallback(
+        comptime Owner: type,
+        comptime on_connected: fn (Owner, Stream, Error!void) void,
+    ) fn (?*c.uv_connect_t, c_int) callconv(.c) void {
+        return struct {
+            fn callback(raw: ?*c.uv_connect_t, status: c_int) callconv(.c) void {
+                on_connected(restore(Owner, raw.?.data), .{ .handle = @ptrCast(raw.?.handle) }, check(status));
+            }
+        }.callback;
+    }
+
+    /// Reads into the buffer `alloc_cb(owner, stream)` returns, and calls
+    /// `read_cb(owner, stream, result)` for what arrives.
     pub fn readStart(
         self: Stream,
-        comptime alloc_cb: fn (Stream) []u8,
-        comptime read_cb: fn (Stream, ReadResult) void,
+        owner: anytype,
+        comptime alloc_cb: fn (@TypeOf(owner), Stream) []u8,
+        comptime read_cb: fn (@TypeOf(owner), Stream, ReadResult) void,
     ) Error!void {
         const Wrapper = struct {
             fn alloc(raw: ?*c.uv_handle_t, _: usize, buf: ?*c.uv_buf_t) callconv(.c) void {
-                const mem = alloc_cb(.{ .handle = @ptrCast(raw.?) });
+                const mem = alloc_cb(restore(@TypeOf(owner), raw.?.data), .{ .handle = @ptrCast(raw.?) });
                 buf.?.* = c.uv_buf_init(mem.ptr, @intCast(mem.len));
             }
             fn read(raw: ?*c.uv_stream_t, nread: isize, buf: ?*const c.uv_buf_t) callconv(.c) void {
                 const result = ReadResult.of(nread, if (nread > 0) buf.?.base[0..@intCast(nread)] else "") orelse return;
-                read_cb(.{ .handle = raw.? }, result);
+                read_cb(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.? }, result);
             }
         };
+        attach(self.handle, owner);
         try check(c.uv_read_start(self.handle, Wrapper.alloc, Wrapper.read));
     }
 
@@ -678,25 +678,38 @@ pub const Stream = struct {
     }
 
     /// Writes `data`, which must stay valid with `request` until
-    /// `on_written(stream, result)` runs. On an error the callback does not
-    /// run.
-    pub fn write(self: Stream, request: *WriteRequest, data: []const u8, comptime on_written: fn (Stream, Error!void) void) Error!void {
+    /// `on_written(owner, stream, result)` runs. On an error the callback
+    /// does not run.
+    pub fn write(
+        self: Stream,
+        request: *WriteRequest,
+        data: []const u8,
+        owner: anytype,
+        comptime on_written: fn (@TypeOf(owner), Stream, Error!void) void,
+    ) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_write_t, status: c_int) callconv(.c) void {
-                on_written(.{ .handle = @ptrCast(raw.?.handle) }, check(status));
+                on_written(restore(@TypeOf(owner), raw.?.data), .{ .handle = @ptrCast(raw.?.handle) }, check(status));
             }
         };
+        request.data = erase(owner);
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
         try check(c.uv_write(request, self.handle, &buf, 1, Wrapper.callback));
     }
 
     /// Closes the stream; pending writes fail with `Canceled`.
-    pub fn close(self: Stream, comptime on_closed: ?fn (Stream) void) void {
-        closeHandle(Stream, self, on_closed);
+    pub fn close(self: Stream) void {
+        closeHandle(self.handle, null);
+    }
+
+    /// `close`, then `on_closed(owner, stream)` once libuv released it.
+    pub fn closeThen(self: Stream, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Stream) void) void {
+        closeHandleThen(Stream, self, owner, on_closed);
     }
 };
 
-/// A UDP socket whose handle memory comes from an allocator.
+/// A UDP socket whose handle memory comes from an allocator. Its handle
+/// callbacks share one owner; a `send` has its own.
 pub const Udp = struct {
     handle: *c.uv_udp_t,
 
@@ -709,6 +722,7 @@ pub const Udp = struct {
         errdefer allocator.destroy(handle);
 
         try check(c.uv_udp_init(loop.handle, handle));
+        handle.data = null;
         return .{ .handle = handle };
     }
 
@@ -717,20 +731,15 @@ pub const Udp = struct {
         allocator.destroy(self.handle);
     }
 
-    /// Closes the socket; `destroy` it once `on_closed` ran.
-    pub fn close(self: Udp, comptime on_closed: ?fn (Udp) void) void {
-        closeHandle(Udp, self, on_closed);
+    /// Closes the socket, which must then outlive the loop's next turns:
+    /// use `closeThen` to `destroy` it.
+    pub fn close(self: Udp) void {
+        closeHandle(self.handle, null);
     }
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Udp, data: ?*anyopaque) void {
-        self.handle.data = data;
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Udp, comptime T: type) ?*T {
-        return dataOf(T, self.handle.data);
+    /// `close`, then `on_closed(owner, udp)`; `destroy` it there.
+    pub fn closeThen(self: Udp, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Udp) void) void {
+        closeHandleThen(Udp, self, owner, on_closed);
     }
 
     /// Binds to an IPv4 literal, with `SO_REUSEADDR`.
@@ -778,17 +787,19 @@ pub const Udp = struct {
         failed: Error,
     };
 
-    /// Receives datagrams into the buffer `alloc_cb` returns (null for
-    /// none). `recv_cb(udp, buffer, received)` runs after every buffer, so
-    /// the owner gets each one back; `received` says what it holds.
+    /// Receives datagrams into the buffer `alloc_cb(owner, udp, size)`
+    /// returns (null for none). `recv_cb(owner, udp, buffer, received)` runs
+    /// after every buffer, so the owner gets each one back; `received` says
+    /// what it holds.
     pub fn recvStart(
         self: Udp,
-        comptime alloc_cb: fn (Udp, usize) ?[]u8,
-        comptime recv_cb: fn (Udp, []u8, Received) void,
+        owner: anytype,
+        comptime alloc_cb: fn (@TypeOf(owner), Udp, usize) ?[]u8,
+        comptime recv_cb: fn (@TypeOf(owner), Udp, []u8, Received) void,
     ) Error!void {
         const Wrapper = struct {
             fn alloc(handle: ?*c.uv_handle_t, suggested_size: usize, buf: ?*c.uv_buf_t) callconv(.c) void {
-                const mem = alloc_cb(.{ .handle = @ptrCast(@alignCast(handle.?)) }, suggested_size) orelse {
+                const mem = alloc_cb(restore(@TypeOf(owner), handle.?.data), .{ .handle = @ptrCast(@alignCast(handle.?)) }, suggested_size) orelse {
                     buf.?.* = c.uv_buf_init(undefined, 0);
                     return;
                 };
@@ -810,10 +821,11 @@ pub const Udp = struct {
                     .{ .datagram = .{ .data = buffer[0..@intCast(nread)], .sender = sender, .truncated = flags & c.UV_UDP_PARTIAL != 0 } }
                 else
                     .nothing;
-                recv_cb(.{ .handle = handle.? }, buffer, received);
+                recv_cb(restore(@TypeOf(owner), handle.?.data), .{ .handle = handle.? }, buffer, received);
             }
         };
 
+        attach(self.handle, owner);
         try check(c.uv_udp_recv_start(self.handle, Wrapper.alloc, Wrapper.recv));
     }
 
@@ -832,14 +844,21 @@ pub const Udp = struct {
     }
 
     /// Queues a datagram. `data` and `request` must stay valid until
-    /// `on_sent(udp, request, result)` runs; on an error it does not run.
-    pub fn send(self: Udp, request: *SendRequest, addr: *const SocketAddress, data: []const u8, comptime on_sent: fn (Udp, *SendRequest, Error!void) void) Error!void {
+    /// `on_sent(owner, udp, result)` runs; on an error it does not run.
+    pub fn send(
+        self: Udp,
+        request: *SendRequest,
+        addr: *const SocketAddress,
+        data: []const u8,
+        owner: anytype,
+        comptime on_sent: fn (@TypeOf(owner), Udp, Error!void) void,
+    ) Error!void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_udp_send_t, status: c_int) callconv(.c) void {
-                const req = raw.?;
-                on_sent(.{ .handle = req.handle.? }, req, check(status));
+                on_sent(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.?.handle.? }, check(status));
             }
         };
+        request.data = erase(owner);
         const buf = c.uv_buf_init(@constCast(data.ptr), @intCast(data.len));
         try check(c.uv_udp_send(request, self.handle, &buf, 1, addr, Wrapper.callback));
     }
@@ -858,8 +877,8 @@ fn Owned(comptime Handle: type) type {
             return self;
         }
 
-        fn free(handle: Handle) void {
-            const self: *@This() = @alignCast(@fieldParentPtr("storage", handle.handle));
+        fn free(raw: ?*c.uv_handle_t) callconv(.c) void {
+            const self: *@This() = @alignCast(@fieldParentPtr("storage", @as(*Handle.Storage, @ptrCast(@alignCast(raw.?)))));
             self.allocator.destroy(self);
         }
     };
@@ -875,6 +894,7 @@ pub const Timer = struct {
     /// A stopped timer in `storage`; release it with `close`.
     pub fn init(storage: *Storage, loop: Loop) Error!Timer {
         try check(c.uv_timer_init(loop.handle, storage));
+        storage.data = null;
         return .{ .handle = storage };
     }
 
@@ -889,12 +909,17 @@ pub const Timer = struct {
     /// Closes the timer. The loop frees it on a later turn with the allocator
     /// given to `create`, so the owner may be gone by then.
     pub fn destroy(self: Timer) void {
-        closeHandle(Timer, self, Owned(Timer).free);
+        closeHandle(self.handle, Owned(Timer).free);
     }
 
     /// Stops and closes a timer from `init` (one from `create`: `destroy`).
-    pub fn close(self: Timer, comptime on_closed: ?fn (Timer) void) void {
-        closeHandle(Timer, self, on_closed);
+    pub fn close(self: Timer) void {
+        closeHandle(self.handle, null);
+    }
+
+    /// `close`, then `on_closed(owner, timer)` once libuv released it.
+    pub fn closeThen(self: Timer, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Timer) void) void {
+        closeHandleThen(Timer, self, owner, on_closed);
     }
 
     /// Disarms the timer; `start` arms it again.
@@ -907,27 +932,18 @@ pub const Timer = struct {
         if (keep) c.uv_ref(@ptrCast(self.handle)) else c.uv_unref(@ptrCast(self.handle));
     }
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Timer, data: ?*anyopaque) void {
-        self.handle.data = data;
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Timer, comptime T: type) ?*T {
-        return dataOf(T, self.handle.data);
-    }
-
-    /// Arms the timer to fire after `timeout_ms`, then every `repeat_ms`
-    /// unless that is 0; a timer already armed starts over. libuv refuses
-    /// only a timer that is closing, which would never fire anyway.
-    pub fn start(self: Timer, comptime cb: fn (Timer) void, timeout_ms: u64, repeat_ms: u64) void {
+    /// Arms the timer to call `cb(owner, timer)` after `timeout_ms`, then
+    /// every `repeat_ms` unless that is 0; a timer already armed starts
+    /// over. libuv refuses only a timer that is closing, which would never
+    /// fire anyway.
+    pub fn start(self: Timer, timeout_ms: u64, repeat_ms: u64, owner: anytype, comptime cb: fn (@TypeOf(owner), Timer) void) void {
         const Wrapper = struct {
             fn callback(handle: ?*c.uv_timer_t) callconv(.c) void {
-                cb(.{ .handle = handle.? });
+                cb(restore(@TypeOf(owner), handle.?.data), .{ .handle = handle.? });
             }
         };
 
+        attach(self.handle, owner);
         _ = c.uv_timer_start(self.handle, Wrapper.callback, timeout_ms, repeat_ms);
     }
 };
@@ -943,28 +959,20 @@ pub const Idle = struct {
     /// A stopped idle handle in `storage`; release it with `close`.
     pub fn init(storage: *Storage, loop: Loop) Error!Idle {
         try check(c.uv_idle_init(loop.handle, storage));
+        storage.data = null;
         return .{ .handle = storage };
     }
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Idle, data: ?*anyopaque) void {
-        self.handle.data = data;
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Idle, comptime T: type) ?*T {
-        return dataOf(T, self.handle.data);
-    }
-
-    /// Runs `cb` on every loop turn until `stop`; starting a started handle
-    /// does nothing. libuv's `uv_idle_start` fails only without a callback.
-    pub fn start(self: Idle, comptime cb: fn (Idle) void) void {
+    /// Calls `cb(owner, idle)` on every loop turn until `stop`; starting a
+    /// started handle does nothing. libuv's `uv_idle_start` fails only
+    /// without a callback.
+    pub fn start(self: Idle, owner: anytype, comptime cb: fn (@TypeOf(owner), Idle) void) void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_idle_t) callconv(.c) void {
-                cb(.{ .handle = raw.? });
+                cb(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.? });
             }
         };
+        attach(self.handle, owner);
         _ = c.uv_idle_start(self.handle, Wrapper.callback);
     }
 
@@ -974,8 +982,13 @@ pub const Idle = struct {
     }
 
     /// Stops and closes the handle.
-    pub fn close(self: Idle, comptime on_closed: ?fn (Idle) void) void {
-        closeHandle(Idle, self, on_closed);
+    pub fn close(self: Idle) void {
+        closeHandle(self.handle, null);
+    }
+
+    /// `close`, then `on_closed(owner, idle)` once libuv released it.
+    pub fn closeThen(self: Idle, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Idle) void) void {
+        closeHandleThen(Idle, self, owner, on_closed);
     }
 };
 
@@ -988,28 +1001,29 @@ pub const Async = struct {
     pub const Storage = c.uv_async_t;
 
     /// See `Timer.create`.
-    pub fn create(allocator: std.mem.Allocator, loop: Loop, comptime cb: fn (Async) void) Error!Async {
+    pub fn create(allocator: std.mem.Allocator, loop: Loop, owner: anytype, comptime cb: fn (@TypeOf(owner), Async) void) Error!Async {
         const owned = try Owned(Async).create(allocator);
         errdefer allocator.destroy(owned);
-        return init(&owned.storage, loop, cb);
+        return init(&owned.storage, loop, owner, cb);
     }
 
     /// See `Timer.destroy`.
     pub fn destroy(self: Async) void {
-        closeHandle(Async, self, Owned(Async).free);
+        closeHandle(self.handle, Owned(Async).free);
     }
 
-    /// An async handle in `handle` that runs `cb` on the loop after `send`;
-    /// release it with `close`.
-    pub fn init(handle: *Storage, loop: Loop, comptime cb: fn (Async) void) Error!Async {
+    /// An async handle in `storage` that calls `cb(owner, async)` on the
+    /// loop after `send`; release it with `close`.
+    pub fn init(storage: *Storage, loop: Loop, owner: anytype, comptime cb: fn (@TypeOf(owner), Async) void) Error!Async {
         const Wrapper = struct {
-            fn callback(raw_handle: ?*c.uv_async_t) callconv(.c) void {
-                cb(.{ .handle = raw_handle.? });
+            fn callback(raw: ?*c.uv_async_t) callconv(.c) void {
+                cb(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.? });
             }
         };
 
-        try check(c.uv_async_init(loop.handle, handle, Wrapper.callback));
-        return .{ .handle = handle };
+        try check(c.uv_async_init(loop.handle, storage, Wrapper.callback));
+        storage.data = erase(owner);
+        return .{ .handle = storage };
     }
 
     /// Wakes the loop to run the callback, from any thread. Sends before
@@ -1020,19 +1034,13 @@ pub const Async = struct {
     }
 
     /// Closes a handle from `init`; a pending `send` may not run `cb`.
-    pub fn close(self: Async, comptime on_closed: ?fn (Async) void) void {
-        closeHandle(Async, self, on_closed);
+    pub fn close(self: Async) void {
+        closeHandle(self.handle, null);
     }
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Async, data: ?*anyopaque) void {
-        self.handle.*.data = data;
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Async, comptime T: type) ?*T {
-        return dataOf(T, self.handle.*.data);
+    /// `close`, then `on_closed(owner, async)` once libuv released it.
+    pub fn closeThen(self: Async, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Async) void) void {
+        closeHandleThen(Async, self, owner, on_closed);
     }
 };
 
@@ -1045,20 +1053,23 @@ pub const Signal = struct {
     /// The memory of a signal watcher in its owner.
     pub const Storage = c.uv_signal_t;
 
-    /// A watcher in `handle` that watches nothing until `start`.
-    pub fn init(handle: *Storage, loop: Loop) Error!Signal {
-        try check(c.uv_signal_init(loop.handle, handle));
-        return .{ .handle = handle };
+    /// A watcher in `storage` that watches nothing until `start`.
+    pub fn init(storage: *Storage, loop: Loop) Error!Signal {
+        try check(c.uv_signal_init(loop.handle, storage));
+        storage.data = null;
+        return .{ .handle = storage };
     }
 
-    /// Watches for `signal_name`; `cb` gets the signal that arrived.
-    pub fn start(self: Signal, comptime cb: fn (Signal, std.posix.SIG) void, signal_name: std.posix.SIG) Error!void {
+    /// Watches for `signal`; `cb(owner, watcher, received)` gets the signal
+    /// that arrived.
+    pub fn start(self: Signal, signal: std.posix.SIG, owner: anytype, comptime cb: fn (@TypeOf(owner), Signal, std.posix.SIG) void) Error!void {
         const Wrapper = struct {
-            fn callback(raw_handle: ?*c.uv_signal_t, received: c_int) callconv(.c) void {
-                cb(.{ .handle = raw_handle.? }, @fromBackingInt(@intCast(received)));
+            fn callback(raw: ?*c.uv_signal_t, received: c_int) callconv(.c) void {
+                cb(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.? }, @fromBackingInt(@intCast(received)));
             }
         };
-        try check(c.uv_signal_start(self.handle, Wrapper.callback, @intCast(@backingInt(signal_name))));
+        attach(self.handle, owner);
+        try check(c.uv_signal_start(self.handle, Wrapper.callback, @intCast(@backingInt(signal))));
     }
 
     /// Stops watching; once no watcher is left, the signal has its default
@@ -1068,19 +1079,13 @@ pub const Signal = struct {
     }
 
     /// Stops watching and closes the watcher.
-    pub fn close(self: Signal, comptime on_closed: ?fn (Signal) void) void {
-        closeHandle(Signal, self, on_closed);
+    pub fn close(self: Signal) void {
+        closeHandle(self.handle, null);
     }
 
-    /// Attaches the owner, for callbacks to read with `getData`.
-    pub fn setData(self: Signal, data: ?*anyopaque) void {
-        self.handle.*.data = data;
-    }
-
-    /// The owner `setData` attached, as `*T`; null before. `T` must be the
-    /// type that was attached.
-    pub fn getData(self: Signal, comptime T: type) ?*T {
-        return dataOf(T, self.handle.*.data);
+    /// `close`, then `on_closed(owner, watcher)` once libuv released it.
+    pub fn closeThen(self: Signal, owner: anytype, comptime on_closed: fn (@TypeOf(owner), Signal) void) void {
+        closeHandleThen(Signal, self, owner, on_closed);
     }
 };
 
@@ -1119,19 +1124,50 @@ fn check(code: c_int) Error!void {
     if (code < 0) return errorOf(code);
 }
 
-fn dataOf(comptime T: type, data: ?*anyopaque) ?*T {
-    return if (data) |ptr| @ptrCast(@alignCast(ptr)) else null;
+/// Checks that `owner` is a single-item pointer, the only kind a callback
+/// can get back, and erases its type for C.
+fn erase(owner: anytype) *anyopaque {
+    const Owner = @TypeOf(owner);
+    const info = @typeInfo(Owner);
+    if (info != .pointer or info.pointer.size != .one)
+        @compileError("a callback's owner is a single-item pointer, such as *Server, not " ++ @typeName(Owner));
+    return @ptrCast(@constCast(owner));
 }
 
-fn closeHandle(comptime Handle: type, handle: Handle, comptime on_closed: ?fn (Handle) void) void {
+/// The owner `erase` stored, with its type back.
+fn restore(comptime Owner: type, data: ?*anyopaque) Owner {
+    return @ptrCast(@alignCast(data.?));
+}
+
+/// Makes `owner` the owner of a libuv handle's callbacks. They share the
+/// handle's one `data` field, so every call passes the same owner; a debug
+/// build checks it.
+fn attach(raw: anytype, owner: anytype) void {
+    const data = erase(owner);
+    std.debug.assert(raw.data == null or raw.data == data);
+    raw.data = data;
+}
+
+fn closeHandle(raw: anytype, on_closed: c.uv_close_cb) void {
+    const handle: *c.uv_handle_t = @ptrCast(raw);
+    if (c.uv_is_closing(handle) != 0) return;
+    c.uv_close(handle, on_closed);
+}
+
+fn closeHandleThen(
+    comptime Handle: type,
+    handle: Handle,
+    owner: anytype,
+    comptime on_closed: fn (@TypeOf(owner), Handle) void,
+) void {
     const Wrapper = struct {
         fn callback(raw: ?*c.uv_handle_t) callconv(.c) void {
-            on_closed.?(.{ .handle = @ptrCast(@alignCast(raw.?)) });
+            on_closed(restore(@TypeOf(owner), raw.?.data), .{ .handle = @ptrCast(@alignCast(raw.?)) });
         }
     };
-    const raw: *c.uv_handle_t = @ptrCast(handle.handle);
-    if (c.uv_is_closing(raw) != 0) return;
-    c.uv_close(raw, if (on_closed == null) null else Wrapper.callback);
+    if (c.uv_is_closing(@ptrCast(handle.handle)) != 0) return;
+    attach(handle.handle, owner);
+    c.uv_close(@ptrCast(handle.handle), Wrapper.callback);
 }
 
 test {
@@ -1161,56 +1197,65 @@ test "a socket path too long is refused rather than shortened" {
     var client_storage: Stream.Storage = undefined;
     const client = try Stream.init(&client_storage, loop, .pipe);
     var request: Stream.ConnectRequest = undefined;
+    var connected = false;
     const Never = struct {
-        fn onConnected(_: Stream, _: Error!void) void {
+        fn onConnected(_: *bool, _: Stream, _: Error!void) void {
             unreachable; // a refused path runs no callback
         }
     };
-    try std.testing.expectError(error.InvalidArgument, client.connectPath(&request, long_path, Never.onConnected));
-    server.close(null);
-    client.close(null);
+    try std.testing.expectError(error.InvalidArgument, client.connectPath(&request, long_path, &connected, Never.onConnected));
+    server.close();
+    client.close();
     loop.run(.default);
     try loop.close();
 }
 
 test "a signal reaches its watcher by name" {
-    const State = struct {
-        var received: ?std.posix.SIG = null;
-        fn onSignal(signal: Signal, signum: std.posix.SIG) void {
-            received = signum;
+    const Watch = struct {
+        received: ?std.posix.SIG = null,
+
+        fn onSignal(self: *@This(), signal: Signal, signum: std.posix.SIG) void {
+            self.received = signum;
             signal.stop();
         }
     };
-    State.received = null;
+    var watch: Watch = .{};
     var loop_storage: Loop.Storage = undefined;
     const loop = try Loop.init(&loop_storage);
     var storage: Signal.Storage = undefined;
     const signal = try Signal.init(&storage, loop);
-    try signal.start(State.onSignal, .USR1);
+    try signal.start(.USR1, &watch, Watch.onSignal);
     try std.posix.raise(.USR1);
-    while (State.received == null) loop.run(.once);
-    try std.testing.expectEqual(std.posix.SIG.USR1, State.received.?);
-    signal.close(null);
+    while (watch.received == null) loop.run(.once);
+    try std.testing.expectEqual(std.posix.SIG.USR1, watch.received.?);
+    signal.close();
     loop.run(.default);
     try loop.close();
 }
 
-test "a timer fires once and the loop then ends" {
-    const State = struct {
-        var fired: usize = 0;
-        fn onTimer(_: Timer) void {
-            fired += 1;
+test "a timer fires once, and its owner hears when it is closed" {
+    const Count = struct {
+        fired: usize = 0,
+        closed: bool = false,
+
+        fn onTimer(self: *@This(), _: Timer) void {
+            self.fired += 1;
+        }
+
+        fn onClosed(self: *@This(), _: Timer) void {
+            self.closed = true;
         }
     };
-    State.fired = 0;
+    var count: Count = .{};
     var loop_storage: Loop.Storage = undefined;
     const loop = try Loop.init(&loop_storage);
     var storage: Timer.Storage = undefined;
     const timer = try Timer.init(&storage, loop);
-    timer.start(State.onTimer, 1, 0);
+    timer.start(1, 0, &count, Count.onTimer);
     loop.run(.default);
-    try std.testing.expectEqual(@as(usize, 1), State.fired);
-    timer.close(null);
+    try std.testing.expectEqual(@as(usize, 1), count.fired);
+    timer.closeThen(&count, Count.onClosed);
     loop.run(.default);
+    try std.testing.expect(count.closed);
     try loop.close();
 }

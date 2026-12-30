@@ -176,18 +176,18 @@ const App = struct {
         _ = C.expireHandoffs(&self.db, &self.boot_id, monotonicMs(null));
     }
 
-    fn onExpiry(timer: uv.Timer) void {
-        timer.getData(App).?.expire();
+    fn onExpiry(self: *App, _: uv.Timer) void {
+        self.expire();
     }
 
-    fn onSigterm(signal: uv.Signal, _: std.posix.SIG) void {
-        signal.getData(App).?.requestStop();
+    fn onSigterm(self: *App, _: uv.Signal, _: std.posix.SIG) void {
+        self.requestStop();
     }
 
     /// Watch stdin for EOF. A regular file or /dev/null reaches EOF at
     /// once, like the OCaml read loop.
     fn watchStdin(self: *App) void {
-        self.stdin.start(self.loop, App, self, requestStop) catch self.requestStop();
+        self.stdin.start(self.loop, self, requestStop) catch self.requestStop();
     }
 
     fn requestStop(self: *App) void {
@@ -197,12 +197,11 @@ const App = struct {
         self.stdin.stop();
         const server = self.server orelse return self.finish();
         // Bound the drain even if a peer holds a connection open.
-        self.drain.start(onDrainTimeout, 2_000, 0);
+        self.drain.start(2_000, 0, self, onDrainTimeout);
         server.stop(onServerDone);
     }
 
-    fn onDrainTimeout(timer: uv.Timer) void {
-        const self = timer.getData(App).?;
+    fn onDrainTimeout(self: *App, _: uv.Timer) void {
         if (self.server) |server| server.cancel(onServerDone);
     }
 
@@ -218,9 +217,9 @@ const App = struct {
 
     /// Close every handle; the loop then runs dry.
     fn finish(self: *App) void {
-        self.expiry.close(null);
-        self.drain.close(null);
-        self.sigterm.close(null);
+        self.expiry.close();
+        self.drain.close();
+        self.sigterm.close();
         self.stdin.close();
         self.listener.close(null);
         self.rt.close(null);
@@ -232,13 +231,10 @@ var current: ?*App = null;
 
 fn openHandles(app: *App) !void {
     app.expiry = try uv.Timer.init(&app.expiry_storage, app.loop);
-    errdefer app.expiry.close(null);
-    app.expiry.setData(app);
+    errdefer app.expiry.close();
     app.drain = try uv.Timer.init(&app.drain_storage, app.loop);
-    errdefer app.drain.close(null);
-    app.drain.setData(app);
+    errdefer app.drain.close();
     app.sigterm = try uv.Signal.init(&app.sigterm_storage, app.loop);
-    app.sigterm.setData(app);
 }
 
 fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
@@ -313,8 +309,8 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     listening = false;
 
     app.expire();
-    app.expiry.start(App.onExpiry, 1_000, 1_000);
-    app.sigterm.start(App.onSigterm, .TERM) catch |err| {
+    app.expiry.start(1_000, 1_000, app, App.onExpiry);
+    app.sigterm.start(.TERM, app, App.onSigterm) catch |err| {
         startupFailed("cannot install the SIGTERM handler", @errorName(err));
         app.finish();
         app.loop.run(.default);
