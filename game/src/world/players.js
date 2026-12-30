@@ -8,6 +8,7 @@ import { objectOf } from "../rules/objects.js";
 import { covers, subtract } from "../rules/resources.js";
 import { randomFrom } from "../rules/random.js";
 import { tell } from "./live.js";
+import { chart } from "./map.js";
 import { ownPlanet, planetNow, savePlanet } from "./planets.js";
 import { report } from "./reports.js";
 import { ACCOUNTS, PIRATES, PLANETS, PLAYERS, read, refuse, SETTINGS } from "./store.js";
@@ -117,6 +118,7 @@ export function register(tx, { name, hash, universe, now }) {
         dueAt: 0,
         createdAt: now,
     });
+    chart(tx, home, read(tx, PLANETS, home));
     report(tx, `${id}-welcome`, id, {
         kind: "welcome",
         title: `Welcome, commander ${player.name}`,

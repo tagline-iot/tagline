@@ -67,7 +67,7 @@ inBrowser("every page stays as it was loaded", async () => {
     assert.equal(pages.length, 10);
     // Everything that is on the page has to be there a while later, whether
     // the page came by a click or by its address.
-    const parts = `return [...document.querySelectorAll("#main h2, #main form, #menu > a, .hud, .log")]
+    const parts = `return [...document.querySelectorAll("#main h2, #main form, #menu > a, .hud, .log, .tabs")]
         .map((element) => element.tagName + " " + element.innerText.slice(0, 12))`;
     for (const page of pages) {
         await tab.click("#menu a", page);
@@ -90,9 +90,9 @@ inBrowser("a fleet is sent with the form, and the page follows it", async () => 
         units: { light_fighter: 100 },
         resources: { metal: 0, crystal: 0, deuterium: 90000 },
     });
-    await go(tab, "Galaxy", "System");
-    await tab.click(".actions a", "attack");
-    await shows(tab, "#fleet-form", "Launch");
+    await go(tab, "Fleet", "Launch");
+    await tab.type("[name=type]", "attack");
+    await tab.type("[name=to]", "1:1:13");
     await tab.type("[name='ship.light_fighter']", "60");
     await until(async () => /Flight \d+/.test(await tab.text("#estimate")), {
         what: "the estimate",
@@ -107,6 +107,134 @@ inBrowser("a fleet is sent with the form, and the page follows it", async () => 
     await shows(tab, "#main", "No fleets in the air", 40);
     assert.ok(await tab.text("#fleet-form"));
     await tab.close();
+});
+
+inBrowser("the map: planets to click, a window to act in, ships that fly", async () => {
+    const [vega, orion] = [await signUp("Vega"), await signUp("Orion")];
+    await world.server.patch("game_planets", vega.planet, {
+        units: { light_fighter: 100 },
+        resources: { metal: 0, crystal: 0, deuterium: 90000 },
+    });
+    const drawn = (tab, id) =>
+        until(() => tab.run(`return window.game.map?.probe?.planet("${id}") ?? null`), {
+            what: `${id} on the map`,
+        });
+    const flights = (tab) => tab.run("return game.map.probe.flights()");
+    const view = () => vega.run("return game.map.probe.view()");
+    const pointer = (events) =>
+        vega.run(`
+            const canvas = document.querySelector("#map canvas");
+            for (const [type, clientX, clientY] of ${JSON.stringify(events)})
+                canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1,
+                    button: type === "pointermove" ? -1 : 0, clientX, clientY }));`);
+    const press = ({ x, y }) =>
+        pointer([
+            ["pointerdown", x, y],
+            ["pointerup", x, y],
+        ]);
+    await go(vega, "Galaxy", "Galaxy 1");
+
+    // A planet opens a card beside it.
+    const home = await drawn(vega, orion.planet);
+    assert.deepEqual([home.title, home.kind], ["Homeworld", "other"]);
+    await press(home);
+    await shows(vega, "#place", "Orion");
+    assert.match(await vega.text("#place .actions"), /spy\s+attack\s+transport/);
+
+    // Dragged and zoomed. A drag chooses nothing, and new data leave the view alone.
+    const first = await view();
+    const { x, y } = home;
+    await pointer([
+        ["pointerdown", x, y],
+        ["pointermove", x - 80, y],
+        ["pointerup", x - 80, y],
+    ]);
+    await vega.click("[data-map=in]");
+    const moved = await view();
+    assert.ok(moved.x > first.x && moved.unit < first.unit, JSON.stringify([first, moved]));
+    await orion.type(".planet [name=name]", "New Rigel");
+    await orion.click(".planet button", "Rename");
+    await until(async () => (await drawn(vega, orion.planet)).title === "New Rigel", {
+        what: "the new name on the map",
+    });
+    await shows(vega, "#place", "New Rigel");
+    assert.deepEqual(await view(), moved);
+
+    // An action opens a window; a refusal is shown in it, and what was typed stays.
+    await go(orion, "Galaxy", "Galaxy 1");
+    await vega.front();
+    const address = await vega.run("return location.href");
+    const open = () => vega.run(`return document.querySelector("#modal").open`);
+    await vega.click("#place .actions a", "transport");
+    await shows(vega, "#modal", "Transport");
+    assert.equal(await open(), true);
+    await vega.type("#modal [name='ship.light_fighter']", "5");
+    await vega.type("#modal [name=percent]", "50");
+    await vega.type("#modal [name='cargo.metal']", "99999");
+    await vega.click("#modal .main");
+    await shows(vega, "#modal .problem", "does not fit");
+    assert.equal(
+        await vega.run(`return document.querySelector("[name='ship.light_fighter']").value`),
+        "5",
+    );
+    await vega.type("#modal [name='cargo.metal']", "0");
+    if (process.env.GAME_SHOTS) await vega.screenshot(`${process.env.GAME_SHOTS}/modal.png`);
+    await vega.click("#modal .main");
+    await shows(vega, "#toasts", "The fleet is on its way");
+    assert.equal(await open(), false);
+    assert.equal(await vega.run("return location.href"), address);
+
+    // The ship is on both maps, without a reload, and moves by itself.
+    const [mine] = await until(async () => {
+        const found = await flights(vega);
+        return found[0]?.text && found;
+    });
+    assert.deepEqual([mine.kind, mine.ship], ["mine", "light_fighter"]);
+    assert.match(mine.text, /^Transport \d+s$/);
+    await until(async () => (await flights(vega))[0]?.x !== mine.x, {
+        seconds: 3,
+        what: "it to move",
+    });
+    if (process.env.GAME_SHOTS) await vega.screenshot(`${process.env.GAME_SHOTS}/map.png`);
+    await orion.front();
+    const [theirs] = await until(async () => {
+        const found = await flights(orion);
+        return found[0]?.text && found;
+    });
+    assert.deepEqual([theirs.kind, theirs.ship], ["other", null]);
+    for (const tab of [vega, orion])
+        await until(async () => (await flights(tab)).length === 0, {
+            seconds: 40,
+            what: "an empty map",
+        });
+
+    await vega.front();
+    // The table is a tab of its own, and the map is there again afterwards.
+    await vega.click(".tabs a", "Table");
+    await shows(vega, "#main", "previous");
+    assert.equal(await vega.run(`return document.querySelector("#map")`), null);
+    await vega.click(".actions a", "attack");
+    await shows(vega, "#modal", "Attack");
+    await vega.click("#modal .close");
+    assert.equal(await open(), false);
+    await vega.click(".tabs a", "Map");
+    await until(() => vega.run(`return Boolean(document.querySelector("#map canvas"))`));
+    assert.deepEqual(await view(), moved);
+    await vega.click("[data-map=all]");
+    if (process.env.GAME_SHOTS) {
+        await Bun.sleep(800);
+        await vega.screenshot(`${process.env.GAME_SHOTS}/map-all.png`);
+    }
+
+    // A page from before a deployment loads the next page as a whole.
+    await vega.run(`document.querySelector("#app").setAttribute("hx-headers", '{"X-Game-Version":"old"}');
+        window.old = true;`);
+    await vega.click("#menu a", "Reports");
+    await until(() =>
+        vega.run(`return !window.old && location.pathname.endsWith("/reports")`).catch(() => false),
+    );
+    await vega.close();
+    await orion.close();
 });
 
 inBrowser("two commanders chat, and see each other come and go", async () => {
@@ -141,8 +269,6 @@ inBrowser("two commanders chat, and see each other come and go", async () => {
         await ann.screenshot(`${process.env.GAME_SHOTS}/chat-private.png`);
         await go(ann, "Chat", "Everyone");
         await ann.screenshot(`${process.env.GAME_SHOTS}/chat.png`);
-        await go(ann, "Galaxy", "System");
-        await ann.screenshot(`${process.env.GAME_SHOTS}/galaxy.png`);
         await go(ann, "Chat", "Everyone");
     }
 

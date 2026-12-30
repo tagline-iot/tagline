@@ -18,6 +18,10 @@ const ALARMS = new Set(["spied"]);
 
 export const ReportToast = ({ kind, title }) => Toast(ALARMS.has(kind) ? "alarm" : "report", title);
 
+/** An answer to htmx that puts `text` among the messages, wherever the rest goes. */
+export const Notice = (text) =>
+    html`<div hx-swap-oob="afterbegin:#toasts">${Toast("report", text)}</div>`;
+
 export const AttackToast = ({ ownerName, fromName, toName }) =>
     Toast(
         "alarm",

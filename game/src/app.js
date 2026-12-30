@@ -10,6 +10,7 @@
 // What a player may do is decided in world/, in one transaction per order; a
 // Refusal there becomes a message on the page here.
 import { transaction } from "tagline:data";
+import { html } from "tagline:html";
 import { HttpError, Router } from "tagline:http";
 import { csrf, htmx, render } from "tagline:htmx";
 import { secrets } from "tagline:secrets";
@@ -17,17 +18,22 @@ import { flightTime, fuelFor, parseCoordinate } from "./rules/fleet.js";
 import { SHIPS } from "./rules/objects.js";
 import { RESOURCES } from "./rules/resources.js";
 import { Main, PAGES, Shell, SignIn } from "./views/layout.js";
+import * as chartViews from "./views/chart.js";
 import * as chatViews from "./views/chat.js";
 import * as planetViews from "./views/planet.js";
 import * as spaceViews from "./views/space.js";
-import { AttackToast } from "./views/toasts.js";
+import { AttackToast, Notice } from "./views/toasts.js";
+import { versioned } from "./web/assets.js";
 import { checkPassword, hashPassword, session, signedIn, signIn, signOut } from "./web/auth.js";
 import {
     loadCommanders,
     loadConversations,
+    loadFlights,
     loadLog,
+    loadMap,
     loadMissions,
     loadPeer,
+    loadPlace,
     loadRanking,
     loadReports,
     loadSystem,
@@ -44,7 +50,7 @@ import { onlineNow } from "./world/presence.js";
 import { Refusal, universeOf } from "./world/store.js";
 
 const app = new Router();
-app.use(htmx(), csrf({ secret: () => secrets.require("game-csrf") }), session);
+app.use(htmx(), csrf({ secret: () => secrets.require("game-csrf") }), versioned, session);
 
 // --- Accounts --------------------------------------------------------------------
 
@@ -110,7 +116,13 @@ const CONTENT = {
         show: (req, view) =>
             spaceViews.FleetPage(req, { ...view, fleets: spaceViews.Fleets(req, view) }),
     },
-    galaxy: { load: loadSystem, show: spaceViews.GalaxyPage },
+    galaxy: {
+        load: async (view) => {
+            if (view.query.view === "table") return loadSystem(view);
+            return { ...(await loadMap(view)), ...(await loadFlights(view)) };
+        },
+        show: spaceViews.GalaxyPage,
+    },
     chat: { load: loadChat, show: chatViews.Chat },
     reports: {
         load: async (view) => ({ reports: await loadReports(view.player.id) }),
@@ -192,9 +204,13 @@ const PARTS = {
     },
     ranking: { load: loadPoints, show: spaceViews.RankingPanel },
     galaxy: { load: loadSystem, show: spaceViews.Galaxy },
+    map: { load: loadMap, show: chartViews.Planets },
+    flights: { load: loadFlights, show: chartViews.Flights },
+    place: { load: loadPlace, show: spaceViews.Place },
     log: { load: loadLog, show: chatViews.Log },
     conversations: { load: loadConversations, show: chatViews.Conversations },
     commanders: { load: loadCommanders, show: chatViews.Commanders },
+    launch: { show: spaceViews.Launch },
     unread: { show: chatViews.Unread },
 };
 
@@ -215,6 +231,14 @@ app.get("/p/:planet/:page", (req, res) => {
 
 // --- Orders --------------------------------------------------------------------
 
+/** Who orders, where and when. */
+function orderOf(tx, req) {
+    const now = Date.now();
+    const player = playerNow(tx, req.playerId, now);
+    if (!player) throw new HttpError(401, "sign in again");
+    return { planetId: req.params.planet, player, universe: universeOf(tx), now };
+}
+
 /**
  * A route that gives one order. `give(tx, order, req)` runs in a transaction
  * and may return a message; a Refusal it throws undoes everything and is
@@ -224,13 +248,7 @@ function order(path, page, give) {
     app.post(`/p/:planet/${path}`, async (req, res) => {
         const back = typeof page === "function" ? page(req) : page;
         try {
-            const notice = transaction((tx) => {
-                const now = Date.now();
-                const player = playerNow(tx, req.playerId, now);
-                if (!player) throw new HttpError(401, "sign in again");
-                const { planet } = req.params;
-                return give(tx, { planetId: planet, player, universe: universeOf(tx), now }, req);
-            });
+            const notice = transaction((tx) => give(tx, orderOf(tx, req), req));
             return await showPage(req, res, back, { notice });
         } catch (error) {
             if (!(error instanceof Refusal)) throw error;
@@ -261,11 +279,28 @@ order("recall", "fleet", (tx, to, req) => {
     return "The fleet turns around.";
 });
 
-order("fleet", "fleet", (tx, to, req) => {
+function launch(tx, to, req) {
     const { mission } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
     if (mission.type === "attack" || mission.type === "conquer")
         tell(tx, mission.targetOwnerId, "toast", String(AttackToast(mission)));
     return `The fleet is on its way to ${mission.toName}.`;
+}
+
+order("fleet", "fleet", launch);
+
+/**
+ * The same from the window over a page. The page stays as it is: the answer
+ * empties the window, which closes it, or says there what is wrong.
+ */
+app.post("/p/:planet/launch", (req, res) => {
+    try {
+        return Notice(transaction((tx) => launch(tx, orderOf(tx, req), req)));
+    } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        res.status(422);
+        res.hx.retarget("#modal .problem").reswap("innerHTML");
+        return html`${error.message}`;
+    }
 });
 
 /** The fleet form's fields: "ship.<id>" and "cargo.<resource>" hold counts. */

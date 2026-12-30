@@ -26,10 +26,11 @@ import { objectOf, SHIPS } from "../rules/objects.js";
 import { add, covers, fill, resources, subtract, total } from "../rules/resources.js";
 import { openBattle } from "./battles.js";
 import { tell } from "./live.js";
+import { chart } from "./map.js";
 import { ownPlanet, placeOf, planetNow, savePlanet } from "./planets.js";
 import { foundPlanet, playerNow, updatePlayer } from "./players.js";
 import { report } from "./reports.js";
-import { DEBRIS, MISSIONS, PIRATES, PLAYERS, read, refuse } from "./store.js";
+import { DEBRIS, MISSIONS, PIRATES, PLANETS, PLAYERS, read, refuse } from "./store.js";
 
 export const MISSION_TYPES = {
     attack: "Attack",
@@ -351,6 +352,7 @@ const ARRIVALS = {
             now: at,
         });
         updatePlayer(tx, player.id, { planets: [...player.planets, id] });
+        chart(tx, id, read(tx, PLANETS, id));
         tellBoth(arrival, `A colony was founded at ${mission.toName}`, { planetId: id });
         // The colony ship becomes the colony; its escort flies home.
         const units = without(mission.units, { colony_ship: 1 });

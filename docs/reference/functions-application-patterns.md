@@ -50,7 +50,7 @@ reference pages linked from each section hold the complete API.
 | Document trigger | A message for each new report | [src/tasks/notify.js](../../game/src/tasks/notify.js) |
 | Stream trigger, `streamSubscribers` | Who is online | [src/world/presence.js](../../game/src/world/presence.js), [src/tasks/presence.js](../../game/src/tasks/presence.js) |
 | Streams (SSE) | Attack alarms, finished work, battle rounds | [src/world/live.js](../../game/src/world/live.js), [src/views/parts.js](../../game/src/views/parts.js) |
-| Tenant assets | Style sheet, sprites, fonts, one script | [assets/](../../game/assets/game.js) |
+| Tenant assets | Style sheet, sprites, fonts, scripts | [assets/](../../game/assets/game.js) |
 
 The code has layers, and each imports only the ones above it:
 
@@ -223,6 +223,64 @@ Such a step is harmless when it runs late or twice.
 
 In the browser, a small script counts numbers on from `data-` attributes the
 server wrote. The server is asked again only when something happened.
+
+### A picture that moves
+
+The map of the galaxy page is drawn with PixiJS
+([assets/map.js](../../game/assets/map.js)) and shows ships in flight without
+asking the server again. The same works for vehicles, or for gateways and
+their devices on a floor plan:
+
+- **Live parts can carry data.** The page holds two parts with JSON instead of
+  HTML ([views/chart.js](../../game/src/views/chart.js)). htmx replaces them
+  like any other, and the script draws again on `htmx:afterSwap`. Write JSON
+  into a `<script type="application/json">`, with every `<` as `\u003c`.
+- **The server sends when, not where.** A flight carries both ends of its way,
+  its time of arrival and how long it takes. The script puts the ship there
+  in every frame. An event is needed only when the plan changes.
+- **One part per audience.** Planets follow the `world` channel, fleets the
+  player's own. A fleet that starts does not load a thousand planets again.
+- **What the user chose stays in the script.** Zoom and position live there,
+  and survive every swap.
+- **Share the rules.** The script imports
+  [rules/chart.js](../../game/src/rules/chart.js), the same file as the
+  server; `deploy.sh` uploads it with the assets.
+- **Load large libraries when needed.** PixiJS has 900 KB. It comes with a
+  dynamic `import()` when the map is opened first.
+
+### Act without leaving the page
+
+A mission opens the fleet form in a `<dialog>` that lies outside `#main`
+(`Launch` in [views/space.js](../../game/src/views/space.js)). The answer to
+an order that went through holds only a message, swapped out of band. That
+leaves the window empty, and the script closes it. A refusal is answered with
+422 and `HX-Retarget` to a line in the window, so what was typed stays. The
+link's `href` still leads to the fleet page, for a new tab.
+
+### New versions of scripts and styles
+
+Assets are cached for five minutes, and htmx changes pages without loading
+styles and scripts again. After a deployment a page can show new HTML with old
+styles. [web/assets.js](../../game/src/web/assets.js) prevents both:
+
+- `deploy.sh` writes a hash of all assets to a settings document, and every
+  address ends in `?v=<hash>`.
+- The page sends the hash it was made with in a header (`hx-headers`). If it
+  is not the present one, the next page is loaded as a whole.
+
+### Show many documents at once
+
+A page over all planets must not read all planets: with 1,000 of them that
+took more than the 100 ms of CPU a function has by default. Two things
+helped, and the page now takes about 15 ms:
+
+- **A summary written with the original.** [world/map.js](../../game/src/world/map.js)
+  keeps what the map shows, in blocks of 50 systems, because a document holds
+  at most 256 KiB. It is written in the transaction that founds, renames or
+  conquers a planet. Deploying rebuilds it, which also fills it the first time.
+- **Data instead of markup.** `html` checks the place of every value it is
+  given, too much for a thousand equal rows. Send them as JSON, or build
+  strings, `escape` what users wrote, and pass them to `raw`.
 
 ## Workflows
 

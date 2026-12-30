@@ -68,3 +68,10 @@ Press Start 2P and VT323
 
 The fonts in game/assets/fonts/, unchanged, under the SIL Open Font License
 1.1. The license texts are beside them: PressStart2P-OFL.txt, VT323-OFL.txt.
+
+------------------------------------------------------------------------------
+PixiJS 8.24.0
+
+game/assets/pixi-8.24.0.min.mjs, the published file without its reference to a
+source map, under the MIT license. The license text is beside it:
+pixi-LICENSE.txt.

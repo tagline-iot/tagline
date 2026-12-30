@@ -110,14 +110,53 @@ var game = window.game ?? {
     },
 };
 
+// The map of the galaxy page is a script of its own, loaded with PixiJS when
+// it is needed first.
+game.showMap ??= async () => {
+    const place = document.querySelector("#map");
+    if (!place) return;
+    try {
+        game.map = await import(place.dataset.script);
+        await game.map.show();
+    } catch (error) {
+        console.error(error);
+        const text = "The map cannot be drawn: it needs WebGL. The table shows the same planets.";
+        place.querySelector(".loading")?.replaceChildren(text);
+    }
+};
+
 document.addEventListener("DOMContentLoaded", () => {
     const { now } = document.querySelector("#app")?.dataset ?? {};
     if (now) game.skew = Number(now) - Date.now();
     game.tick();
+    game.showMap();
     setInterval(game.tick, 500);
 });
 document.addEventListener("htmx:sseOpen", () => clearTimeout(game.reload));
 document.addEventListener("htmx:sseBeforeMessage", game.seen);
+// The window over the page: open while there is something in it.
+game.showModal ??= () => {
+    const modal = document.querySelector("#modal");
+    if (!modal) return;
+    // Closed with Escape as well.
+    modal.onclose ??= () => modal.replaceChildren();
+    const full = modal.childElementCount > 0;
+    if (full && !modal.open) modal.showModal();
+    if (!full && modal.open) modal.close();
+};
+
+document.addEventListener("htmx:afterSwap", () => {
+    game.showModal();
+    game.showMap();
+});
+document.addEventListener("click", ({ target }) => {
+    // A click beside the window hits the dialog itself.
+    const what = target.id === "modal" ? "#modal" : target.closest?.("[data-close]")?.dataset.close;
+    if (!what) return;
+    document.querySelector(what).replaceChildren();
+    game.showModal();
+    game.showMap();
+});
 document.addEventListener("htmx:responseError", game.refused);
 document.addEventListener("htmx:sendError", game.refused);
 // The menu marks its page itself after a click on browser back or forward.

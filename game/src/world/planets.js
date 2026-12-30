@@ -9,6 +9,7 @@ import { advance, dueAt, QUEUE_LIMIT, startNext, usedFields, yardFinish } from "
 import { add, covers, scale, subtract } from "../rules/resources.js";
 import { playerNow } from "./players.js";
 import { tell } from "./live.js";
+import { chart } from "./map.js";
 import { report } from "./reports.js";
 import { PLANETS, read, refuse } from "./store.js";
 
@@ -146,7 +147,9 @@ export function renamePlanet(tx, { planetId, player, name, universe, now }) {
     if (!/^[\p{L}\p{N}][\p{L}\p{N} _.-]{1,23}$/u.test(title))
         refuse("A name has 2 to 24 letters, digits, spaces, dots or dashes.");
     const current = ownPlanet(tx, planetId, player.id, universe, now);
-    savePlanet(tx, planetId, { ...current.planet, name: title }, current.events);
+    const planet = { ...current.planet, name: title };
+    savePlanet(tx, planetId, planet, current.events);
+    chart(tx, planetId, planet);
 }
 
 /** What a queue needs next: when its first item is done, or null when it is empty. */

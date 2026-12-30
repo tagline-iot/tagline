@@ -1,17 +1,29 @@
 // Fills the universe with pirates. deploy.sh calls it with the admin login;
-// calling it again adds only what is missing.
+// calling it again adds only what is missing. It also draws the map anew.
 //
 //   { "systems": 20 }   systems 1 to 20 of galaxy 1 get a pirate planet each
-import { transaction } from "tagline:data";
+import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { planetId } from "../rules/fleet.js";
 import { between, randomFrom } from "../rules/random.js";
 import { foundPlanet } from "../world/players.js";
+import { rebuildMap } from "../world/map.js";
 import { PIRATES, PLANETS, PLAYERS, read } from "../world/store.js";
 
 const PLACES = [3, 7, 11, 12, 13];
 
-export function handler({ systems = 20 } = {}) {
+async function everyPlanet() {
+    const docs = [];
+    let cursor;
+    do {
+        const page = await db.query(PLANETS, { limit: 200, cursor });
+        docs.push(...page.docs);
+        cursor = page.cursor;
+    } while (cursor);
+    return docs;
+}
+
+export async function handler({ systems = 20 } = {}) {
     if (!Number.isInteger(systems) || systems < 0 || systems > 100)
         return { statusCode: 400, body: { error: "systems is 0 to 100" } };
     const now = Date.now();
@@ -59,6 +71,10 @@ export function handler({ systems = 20 } = {}) {
         }
         return count;
     });
+    // Read in several steps, so in a transaction of its own; a planet founded
+    // in between is missed until the next deployment, and only on the map.
+    const planets = await everyPlanet();
+    transaction((tx) => rebuildMap(tx, planets));
     log.info(`founded ${founded} pirate planets`);
     return { statusCode: 200, body: { founded } };
 }

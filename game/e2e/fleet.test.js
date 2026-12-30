@@ -73,6 +73,8 @@ test("transport, spying, recycling, colonies and recall", async () => {
     assert.equal(await world.server.document("game_debris", lea.planet), null);
     assert.deepEqual((await playerOf(kit)).planets, [kit.planet, empty]);
     assert.equal((await world.server.document("game_planets", empty)).ownerId, "kit");
+    const map = await world.server.document("game_map", `${galaxy}-0`);
+    assert.deepEqual([map.planets[empty].name, map.planets[empty].ownerId], ["Colony", "kit"]);
     assert.deepEqual((await planetOf(kit)).units, {
         small_cargo: 10,
         espionage_probe: 9,

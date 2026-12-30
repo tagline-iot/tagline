@@ -3,12 +3,14 @@ import { db, transaction } from "tagline:data";
 import { HttpError } from "tagline:http";
 import { parseCoordinate, planetId } from "../rules/fleet.js";
 import { conversationsOf, markRead, roomOf, unreadOf } from "../world/chat.js";
+import { MAP_IDS } from "../world/map.js";
 import { planetNow } from "../world/planets.js";
 import { playerNow } from "../world/players.js";
 import { onlineNow } from "../world/presence.js";
 import {
     BATTLES,
     DEBRIS,
+    MAP,
     MESSAGES,
     MISSIONS,
     PIRATES,
@@ -56,24 +58,50 @@ export async function loadMissions(playerId) {
     return [...own.docs, ...coming].sort((a, b) => a.data.dueAt - b.data.dueAt);
 }
 
+/** The system the galaxy page is about; an address that names none means the planet's own. */
+function systemOf({ id, query }) {
+    const { galaxy, system } =
+        parseCoordinate(`${query.galaxy}-${query.system}-1`) ?? parseCoordinate(id);
+    return { galaxy, system };
+}
+
 export async function loadSystem(view) {
-    const { query } = view;
-    const here = parseCoordinate(view.id);
-    // An address that names no system shows the planet's own.
-    const wanted = parseCoordinate(`${query.galaxy}-${query.system}-1`) ?? here;
-    const { galaxy, system } = wanted;
-    const ids = everyPosition(galaxy, system).map(planetId);
+    const { galaxy, system } = systemOf(view);
+    const places = await loadPlaces(everyPosition(galaxy, system));
+    return { galaxy, system, places, online: onlineNow() };
+}
+
+async function loadPlaces(coordinates) {
+    const ids = coordinates.map(planetId);
     const [planets, fields] = await Promise.all([
         db.getMany(PLANETS, ids),
         db.getMany(DEBRIS, ids),
     ]);
-    const places = everyPosition(galaxy, system).map((coordinate, index) => ({
+    return coordinates.map((coordinate, index) => ({
         coordinate,
         planet: planets[index]?.data ?? null,
         debris: fields[index]?.data ?? null,
     }));
-    return { galaxy, system, places, online: onlineNow() };
 }
+
+export async function loadPlace({ query }) {
+    const coordinate = parseCoordinate(query.at);
+    if (!coordinate) throw new HttpError(404, "no such place");
+    const [place] = await loadPlaces([coordinate]);
+    return { place, online: onlineNow() };
+}
+
+/** Every planet there is, with what the map shows of it. */
+export async function loadMap(view) {
+    const blocks = await db.getMany(MAP, MAP_IDS);
+    const planets = Object.assign({}, ...blocks.map((block) => block?.data.planets));
+    return { ...systemOf(view), planets };
+}
+
+export const loadFlights = async (view) => ({
+    ...systemOf(view),
+    missions: await loadMissions(view.player.id),
+});
 
 export async function loadReports(playerId) {
     const { docs } = await db.query(REPORTS, {

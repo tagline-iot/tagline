@@ -10,6 +10,7 @@
 //   database has;
 // - on the `world` channel, "chat" and "status-<player id>" carry HTML too:
 //   everyone sees the same, and hundreds of pages need not ask for it.
+//   "map" carries nothing: a planet was founded, renamed or conquered.
 import { publish } from "tagline:events";
 import { PIRATES } from "./store.js";
 

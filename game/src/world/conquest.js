@@ -5,6 +5,7 @@ import { loyaltyAt, NEW_LOYALTY, shaken } from "../rules/loyalty.js";
 import { randomFrom } from "../rules/random.js";
 import { add } from "../rules/resources.js";
 import { tell } from "./live.js";
+import { chart } from "./map.js";
 import { join, without } from "./missions.js";
 import { playerNow, updatePlayer } from "./players.js";
 import { MISSIONS, PIRATES, PLAYERS, read } from "./store.js";
@@ -52,7 +53,7 @@ export function handOver(tx, { mission, planet, survivors, now }) {
     tell(tx, winner.id, "fleet");
     tell(tx, loser, "fleet");
 
-    return {
+    const taken = {
         ...planet,
         ownerId: winner.id,
         ownerName: winner.name,
@@ -64,4 +65,6 @@ export function handOver(tx, { mission, planet, survivors, now }) {
         runs: {},
         garrison: null,
     };
+    chart(tx, id, taken);
+    return taken;
 }

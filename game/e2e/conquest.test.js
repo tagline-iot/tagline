@@ -47,7 +47,11 @@ test("waves with governors conquer a colony; its owner's fleets go home", async 
     assert.match(await refusal("conquer", bo.planet, { governor_ship: 1 }), /homeworld/);
     assert.match(await refusal("conquer", outpost, { cruiser: 1 }), /Send a governor/);
     assert.match(
-        (await ada.get(`/p/${ada.planet}/galaxy?system=${outpost.split("-")[1]}&galaxy=1`)).text,
+        (
+            await ada.get(
+                `/p/${ada.planet}/galaxy?system=${outpost.split("-")[1]}&galaxy=1&view=table`,
+            )
+        ).text,
         /type=conquer/,
     );
 
@@ -75,6 +79,9 @@ test("waves with governors conquer a colony; its owner's fleets go home", async 
     assert.ok(taken.units.cruiser > 0, "the last wave stays");
     assert.deepEqual((await playerOf(ada)).planets, [ada.planet, outpost]);
     assert.deepEqual((await playerOf(bo)).planets, [bo.planet]);
+
+    const map = await world.server.document("game_map", `${outpost[0]}-0`);
+    assert.equal(map.planets[outpost].ownerId, "ada");
 
     // At least four battles, each starting from where the last one ended.
     const battles = (await world.server.all("game_battles"))

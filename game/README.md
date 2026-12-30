@@ -42,6 +42,23 @@ private window, find the first one under Galaxy, and attack.
 
 Running it again deploys what changed and keeps the world.
 
+## The map
+
+The galaxy page has two tabs. **Map** shows every planet of all three
+galaxies, **Table** one system. Each galaxy is a spiral with system 1 at its
+centre.
+
+- Drag to move, turn the wheel or pinch to zoom, or use the buttons. With the
+  map in focus, the arrow keys, + and - do the same.
+- Click a planet for its card. Click a star to go to its system: its table
+  opens beside it, and its free places can be clicked, too.
+- Spy, attack and the other missions open the fleet form in a window, so you
+  stay where you are.
+- Ships fly over the map as they move: your fleets, and those on their way to
+  you. Fleets of others are not shown; that is what spying is for.
+
+The map needs WebGL, which every current browser has. The table does not.
+
 ## Conquer a planet
 
 Winning an attack brings loot. To take the planet itself, wear down its
@@ -83,7 +100,7 @@ src/web/       sessions, and loading what pages show
 src/tasks/     workflow steps, jobs and the trigger
 src/app.js     the router
 workflows/     queue, mission, return and absence
-assets/        style sheet, sprites, fonts, and one small script
+assets/        style sheet, sprites, fonts, two scripts (game.js, map.js), PixiJS
 tools/         sprites.js draws the sprites from text (bun run sprites)
 ```
 
@@ -93,4 +110,7 @@ The rules follow [OGameX](https://github.com/lanedirt/OGameX) (MIT, see
 [LICENSE.ogamex](LICENSE.ogamex)): its objects, prices, formulas and combat,
 written anew in JavaScript. Names, texts and pictures are this project's own;
 nothing here comes from OGame or GameForge. The fonts are Press Start 2P and
-VT323, under the SIL Open Font License.
+VT323, under the SIL Open Font License. The map is drawn with
+[PixiJS](https://pixijs.com) 8.24.0 (MIT, see
+[assets/pixi-LICENSE.txt](assets/pixi-LICENSE.txt)), unchanged but for the
+reference to its source map.

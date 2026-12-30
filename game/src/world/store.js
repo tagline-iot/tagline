@@ -4,6 +4,7 @@
 //   game_accounts/<player id>    { hash }: the password, apart from the player
 //   game_players/<player id>     research, fleets in the air, home planet
 //   game_planets/1-42-8          one per occupied coordinate, so an id is a place
+//   game_map/<galaxy>-<block>    what the map shows of each planet
 //   game_missions/<uuid>         one per fleet in the air, deleted when it lands
 //   game_battles/<mission id>    the state and rounds of a battle
 //   game_debris/1-42-8           what battles left in orbit
@@ -19,6 +20,7 @@ export const SETTINGS = "game_settings";
 export const ACCOUNTS = "game_accounts";
 export const PLAYERS = "game_players";
 export const PLANETS = "game_planets";
+export const MAP = "game_map";
 export const MISSIONS = "game_missions";
 export const BATTLES = "game_battles";
 export const DEBRIS = "game_debris";

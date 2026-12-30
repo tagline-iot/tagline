@@ -1,0 +1,84 @@
+// The map of the galaxy page. assets/map.js draws it with PixiJS; the page
+// gives it data, in two live parts. The planets change rarely and concern
+// everyone, so they follow the `world` channel; the fleets are the player's
+// own and those flying to them, and follow the player's.
+import { html, raw } from "tagline:html";
+import { placeAt } from "../rules/chart.js";
+import { GALAXIES, parseCoordinate, SYSTEMS } from "../rules/fleet.js";
+import { objectOf } from "../rules/objects.js";
+import { MISSION_TYPES } from "../world/missions.js";
+import { PIRATES } from "../world/store.js";
+import { Live } from "./parts.js";
+
+const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
+
+/** JSON for the script. A `<` in a name must not end the element. */
+const Data = (name, value) =>
+    html`<script type="application/json" data-of="${name}">
+        ${raw(JSON.stringify(value).replaceAll("<", "\\u003c"))}
+    </script>`;
+
+export const Toolbar = (view) => {
+    const go = (target, label, title) =>
+        html`<button type="button" class="small" data-map="${target}" title="${title}">
+            ${label}
+        </button>`;
+    return html`<p class="toolbar">
+        ${go("in", "+", "Closer")} ${go("out", "−", "Further away")}
+        ${go("here", "Here", `System ${view.galaxy}:${view.system}`)}
+        ${go("all", "All", "Every galaxy")}
+        ${Array.from({ length: GALAXIES }, (_, index) =>
+            go(index + 1, `Galaxy ${index + 1}`, `The whole of galaxy ${index + 1}`),
+        )}
+        <span class="key mine">yours</span> <span class="key other">commanders</span>
+        <span class="key pirates">pirates</span>
+    </p>`;
+};
+
+/** Every planet, as [id, name, whose, look]. */
+export function Planets(req, view) {
+    const { planets, player } = view;
+    const kind = (ownerId) =>
+        ownerId === player.id ? "mine" : ownerId === PIRATES ? "pirates" : "other";
+    const list = Object.entries(planets).map(([id, { name, ownerId, look }]) => [
+        id,
+        name,
+        kind(ownerId),
+        look,
+    ]);
+    return Live(
+        at(req, view, "parts/map"),
+        ["map"],
+        Data("planets", { galaxies: GALAXIES, systems: SYSTEMS, planets: list }),
+        { spreadMs: 2000 },
+    );
+}
+
+const largest = (units) =>
+    Object.keys(units).reduce((a, b) => (objectOf(b).structure > objectOf(a).structure ? b : a));
+
+/**
+ * The fleets. They say when they arrive and how long they fly, not where they
+ * are: the script works that out for every frame.
+ */
+export function Flights(req, view) {
+    const { missions, player } = view;
+    const list = missions.map(({ data: mission }) => {
+        const { type, status, flightMs, arrivesAt, returnsAt, units } = mission;
+        const mine = mission.ownerId === player.id;
+        const back = status === "returning";
+        return {
+            title: `${MISSION_TYPES[type]}${back ? ", home in" : ""}`,
+            kind: mine ? "mine" : type === "transport" ? "other" : "hostile",
+            // What others send is not known until it arrives.
+            ship: mine ? largest(units) : null,
+            from: placeAt(parseCoordinate(mission.from)),
+            to: placeAt(parseCoordinate(mission.to)),
+            end: back ? returnsAt : arrivesAt,
+            takes: flightMs,
+            back,
+            fighting: status === "fighting",
+        };
+    });
+    return Live(at(req, view, "parts/flights"), ["fleet"], Data("flights", list));
+}

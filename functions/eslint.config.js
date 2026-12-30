@@ -3,7 +3,7 @@ import globals from "globals";
 
 export default [
     {
-        ignores: ["zig-out/**", "zig-cache/**", "node_modules/**"],
+        ignores: ["zig-out/**", "zig-cache/**", "node_modules/**", "**/*.min.mjs"],
     },
     js.configs.recommended,
     {

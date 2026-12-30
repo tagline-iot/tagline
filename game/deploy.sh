@@ -62,10 +62,16 @@ done
 
 step "Assets"
 "$fn" asset put "$tenant" "$here/assets" --prefix game | tail -1
+# The map calculates with the same rules in the browser.
+"$fn" asset put "$tenant" "$here/src/rules/chart.js" --prefix game/rules | tail -1
+# Goes into the address of every file, so that browsers load what changed.
+version=$(cd "$here" && find assets src/rules/chart.js -type f -print0 | LC_ALL=C sort -z |
+    xargs -0 sha256sum | sha256sum | cut -c1-12)
+api -X PUT "$TAGLINE_URL/api/data/$tenant/game_settings/assets" -o /dev/null -d "{\"version\": \"$version\"}"
 
 world=(--documents game_players=rw --documents game_planets=rw
     --documents game_missions=rw --documents game_battles=rw --documents game_debris=rw
-    --documents game_reports=rw --publish 'stream:player-*')
+    --documents game_reports=rw --documents game_map=rw --publish 'stream:player-*')
 
 # task <name> <file> [options]: a function only the workflows run.
 task() {
@@ -81,10 +87,10 @@ here_now=(--documents game_players=r --documents game_presence=rw
 
 step "Workflow tasks"
 task game-queue-advance queue-advance --description "Finishes buildings, units and research"
-task game-mission-arrive mission-arrive --description "A fleet reaches its target"
+task game-mission-arrive mission-arrive --publish stream:world --description "A fleet reaches its target"
 task game-battle-round battle-round --cpu-ms 5000 --timeout-ms 10000 --memory-mb 64 \
     --description "Fights one round of a battle"
-task game-battle-settle battle-settle --cpu-ms 1000 --memory-mb 64 \
+task game-battle-settle battle-settle --publish stream:world --cpu-ms 1000 --memory-mb 64 \
     --description "Loot, debris, repairs and the way home"
 task game-battle-report battle-report --memory-mb 32 --description "Reports a battle to one side"
 task game-mission-land mission-land --description "A fleet is home again"
@@ -103,7 +109,7 @@ quiet "$fn" deploy "$tenant" game "$here/src/app.js" --request --public "${world
     --documents game_accounts=rw --documents game_settings=rw --documents game_rankings=r \
     --documents game_messages=rw --documents game_chats=rw --documents game_presence=r \
     --publish stream:world --secret game-session-key --secret game-csrf \
-    --memory-mb 32 --concurrency 16 --description "Star Settlers: the web app"
+    --cpu-ms 300 --memory-mb 32 --concurrency 16 --description "Star Settlers: the web app"
 quiet "$fn" deploy "$tenant" game-notify "$here/src/tasks/notify.js" --on game_reports:create \
     --publish 'stream:player-*' --description "Tells players about new reports"
 quiet "$fn" deploy "$tenant" game-presence "$here/src/tasks/presence.js" \
@@ -119,6 +125,7 @@ quiet "$fn" worker deploy "$tenant" game-leaderboard "$here/src/tasks/leaderboar
     --memory-mb 128 --description "Counts points and writes the ranking"
 quiet "$fn" deploy "$tenant" game-seed "$here/src/tasks/seed.js" --http --cpu-ms 2000 \
     --documents game_players=rw --documents game_planets=rw --documents game_settings=rw \
+    --documents game_map=rw --memory-mb 64 \
     --description "Founds the pirates' planets"
 
 step "Pirates"

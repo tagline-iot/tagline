@@ -75,7 +75,7 @@ export const Shell = (req, view, main) => {
         html`<div
             id="app"
             data-now="${view.now}"
-            ${hx({ ext: "sse", sseConnect: `/stream/${req.context.tenant}/${channel}?replay=0&token=${token}` })}
+            ${hx({ headers: { "X-Game-Version": req.assetVersion }, ext: "sse", sseConnect: `/stream/${req.context.tenant}/${channel}?replay=0&token=${token}` })}
         >
             <header>
                 <strong class="logo">STAR SETTLERS</strong>
@@ -85,6 +85,7 @@ export const Shell = (req, view, main) => {
             </header>
             <ol id="toasts" ${hx({ sseSwap: "toast", swap: "afterbegin" })}></ol>
             <main id="main">${main}</main>
+            <dialog id="modal" class="panel"></dialog>
         </div>`,
         {
             bodyAttributes: {

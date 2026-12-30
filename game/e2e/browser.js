@@ -114,6 +114,11 @@ export class Tab {
         return this.browser.send("browsingContext.navigate", { context, url, wait: "complete" });
     }
 
+    /** Brings the tab to the front: browsers do not animate the others. */
+    front() {
+        return this.browser.send("browsingContext.activate", { context: this.context });
+    }
+
     close() {
         return this.browser.send("browsingContext.close", { context: this.context });
     }

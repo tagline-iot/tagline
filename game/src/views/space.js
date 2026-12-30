@@ -1,10 +1,18 @@
 // The pages beyond one planet: fleets, galaxy, reports and ranking.
 import { html, hx } from "tagline:html";
-import { cargoSpace, POSITIONS, showCoordinate, slowest, SYSTEMS } from "../rules/fleet.js";
+import {
+    cargoSpace,
+    planetId,
+    POSITIONS,
+    showCoordinate,
+    slowest,
+    SYSTEMS,
+} from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
 import { RESOURCES } from "../rules/resources.js";
 import { fleetSlots, MISSION_TYPES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
+import { Flights, Planets, Toolbar } from "./chart.js";
 import { PageLink } from "./layout.js";
 import {
     Action,
@@ -64,13 +72,15 @@ export function Fleets(req, view) {
     );
 }
 
-export function FleetPage(req, view) {
+/** The fleet form, filled in from the query. `path` and `target` are where it goes. */
+function FleetForm(req, view, path, target) {
     const { planet, query } = view;
     const ships = Object.entries(planet.units).filter(([id]) => objectOf(id).kind === "ship");
-    const form = html`<form
+    if (ships.length === 0) return html`<p class="quiet">There are no ships on this planet.</p>`;
+    return html`<form
         class="fleet"
         id="fleet-form"
-        ${hx({ post: at(req, view, "fleet"), target: "#main" })}
+        ${hx({ post: at(req, view, path), target, swap: "innerHTML" })}
     >
         <fieldset>
             <legend>Ships</legend>
@@ -130,11 +140,21 @@ export function FleetPage(req, view) {
         ></div>
         <button class="main">Launch</button>
     </form>`;
-    return html`${view.fleets}
-    ${Panel(
-        "Launch a fleet",
-        ships.length > 0 ? form : html`<p class="quiet">There are no ships on this planet.</p>`,
-    )}`;
+}
+
+export const FleetPage = (req, view) =>
+    html`${view.fleets} ${Panel("Launch a fleet", FleetForm(req, view, "fleet", "#main"))}`;
+
+/** The same form in the window over the page (Shell, views/layout.js). */
+export function Launch(req, view) {
+    const { planet, query } = view;
+    return html`<h2>
+            ${MISSION_TYPES[query.type] ?? "Launch a fleet"} ${query.to}
+            <small>from ${planet.name} [${showCoordinate(planet)}]</small>
+            ${Close("#modal")}
+        </h2>
+        <p class="problem alarm" role="alert"></p>
+        ${FleetForm(req, view, "launch", "#modal")}`;
 }
 
 export const Estimate = ({ units, research, fuel, flightMs }) =>
@@ -145,44 +165,64 @@ export const Estimate = ({ units, research, fuel, flightMs }) =>
 
 // --- Galaxy --------------------------------------------------------------------
 
+/** assets/game.js empties the element that `what` names. */
+const Close = (what) =>
+    html`<button type="button" class="small close" data-close="${what}" title="Close">×</button>`;
+
+/** What can be done with a place: each opens the fleet form, filled in. */
+function Missions(req, view, { coordinate, planet, debris }) {
+    const mine = planet?.ownerId === view.player.id;
+    // Opens in the window over this page; without a script, the fleet page.
+    const send = (type) => {
+        const query = `type=${type}&to=${showCoordinate(coordinate)}`;
+        const window = { get: at(req, view, `parts/launch?${query}`), target: "#modal" };
+        return html`<a
+            href="${at(req, view, `fleet?${query}`)}"
+            ${hx({ ...window, swap: "innerHTML", pushUrl: false })}
+            >${type}</a
+        >`;
+    };
+    return html`${!planet && send("colonize")}
+    ${planet && !mine && html`${send("spy")} ${send("attack")}`}
+    ${planet && !mine && !planet.home && send("conquer")} ${planet && send("transport")}
+    ${debris && send("recycle")}`;
+}
+
+const Owner = (req, view, { ownerId, ownerName }) =>
+    ownerId === PIRATES || ownerId === view.player.id
+        ? ownerName
+        : html`${Status(view, ownerId)}
+          ${PageLink(at(req, view, `chat?with=${ownerId}`), ownerName)}`;
+
+const galaxyUrl = (req, view, kind, { galaxy, system }) =>
+    at(req, view, `galaxy?view=${kind}&galaxy=${galaxy}&system=${system}`);
+
+/** The table of one system: a page of its own, and the panel of a star on the map. */
 export function Galaxy(req, view) {
-    const { galaxy, system, places, player } = view;
-    const go = (to, label) =>
-        PageLink(at(req, view, `galaxy?galaxy=${galaxy}&system=${to}`), label);
-    const send = (type, to, label) =>
-        PageLink(at(req, view, `fleet?type=${type}&to=${showCoordinate(to)}`), label);
-    const rows = places.map(({ coordinate, planet, debris }) => {
-        const mine = planet?.ownerId === player.id;
-        return html`<tr class="${mine && "mine"}">
+    const { galaxy, system, places, player, query } = view;
+    const kind = query.view === "map" ? "map" : "table";
+    const go = (to, label) => PageLink(galaxyUrl(req, view, kind, { galaxy, system: to }), label);
+    const rows = places.map((place) => {
+        const { coordinate, planet, debris } = place;
+        return html`<tr class="${planet?.ownerId === player.id && "mine"}">
             <td>${coordinate.position}</td>
             <td>${planet && Sprite(req, `planet-${planet.look}`)}</td>
             <td>${planet?.name ?? html`<span class="quiet">empty</span>`}</td>
-            <td>
-                ${
-                    planet &&
-                    (planet.ownerId === PIRATES || mine
-                        ? planet.ownerName
-                        : html`${Status(view, planet.ownerId)}
-                          ${PageLink(at(req, view, `chat?with=${planet.ownerId}`), planet.ownerName)}`)
-                }
-            </td>
+            <td>${planet && Owner(req, view, planet)}</td>
             <td>${debris && Price(debris)}</td>
-            <td class="actions">
-                ${!planet && send("colonize", coordinate, "colonize")}
-                ${planet && !mine && html`${send("spy", coordinate, "spy")} ${send("attack", coordinate, "attack")}`}
-                ${planet && !mine && !planet.home && send("conquer", coordinate, "conquer")}
-                ${planet && send("transport", coordinate, "transport")}
-                ${debris && send("recycle", coordinate, "recycle")}
-            </td>
+            <td class="actions">${Missions(req, view, place)}</td>
         </tr>`;
     });
     const panel = Panel(
         html`System ${galaxy}:${system}`,
-        html`<p class="steps">
-                ${go(system === 1 ? SYSTEMS : system - 1, "◀ previous")}
-                ${go(system === SYSTEMS ? 1 : system + 1, "next ▶")}
-            </p>
-            <table>
+        html`${
+                kind === "table" &&
+                html`<p class="steps">
+                    ${go(system === 1 ? SYSTEMS : system - 1, "◀ previous")}
+                    ${go(system === SYSTEMS ? 1 : system + 1, "next ▶")}
+                </p>`
+            }
+            <table data-place="${galaxy}-${system}">
                 <thead>
                     <tr>
                         <th>#</th>
@@ -197,12 +237,72 @@ export function Galaxy(req, view) {
                     ${rows}
                 </tbody>
             </table>`,
+        kind === "map" && Close("#place"),
     );
-    // Loaded again only after a gap in the stream: the marks may be old then.
-    return Live(at(req, view, `parts/galaxy?galaxy=${galaxy}&system=${system}`), [], panel);
+    return Live(
+        at(req, view, `parts/galaxy?view=${kind}&galaxy=${galaxy}&system=${system}`),
+        ["map"],
+        panel,
+        { spreadMs: 2000 },
+    );
 }
 
-export const GalaxyPage = (req, view) => World(req, Galaxy(req, view));
+/** The place that was clicked on the map. */
+export function Place(req, view) {
+    const { coordinate, planet, debris } = view.place;
+    const id = planetId(coordinate);
+    const mine = planet?.ownerId === view.player.id;
+    return Live(
+        at(req, view, `parts/place?at=${id}`),
+        ["map"],
+        Panel(
+            html`${planet?.name ?? "Empty"} <small>[${showCoordinate(coordinate)}]</small>`,
+            html`<div class="place" data-place="${id}">
+                ${planet && Sprite(req, `planet-${planet.look}`, 64)}
+                ${planet && html`<span>${Owner(req, view, planet)}</span>`}
+                ${debris && Price(debris)}
+                <span class="actions">
+                    ${mine && PageLink(req.url(`/p/${id}/overview`), "open")}
+                    ${Missions(req, view, view.place)}
+                </span>
+            </div>`,
+            Close("#place"),
+        ),
+    );
+}
+
+const Tabs = (req, view, current) =>
+    html`<nav class="tabs">
+        ${Object.entries({ map: "Map", table: "Table" }).map(([kind, label]) =>
+            PageLink(galaxyUrl(req, view, kind, view), label, { current: kind === current }),
+        )}
+    </nav>`;
+
+// The fleets are outside World(): a live part listens to the nearest stream
+// around it, and theirs is the player's.
+const MapPage = (req, view) =>
+    html`${Toolbar(view)}
+        <div
+            id="map"
+            data-script="${req.asset("game/map.js")}"
+            data-galaxy="${view.galaxy}"
+            data-system="${view.system}"
+            data-place="${at(req, view, "parts/place")}"
+            data-stars="${at(req, view, "parts/galaxy")}"
+        >
+            <p class="loading quiet">Loading the map…</p>
+            ${World(
+                req,
+                html`${Planets(req, view)}
+                    <div id="place"></div>`,
+            )}
+            ${Flights(req, view)}
+        </div>`;
+
+export const GalaxyPage = (req, view) =>
+    view.query.view === "table"
+        ? html`${Tabs(req, view, "table")} ${World(req, Galaxy(req, view))}`
+        : html`${Tabs(req, view, "map")} ${MapPage(req, view)}`;
 
 export const everyPosition = (galaxy, system) =>
     Array.from({ length: POSITIONS }, (_, index) => ({ galaxy, system, position: index + 1 }));

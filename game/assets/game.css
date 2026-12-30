@@ -476,6 +476,106 @@ fieldset {
     margin-left: auto;
 }
 
+.tabs {
+    display: flex;
+    gap: 6px;
+    margin: 14px 0 0;
+    border-bottom: 3px solid var(--edge-light);
+}
+.tabs a {
+    padding: 9px 16px;
+    font: 10px "Press Start 2P", monospace;
+    text-decoration: none;
+    background: var(--panel);
+}
+.tabs a[aria-current] {
+    color: var(--space);
+    background: var(--accent);
+}
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    align-items: center;
+    margin: 10px 0;
+}
+.key::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 5px;
+    border-radius: 50%;
+    background: var(--owner);
+}
+.key.mine {
+    --owner: var(--accent);
+}
+.key.other {
+    --owner: var(--crystal);
+}
+.key.pirates {
+    --owner: var(--alarm);
+}
+#map {
+    position: relative;
+    height: clamp(420px, 72vh, 860px);
+    overflow: hidden;
+    background: var(--edge-dark);
+}
+#map canvas {
+    display: block;
+    cursor: grab;
+    touch-action: none;
+}
+#map canvas:active {
+    cursor: grabbing;
+}
+#map .loading {
+    margin: 0;
+    padding: 20px;
+}
+/* What was clicked, over a corner of the map. */
+#place {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    max-width: calc(100% - 20px);
+    max-height: calc(100% - 20px);
+    overflow: auto;
+}
+#place .panel {
+    margin: 0;
+}
+#place td,
+#place th {
+    padding: 2px 6px;
+}
+#modal {
+    width: min(900px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    /* The dialog has no room of its own: a click on it is beside the form. */
+    margin: auto;
+    color: var(--text);
+    overflow: auto;
+}
+#modal::backdrop {
+    background: rgb(4 7 16 / 70%);
+}
+.problem:empty {
+    display: none;
+}
+:is(.panel, #modal) .close {
+    float: right;
+    margin: -4px 0 0 14px;
+}
+.place {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+    align-items: center;
+}
+
 .notice {
     padding: 10px 14px;
     color: var(--good);
