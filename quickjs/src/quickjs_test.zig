@@ -212,7 +212,7 @@ fn runExample() !void {
     while (qjs.JS_PromiseState(ctx, result) == qjs.JS_PROMISE_PENDING) : (spins += 1) {
         if (spins == 100000) return error.PromiseDidNotSettle;
         pump(ctx, &poster);
-        std.Thread.yield() catch {};
+        try std.Thread.yield();
     }
     pump(ctx, &poster);
     const state = qjs.JS_PromiseState(ctx, result);

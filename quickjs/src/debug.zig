@@ -230,7 +230,8 @@ const Recorder = struct {
         if (event.debugger_statement) self.debugger_statements += 1;
         const name = atomText(ctx, event.function);
         defer if (name) |text| qjs.JS_FreeCString(ctx, text);
-        self.lines.print(testing.allocator, "{s}:{d} ", .{ if (name) |text| std.mem.span(text) else "-", event.line }) catch {};
+        self.lines.print(testing.allocator, "{s}:{d} ", .{ if (name) |text| std.mem.span(text) else "-", event.line }) catch
+            @panic("Recorder: out of memory for a trace line");
         if (self.hook_line == event.line) if (self.hook) |hook| {
             hook(ctx, self) catch |err| {
                 self.hook_error = err;
