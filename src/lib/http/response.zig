@@ -61,6 +61,7 @@ pub const Cookie = struct {
 const http_transport = @import("transport.zig");
 const request_mod = @import("request.zig");
 const fs = @import("os").fs;
+const logger = @import("../logger.zig");
 
 pub const Status = enum(u16) {
     @"continue" = 100,
@@ -454,9 +455,10 @@ pub const Response = struct {
 
     fn resetFile(self: *Response) void {
         if (self.file) |file| {
-            if (file.delete_after_response) {
-                fs.unlink(file.path) catch {};
-            }
+            if (file.delete_after_response) fs.unlink(file.path) catch |err| switch (err) {
+                error.FileNotFound => {},
+                else => logger.warn("http", "temp_file_left", "cannot remove a file served for deletion", .{ .path = file.path, .error_name = @errorName(err) }),
+            };
             self.allocator.free(file.path);
             if (file.content_range) |content_range| self.allocator.free(content_range);
         }

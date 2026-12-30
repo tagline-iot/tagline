@@ -161,7 +161,9 @@ fn openDayFile(dir: []const u8, day: i64) ?DayFile {
     const path = std.fmt.bufPrint(&buffer, "{s}/tagline-{d}.log", .{ std.mem.trimEnd(u8, dir, "/"), day }) catch return null;
     const file = fs.open(path, .{ .access = .write_only, .create = true, .append = true, .mode = 0o600 }) catch return null;
     // The create mode is masked by the umask, and an existing file may be
-    // more permissive. Tighten managed log files before writing.
+    // more permissive. Tighten managed log files before writing. It fails
+    // only on a file another user owns; the directory is 0700
+    // (`configureFileLogging`), so a looser mode exposes nothing.
     file.chmod(0o600) catch {};
     return .{ .file = file, .day = day };
 }

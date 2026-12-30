@@ -912,8 +912,8 @@ test "actor effect order" {
     defer impl.log.deinit(testing.allocator);
     const a = try A.spawn(EffectOrder, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "effects", .capacity = 4 });
     defer a.destroy();
-    a.ref().send(1) catch {};
-    a.ref().send(2) catch {};
+    try a.ref().send(1);
+    try a.ref().send(2);
     a.stop(null);
     loop.settle();
     try testing.expect(a.exitReason() != null);
@@ -1096,7 +1096,7 @@ test "actor stop rejects" {
     const a = try A.spawn(Plain, testing.allocator, &loop.queue, &loop.scope, &impl, .{ .name = "drain", .capacity = 8 });
     defer a.destroy();
     const r = a.ref();
-    for (0..3) |_| r.send({}) catch {};
+    for (0..3) |_| try r.send({});
     a.stop("first");
     try testing.expect(a.lifecycle == .stopping);
     a.stop("second");
@@ -1114,7 +1114,7 @@ test "actor stop rejects" {
     var dimpl: Plain = .{};
     const d = try A.spawn(Plain, testing.allocator, &loop.queue, &loop.scope, &dimpl, .{ .name = "discard", .capacity = 8, .shutdown = .discard });
     defer d.destroy();
-    for (0..3) |_| d.ref().send({}) catch {};
+    for (0..3) |_| try d.ref().send({});
     d.stop(null);
     loop.settle();
     try expectNormal(d.exitReason(), "stopped");
@@ -1125,10 +1125,10 @@ test "actor stop rejects" {
     var gimpl: Gated = .{};
     const w = try A.spawn(Gated, testing.allocator, &loop.queue, &loop.scope, &gimpl, .{ .name = "wait", .capacity = 1, .overflow = .wait, .shutdown = .discard });
     defer w.destroy();
-    w.ref().send({}) catch {};
+    try w.ref().send({});
     loop.settle(); // the handler now waits on the gate
     try testing.expect(gimpl.blocked);
-    w.ref().send({}) catch {}; // the mailbox is full
+    try w.ref().send({}); // the mailbox is full
     try testing.expectError(error.MailboxFull, w.ref().send({}));
     var blocked: Waiting = .{ .target = w.ref() };
     blocked.start();
@@ -1152,7 +1152,7 @@ const SlowInit = struct {
     handled: std.ArrayList([]const u8) = .empty,
     pub fn init(self: *SlowInit, ctx: *A.Actor([]const u8).Ctx, _: *void) anyerror!A.Completion {
         self.ctx = ctx;
-        ctx.selfRef().send("from init") catch {};
+        try ctx.selfRef().send("from init");
         return .pending;
     }
     pub fn handle(self: *SlowInit, _: void, m: []const u8) anyerror!B.Transition(void, void) {
@@ -1286,16 +1286,16 @@ test "actor failure isolation" {
     const crashing = try A.spawn(Crashing, testing.allocator, &loop.queue, &loop.scope, &cimpl, .{ .name = "crashing", .capacity = 4 });
     defer crashing.destroy();
     const r = crashing.ref();
-    r.send(.inc) catch {};
-    r.send(.boom) catch {};
-    r.send(.inc) catch {};
+    try r.send(.inc);
+    try r.send(.boom);
+    try r.send(.inc);
     loop.settle();
     try testing.expectEqual(error.Boom, crashing.exitReason().?.crashed);
     try testing.expectEqual(error.Boom, crashing.lifecycle.failed);
     try testing.expect(cimpl.calls == 1 and cimpl.last.? == 11 and cimpl.reason.? == .crashed);
     try testing.expectError(error.Stopped, r.send(.inc));
     try testing.expectEqual(@as(u64, 1), crashing.mailboxStats().discarded);
-    sibling.ref().send(.increment) catch {};
+    try sibling.ref().send(.increment);
     try testing.expectEqual(@as(?i64, 1), get(&loop, sibling.ref()));
 
     var bimpl: BadInit = .{};
@@ -1307,14 +1307,14 @@ test "actor failure isolation" {
     var eimpl: BadEffect = .{};
     const bad_effect = try A.spawn(BadEffect, testing.allocator, &loop.queue, &loop.scope, &eimpl, .{ .name = "bad-effect", .capacity = 4 });
     defer bad_effect.destroy();
-    bad_effect.ref().send({}) catch {};
+    try bad_effect.ref().send({});
     loop.settle();
     try testing.expectEqual(error.Effect, bad_effect.exitReason().?.crashed);
 
     var climpl: BadCleanup = .{};
     const bad_cleanup = try A.spawn(BadCleanup, testing.allocator, &loop.queue, &loop.scope, &climpl, .{ .name = "bad-cleanup", .capacity = 4 });
     defer bad_cleanup.destroy();
-    bad_cleanup.ref().send({}) catch {};
+    try bad_cleanup.ref().send({});
     loop.settle();
     try expectNormal(bad_cleanup.exitReason(), "bye");
     try testing.expect(sibling.lifecycle == .running);
@@ -1375,7 +1375,7 @@ test "actor on_stop under cancellation" {
     defer idle.destroy();
     const busy = try A.spawn(Blocking, testing.allocator, &loop.queue, &loop.scope, &busy_impl, .{ .name = "busy", .capacity = 4 });
     defer busy.destroy();
-    busy.ref().send({}) catch {};
+    try busy.ref().send({});
     loop.yieldOnce();
     loop.scope.fail(error.Exit);
     loop.settle();
@@ -1395,7 +1395,7 @@ test "actor on_stop under cancellation" {
     var fimpl: Failing = .{};
     const once = try A.spawn(Failing, testing.allocator, &loop2.queue, &loop2.scope, &fimpl, .{ .name = "once", .capacity = 4 });
     defer once.destroy();
-    once.ref().send({}) catch {};
+    try once.ref().send({});
     loop2.settle();
     once.stop(null);
     once.stop(null);

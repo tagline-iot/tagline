@@ -483,7 +483,7 @@ fn loopbackSocket() !struct { fd: os.Descriptor, port: u16 } {
     var failure: os_socket.Failure = undefined;
     const fd = os_socket.bindDatagram(&loopbackTo(0), &failure) orelse return error.Bind;
     errdefer os.close(fd);
-    os_socket.setReceiveBufferSize(fd, 4 * 1024 * 1024) catch {};
+    try os_socket.setReceiveBufferSize(fd, 4 * 1024 * 1024);
     return .{ .fd = fd, .port = try os_socket.localPort(fd) };
 }
 
@@ -523,10 +523,10 @@ const Loop = struct {
     }
 
     /// Runs every close callback, then closes the loop.
-    fn deinit(self: *Loop) !void {
+    fn deinit(self: *Loop) void {
         self.rt.close(null);
         self.loop.run(.default);
-        try self.loop.close();
+        self.loop.close() catch @panic("udp listener test: a handle is still open on the loop");
     }
 };
 
@@ -547,10 +547,10 @@ const Harness = struct {
         try self.listener.run();
     }
 
-    fn deinit(self: *Harness) !void {
+    fn deinit(self: *Harness) void {
         os.close(self.client);
         self.listener.destroy();
-        try self.l.deinit();
+        self.l.deinit();
     }
 
     fn send(self: *Harness, d: []const u8) void {
@@ -584,7 +584,7 @@ fn expectPacket(expected: Gwmp.Packet, raw: []const u8) !void {
 test "udp listener push ack" {
     var h: Harness = undefined;
     try h.init(default_config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     h.sendPacket(.{ .push_data = .{ .token = 0xBEEF, .gateway = gw, .json = rxpk } });
     try expectPacket(.{ .push_ack = .{ .token = 0xBEEF } }, try h.recv());
     const u = h.listener.uplinks.tryTake().?;
@@ -601,7 +601,7 @@ test "udp listener push ack" {
 test "udp listener downlink" {
     var h: Harness = undefined;
     try h.init(default_config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     try testing.expect(h.listener.sendDownlink(gw, sample_txpk).err.downlink == .unknown_gateway);
     h.sendPacket(.{ .pull_data = .{ .token = 0x0102, .gateway = gw } });
     try expectPacket(.{ .pull_ack = .{ .token = 0x0102 } }, try h.recv());
@@ -638,7 +638,7 @@ test "udp listener transmit ready" {
     var notes: Notifications = .{};
     var h: Harness = undefined;
     try h.init(default_config, .{ .ctx = &notes, .call = Notifications.call });
-    defer h.deinit() catch {};
+    defer h.deinit();
     for ([_]u16{ 1, 2 }) |value| {
         h.sendPacket(.{ .pull_data = .{ .token = value, .gateway = gw } });
         try expectPacket(.{ .pull_ack = .{ .token = value } }, try h.recv());
@@ -653,7 +653,7 @@ test "udp listener full queue" {
     config.queue_capacity = 1;
     var h: Harness = undefined;
     try h.init(config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     for ([_]u16{ 1, 2, 3 }) |t| {
         h.sendPacket(.{ .push_data = .{ .token = t, .gateway = gw, .json = rxpk } });
         // PUSH_ACK even when the queue is full.
@@ -671,7 +671,7 @@ test "udp listener allowlist" {
     config.allowlist = &.{gw};
     var h: Harness = undefined;
     try h.init(config, null);
-    defer h.deinit() catch {};
+    defer h.deinit();
     // The rejected datagrams get no reply: the next reply is for gw.
     h.sendPacket(.{ .pull_data = .{ .token = 9, .gateway = other } });
     h.sendPacket(.{ .push_data = .{ .token = 8, .gateway = other, .json = rxpk } });
@@ -694,7 +694,7 @@ test "udp listener config rejects" {
         .{ .gateway_timeout_s = 0 },
     }) |config| try testing.expectError(error.InvalidArgument, Listener.create(testing.allocator, l.loop, config, l.options(null), loopback));
     _ = d;
-    try l.deinit();
+    l.deinit();
 }
 
 // Tests on an existing socket (`Listener.ofSocket`).
@@ -724,7 +724,7 @@ test "udp listener of socket" {
     _ = try recvOn(&l, client.fd, &buf); // the PULL_RESP from above
     try testing.expect((try exchange(&l, client.fd, raw.port, .{ .pull_data = .{ .token = 0x0A03, .gateway = gw } }, &buf)).eql(.{ .pull_ack = .{ .token = 0x0A03 } }));
     listener.destroy();
-    try l.deinit();
+    l.deinit();
 }
 
 test "udp listener of socket session" {
@@ -758,7 +758,7 @@ test "udp listener of socket session" {
     const listener = try Listener.ofSocket(gpa, l.loop, d, l.options(null), restored, raw.fd);
     try testing.expect(listener.sendDownlink(gw, sample_txpk) == .ok);
     listener.destroy();
-    try l.deinit();
+    l.deinit();
 }
 
 // Shared-queue handover. A client thread (plain blocking sockets) streams
@@ -849,7 +849,7 @@ test "udp listener handover" {
     const c0 = listeners[0].counters();
     const c1 = listeners[1].counters();
     for (listeners) |x| x.destroy();
-    try l.deinit();
+    l.deinit();
     if (missing != 0 or dup != 0)
         std.debug.print("handover: {d} handovers, {d}+{d} received, {d} without PUSH_ACK, {d} with several\n", .{ handovers, c0.push_data, c1.push_data, missing, dup });
     // Both listeners served, no datagram was read twice, and every token has

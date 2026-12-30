@@ -472,6 +472,8 @@ fn rejectAndClose(state: *Listener, conn: *Connection, err: anyerror) void {
         error.UnsupportedTransferEncoding => "HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         else => "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     };
+    // The connection closes either way: a status that cannot be queued
+    // (a full write queue, a peer already gone) only goes unsent.
     conn.writeAll(response) catch {};
     closeAndRemove(state, conn);
 }
