@@ -344,7 +344,7 @@ const Server = struct {
     lock: ?handover.Lock = null,
     listener: ?*udp_listener.Listener = null,
     phase: Phase = .standby,
-    signal_storage: [2]uv.Signal.Storage = undefined,
+    signal_memory: [2]uv.Signal.Memory = undefined,
     signals: [2]?uv.Signal = .{ null, null },
     timer: core.Clock.Timer = .{ .task = .{ .run = onTimer } },
     taker: core.Stream(udp_listener.QueuedUplink).Taker = .{ .task = .{ .run = onUplink } },
@@ -360,8 +360,8 @@ const Server = struct {
     }
 
     fn startSignals(self: *Server) !void {
-        for (&self.signals, &self.signal_storage, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *storage, signum| {
-            const s = try uv.Signal.init(storage, self.loop);
+        for (&self.signals, &self.signal_memory, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *memory, signum| {
+            const s = try uv.Signal.init(memory, self.loop);
             signal.* = s;
             try s.start(signum, self, onSignal);
         }
@@ -728,8 +728,8 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
     defer os.close(fd);
     logAllowlist(args.config);
 
-    var loop_storage: uv.Loop.Storage = undefined;
-    const loop = uv.Loop.init(&loop_storage) catch |err| {
+    var loop_memory: uv.Loop.Memory = undefined;
+    const loop = uv.Loop.init(&loop_memory) catch |err| {
         logger.err(log_source, "startup_failed", "event loop setup failed", .{ .error_name = @errorName(err) });
         return 1;
     };

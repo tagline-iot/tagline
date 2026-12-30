@@ -16,10 +16,10 @@ const Allocator = std.mem.Allocator;
 /// `close`.
 pub const Socket = struct {
     allocator: Allocator,
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
-    stream_storage: uv.Stream.Storage = undefined,
-    udp_storage: uv.Udp.Storage = undefined,
+    stream_memory: uv.Stream.Memory = undefined,
+    udp_memory: uv.Udp.Memory = undefined,
     handle: union(enum) { none, stream: uv.Stream, tcp: uv.Tcp, udp: uv.Udp } = .none,
     connect_request: uv.Stream.ConnectRequest = undefined,
     /// TCP bytes read beyond the last `read`'s buffer.
@@ -43,7 +43,7 @@ pub const Socket = struct {
     pub fn connectPath(allocator: Allocator, path: [:0]const u8) Error!*Socket {
         const self = try create(allocator);
         errdefer self.close();
-        const stream = uv.Stream.init(&self.stream_storage, self.loop) catch return error.SocketFailed;
+        const stream = uv.Stream.init(&self.stream_memory, self.loop) catch return error.SocketFailed;
         self.handle = .{ .stream = stream };
         stream.connectPath(&self.connect_request, path, self, onStreamConnected) catch return error.SocketFailed;
         try self.awaitConnect();
@@ -73,7 +73,7 @@ pub const Socket = struct {
                 tcp.bind(.{ .ip4 = .loopback(0) }) catch return error.SocketFailed;
             },
             .udp => {
-                const udp = uv.Udp.init(&self.udp_storage, self.loop) catch return error.SocketFailed;
+                const udp = uv.Udp.init(&self.udp_memory, self.loop) catch return error.SocketFailed;
                 self.handle = .{ .udp = udp };
                 udp.bind(.{ .ip4 = .loopback(0) }) catch return error.SocketFailed;
             },
@@ -157,7 +157,7 @@ pub const Socket = struct {
     fn create(allocator: Allocator) Error!*Socket {
         const self = try allocator.create(Socket);
         self.* = .{ .allocator = allocator };
-        self.loop = uv.Loop.init(&self.loop_storage) catch {
+        self.loop = uv.Loop.init(&self.loop_memory) catch {
             allocator.destroy(self);
             return error.SocketFailed;
         };

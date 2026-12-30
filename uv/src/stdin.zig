@@ -5,7 +5,7 @@ const uv = @import("root.zig");
 
 /// Watches stdin for its end; see `start`.
 pub const Watcher = struct {
-    storage: uv.Stream.Storage = undefined,
+    memory: uv.Stream.Memory = undefined,
     stream: ?uv.Stream = null,
 
     /// Calls `on_end(owner)` once stdin ends or fails; the input itself is
@@ -13,7 +13,7 @@ pub const Watcher = struct {
     /// treat it as already closed. The watcher must not move; `close` it even
     /// after a failure.
     pub fn start(self: *Watcher, loop: uv.Loop, owner: anytype, comptime on_end: fn (@TypeOf(owner)) void) error{Uv}!void {
-        const stream = uv.Stream.openStdin(&self.storage, loop) catch return error.Uv;
+        const stream = uv.Stream.openStdin(&self.memory, loop) catch return error.Uv;
         self.stream = stream;
         const Owner = @TypeOf(owner);
         const Callbacks = struct {

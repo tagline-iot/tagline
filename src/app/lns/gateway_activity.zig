@@ -180,7 +180,7 @@ fn observedEvent(eui: []const u8, kind: @FieldType(Session.Observed, "kind")) Se
 
 const Fixture = struct {
     tmp: support.TempPath = .{},
-    storage: uv.Loop.Storage = undefined,
+    memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     db: Store.T = undefined,
     service: *Store.Service.Service = undefined,
@@ -191,7 +191,7 @@ const Fixture = struct {
         self.db = try support.openDb(self.tmp.path);
         try self.db.exec("INSERT INTO tenants (tenant_id,name) VALUES ('alpha','Alpha');" ++
             "INSERT INTO gateways (gateway_eui,tenant_id,name) VALUES ('" ++ registered ++ "','alpha','Gateway')");
-        self.loop = try uv.Loop.init(&self.storage);
+        self.loop = try uv.Loop.init(&self.memory);
         self.service = try Store.Service.Service.start(testing.allocator, self.loop, .{ .path = self.tmp.path, .deadline_capacity = 4, .normal_capacity = 4, .read_capacity = 4, .reader_count = 1 });
         try self.recorder.init(testing.allocator, self.service);
     }

@@ -417,11 +417,11 @@ fn await(flag: *const std.atomic.Value(bool)) !void {
 }
 
 const Loop = struct {
-    storage: uv.Loop.Storage = undefined,
+    memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
 
     fn init(self: *Loop) !void {
-        self.loop = try uv.Loop.init(&self.storage);
+        self.loop = try uv.Loop.init(&self.memory);
     }
 
     fn handle(self: *Loop) uv.Loop {

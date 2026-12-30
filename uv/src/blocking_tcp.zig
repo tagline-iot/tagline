@@ -18,9 +18,9 @@ const Allocator = std.mem.Allocator;
 /// A TCP connection and its private loop; see the module notes.
 pub const BlockingTcp = struct {
     allocator: Allocator,
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
-    timer_storage: uv.Timer.Storage = undefined,
+    timer_memory: uv.Timer.Memory = undefined,
     timer: uv.Timer = undefined,
     /// Null once the connection failed or was closed.
     tcp: ?uv.Tcp = null,
@@ -53,11 +53,11 @@ pub const BlockingTcp = struct {
     pub fn connect(allocator: Allocator, host: [:0]const u8, port: u16, timeout_ms: u64) Error!*BlockingTcp {
         const self = try allocator.create(BlockingTcp);
         self.* = .{ .allocator = allocator };
-        self.loop = uv.Loop.init(&self.loop_storage) catch {
+        self.loop = uv.Loop.init(&self.loop_memory) catch {
             allocator.destroy(self);
             return error.SocketFailed;
         };
-        self.timer = uv.Timer.init(&self.timer_storage, self.loop) catch {
+        self.timer = uv.Timer.init(&self.timer_memory, self.loop) catch {
             // Nothing was opened on the loop yet, so it closes.
             self.loop.close() catch unreachable;
             allocator.destroy(self);

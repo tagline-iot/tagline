@@ -12,7 +12,7 @@ pub const Datagram = struct {
 
 const State = struct {
     allocator: std.mem.Allocator,
-    storage: uv_mod.Udp.Storage = undefined,
+    memory: uv_mod.Udp.Memory = undefined,
     handle: uv_mod.Udp = undefined,
     /// The owner `recvStart` was given, for its callbacks; the handle's own
     /// owner is the state, which its close callback frees.
@@ -28,7 +28,7 @@ pub const Socket = struct {
         const state = try allocator.create(State);
         errdefer allocator.destroy(state);
         state.* = .{ .allocator = allocator };
-        state.handle = try uv_mod.Udp.init(&state.storage, loop);
+        state.handle = try uv_mod.Udp.init(&state.memory, loop);
         return .{ .state = state };
     }
 

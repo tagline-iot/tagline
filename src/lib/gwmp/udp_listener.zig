@@ -486,12 +486,12 @@ fn sendTo(fd: os.Descriptor, port: u16, d: []const u8) void {
 
 /// A libuv loop with the run queue and clock of the port's runtime.
 const Loop = struct {
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime,
 
     fn init(self: *Loop) !void {
-        self.loop = try uv.Loop.init(&self.loop_storage);
+        self.loop = try uv.Loop.init(&self.loop_memory);
         try self.rt.init(self.loop);
     }
 

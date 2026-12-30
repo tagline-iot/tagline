@@ -16,9 +16,9 @@ pub const Runtime = struct {
     loop: uv.Loop,
     queue: core.RunQueue = .{},
     timers: core.TimerQueue = .{},
-    idle_storage: uv.Idle.Storage = undefined,
+    idle_memory: uv.Idle.Memory = undefined,
     idle: uv.Idle = undefined,
-    timer_storage: uv.Timer.Storage = undefined,
+    timer_memory: uv.Timer.Memory = undefined,
     timer: uv.Timer = undefined,
     open_handles: u8 = 0,
     on_closed: ?*const fn (*Runtime) void = null,
@@ -27,9 +27,9 @@ pub const Runtime = struct {
     /// alive: a pending sleep does.
     pub fn init(self: *Runtime, loop: uv.Loop) !void {
         self.* = .{ .loop = loop };
-        self.idle = try uv.Idle.init(&self.idle_storage, loop);
+        self.idle = try uv.Idle.init(&self.idle_memory, loop);
         self.open_handles += 1;
-        self.timer = try uv.Timer.init(&self.timer_storage, loop);
+        self.timer = try uv.Timer.init(&self.timer_memory, loop);
         self.open_handles += 1;
         // Neither handle keeps the loop alive on its own: the loop exits when
         // only these remain, exactly like Eio_main.run returning.
@@ -121,8 +121,8 @@ pub const Runtime = struct {
 };
 
 test "Runtime drains the queue and fires timers on a real loop" {
-    var loop_storage: uv.Loop.Storage = undefined;
-    const loop = try uv.Loop.init(&loop_storage);
+    var loop_memory: uv.Loop.Memory = undefined;
+    const loop = try uv.Loop.init(&loop_memory);
     var rt: Runtime = undefined;
     try rt.init(loop);
     const clock = rt.clock();

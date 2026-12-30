@@ -224,8 +224,8 @@ with no libuv: the actors, the Thrift transport and the LNS import it as
 `@import("async")`, and tests drive it with its `MockClock`.
 
 `Timer.create`/`Async.create` own their handle memory and release it with
-`destroy`, also after their owner is gone. `X.init(&storage, loop)` uses the
-owner's storage, which must outlive the close callback.
+`destroy`, also after their owner is gone. `X.init(&memory, loop)` uses the
+owner's memory, which must outlive the close callback.
 
 The listeners of `lns serve` (metrics, station, RPC) live in
 `src/app/lns/listeners` and build on the same `uv` package, `lib/tcp.zig` and

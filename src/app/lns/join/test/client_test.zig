@@ -34,13 +34,13 @@ const empty: O.Context = .empty;
 const second_ns = std.time.ns_per_s;
 
 const Env = struct {
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
     mock: core.MockClock = undefined,
 
     fn init(self: *Env) !void {
-        self.loop = try uv.Loop.init(&self.loop_storage);
+        self.loop = try uv.Loop.init(&self.loop_memory);
         try self.rt.init(self.loop);
         self.mock = .init(&self.rt.queue);
     }

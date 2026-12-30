@@ -187,7 +187,7 @@ pub const ListenError = error{
 pub const Listener = struct {
     gpa: Allocator,
     socket: Socket = undefined,
-    storage: uv.Stream.Storage = undefined,
+    memory: uv.Stream.Memory = undefined,
     path: ?[:0]u8 = null,
     /// The socket file at `path` is this listener's: `close` removes it.
     /// A bind that failed found the path taken, maybe by a live server.
@@ -264,7 +264,7 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: u31)
 
     const self = try gpa.create(Listener);
     self.* = .{ .gpa = gpa, .path = path_z };
-    const stream = uv.Stream.init(&self.storage, loop) catch {
+    const stream = uv.Stream.init(&self.memory, loop) catch {
         gpa.destroy(self);
         return error.Uv;
     };
@@ -514,7 +514,7 @@ const Connection = struct {
     server: *Server,
     node: List.Node = .{},
     socket: Socket = .none,
-    storage: uv.Stream.Storage = undefined,
+    memory: uv.Stream.Memory = undefined,
     connection_context: ?*anyopaque = null,
     /// Calls kept by handlers; see `Call.retain`.
     retained: usize = 0,
@@ -554,7 +554,7 @@ const Connection = struct {
     fn accept(self: *Connection) uv.Error!void {
         switch (self.server.listener.socket) {
             .pipe => |listener| {
-                const stream = try uv.Stream.init(&self.storage, self.server.loop);
+                const stream = try uv.Stream.init(&self.memory, self.server.loop);
                 self.socket = .{ .pipe = stream };
                 try listener.accept(stream);
             },
@@ -788,7 +788,7 @@ pub const Client = struct {
     clock: core.Clock,
     limits: wire.Limits,
     timeout_ns: ?u64,
-    storage: uv.Stream.Storage = undefined,
+    memory: uv.Stream.Memory = undefined,
     stream: uv.Stream = undefined,
     connect_req: uv.Stream.ConnectRequest = undefined,
     write_req: uv.Stream.WriteRequest = undefined,
@@ -822,7 +822,7 @@ pub const Client = struct {
     pub fn connect(gpa: Allocator, loop: uv.Loop, clock: core.Clock, path: []const u8, options: ClientOptions) error{ OutOfMemory, Uv }!*Client {
         const self = try gpa.create(Client);
         self.* = .{ .gpa = gpa, .clock = clock, .limits = options.limits, .timeout_ns = options.timeout_ns };
-        self.stream = uv.Stream.init(&self.storage, loop) catch {
+        self.stream = uv.Stream.init(&self.memory, loop) catch {
             gpa.destroy(self);
             return error.Uv;
         };

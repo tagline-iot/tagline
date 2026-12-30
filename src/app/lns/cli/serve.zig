@@ -86,7 +86,7 @@ const Serve = struct {
     config: CliConfig.Config,
     notifier: Systemd.Notifier = .{},
     ready_notified: bool = false,
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     uv_runtime: UvRuntime.Runtime = undefined,
     uv_runtime_initialized: bool = false,
@@ -102,13 +102,13 @@ const Serve = struct {
     event_retention: EventRetention.Worker = .{},
     gateway_activity: GatewayActivity.Recorder = .{},
     reservation_snapshot: []CachedReservation = &.{},
-    signal_storage: [2]uv.Signal.Storage = undefined,
+    signal_memory: [2]uv.Signal.Memory = undefined,
     signals: [2]uv.Signal = undefined,
     signals_initialized: usize = 0,
     stdin: StdinWatcher = .{},
     drain_deadline_ns: ?i64 = null,
     drain_cancelled: bool = false,
-    poll_storage: uv.Timer.Storage = undefined,
+    poll_memory: uv.Timer.Memory = undefined,
     poll_timer: ?uv.Timer = null,
     station_loaded: ?StationListener.Loaded = null,
     lns: ?*LnsRuntime.Runtime = null,
@@ -136,7 +136,7 @@ const Serve = struct {
         var self: Serve = .{ .gpa = gpa, .config = config };
         self.notifier = Systemd.Notifier.initPreservingEnvironment();
         defer self.notifier.deinit();
-        self.loop = uv.Loop.init(&self.loop_storage) catch return 1;
+        self.loop = uv.Loop.init(&self.loop_memory) catch return 1;
         defer self.loop.close() catch |err| logger.warn("lns.serve", "loop_close_failed", "event loop still has open handles at exit", .{ .error_name = @errorName(err) });
         self.uv_runtime.init(self.loop) catch return 1;
         self.uv_runtime_initialized = true;
@@ -161,12 +161,12 @@ const Serve = struct {
     }
 
     fn setupLoopHandles(self: *Serve) !void {
-        for (&self.signals, &self.signal_storage, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *storage, signum| {
-            signal.* = try uv.Signal.init(storage, self.loop);
+        for (&self.signals, &self.signal_memory, [_]std.posix.SIG{ .INT, .TERM }) |*signal, *memory, signum| {
+            signal.* = try uv.Signal.init(memory, self.loop);
             self.signals_initialized += 1;
             try signal.start(signum, self, onSignal);
         }
-        const poll_timer = try uv.Timer.init(&self.poll_storage, self.loop);
+        const poll_timer = try uv.Timer.init(&self.poll_memory, self.loop);
         self.poll_timer = poll_timer;
         poll_timer.start(10, 10, self, onPoll);
     }

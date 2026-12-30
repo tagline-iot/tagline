@@ -152,7 +152,7 @@ const SystemSource = struct {
 
 const App = struct {
     gpa: Allocator,
-    loop_storage: uv.Loop.Storage = undefined,
+    loop_memory: uv.Loop.Memory = undefined,
     loop: uv.Loop = undefined,
     rt: uv_runtime.Runtime = undefined,
     listener: *transport.Listener = undefined,
@@ -162,11 +162,11 @@ const App = struct {
     handler: join.Service.Handler = undefined,
     sync: wire.Rpc.Dispatch = undefined,
     dispatcher: join.Service.Dispatcher = undefined,
-    expiry_storage: uv.Timer.Storage = undefined,
+    expiry_memory: uv.Timer.Memory = undefined,
     expiry: uv.Timer = undefined,
-    drain_storage: uv.Timer.Storage = undefined,
+    drain_memory: uv.Timer.Memory = undefined,
     drain: uv.Timer = undefined,
-    sigterm_storage: uv.Signal.Storage = undefined,
+    sigterm_memory: uv.Signal.Memory = undefined,
     sigterm: uv.Signal = undefined,
     stdin: StdinWatcher = .{},
     stopping: bool = false,
@@ -230,11 +230,11 @@ const App = struct {
 var current: ?*App = null;
 
 fn openHandles(app: *App) !void {
-    app.expiry = try uv.Timer.init(&app.expiry_storage, app.loop);
+    app.expiry = try uv.Timer.init(&app.expiry_memory, app.loop);
     errdefer app.expiry.close();
-    app.drain = try uv.Timer.init(&app.drain_storage, app.loop);
+    app.drain = try uv.Timer.init(&app.drain_memory, app.loop);
     errdefer app.drain.close();
-    app.sigterm = try uv.Signal.init(&app.sigterm_storage, app.loop);
+    app.sigterm = try uv.Signal.init(&app.sigterm_memory, app.loop);
 }
 
 fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
@@ -244,7 +244,7 @@ fn serve(gpa: Allocator, options: Options, reporter: *const logs.Reporter) u8 {
     };
     defer gpa.destroy(app);
     app.* = .{ .gpa = gpa };
-    app.loop = uv.Loop.init(&app.loop_storage) catch |err| {
+    app.loop = uv.Loop.init(&app.loop_memory) catch |err| {
         startupFailed("cannot start the event loop", @errorName(err));
         return exit_failure;
     };

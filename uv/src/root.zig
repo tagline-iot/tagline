@@ -2,11 +2,11 @@
 //! the TCP/TLS shim (`lw_uv_c`, cshim/lw_uv.h): callers use these types and
 //! never see a raw handle, a C callback or a libuv constant.
 //!
-//! Handle memory follows one rule. A handle in its owner takes `Storage`
-//! from it (`X.init(&storage, loop)`), which must not move or be freed
+//! Handle memory follows one rule. A handle in its owner takes `Memory`
+//! from it (`X.init(&memory, loop)`), which must not move or be freed
 //! before the handle closed: free the owner in the `closeThen` callback.
 //! `Timer` and `Async`, which may outlive their owner, can also own their
-//! storage: `create(allocator, loop)`, then `destroy()`, which frees it on a
+//! memory: `create(allocator, loop)`, then `destroy()`, which frees it on a
 //! later turn. `Tcp` and `TcpListener` belong to the C shim, which frees
 //! them after their close callback.
 //!
@@ -211,14 +211,14 @@ pub const Loop = struct {
     handle: *c.uv_loop_t,
 
     /// The memory of a private loop (`init`).
-    pub const Storage = c.uv_loop_t;
+    pub const Memory = c.uv_loop_t;
     /// The memory of one `queueWork` call.
     pub const WorkRequest = c.uv_work_t;
 
     /// A private loop, released with `close`.
-    pub fn init(storage: *Storage) Error!Loop {
-        try check(c.uv_loop_init(storage));
-        return .{ .handle = storage };
+    pub fn init(memory: *Memory) Error!Loop {
+        try check(c.uv_loop_init(memory));
+        return .{ .handle = memory };
     }
 
     /// Fails while handles are open: close them and run the loop first.
@@ -589,13 +589,13 @@ pub fn listenTcpDeferred(
     return .{ .handle = listener.? };
 }
 
-/// A Unix socket or stdin, in caller storage (TCP is `Tcp`). Its handle
+/// A Unix socket or stdin, in caller memory (TCP is `Tcp`). Its handle
 /// callbacks share one owner; a `write` or a connect has its own.
 pub const Stream = struct {
     handle: *c.uv_stream_t,
 
     /// The memory of a stream, in its owner.
-    pub const Storage = extern union {
+    pub const Memory = extern union {
         pipe: c.uv_pipe_t,
         tty: c.uv_tty_t,
     };
@@ -604,28 +604,28 @@ pub const Stream = struct {
     /// The memory of one connect, valid until its callback.
     pub const ConnectRequest = c.uv_connect_t;
 
-    /// An unconnected Unix socket in `storage`.
-    pub fn init(storage: *Storage, loop: Loop) Error!Stream {
-        try check(c.uv_pipe_init(loop.handle, &storage.pipe, 0));
-        const self: Stream = .{ .handle = @ptrCast(storage) };
+    /// An unconnected Unix socket in `memory`.
+    pub fn init(memory: *Memory, loop: Loop) Error!Stream {
+        try check(c.uv_pipe_init(loop.handle, &memory.pipe, 0));
+        const self: Stream = .{ .handle = @ptrCast(memory) };
         self.handle.data = null;
         return self;
     }
 
     /// Opens stdin when it is a terminal or a pipe. A regular file or
     /// /dev/null cannot be watched and fails.
-    pub fn openStdin(storage: *Storage, loop: Loop) (Error || error{Unwatchable})!Stream {
+    pub fn openStdin(memory: *Memory, loop: Loop) (Error || error{Unwatchable})!Stream {
         switch (c.uv_guess_handle(0)) {
             c.UV_TTY => {
-                try check(c.uv_tty_init(loop.handle, &storage.tty, 0, 1));
-                const self: Stream = .{ .handle = @ptrCast(storage) };
+                try check(c.uv_tty_init(loop.handle, &memory.tty, 0, 1));
+                const self: Stream = .{ .handle = @ptrCast(memory) };
                 self.handle.data = null;
                 return self;
             },
             c.UV_NAMED_PIPE => {
-                const self = try init(storage, loop);
+                const self = try init(memory, loop);
                 errdefer self.close();
-                try check(c.uv_pipe_open(&storage.pipe, 0));
+                try check(c.uv_pipe_open(&memory.pipe, 0));
                 return self;
             },
             else => return error.Unwatchable,
@@ -757,15 +757,15 @@ pub const Udp = struct {
     handle: *c.uv_udp_t,
 
     /// The memory of a UDP socket in its owner.
-    pub const Storage = c.uv_udp_t;
+    pub const Memory = c.uv_udp_t;
     /// The memory of one `send`, valid until its callback.
     pub const SendRequest = c.uv_udp_send_t;
 
-    /// An unbound socket in `storage`; release it with `close`.
-    pub fn init(storage: *Storage, loop: Loop) Error!Udp {
-        try check(c.uv_udp_init(loop.handle, storage));
-        storage.data = null;
-        return .{ .handle = storage };
+    /// An unbound socket in `memory`; release it with `close`.
+    pub fn init(memory: *Memory, loop: Loop) Error!Udp {
+        try check(c.uv_udp_init(loop.handle, memory));
+        memory.data = null;
+        return .{ .handle = memory };
     }
 
     /// Closes the socket; pending sends fail with `Canceled`.
@@ -910,21 +910,21 @@ pub const Udp = struct {
     }
 };
 
-/// Storage that a handle's `create` allocates and its `destroy` frees once
+/// Memory that a handle's `create` allocates and its `destroy` frees once
 /// libuv released the handle.
 fn Owned(comptime Handle: type) type {
     return struct {
-        storage: Handle.Storage,
+        memory: Handle.Memory,
         allocator: std.mem.Allocator,
 
         fn create(allocator: std.mem.Allocator) !*@This() {
             const self = try allocator.create(@This());
-            self.* = .{ .storage = undefined, .allocator = allocator };
+            self.* = .{ .memory = undefined, .allocator = allocator };
             return self;
         }
 
         fn free(raw: ?*c.uv_handle_t) callconv(.c) void {
-            const self: *@This() = @alignCast(@fieldParentPtr("storage", @as(*Handle.Storage, @ptrCast(@alignCast(raw.?)))));
+            const self: *@This() = @alignCast(@fieldParentPtr("memory", @as(*Handle.Memory, @ptrCast(@alignCast(raw.?)))));
             self.allocator.destroy(self);
         }
     };
@@ -935,21 +935,21 @@ pub const Timer = struct {
     handle: *c.uv_timer_t,
 
     /// The memory of a timer in its owner (`init`).
-    pub const Storage = c.uv_timer_t;
+    pub const Memory = c.uv_timer_t;
 
-    /// A stopped timer in `storage`; release it with `close`.
-    pub fn init(storage: *Storage, loop: Loop) Error!Timer {
-        try check(c.uv_timer_init(loop.handle, storage));
-        storage.data = null;
-        return .{ .handle = storage };
+    /// A stopped timer in `memory`; release it with `close`.
+    pub fn init(memory: *Memory, loop: Loop) Error!Timer {
+        try check(c.uv_timer_init(loop.handle, memory));
+        memory.data = null;
+        return .{ .handle = memory };
     }
 
-    /// A timer that owns its storage; release it with `destroy`, never
+    /// A timer that owns its memory; release it with `destroy`, never
     /// `close`.
     pub fn create(allocator: std.mem.Allocator, loop: Loop) Error!Timer {
         const owned = try Owned(Timer).create(allocator);
         errdefer allocator.destroy(owned);
-        return init(&owned.storage, loop);
+        return init(&owned.memory, loop);
     }
 
     /// Closes the timer. The loop frees it on a later turn with the allocator
@@ -1000,13 +1000,13 @@ pub const Idle = struct {
     handle: *c.uv_idle_t,
 
     /// The memory of an idle handle in its owner.
-    pub const Storage = c.uv_idle_t;
+    pub const Memory = c.uv_idle_t;
 
-    /// A stopped idle handle in `storage`; release it with `close`.
-    pub fn init(storage: *Storage, loop: Loop) Error!Idle {
-        try check(c.uv_idle_init(loop.handle, storage));
-        storage.data = null;
-        return .{ .handle = storage };
+    /// A stopped idle handle in `memory`; release it with `close`.
+    pub fn init(memory: *Memory, loop: Loop) Error!Idle {
+        try check(c.uv_idle_init(loop.handle, memory));
+        memory.data = null;
+        return .{ .handle = memory };
     }
 
     /// Calls `cb(owner, idle)` on every loop turn until `stop`; starting a
@@ -1044,13 +1044,13 @@ pub const Async = struct {
     handle: *c.uv_async_t,
 
     /// The memory of an async handle in its owner (`init`).
-    pub const Storage = c.uv_async_t;
+    pub const Memory = c.uv_async_t;
 
     /// See `Timer.create`.
     pub fn create(allocator: std.mem.Allocator, loop: Loop, owner: anytype, comptime cb: fn (@TypeOf(owner), Async) void) Error!Async {
         const owned = try Owned(Async).create(allocator);
         errdefer allocator.destroy(owned);
-        return init(&owned.storage, loop, owner, cb);
+        return init(&owned.memory, loop, owner, cb);
     }
 
     /// See `Timer.destroy`.
@@ -1058,18 +1058,18 @@ pub const Async = struct {
         closeHandle(self.handle, Owned(Async).free);
     }
 
-    /// An async handle in `storage` that calls `cb(owner, async)` on the
+    /// An async handle in `memory` that calls `cb(owner, async)` on the
     /// loop after `send`; release it with `close`.
-    pub fn init(storage: *Storage, loop: Loop, owner: anytype, comptime cb: fn (@TypeOf(owner), Async) void) Error!Async {
+    pub fn init(memory: *Memory, loop: Loop, owner: anytype, comptime cb: fn (@TypeOf(owner), Async) void) Error!Async {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_async_t) callconv(.c) void {
                 cb(restore(@TypeOf(owner), raw.?.data), .{ .handle = raw.? });
             }
         };
 
-        try check(c.uv_async_init(loop.handle, storage, Wrapper.callback));
-        storage.data = erase(owner);
-        return .{ .handle = storage };
+        try check(c.uv_async_init(loop.handle, memory, Wrapper.callback));
+        memory.data = erase(owner);
+        return .{ .handle = memory };
     }
 
     /// Wakes the loop to run the callback, from any thread. Sends before
@@ -1097,13 +1097,13 @@ pub const Signal = struct {
     handle: *c.uv_signal_t,
 
     /// The memory of a signal watcher in its owner.
-    pub const Storage = c.uv_signal_t;
+    pub const Memory = c.uv_signal_t;
 
-    /// A watcher in `storage` that watches nothing until `start`.
-    pub fn init(storage: *Storage, loop: Loop) Error!Signal {
-        try check(c.uv_signal_init(loop.handle, storage));
-        storage.data = null;
-        return .{ .handle = storage };
+    /// A watcher in `memory` that watches nothing until `start`.
+    pub fn init(memory: *Memory, loop: Loop) Error!Signal {
+        try check(c.uv_signal_init(loop.handle, memory));
+        memory.data = null;
+        return .{ .handle = memory };
     }
 
     /// Watches for `signal`; `cb(owner, watcher, received)` gets the signal
@@ -1234,14 +1234,14 @@ test "errorOf names libuv statuses" {
 }
 
 test "a socket path too long is refused rather than shortened" {
-    var loop_storage: Loop.Storage = undefined;
-    const loop = try Loop.init(&loop_storage);
+    var loop_memory: Loop.Memory = undefined;
+    const loop = try Loop.init(&loop_memory);
     const long_path: []const u8 = "/tmp/" ++ @as([200]u8, @splat('a'));
-    var server_storage: Stream.Storage = undefined;
-    const server = try Stream.init(&server_storage, loop);
+    var server_memory: Stream.Memory = undefined;
+    const server = try Stream.init(&server_memory, loop);
     try std.testing.expectError(error.InvalidArgument, server.bindPath(long_path));
-    var client_storage: Stream.Storage = undefined;
-    const client = try Stream.init(&client_storage, loop);
+    var client_memory: Stream.Memory = undefined;
+    const client = try Stream.init(&client_memory, loop);
     var request: Stream.ConnectRequest = undefined;
     var connected = false;
     const Never = struct {
@@ -1266,10 +1266,10 @@ test "a signal reaches its watcher by name" {
         }
     };
     var watch: Watch = .{};
-    var loop_storage: Loop.Storage = undefined;
-    const loop = try Loop.init(&loop_storage);
-    var storage: Signal.Storage = undefined;
-    const signal = try Signal.init(&storage, loop);
+    var loop_memory: Loop.Memory = undefined;
+    const loop = try Loop.init(&loop_memory);
+    var memory: Signal.Memory = undefined;
+    const signal = try Signal.init(&memory, loop);
     try signal.start(.USR1, &watch, Watch.onSignal);
     try std.posix.raise(.USR1);
     while (watch.received == null) loop.run(.once);
@@ -1293,10 +1293,10 @@ test "a timer fires once, and its owner hears when it is closed" {
         }
     };
     var count: Count = .{};
-    var loop_storage: Loop.Storage = undefined;
-    const loop = try Loop.init(&loop_storage);
-    var storage: Timer.Storage = undefined;
-    const timer = try Timer.init(&storage, loop);
+    var loop_memory: Loop.Memory = undefined;
+    const loop = try Loop.init(&loop_memory);
+    var memory: Timer.Memory = undefined;
+    const timer = try Timer.init(&memory, loop);
     timer.start(1, 0, &count, Count.onTimer);
     loop.run(.default);
     try std.testing.expectEqual(@as(usize, 1), count.fired);
