@@ -552,9 +552,12 @@ pub const Transaction = struct {
         self.parent.unlock();
     }
 
+    /// Ends the transaction, undoing its changes (see
+    /// `Connection.rollback`), and releases the parent's lock. Does nothing
+    /// once the transaction has ended.
     pub fn rollback(self: *Transaction) void {
         if (!self.active) return;
-        executeStatement(&self.interface, "ROLLBACK;") catch {};
+        self.parent.connection().rollback();
         self.active = false;
         self.parent.unlock();
     }
