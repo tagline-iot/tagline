@@ -49,7 +49,7 @@ pub const ServerSet = struct {
         loop: uv.Loop,
         configs: []const Cli.Rpc,
         owner: *const ServiceOwner.Owner,
-        backlog: c_int,
+        backlog: u31,
     ) anyerror!void {
         if (configs.len == 0) return error.InvalidArgument;
         const slots = try gpa.alloc(Slot, configs.len);

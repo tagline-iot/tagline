@@ -4,7 +4,7 @@
 //! the operation finishes or its timeout fires. Never use it on a thread
 //! that runs another loop's callbacks.
 //!
-//! Writes go through libuv's plain `write`: call `ignoreBrokenPipe` at
+//! Writes go through libuv's plain `write`: call `os.process.ignoreBrokenPipe` at
 //! startup, or a peer that closes the connection ends the process.
 
 const std = @import("std");
@@ -12,6 +12,7 @@ const uv = @import("root.zig");
 
 const Allocator = std.mem.Allocator;
 
+/// A TCP connection and its private loop; see the module notes.
 pub const BlockingTcp = struct {
     allocator: Allocator,
     loop_storage: uv.Loop.Storage = undefined,
@@ -31,6 +32,8 @@ pub const BlockingTcp = struct {
     status: isize = 0,
     read_buffer: []u8 = &.{},
 
+    /// What the calls fail with. A send or receive that fails closes the
+    /// connection: later calls fail with `ConnectionClosed`.
     pub const Error = error{
         UnknownHostName,
         ConnectionRefused,
@@ -160,27 +163,27 @@ pub const BlockingTcp = struct {
         while (self.loop.alive()) self.loop.run(.once);
     }
 
-    fn onExpired(timer: *uv.Timer) void {
+    fn onExpired(timer: uv.Timer) void {
         timer.getData(BlockingTcp).?.expired = true;
     }
 
-    fn onConnected(stream: *uv.Stream, status: c_int) void {
+    fn onConnected(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(BlockingTcp).?;
         self.finished = true;
         self.status = status;
     }
 
-    fn onWritten(stream: *uv.Stream, status: c_int) void {
+    fn onWritten(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(BlockingTcp).?;
         self.finished = true;
         self.status = status;
     }
 
-    fn readBuffer(stream: *uv.Stream) []u8 {
+    fn readBuffer(stream: uv.Stream) []u8 {
         return stream.getData(BlockingTcp).?.read_buffer;
     }
 
-    fn onRead(stream: *uv.Stream, nread: isize, _: []const u8) void {
+    fn onRead(stream: uv.Stream, nread: isize, _: []const u8) void {
         // 0 is "nothing to read yet".
         if (nread == 0) return;
         const self = stream.getData(BlockingTcp).?;
@@ -201,7 +204,7 @@ fn listenLoopback() !net.Server {
 }
 
 test "connect, send and receive against a local server" {
-    uv.ignoreBrokenPipe();
+    @import("os").process.ignoreBrokenPipe();
     var server = try listenLoopback();
     defer server.deinit(testing.io);
     const tcp = try BlockingTcp.connect(testing.allocator, "127.0.0.1", server.socket.address.getPort(), 1_000);
@@ -238,7 +241,7 @@ test "receive returns null when nothing arrives in time" {
 }
 
 test "the end of the stream closes the connection" {
-    uv.ignoreBrokenPipe();
+    @import("os").process.ignoreBrokenPipe();
     var server = try listenLoopback();
     defer server.deinit(testing.io);
     const tcp = try BlockingTcp.connect(testing.allocator, "127.0.0.1", server.socket.address.getPort(), 1_000);

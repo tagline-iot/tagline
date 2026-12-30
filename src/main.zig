@@ -15,7 +15,7 @@ pub fn main(init: std.process.Init.Minimal) !u8 {
     if (functions.sandbox.main(init.args.vector)) |status| return status;
     // libuv writes with plain `write`: a closed connection must fail the
     // write, not end the process.
-    uv.ignoreBrokenPipe();
+    os.ignoreBrokenPipe();
     defer _ = gpa.detectLeaks();
     const allocator = gpa.allocator();
 

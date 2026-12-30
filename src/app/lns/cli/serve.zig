@@ -836,11 +836,11 @@ const Serve = struct {
         return result;
     }
 
-    fn onSignal(signal: *uv.Signal, _: c_int) void {
+    fn onSignal(signal: uv.Signal, _: std.posix.SIG) void {
         signal.getData(Serve).?.requestStop();
     }
 
-    fn onPoll(timer: *uv.Timer) void {
+    fn onPoll(timer: uv.Timer) void {
         timer.getData(Serve).?.poll();
     }
 };

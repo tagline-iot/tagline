@@ -609,7 +609,7 @@ pub const Service = struct {
         }
     }
 
-    fn onAsync(handle: *uv_mod.Async) void {
+    fn onAsync(handle: uv_mod.Async) void {
         const self = handle.getData(Service) orelse return;
         self.drainFinished();
     }
@@ -642,7 +642,7 @@ pub const Service = struct {
 
     // --- scheduler -----------------------------------------------------------
 
-    fn onTimer(timer: *uv_mod.Timer) void {
+    fn onTimer(timer: uv_mod.Timer) void {
         const self = timer.getData(Service) orelse return;
         self.tick(time_mod.milliTimestamp());
     }

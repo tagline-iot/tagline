@@ -228,7 +228,7 @@ pub fn init(self: *Service, gpa: Allocator, loop: ?uv.Loop, config: Config, call
             .wss => |t| t,
             .loopback_plaintext => null,
         };
-        const backlog: c_int = @intCast(@min(config.max_connections, std.math.maxInt(c_int)));
+        const backlog: u31 = @intCast(@min(config.max_connections, std.math.maxInt(u31)));
         const listener = uv.listenTcp(l, config.bind_address, config.bind_port, backlog, tls, onAccept) catch return error.Uv;
         errdefer listener.close(null);
         listener.setData(self);
@@ -296,11 +296,11 @@ pub fn outboundWork(self: *const Service) usize {
     return self.outbound_work;
 }
 
-fn onAccept(tcp: *uv.Tcp, status: c_int) void {
+fn onAccept(tcp: uv.Tcp, status: c_int) void {
     if (status < 0) return;
     const self = tcp.getData(Service).?;
     const transport = self.gpa.create(StreamTransport) catch return tcp.close(null);
-    transport.* = .{ .stream = tcp.*, .gpa = self.gpa };
+    transport.* = .{ .stream = tcp, .gpa = self.gpa };
     tcp.setData(transport);
     if (!self.admit(transport.transport())) transport.release();
 }
@@ -502,7 +502,7 @@ const StreamTransport = struct {
         self.stream.readStart(onRead) catch conn.received(&.{}, uv.eproto);
     }
 
-    fn onRead(tcp: *uv.Tcp, status: i64, data: []const u8) void {
+    fn onRead(tcp: uv.Tcp, status: i64, data: []const u8) void {
         const self = tcp.getData(StreamTransport).?;
         if (self.conn) |conn| conn.received(data, status);
     }

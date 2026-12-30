@@ -738,7 +738,7 @@ pub const Hub = struct {
         }
     }
 
-    fn onAsync(handle: *uv_mod.Async) void {
+    fn onAsync(handle: uv_mod.Async) void {
         const self = handle.getData(Hub) orelse return;
         self.lock();
         defer self.unlock();
@@ -755,7 +755,7 @@ pub const Hub = struct {
 
     /// Heartbeats keep proxies from timing out idle streams and reveal dead
     /// peers; idle channels are dropped.
-    fn onTimer(timer: *uv_mod.Timer) void {
+    fn onTimer(timer: uv_mod.Timer) void {
         const self = timer.getData(Hub) orelse return;
         self.lock();
         defer self.unlock();

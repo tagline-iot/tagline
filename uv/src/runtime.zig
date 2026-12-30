@@ -9,6 +9,9 @@ const std = @import("std");
 const uv = @import("root.zig");
 const core = @import("async");
 
+/// The task queue and clock of the `async` package, driven by a loop: queued
+/// tasks run on the loop thread, and clock timers are one libuv timer. It
+/// must not move after `init`; `close` it once every waiter is done.
 pub const Runtime = struct {
     loop: uv.Loop,
     queue: core.RunQueue = .{},
@@ -20,6 +23,8 @@ pub const Runtime = struct {
     open_handles: u8 = 0,
     on_closed: ?*const fn (*Runtime) void = null,
 
+    /// Opens the runtime's two handles on `loop`. Neither keeps the loop
+    /// alive: a pending sleep does.
     pub fn init(self: *Runtime, loop: uv.Loop) !void {
         self.* = .{ .loop = loop };
         self.idle = try uv.Idle.init(&self.idle_storage, loop);
@@ -34,6 +39,7 @@ pub const Runtime = struct {
         self.queue.on_wake = onWake;
     }
 
+    /// The monotonic clock whose timers this runtime fires.
     pub fn clock(self: *Runtime) core.Clock {
         return .{ .context = self, .vtable = &clock_vtable };
     }
@@ -67,7 +73,7 @@ pub const Runtime = struct {
         self.idle.start(onIdle);
     }
 
-    fn onIdle(idle: *uv.Idle) void {
+    fn onIdle(idle: uv.Idle) void {
         const self = idle.getData(Runtime).?;
         _ = self.queue.drain();
         if (self.queue.isEmpty()) self.idle.stop();
@@ -111,7 +117,7 @@ pub const Runtime = struct {
         self.timer.keepAlive(true); // a pending sleep keeps the loop alive
     }
 
-    fn onTimer(timer: *uv.Timer) void {
+    fn onTimer(timer: uv.Timer) void {
         const self = timer.getData(Runtime).?;
         self.timers.postDue(uv.hrtime(), &self.queue);
         self.rearm();

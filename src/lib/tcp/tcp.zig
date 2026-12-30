@@ -52,7 +52,7 @@ pub const Listener = struct {
         comptime on_data: fn (*Connection, i64, []const u8) void,
     ) !*Listener {
         const Accept = struct {
-            fn call(tcp: *uv_mod.Tcp, status: c_int) void {
+            fn call(tcp: uv_mod.Tcp, status: c_int) void {
                 const listener = tcp.getData(Listener) orelse return;
                 if (status < 0) return;
 
@@ -60,7 +60,7 @@ pub const Listener = struct {
                     tcp.close(null);
                     return;
                 };
-                connection.* = .{ .allocator = listener.allocator, .tcp = tcp.*, .on_data = on_data, .data = listener.data, .listener = listener };
+                connection.* = .{ .allocator = listener.allocator, .tcp = tcp, .on_data = on_data, .data = listener.data, .listener = listener };
                 listener.connections.append(&connection.node);
                 tcp.setData(connection);
 
@@ -72,7 +72,7 @@ pub const Listener = struct {
 
         self.* = .{
             .allocator = allocator,
-            .listener = try uv_mod.listenIp4(loop, address, port, 128, Accept.call),
+            .listener = try uv_mod.listenTcp(loop, address, port, 128, null, Accept.call),
         };
         self.listener.setData(self);
         return self;
@@ -95,7 +95,7 @@ fn onLastSent(tcp: uv_mod.Tcp) void {
     if (tcp.getData(Connection)) |connection| connection.close();
 }
 
-fn onRead(tcp: *uv_mod.Tcp, status: i64, data: []const u8) void {
+fn onRead(tcp: uv_mod.Tcp, status: i64, data: []const u8) void {
     const connection = tcp.getData(Connection) orelse return;
     if (status <= 0) {
         connection.close();

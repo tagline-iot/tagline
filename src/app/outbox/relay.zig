@@ -435,11 +435,11 @@ pub const Relay = struct {
         }
     }
 
-    fn onAsync(async_handle: *uv_mod.Async) void {
+    fn onAsync(async_handle: uv_mod.Async) void {
         if (async_handle.getData(Relay)) |self| self.signalWorker();
     }
 
-    fn onTimer(timer: *uv_mod.Timer) void {
+    fn onTimer(timer: uv_mod.Timer) void {
         if (timer.getData(Relay)) |self| self.signalWorker();
     }
 };
@@ -478,7 +478,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
 
     var heartbeat: usize = 0;
     const Heartbeat = struct {
-        fn tick(timer: *uv_mod.Timer) void {
+        fn tick(timer: uv_mod.Timer) void {
             const value: *usize = @ptrCast(@alignCast(timer.getData(usize).?));
             value.* += 1;
         }

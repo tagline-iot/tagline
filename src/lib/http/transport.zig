@@ -204,7 +204,7 @@ pub fn initServerSocket(
     allocator: std.mem.Allocator,
     loop: uv_mod.Loop,
     runtime_config: *const Config,
-    comptime connection_cb: fn (*uv_mod.Tcp, c_int) void,
+    comptime connection_cb: fn (uv_mod.Tcp, c_int) void,
     data: ?*anyopaque,
 ) InitError!*ServerSocket {
     const server = allocator.create(ServerSocket) catch return error.SocketOpenFailed;
@@ -213,7 +213,7 @@ pub fn initServerSocket(
     const bind_address = allocator.dupeSentinel(u8, runtime_config.httpBindAddress(), 0) catch return error.SocketConfigureFailed;
     defer allocator.free(bind_address);
 
-    const tcp = uv_mod.listenIp4(loop, bind_address, runtime_config.http_port, 128, connection_cb) catch |err| switch (err) {
+    const tcp = uv_mod.listenTcp(loop, bind_address, runtime_config.http_port, 128, null, connection_cb) catch |err| switch (err) {
         error.AddressInUse => {
             logUvFailure("socket_bind_failed", "failed to bind HTTP socket", runtime_config, err);
             return error.SocketBindFailed;

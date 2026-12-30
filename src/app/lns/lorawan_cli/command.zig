@@ -368,7 +368,7 @@ const Server = struct {
         }
     }
 
-    fn onSignal(signal: *uv.Signal, _: c_int) void {
+    fn onSignal(signal: uv.Signal, _: std.posix.SIG) void {
         const self = signal.getData(Server) orelse return;
         self.interrupt();
     }

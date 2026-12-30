@@ -38,15 +38,15 @@ const WssServer = struct {
     closed: bool = false,
     failure: ?anyerror = null,
 
-    fn onAccept(s: *uv.Tcp, _: c_int) void {
+    fn onAccept(s: uv.Tcp, _: c_int) void {
         const self = s.getData(WssServer).?;
-        self.stream = s.*;
+        self.stream = s;
         s.readStart(onRead) catch |err| {
             self.failure = err;
         };
     }
 
-    fn onRead(tcp: *uv.Tcp, status: i64, data: []const u8) void {
+    fn onRead(tcp: uv.Tcp, status: i64, data: []const u8) void {
         const self = tcp.getData(WssServer).?;
         if (status < 0) return;
         self.input.appendSlice(gpa, data) catch unreachable;
@@ -196,15 +196,15 @@ const MutualServer = struct {
     peer_len: usize = 0,
     closed: bool = false,
 
-    fn onAccept(s: *uv.Tcp, _: c_int) void {
+    fn onAccept(s: uv.Tcp, _: c_int) void {
         const self = s.getData(MutualServer).?;
-        self.stream = s.*;
+        self.stream = s;
         s.readStart(onRead) catch {
             self.result = .rejected;
         };
     }
 
-    fn onRead(tcp: *uv.Tcp, status: i64, _: []const u8) void {
+    fn onRead(tcp: uv.Tcp, status: i64, _: []const u8) void {
         const self = tcp.getData(MutualServer).?;
         if (self.result != .waiting) return;
         if (status < 0) {
@@ -284,11 +284,11 @@ const Idle = struct {
     reads: usize = 0,
     closed: bool = false,
 
-    fn onAccept(s: *uv.Tcp, _: c_int) void {
+    fn onAccept(s: uv.Tcp, _: c_int) void {
         const self = s.getData(Idle).?;
-        self.stream = s.*;
+        self.stream = s;
         s.readStart(struct {
-            fn read(tcp: *uv.Tcp, _: i64, _: []const u8) void {
+            fn read(tcp: uv.Tcp, _: i64, _: []const u8) void {
                 tcp.getData(Idle).?.reads += 1;
             }
         }.read) catch unreachable;

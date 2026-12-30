@@ -100,7 +100,7 @@ pub const Bridge = struct {
         request.done.set(request.bridge.io_backend.io());
     }
 
-    fn onAsync(handle: *uv.Async) void {
+    fn onAsync(handle: uv.Async) void {
         const self = handle.getData(Bridge) orelse return;
         while (true) {
             self.mutex.lockUncancelable(self.io_backend.io());

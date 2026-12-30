@@ -55,7 +55,7 @@ pub const Relay = struct {
         try self.tenants.append(self.allocator, .{ .id = id, .cursor = cursor });
     }
 
-    fn onTimer(timer: *uv.Timer) void {
+    fn onTimer(timer: uv.Timer) void {
         const self = timer.getData(Relay) orelse return;
         self.ticks += 1;
         if (self.ticks == 1) logger.info("lns_event_relay", "started", "LNS tenant event relay started", .{});

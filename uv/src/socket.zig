@@ -12,6 +12,8 @@ const uv = @import("root.zig");
 
 const Allocator = std.mem.Allocator;
 
+/// One socket and its private loop; see the module notes. Release it with
+/// `close`.
 pub const Socket = struct {
     allocator: Allocator,
     loop_storage: uv.Loop.Storage = undefined,
@@ -26,8 +28,10 @@ pub const Socket = struct {
     status: isize = 0,
     read_buffer: []u8 = &.{},
 
+    /// What `bind` opens.
     pub const Kind = enum { tcp, udp };
 
+    /// What the socket calls fail with.
     pub const Error = error{ ConnectionRefused, ConnectionClosed, SocketFailed, OutOfMemory };
 
     /// A Unix stream socket connected to `path`.
@@ -152,17 +156,17 @@ pub const Socket = struct {
         if (self.status < 0) return error.SocketFailed;
     }
 
-    fn onConnected(stream: *uv.Stream, status: c_int) void {
+    fn onConnected(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(Socket).?;
         self.finished = true;
         self.status = status;
     }
 
-    fn readBuffer(stream: *uv.Stream) []u8 {
+    fn readBuffer(stream: uv.Stream) []u8 {
         return stream.getData(Socket).?.read_buffer;
     }
 
-    fn onRead(stream: *uv.Stream, nread: isize, _: []const u8) void {
+    fn onRead(stream: uv.Stream, nread: isize, _: []const u8) void {
         // 0 is "nothing to read yet".
         if (nread == 0) return;
         const self = stream.getData(Socket).?;
@@ -178,7 +182,7 @@ const testing = std.testing;
 const net = std.Io.net;
 
 test "a loopback connection reads and writes without waiting" {
-    uv.ignoreBrokenPipe();
+    @import("os").process.ignoreBrokenPipe();
     const address = try net.IpAddress.parse("127.0.0.1", 0);
     var server = try address.listen(testing.io, .{ .reuse_address = true });
     defer server.deinit(testing.io);

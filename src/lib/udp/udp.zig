@@ -72,14 +72,14 @@ pub const Socket = struct {
     ) !void {
         try self.state.handle.recvStart(
             struct {
-                fn alloc(handle: *uv_mod.Udp, suggested_size: usize) ?[]u8 {
+                fn alloc(handle: uv_mod.Udp, suggested_size: usize) ?[]u8 {
                     const state = handle.getData(State).?;
                     var socket = Socket{ .state = state };
                     return alloc_cb(&socket, suggested_size);
                 }
             }.alloc,
             struct {
-                fn recv(handle: *uv_mod.Udp, nread: isize, buffer: []u8, address: ?*const uv_mod.SocketAddress, flags: c_uint) void {
+                fn recv(handle: uv_mod.Udp, nread: isize, buffer: []u8, address: ?*const uv_mod.SocketAddress, flags: c_uint) void {
                     const state = handle.getData(State).?;
                     var socket = Socket{ .state = state };
                     recv_cb(&socket, nread, buffer, address, flags);

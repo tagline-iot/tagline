@@ -176,11 +176,11 @@ const App = struct {
         _ = C.expireHandoffs(&self.db, &self.boot_id, monotonicMs(null));
     }
 
-    fn onExpiry(timer: *uv.Timer) void {
+    fn onExpiry(timer: uv.Timer) void {
         timer.getData(App).?.expire();
     }
 
-    fn onSigterm(signal: *uv.Signal, _: c_int) void {
+    fn onSigterm(signal: uv.Signal, _: std.posix.SIG) void {
         signal.getData(App).?.requestStop();
     }
 
@@ -201,7 +201,7 @@ const App = struct {
         server.stop(onServerDone);
     }
 
-    fn onDrainTimeout(timer: *uv.Timer) void {
+    fn onDrainTimeout(timer: uv.Timer) void {
         const self = timer.getData(App).?;
         if (self.server) |server| server.cancel(onServerDone);
     }

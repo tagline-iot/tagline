@@ -30,7 +30,7 @@ pub fn isLoopback(host: []const u8) bool {
 }
 
 /// Bind Unix, TCP, or TLS TCP sockets. Plain TCP is loopback-only.
-pub fn listen(allocator: Allocator, loop: uv.Loop, backlog: c_int, listener: Listener) ListenError!*Thrift.Listener {
+pub fn listen(allocator: Allocator, loop: uv.Loop, backlog: u31, listener: Listener) ListenError!*Thrift.Listener {
     return switch (listener) {
         .unix_socket => |path| Thrift.listenUnix(allocator, loop, path, backlog),
         .tcp => |tcp| if (isLoopback(tcp.host)) Thrift.listenTcp(allocator, loop, tcp.host, tcp.port, backlog) else error.PlaintextNonLoopback,

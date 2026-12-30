@@ -232,7 +232,7 @@ pub const Service = struct {
         self.async_handle.send();
     }
 
-    fn onAsync(handle: *uv.Async) void {
+    fn onAsync(handle: uv.Async) void {
         if (handle.getData(Service)) |self| self.deliver();
     }
 

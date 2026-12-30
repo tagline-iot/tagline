@@ -389,12 +389,12 @@ fn onResponseWritten(tcp: uv_mod.Tcp, status: c_int) void {
     closeAndRemove(state, conn);
 }
 
-fn onConnection(server_tcp: *uv_mod.Tcp, status: c_int) void {
+fn onConnection(server_tcp: uv_mod.Tcp, status: c_int) void {
     if (status < 0) return;
 
     const server_sock = server_tcp.getData(http_transport_mod.ServerSocket).?;
     const state: *Listener = @ptrCast(@alignCast(server_sock.data orelse return));
-    const conn = Connection.create(state.app.allocator, server_tcp.*) catch return;
+    const conn = Connection.create(state.app.allocator, server_tcp) catch return;
     conn.data = state;
     conn.on_timeout = onIdleTimeout;
     state.conns.append(state.app.allocator, conn) catch {
@@ -406,7 +406,7 @@ fn onConnection(server_tcp: *uv_mod.Tcp, status: c_int) void {
     };
 }
 
-fn onRead(tcp: *uv_mod.Tcp, nread: i64, buf: []const u8) void {
+fn onRead(tcp: uv_mod.Tcp, nread: i64, buf: []const u8) void {
     const conn = tcp.getData(Connection).?;
     const state: *Listener = @ptrCast(@alignCast(conn.data orelse {
         conn.close();

@@ -204,20 +204,20 @@ pub const Listener = struct {
         tls: uv.TcpListener,
     };
 
-    fn onConnection(stream: *uv.Stream, status: c_int) void {
+    fn onConnection(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(Listener).?;
         if (status != 0) return;
         self.pending = true;
         if (self.server) |s| s.acceptPending();
     }
 
-    fn onTlsAccept(tcp: *uv.Tcp, status: c_int) void {
+    fn onTlsAccept(tcp: uv.Tcp, status: c_int) void {
         if (status < 0) return;
         const self = tcp.getData(Listener).?;
         const server = self.server orelse return tcp.close(null);
         if (server.state != .serving or server.open >= server.options.max_connections or self.tls_pending != null)
             return tcp.close(null);
-        self.tls_pending = tcp.*;
+        self.tls_pending = tcp;
         server.acceptPending();
     }
 
@@ -271,7 +271,7 @@ pub const Listener = struct {
 /// parent with mode 0700 if missing; an existing parent must be owned by
 /// the current user with mode 0700. The socket gets mode 0600. The caller
 /// supplies a trusted ancestor path.
-pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_int) ListenError!*Listener {
+pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: u31) ListenError!*Listener {
     if (path.len == 0 or std.mem.indexOfScalar(u8, path, 0) != null) return error.InvalidPath;
     const path_z = try gpa.dupeSentinel(u8, path, 0);
     var path_owned = true;
@@ -305,7 +305,7 @@ pub fn listenUnix(gpa: Allocator, loop: uv.Loop, path: []const u8, backlog: c_in
 }
 
 /// Bind a TCP listener to an IPv4 or IPv6 literal address.
-pub fn listenTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, backlog: c_int) ListenError!*Listener {
+pub fn listenTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, backlog: u31) ListenError!*Listener {
     if (std.mem.indexOfScalar(u8, host, 0) != null or host.len == 0) return error.InvalidPath;
     const host_z = try gpa.dupeSentinel(u8, host, 0);
     defer gpa.free(host_z);
@@ -324,7 +324,7 @@ pub fn listenTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, bac
 }
 
 /// Bind a TLS TCP listener.
-pub fn listenTlsTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, backlog: c_int, tls: uv.TlsServer) ListenError!*Listener {
+pub fn listenTlsTcp(gpa: Allocator, loop: uv.Loop, host: []const u8, port: u16, backlog: u31, tls: uv.TlsServer) ListenError!*Listener {
     const host_z = try gpa.dupeSentinel(u8, host, 0);
     defer gpa.free(host_z);
     const self = try gpa.create(Listener);
@@ -629,15 +629,15 @@ const Connection = struct {
         }
     }
 
-    fn onAlloc(stream: *uv.Stream) []u8 {
+    fn onAlloc(stream: uv.Stream) []u8 {
         return &stream.getData(Connection).?.read_buf;
     }
 
-    fn onRead(stream: *uv.Stream, status: isize, data: []const u8) void {
+    fn onRead(stream: uv.Stream, status: isize, data: []const u8) void {
         stream.getData(Connection).?.readDone(status, data);
     }
 
-    fn onTlsRead(tls: *uv.Tcp, status: i64, data: []const u8) void {
+    fn onTlsRead(tls: uv.Tcp, status: i64, data: []const u8) void {
         tls.getData(Connection).?.readDone(status, data);
     }
 
@@ -732,7 +732,7 @@ const Connection = struct {
         self.out = &.{};
     }
 
-    fn onWrite(stream: *uv.Stream, status: c_int) void {
+    fn onWrite(stream: uv.Stream, status: c_int) void {
         stream.getData(Connection).?.writeDone(status);
     }
 
@@ -862,7 +862,7 @@ pub const Client = struct {
         return self;
     }
 
-    fn onConnect(stream: *uv.Stream, status: c_int) void {
+    fn onConnect(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(Client).?;
         if (self.state == .closed) return;
         if (status != 0) return self.shutdown(.{ .io = status });
@@ -903,7 +903,7 @@ pub const Client = struct {
         self.out = &.{};
     }
 
-    fn onWrite(stream: *uv.Stream, status: c_int) void {
+    fn onWrite(stream: uv.Stream, status: c_int) void {
         const self = stream.getData(Client).?;
         self.freeOut();
         if (self.current == null) return; // timed out or closed meanwhile
@@ -913,11 +913,11 @@ pub const Client = struct {
         if (rc != 0) self.finish(.{ .err = .{ .io = rc } }, true);
     }
 
-    fn onAlloc(stream: *uv.Stream) []u8 {
+    fn onAlloc(stream: uv.Stream) []u8 {
         return &stream.getData(Client).?.read_buf;
     }
 
-    fn onRead(stream: *uv.Stream, status: isize, data: []const u8) void {
+    fn onRead(stream: uv.Stream, status: isize, data: []const u8) void {
         const self = stream.getData(Client).?;
         if (self.current == null) return;
         if (status == uv.eof) return self.finish(.{ .err = .end_of_stream }, true);

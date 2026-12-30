@@ -3,6 +3,7 @@
 
 const uv = @import("root.zig");
 
+/// Watches stdin for its end; see `start`.
 pub const Watcher = struct {
     storage: uv.Stream.Storage = undefined,
     stream: ?uv.Stream = null,
@@ -19,20 +20,22 @@ pub const Watcher = struct {
             // The bytes are never read, so every watcher shares them.
             var scratch: [4096]u8 = undefined;
 
-            fn alloc(_: *uv.Stream) []u8 {
+            fn alloc(_: uv.Stream) []u8 {
                 return &scratch;
             }
-            fn read(source: *uv.Stream, status: isize, _: []const u8) void {
+            fn read(source: uv.Stream, status: isize, _: []const u8) void {
                 if (status < 0) on_end(source.getData(T).?);
             }
         };
         if (stream.readStart(Callbacks.alloc, Callbacks.read) != 0) return error.Uv;
     }
 
+    /// Stops watching; `close` still releases the watcher.
     pub fn stop(self: *Watcher) void {
         if (self.stream) |stream| stream.readStop();
     }
 
+    /// Closes stdin's handle; the loop releases it on a later turn.
     pub fn close(self: *Watcher) void {
         if (self.stream) |stream| stream.close(null);
         self.stream = null;

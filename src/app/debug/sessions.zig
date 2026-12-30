@@ -533,12 +533,12 @@ pub const Manager = struct {
         }
     }
 
-    fn onAsync(handle: *uv_mod.Async) void {
+    fn onAsync(handle: uv_mod.Async) void {
         const self = handle.getData(Manager) orelse return;
         self.flush();
     }
 
-    fn onTimer(timer: *uv_mod.Timer) void {
+    fn onTimer(timer: uv_mod.Timer) void {
         const self = timer.getData(Manager) orelse return;
         self.flush();
         self.check(self.config.clock());
