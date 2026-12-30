@@ -22,6 +22,13 @@ import {
 } from "../world/store.js";
 import { everyPosition } from "../views/space.js";
 
+/** The player does not hold the planet of the address. */
+export class NoSuchPlanet extends HttpError {
+    constructor() {
+        super(404, "no such planet");
+    }
+}
+
 /** The player and one of their planets, up to date but not saved. */
 export function loadView(playerId, id) {
     const now = Date.now();
@@ -30,7 +37,7 @@ export function loadView(playerId, id) {
         const player = playerNow(tx, playerId, now);
         const wanted = id ?? player?.home;
         const current = player && planetNow(tx, wanted, universe, now);
-        if (current?.planet.ownerId !== playerId) throw new HttpError(404, "no such planet");
+        if (current?.planet.ownerId !== playerId) throw new NoSuchPlanet();
         const unread = unreadOf(tx, playerId);
         return { id: wanted, now, universe, player, planet: current.planet, unread };
     });

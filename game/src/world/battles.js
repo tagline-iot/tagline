@@ -19,6 +19,7 @@ import {
 import { cargoSpace } from "../rules/fleet.js";
 import { randomFrom } from "../rules/random.js";
 import { add, fill, resources, scale, subtract, total } from "../rules/resources.js";
+import { handOver, shake } from "./conquest.js";
 import { tell } from "./live.js";
 import { endMission, join, turnBack } from "./missions.js";
 import { placeOf, planetNow, savePlanet } from "./planets.js";
@@ -86,7 +87,10 @@ const lossOf = (before, after) =>
             .filter(([, count]) => count > 0),
     );
 
-/** Ends the battle: repairs, debris, loot, and the survivors' way home. */
+/**
+ * Ends the battle: repairs, debris, loot, and the survivors' way home; or the
+ * planet changes hands, and they stay.
+ */
 export function settleBattle(tx, { missionId, universe, now }) {
     const battle = read(tx, BATTLES, missionId);
     const mission = read(tx, MISSIONS, missionId);
@@ -102,24 +106,29 @@ export function settleBattle(tx, { missionId, universe, now }) {
     const outcome = winner(battle.state);
 
     const { planet, events } = planetNow(tx, battle.planetId, universe, now);
+    const survivors = attacker.units;
+    const loyalty =
+        outcome === "attacker"
+            ? shake(tx, { missionId, mission, planet, survivors, universe, now })
+            : null;
+    const conquered = loyalty?.conquered ?? false;
     let loot = resources();
-    if (outcome === "attacker") {
+    if (outcome === "attacker" && !conquered) {
         const research = attacker.research;
         const free = cargoSpace(attacker.units, research) - total(mission.cargo);
         loot = fill(scale(planet.resources, LOOT_SHARE), Math.max(0, free));
     }
-    savePlanet(
-        tx,
-        battle.planetId,
-        {
-            ...planet,
-            // Units the shipyard delivered during the battle are there already.
-            units: join(planet.units, defender.units, back),
-            resources: subtract(planet.resources, loot),
-            battle: null,
-        },
-        events,
-    );
+    const after = {
+        ...planet,
+        // Units the shipyard delivered during the battle are there already.
+        units: join(planet.units, defender.units, back),
+        resources: subtract(planet.resources, loot),
+        battle: null,
+        ...(loyalty && { loyalty: { value: loyalty.to, at: now } }),
+    };
+    if (conquered)
+        savePlanet(tx, battle.planetId, handOver(tx, { mission, planet: after, survivors, now }));
+    else savePlanet(tx, battle.planetId, after, events);
     if (total(debris) > 0) {
         const field = read(tx, DEBRIS, battle.planetId);
         tx.db.set(DEBRIS, battle.planetId, {
@@ -127,14 +136,14 @@ export function settleBattle(tx, { missionId, universe, now }) {
             updatedAt: now,
         });
     }
-    const result = { winner: outcome, lost, repaired: back, debris, loot };
+    const result = { winner: outcome, lost, repaired: back, debris, loot, loyalty };
     tx.db.set(BATTLES, missionId, { ...battle, result, endedAt: now });
 
-    const survivors = { ...mission, units: attacker.units, cargo: add(mission.cargo, loot) };
+    const fleet = { ...mission, units: survivors, cargo: add(mission.cargo, loot) };
     const { returnsAt } =
-        countUnits(attacker.units) > 0
-            ? turnBack(tx, missionId, survivors, now)
-            : endMission(tx, missionId, survivors);
+        countUnits(survivors) > 0 && !conquered
+            ? turnBack(tx, missionId, fleet, now)
+            : endMission(tx, missionId, fleet);
     return { missionId, returnsAt };
 }
 
@@ -144,10 +153,15 @@ export function reportBattle(tx, { missionId, side: who }) {
     const { result, place, attackerName } = battle;
     const won = result.winner === who;
     const outcome = result.winner === "draw" ? "a draw" : won ? "victory" : "defeat";
+    const conquered = result.loyalty?.conquered;
     const title =
         who === "attacker"
-            ? `Attack on ${place}: ${outcome}`
-            : `${attackerName} attacked ${place}: ${outcome}`;
+            ? conquered
+                ? `You conquered ${place}`
+                : `Attack on ${place}: ${outcome}`
+            : conquered
+              ? `${attackerName} conquered ${place}`
+              : `${attackerName} attacked ${place}: ${outcome}`;
     report(tx, `${missionId}-${who}`, battle[`${who}Id`], {
         kind: "battle",
         title,
@@ -155,4 +169,6 @@ export function reportBattle(tx, { missionId, side: who }) {
         battleId: missionId,
         ...result,
     });
+    // Pages still open on the lost planet go to this report (app.js, onOwnPlanet).
+    if (conquered && who === "defender") tell(tx, battle.defenderId, "planet");
 }

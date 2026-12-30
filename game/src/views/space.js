@@ -170,6 +170,7 @@ export function Galaxy(req, view) {
             <td class="actions">
                 ${!planet && send("colonize", coordinate, "colonize")}
                 ${planet && !mine && html`${send("spy", coordinate, "spy")} ${send("attack", coordinate, "attack")}`}
+                ${planet && !mine && !planet.home && send("conquer", coordinate, "conquer")}
                 ${planet && send("transport", coordinate, "transport")}
                 ${debris && send("recycle", coordinate, "recycle")}
             </td>
@@ -240,13 +241,18 @@ const Row = (label, value) =>
     html`<dt>${label}</dt>
         <dd>${value}</dd>`;
 
+const Loyalty = ({ from, to, conquered, full }) =>
+    html`${from} → ${to} ${conquered && "· the planet has a new commander"}
+    ${full && "· not conquered: the attacker cannot hold more planets"}`;
+
 function BattleDetails(battle, details) {
-    const { winner, lost, repaired, debris, loot } = details;
+    const { winner, lost, repaired, debris, loot, loyalty } = details;
     return html`<dl class="details">
             ${Row("Winner", { attacker: battle?.attackerName, defender: battle?.defenderName, draw: "nobody" }[winner] ?? winner)}
             ${Row("Attacker lost", Units(lost.attacker))}
             ${Row("Defender lost", Units(lost.defender))} ${Row("Repaired", Units(repaired))}
             ${Row("Loot", Price(loot))} ${Row("Debris", Price(debris))}
+            ${loyalty && Row("Loyalty", Loyalty(loyalty))}
         </dl>
         ${
             battle?.rounds.length > 0 &&
@@ -288,6 +294,7 @@ export function Report(req, view) {
             : html`<dl class="details">
                   ${details.owner && Row("Commander", details.owner)}
                   ${details.resources && Row("Resources", Price(details.resources))}
+                  ${"loyalty" in details && Row("Loyalty", details.loyalty)}
                   ${details.cargo && Row("Cargo", Price(details.cargo))}
                   ${"units" in details && Row("Units", known(details.units, Units))}
                   ${"buildings" in details && Row("Buildings", known(details.buildings, Levels))}

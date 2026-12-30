@@ -376,6 +376,20 @@ export const OBJECTS = {
         fuel: 1000,
         rapidfire: { espionage_probe: 5, light_laser: 10, battlecruiser: 2 },
     },
+    // Not OGameX's: conquers planets (rules/loyalty.js).
+    governor_ship: {
+        kind: "ship",
+        title: "Governor ship",
+        price: { metal: 50000, crystal: 60000, deuterium: 40000 },
+        requires: { shipyard: 8, impulse_drive: 5, astrophysics: 3 },
+        structure: 60000,
+        shield: 200,
+        attack: 50,
+        speed: 2500,
+        capacity: 1000,
+        fuel: 500,
+        rapidfire: { espionage_probe: 5 },
+    },
     rocket_launcher: {
         kind: "defense",
         title: "Rocket launcher",

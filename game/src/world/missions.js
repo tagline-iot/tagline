@@ -3,7 +3,7 @@
 //
 //   mission = { type, ownerId, ownerName, from, to, targetOwnerId, units,
 //               cargo, status, departedAt, flightMs, arrivesAt, returnsAt, run }
-//   status  = "outbound" -> "fighting" (attacks) -> "returning"
+//   status  = "outbound" -> "fighting" (attack, conquer) -> "returning"
 //
 // Units and cargo leave the planet in the transaction that starts the
 // workflow, and come back in the one that deletes the mission, so ships are
@@ -21,6 +21,7 @@ import {
     showCoordinate,
 } from "../rules/fleet.js";
 import { planetLimit } from "../rules/galaxy.js";
+import { loyaltyAt } from "../rules/loyalty.js";
 import { objectOf, SHIPS } from "../rules/objects.js";
 import { add, covers, fill, resources, subtract, total } from "../rules/resources.js";
 import { openBattle } from "./battles.js";
@@ -36,10 +37,11 @@ export const MISSION_TYPES = {
     deploy: "Deploy",
     spy: "Espionage",
     colonize: "Colonize",
+    conquer: "Conquer",
     recycle: "Recycle",
 };
 
-const HOSTILE = new Set(["attack", "spy"]);
+const HOSTILE = new Set(["attack", "conquer", "spy"]);
 
 export const fleetSlots = (player) => 1 + (player.research.computer_technology ?? 0);
 
@@ -51,7 +53,8 @@ export function join(...groups) {
     return present(sum);
 }
 
-function without(units, taken) {
+/** Takes units from units. */
+export function without(units, taken) {
     const left = { ...units };
     for (const [id, count] of Object.entries(taken)) left[id] = (left[id] ?? 0) - count;
     return present(left);
@@ -86,6 +89,14 @@ function objection(tx, { type, player, units, target, planet }) {
         case "colonize":
             if (!units.colony_ship) return "Send a colony ship.";
             if (planet) return "That place is taken.";
+            return player.planets.length < planetLimit(player.research)
+                ? null
+                : "Research astrophysics to hold more planets.";
+        case "conquer":
+            if (!planet) return "There is no planet at that place.";
+            if (mine) return "That planet is yours already.";
+            if (planet.home) return "A homeworld cannot be conquered.";
+            if (!units.governor_ship) return "Send a governor ship.";
             return player.planets.length < planetLimit(player.research)
                 ? null
                 : "Research astrophysics to hold more planets.";
@@ -231,7 +242,7 @@ export function arrive(tx, { missionId, run, universe }) {
     const target = parseCoordinate(mission.to);
     const current = planetNow(tx, mission.to, universe, at);
     const player = playerNow(tx, mission.ownerId, at);
-    const arrival = { tx, missionId, mission, at, target, current, player };
+    const arrival = { tx, missionId, mission, at, target, current, player, universe };
     return ARRIVALS[mission.type](arrival);
 }
 
@@ -243,22 +254,31 @@ const tellBoth = ({ tx, missionId, mission, at, current }, title, details) => {
         report(tx, `${missionId}-visited`, other, { ...base, title });
 };
 
+function attack(arrival) {
+    const { tx, missionId, mission, at, current } = arrival;
+    if (!current) return turnBack(tx, missionId, mission, at);
+    // An earlier wave of the same player conquered it.
+    if (current.planet.ownerId === mission.ownerId) {
+        tellBoth(arrival, `${placeOf(current.planet)} is yours already; your fleet turns back`);
+        return turnBack(tx, missionId, mission, at);
+    }
+    // One battle at a time: the workflow retries this error until the
+    // planet is free (game-mission.json, state "arrive").
+    if (current.planet.battle)
+        throw Object.assign(new Error(`${mission.toName} is already under attack`), {
+            code: "busy",
+        });
+    const fighting = { ...mission, status: "fighting", targetOwnerId: current.planet.ownerId };
+    saveMission(tx, missionId, fighting);
+    return {
+        ...standing(missionId, fighting),
+        ...openBattle(tx, { missionId, mission: fighting, current }),
+    };
+}
+
 const ARRIVALS = {
-    attack({ tx, missionId, mission, at, current }) {
-        if (!current) return turnBack(tx, missionId, mission, at);
-        // One battle at a time: the workflow retries this error until the
-        // planet is free (game-mission.json, state "arrive").
-        if (current.planet.battle)
-            throw Object.assign(new Error(`${mission.toName} is already under attack`), {
-                code: "busy",
-            });
-        const fighting = { ...mission, status: "fighting", targetOwnerId: current.planet.ownerId };
-        saveMission(tx, missionId, fighting);
-        return {
-            ...standing(missionId, fighting),
-            ...openBattle(tx, { missionId, mission: fighting, current }),
-        };
-    },
+    attack,
+    conquer: attack,
 
     transport(arrival) {
         const { tx, missionId, mission, at, current } = arrival;
@@ -288,7 +308,7 @@ const ARRIVALS = {
         return endMission(tx, missionId, mission);
     },
 
-    spy({ tx, missionId, mission, at, current }) {
+    spy({ tx, missionId, mission, at, current, universe }) {
         if (!current) return turnBack(tx, missionId, mission, at);
         const { planet } = current;
         const owner = playerNow(tx, planet.ownerId, at);
@@ -303,6 +323,7 @@ const ARRIVALS = {
             target: mission.to,
             owner: planet.ownerName,
             resources: planet.resources,
+            loyalty: Math.floor(loyaltyAt(planet, universe, at)),
             units: insight >= 2 ? planet.units : null,
             buildings: insight >= 4 ? planet.buildings : null,
             research: insight >= 6 ? (owner?.research ?? {}) : null,
@@ -375,11 +396,18 @@ function settle(tx, id, { planet, events }, mission) {
 export function land(tx, { missionId, run, universe }) {
     const mission = read(tx, MISSIONS, missionId);
     if (!mission || mission.run !== run || mission.status !== "returning") return null;
-    const home = planetNow(tx, mission.from, universe, mission.returnsAt);
-    if (home) settle(tx, mission.from, home, mission);
+    let { from, fromName } = mission;
+    let home = planetNow(tx, from, universe, mission.returnsAt);
+    if (home?.planet.ownerId !== mission.ownerId) {
+        // Conquered while the fleet was away. A homeworld never is.
+        from = read(tx, PLAYERS, mission.ownerId).home;
+        home = planetNow(tx, from, universe, mission.returnsAt);
+        fromName = `${placeOf(home.planet)}; ${fromName} is lost`;
+    }
+    settle(tx, from, home, mission);
     report(tx, `${missionId}-landed`, mission.ownerId, {
         kind: "landed",
-        title: `Your fleet is back at ${mission.fromName}`,
+        title: `Your fleet is back at ${fromName}`,
         at: mission.returnsAt,
         units: mission.units,
         cargo: mission.cargo,

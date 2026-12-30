@@ -176,6 +176,24 @@ Let a thing be in exactly one document. A fleet leaves its planet in the
 transaction that creates the mission, and returns in the one that deletes it.
 No crash can then lose or double it.
 
+### When a thing changes its owner
+
+A conquered planet goes to another player in one transaction
+([world/conquest.js](../../game/src/world/conquest.js)). The same questions
+come up when a device moves to another tenant or user:
+
+- **Copies of the owner.** The planet, both players' lists and the fleets on
+  their way name the owner. `tx.db.query` finds those fleets inside the
+  transaction; it needs an index on the field, `game_missions/to`.
+- **Work in progress.** The new owner's document names no workflow runs, so
+  the old ones end at their next step.
+- **What comes later.** Whatever refers to the thing checks the owner when it
+  arrives. A fleet whose planet was lost lands on its owner's homeworld.
+- **Open pages.** The former owner may still have pages of the planet open.
+  Their next request leads to the reports of the homeworld (`onOwnPlanet` in
+  [app.js](../../game/src/app.js)). The event that makes them ask goes out in
+  the transaction that writes the report, so the report is there.
+
 ## State that depends on time
 
 The game never updates a store every second. A document holds a state and
@@ -195,6 +213,10 @@ export function planetNow(tx, id, universe, now) {
 - Orders, workflow steps and repairs call it and save.
 - It does not matter how often or how late it is called.
   [test/planet.test.js](../../game/test/planet.test.js) checks that.
+
+A value that recovers needs no job either. A planet's loyalty is stored as
+`{ value, at }`, and [rules/loyalty.js](../../game/src/rules/loyalty.js) adds
+what has come back since.
 
 This turns a workflow step from "add one level" into "bring this up to date".
 Such a step is harmless when it runs late or twice.
@@ -517,7 +539,7 @@ platform, with tests:
   starts one on a free port and in a new directory and deploys to it;
   [e2e/commander.js](../../game/e2e/commander.js) is a browser without a
   screen: cookies, CSRF token, htmx requests and the stream.
-  `make tagline-game-e2e` runs six files side by side.
+  `make tagline-game-e2e` runs seven files side by side.
 - **Some pages in a real browser.** [e2e/browser.test.js](../../game/e2e/browser.test.js)
   drives Firefox without a window through
   [e2e/browser.js](../../game/e2e/browser.js), which needs no package. It opens

@@ -54,7 +54,7 @@ if [[ -n $speed ]] || ! api "$settings" >/dev/null 2>&1; then
 fi
 # Every field a query filters or sorts by.
 for index in game_planets/ownerId game_planets/dueAt game_players/dueAt \
-    game_missions/ownerId game_missions/targetOwnerId game_missions/dueAt \
+    game_missions/ownerId game_missions/targetOwnerId game_missions/to game_missions/dueAt \
     game_reports/playerId game_reports/at game_debris/updatedAt game_battles/endedAt \
     game_messages/room game_messages/at game_presence/seenAt; do
     api -X PUT "$TAGLINE_URL/api/indexes/$tenant/$index" -o /dev/null

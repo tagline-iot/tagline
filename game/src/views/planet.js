@@ -3,6 +3,7 @@ import { html, hx } from "tagline:html";
 import { buildingTime, costOf, missing, researchTime, unitTime } from "../rules/build.js";
 import { energyOf, production, storage } from "../rules/economy.js";
 import { showCoordinate } from "../rules/fleet.js";
+import { loyaltyAt, recovery } from "../rules/loyalty.js";
 import { BUILDINGS, DEFENSES, objectOf, RESEARCH, SHIPS } from "../rules/objects.js";
 import { usedFields, yardFinish } from "../rules/planet.js";
 import { covers, RESOURCES } from "../rules/resources.js";
@@ -127,7 +128,7 @@ export function Queues(req, view) {
 }
 
 export function Overview(req, view) {
-    const { planet } = view;
+    const { planet, universe, now } = view;
     return html`${Panel(
         html`${planet.name} <small>[${showCoordinate(planet)}]</small>`,
         html`<div class="planet">
@@ -139,6 +140,14 @@ export function Overview(req, view) {
                 <dd>${planet.temperature - 40} to ${planet.temperature} °C</dd>
                 <dt>Ships and defenses</dt>
                 <dd>${number(Object.values(planet.units).reduce((sum, n) => sum + n, 0))}</dd>
+                <dt>Loyalty</dt>
+                <dd title="${!planet.home && `Regains ${number(recovery(universe))} an hour`}">
+                    ${
+                        planet.home
+                            ? "homeworld, cannot be conquered"
+                            : `${Math.floor(loyaltyAt(planet, universe, now))} of 100`
+                    }
+                </dd>
                 <dt>Rank</dt>
                 <dd>${view.rank ?? "not ranked yet"}</dd>
             </dl>

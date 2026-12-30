@@ -32,6 +32,7 @@ import {
     loadReports,
     loadSystem,
     loadView,
+    NoSuchPlanet,
     openReport,
 } from "./web/model.js";
 import { say } from "./world/chat.js";
@@ -156,6 +157,25 @@ app.get("/p/:planet/reports/:report", async (req, res) => {
     return send(req, res, view, spaceViews.Report(req, view));
 });
 
+/**
+ * Answers a page or part with `show()`. If the player does not hold its
+ * planet, most likely lost to a conqueror, the reports of the homeworld open
+ * instead: they say what happened.
+ */
+async function onOwnPlanet(req, res, show) {
+    try {
+        return await show();
+    } catch (error) {
+        if (!(error instanceof NoSuchPlanet)) throw error;
+        const { player } = loadView(req.playerId);
+        const reports = req.url(`/p/${player.home}/reports`);
+        if (!req.htmx.request) return res.redirect(reports);
+        // A whole page: a part has only its own place to put an answer.
+        res.hx.redirect(reports);
+        return "";
+    }
+}
+
 /** The parts of pages that load themselves again when something happened. */
 const PARTS = {
     hud: { show: planetViews.Hud },
@@ -178,17 +198,19 @@ const PARTS = {
     unread: { show: chatViews.Unread },
 };
 
-app.get("/p/:planet/parts/:part", async (req) => {
+app.get("/p/:planet/parts/:part", async (req, res) => {
     const part = Object.hasOwn(PARTS, req.params.part) ? PARTS[req.params.part] : null;
     if (!part) throw new HttpError(404, "no such part");
-    const view = { ...loadView(req.playerId, req.params.planet), query: req.query };
-    Object.assign(view, await part.load?.(view));
-    return part.show(req, view);
+    return onOwnPlanet(req, res, async () => {
+        const view = { ...loadView(req.playerId, req.params.planet), query: req.query };
+        Object.assign(view, await part.load?.(view));
+        return part.show(req, view);
+    });
 });
 
 app.get("/p/:planet/:page", (req, res) => {
     if (!Object.hasOwn(PAGES, req.params.page)) throw new HttpError(404, "no such page");
-    return showPage(req, res, req.params.page);
+    return onOwnPlanet(req, res, () => showPage(req, res, req.params.page));
 });
 
 // --- Orders --------------------------------------------------------------------
@@ -241,7 +263,7 @@ order("recall", "fleet", (tx, to, req) => {
 
 order("fleet", "fleet", (tx, to, req) => {
     const { mission } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
-    if (mission.type === "attack")
+    if (mission.type === "attack" || mission.type === "conquer")
         tell(tx, mission.targetOwnerId, "toast", String(AttackToast(mission)));
     return `The fleet is on its way to ${mission.toName}.`;
 });

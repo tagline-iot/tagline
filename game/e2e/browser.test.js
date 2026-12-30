@@ -59,6 +59,8 @@ inBrowser("every page stays as it was loaded", async () => {
         buildings: { shipyard: 4, robot_factory: 3, solar_plant: 9, research_lab: 3 },
         resources: { metal: 90000, crystal: 90000, deuterium: 90000 },
     });
+    // The first click is on the page that is open: it must not still show the old stores.
+    await tab.open(await tab.run("return location.href"));
     const pages = await tab.run(
         `return [...document.querySelectorAll("#menu > a")].map((link) => link.innerText)`,
     );

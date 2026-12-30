@@ -5,7 +5,7 @@ functions, documents, workflows, jobs and streams. It is there to prove that
 they carry a real application, and to measure them.
 
 Players sign up, raise buildings, research, build ships, and send them to
-trade, spy, settle, recycle or attack. They chat with everyone or in private,
+trade, spy, settle, recycle, attack or conquer. They chat with everyone or in private,
 and see who is online. Everything goes on while nobody is
 looking, and open pages hear of it at once. How each part is built, with code,
 is in
@@ -42,6 +42,29 @@ private window, find the first one under Galaxy, and attack.
 
 Running it again deploys what changed and keeps the world.
 
+## Conquer a planet
+
+Winning an attack brings loot. To take the planet itself, wear down its
+loyalty, which works much as in Travian:
+
+1. Research astrophysics to level 3 and have room for another planet: you may
+   hold 2 at level 1, 3 at level 3, 4 at level 5.
+2. Build **governor ships** (shipyard 8, impulse drive 5).
+3. Send at least one with a strong escort on the mission **Conquer**. If you
+   win and a governor survives, the planet loses 20 to 30 points of loyalty,
+   however many governors were there.
+4. Do it again. Loyalty starts at 100 and comes back by 2 points an hour,
+   times the universe's fleet speed, so send the waves close together, each
+   with its own governor. Each fleet needs a slot (computer technology).
+5. At 0 the planet is yours. The last fleet stays there, and one governor
+   ship is used up.
+
+Buildings, stores and repaired defenses come with the planet, but what was
+being built is lost. It starts with a loyalty of 50 to you, so defend it. The
+former owner's fleets that are away fly to their homeworld.
+
+A homeworld cannot be conquered. Pirates' planets can.
+
 ## Test and measure it
 
 | Command | |
@@ -53,7 +76,7 @@ Running it again deploys what changed and keeps the world.
 ## Layout
 
 ```text
-src/rules/     prices, times, production, combat: pure functions
+src/rules/     prices, times, production, combat, loyalty: pure functions
 src/world/     what may happen, and the documents it changes
 src/views/     HTML
 src/web/       sessions, and loading what pages show

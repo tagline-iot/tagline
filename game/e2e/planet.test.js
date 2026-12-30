@@ -48,7 +48,11 @@ test("a session protects pages, orders need the CSRF token, planets their owner"
     const stranger = new Commander(world.server, "Nobody");
     assert.match((await stranger.open("/p/1-1-8/overview")).text, /Sign in/);
     const bob = await Commander.register(world.server, "Bob");
-    assert.equal((await bob.get("/p/1-1-8/buildings")).status, 404);
+    // Another's planet, or a lost one: the reports of the homeworld instead.
+    const elsewhere = await bob.fetch("/p/1-1-8/buildings");
+    assert.equal(elsewhere.status, 302);
+    assert.equal(elsewhere.location, `/fn/game/game/p/${bob.planet}/reports`);
+    assert.doesNotMatch((await bob.get("/p/1-1-8/buildings")).text, /Metal mine/);
     const theirs = await bob.order("build", { building: "metal_mine" }, "1-1-8");
     assert.equal(theirs.status, 404);
     bob.csrf = "forged";
