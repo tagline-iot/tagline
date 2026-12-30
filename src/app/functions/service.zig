@@ -313,7 +313,7 @@ pub const Service = struct {
         self.async_handle.?.setData(self);
         self.timer = try uv_mod.Timer.create(self.allocator, loop);
         self.timer.?.setData(self);
-        try self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
+        self.timer.?.start(onTimer, self.config.scheduler_interval_ms, self.config.scheduler_interval_ms);
         try self.hub.start(loop);
         try self.debug_sessions.start(loop);
 

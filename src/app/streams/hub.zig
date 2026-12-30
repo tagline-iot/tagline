@@ -262,7 +262,7 @@ pub const Hub = struct {
         self.async_handle.?.setData(self);
         self.timer = try uv_mod.Timer.create(std.heap.c_allocator, loop);
         self.timer.?.setData(self);
-        try self.timer.?.start(onTimer, self.config.heartbeat_ms, self.config.heartbeat_ms);
+        self.timer.?.start(onTimer, self.config.heartbeat_ms, self.config.heartbeat_ms);
     }
 
     /// Close every subscriber's stream and free everything. Publishers must

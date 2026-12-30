@@ -351,14 +351,15 @@ pub const ConnTimer = struct {
     }
 
     /// (Re)arms the timer to fire once after `timeout_ms`. Calling it again
-    /// while armed restarts the countdown.
-    pub fn start(self: ConnTimer, comptime on_fire: fn (ConnTimer) void, timeout_ms: u64) !void {
+    /// while armed restarts the countdown. A closing timer is not armed (see
+    /// `Timer.start`).
+    pub fn start(self: ConnTimer, comptime on_fire: fn (ConnTimer) void, timeout_ms: u64) void {
         const Callback = struct {
             fn callback(_: ?*anyopaque, raw_timer: ?*lw.lw_timer) callconv(.c) void {
                 on_fire(.{ .handle = raw_timer.? });
             }
         };
-        try check(lw.lw_timer_start(self.handle, null, Callback.callback, timeout_ms));
+        _ = lw.lw_timer_start(self.handle, null, Callback.callback, timeout_ms);
     }
 
     pub fn close(self: ConnTimer, comptime on_closed: fn (ConnTimer) void) void {
@@ -805,7 +806,10 @@ pub const Timer = struct {
         return dataOf(T, self.handle.data);
     }
 
-    pub fn start(self: Timer, comptime cb: fn (*Timer) void, timeout_ms: u64, repeat_ms: u64) !void {
+    /// Arms the timer to fire after `timeout_ms`, then every `repeat_ms`
+    /// unless that is 0; a timer already armed starts over. libuv refuses
+    /// only a timer that is closing, which would never fire anyway.
+    pub fn start(self: Timer, comptime cb: fn (*Timer) void, timeout_ms: u64, repeat_ms: u64) void {
         const Wrapper = struct {
             fn callback(handle: ?*c.uv_timer_t) callconv(.c) void {
                 var timer = Timer{ .handle = handle.? };
@@ -813,7 +817,7 @@ pub const Timer = struct {
             }
         };
 
-        try check(c.uv_timer_start(self.handle, Wrapper.callback, timeout_ms, repeat_ms));
+        _ = c.uv_timer_start(self.handle, Wrapper.callback, timeout_ms, repeat_ms);
     }
 };
 
@@ -837,14 +841,16 @@ pub const Idle = struct {
         return dataOf(T, self.handle.data);
     }
 
-    pub fn start(self: Idle, comptime cb: fn (*Idle) void) !void {
+    /// Runs `cb` on every loop turn until `stop`; starting a started handle
+    /// does nothing. libuv's `uv_idle_start` fails only without a callback.
+    pub fn start(self: Idle, comptime cb: fn (*Idle) void) void {
         const Wrapper = struct {
             fn callback(raw: ?*c.uv_idle_t) callconv(.c) void {
                 var idle = Idle{ .handle = raw.? };
                 cb(&idle);
             }
         };
-        try check(c.uv_idle_start(self.handle, Wrapper.callback));
+        _ = c.uv_idle_start(self.handle, Wrapper.callback);
     }
 
     pub fn stop(self: Idle) void {
@@ -1071,7 +1077,7 @@ test "a timer fires once and the loop then ends" {
     const loop = try Loop.init(&loop_storage);
     var storage: Timer.Storage = undefined;
     const timer = try Timer.init(&storage, loop);
-    try timer.start(State.onTimer, 1, 0);
+    timer.start(State.onTimer, 1, 0);
     loop.run(.default);
     try std.testing.expectEqual(@as(usize, 1), State.fired);
     timer.close(null);

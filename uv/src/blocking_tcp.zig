@@ -50,7 +50,8 @@ pub const BlockingTcp = struct {
             return error.SocketFailed;
         };
         self.timer = uv.Timer.init(&self.timer_storage, self.loop) catch {
-            self.loop.close() catch {};
+            // Nothing was opened on the loop yet, so it closes.
+            self.loop.close() catch unreachable;
             allocator.destroy(self);
             return error.SocketFailed;
         };
@@ -71,7 +72,7 @@ pub const BlockingTcp = struct {
         self.closeStream();
         self.timer.close(null);
         self.drain();
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("BlockingTcp: a handle is still open on its loop");
         self.allocator.destroy(self);
     }
 
@@ -141,7 +142,7 @@ pub const BlockingTcp = struct {
 
     /// Turns the loop until the operation finishes or `timeout_ms` passes.
     fn wait(self: *BlockingTcp, timeout_ms: u64) Error!void {
-        self.timer.start(onExpired, timeout_ms, 0) catch return error.SocketFailed;
+        self.timer.start(onExpired, timeout_ms, 0);
         defer self.timer.stop();
         while (!self.finished and !self.expired) self.loop.run(.once);
     }

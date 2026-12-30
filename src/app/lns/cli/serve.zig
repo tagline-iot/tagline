@@ -170,7 +170,7 @@ const Serve = struct {
         const poll_timer = try uv.Timer.init(&self.poll_storage, self.loop);
         self.poll_timer = poll_timer;
         poll_timer.setData(self);
-        try poll_timer.start(onPoll, 10, 10);
+        poll_timer.start(onPoll, 10, 10);
     }
 
     fn watchStdin(self: *Serve) void {

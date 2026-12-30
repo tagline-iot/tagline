@@ -143,7 +143,7 @@ pub const Manager = struct {
         self.async_handle.?.setData(self);
         self.timer = try uv_mod.Timer.create(std.heap.c_allocator, loop);
         self.timer.?.setData(self);
-        try self.timer.?.start(onTimer, self.config.check_interval_ms, self.config.check_interval_ms);
+        self.timer.?.start(onTimer, self.config.check_interval_ms, self.config.check_interval_ms);
     }
 
     /// Close every session, abort and wait for their runs, and free

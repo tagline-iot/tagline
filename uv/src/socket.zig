@@ -82,7 +82,7 @@ pub const Socket = struct {
         }
         while (self.loop.alive()) self.loop.run(.once);
         if (self.handle == .udp) self.handle.udp.destroy(self.allocator);
-        self.loop.close() catch {};
+        self.loop.close() catch @panic("uv.Socket: a handle is still open on its loop");
         self.allocator.destroy(self);
     }
 

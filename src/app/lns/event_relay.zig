@@ -31,7 +31,7 @@ pub const Relay = struct {
         errdefer timer.destroy();
         self.* = .{ .allocator = allocator, .connection = connection, .functions = functions, .api_key = api_key, .timer = timer };
         self.timer.setData(self);
-        try self.timer.start(onTimer, 0, 100);
+        self.timer.start(onTimer, 0, 100);
         return self;
     }
 

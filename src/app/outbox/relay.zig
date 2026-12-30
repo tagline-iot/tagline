@@ -201,10 +201,7 @@ pub const Relay = struct {
         self.started = true;
         self.mutex.unlock(self.io_backend.io());
 
-        self.timer.?.start(onTimer, self.config.scan_interval_ms, self.config.scan_interval_ms) catch |err| {
-            self.stop();
-            return err;
-        };
+        self.timer.?.start(onTimer, self.config.scan_interval_ms, self.config.scan_interval_ms);
     }
 
     /// Coalesces with an outstanding scan and is safe before start and after stop.
@@ -488,7 +485,7 @@ test "relay wakeup claims and acknowledges on a worker while loop remains respon
     };
     var heartbeat_timer = try uv_mod.Timer.create(std.testing.allocator, loop);
     heartbeat_timer.setData(&heartbeat);
-    try heartbeat_timer.start(Heartbeat.tick, 1, 1);
+    heartbeat_timer.start(Heartbeat.tick, 1, 1);
     defer {
         heartbeat_timer.destroy();
         loop.run(.nowait);

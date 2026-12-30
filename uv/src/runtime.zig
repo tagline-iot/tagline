@@ -64,7 +64,7 @@ pub const Runtime = struct {
         const self: *Runtime = @fieldParentPtr("queue", queue);
         // An active idle handle makes uv_run poll with a zero timeout, so the
         // queue is drained on the next iteration without blocking on I/O.
-        self.idle.start(onIdle) catch {};
+        self.idle.start(onIdle);
     }
 
     fn onIdle(idle: *uv.Idle) void {
@@ -107,7 +107,7 @@ pub const Runtime = struct {
         // fires before its deadline (Eio's Mono deadlines are nanoseconds).
         const wait_ns = deadline -| now;
         const wait_ms = std.math.divCeil(u64, wait_ns, std.time.ns_per_ms) catch unreachable;
-        self.timer.start(onTimer, wait_ms, 0) catch {};
+        self.timer.start(onTimer, wait_ms, 0);
         self.timer.keepAlive(true); // a pending sleep keeps the loop alive
     }
 

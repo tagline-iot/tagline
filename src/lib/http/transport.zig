@@ -137,7 +137,7 @@ pub const Connection = struct {
     /// an active client keeps its connection alive.
     pub fn touchTimer(self: *Connection) void {
         if (self.closed) return;
-        if (self.timer) |timer| timer.start(onTimerExpired, idle_timeout_ms) catch {};
+        if (self.timer) |timer| timer.start(onTimerExpired, idle_timeout_ms);
     }
 
     pub fn appendRead(self: *Connection, data: []const u8) !ReadResult {
