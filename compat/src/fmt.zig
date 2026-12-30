@@ -143,7 +143,10 @@ pub fn writeG(w: *std.Io.Writer, x: f64, precision_in: usize) std.Io.Writer.Erro
 /// text is cut at `buf.len` (64 bytes suffice below 1e40).
 pub fn formatF(buf: []u8, x: f64, decimals: usize) []const u8 {
     var w: std.Io.Writer = .fixed(buf);
-    writeF(&w, x, decimals) catch {};
+    // A fixed writer fails only when `buf` is full: the text is cut there.
+    writeF(&w, x, decimals) catch |err| switch (err) {
+        error.WriteFailed => {},
+    };
     return w.buffered();
 }
 
