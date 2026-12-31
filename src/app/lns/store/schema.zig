@@ -1276,18 +1276,18 @@ const Caller = struct {
     arena: Allocator,
     db: *Db,
 
-    fn accept(self: Caller, expected_version: Revision, f: UplinkTx.Frame) Result(UplinkTx.Accepted, store.Error) {
+    fn accept(self: Caller, expected_version: Revision, f: UplinkTx.Frame) store.Error!UplinkTx.Accepted {
         return UplinkTx.accept(self.db, self.arena, null, alpha, .{ .id = activation, .expected_version = expected_version }, f, &.{rx});
     }
 
     /// OCaml `caller_accept`: null unless the counter decision is fresh.
-    fn decideAndAccept(self: Caller, received: i64, f: UplinkTx.Frame) !?Result(UplinkTx.Accepted, store.Error) {
+    fn decideAndAccept(self: Caller, received: i64, f: UplinkTx.Frame) !?UplinkTx.Accepted {
         const session = try load(self.arena, self.db);
         return switch (domain.FcntUp.decide(session.uplink_counter, received, f.fingerprint)) {
             .fresh => |fcnt_up| blk: {
                 var fresh = f;
                 fresh.fcnt_up = fcnt_up;
-                break :blk UplinkTx.accept(self.db, self.arena, null, alpha, .{ .id = activation, .expected_version = session.version }, fresh, &.{rx});
+                break :blk try UplinkTx.accept(self.db, self.arena, null, alpha, .{ .id = activation, .expected_version = session.version }, fresh, &.{rx});
             },
             else => null,
         };
@@ -1301,9 +1301,9 @@ fn checkUplink(arena: Allocator, db: *Db) !void {
     const device_row = try ok("join resolver", store.resolveJoinIdentity(db, arena, support.eui("fedcba9876543210"), dev_eui));
     try check("join tenant", device_row.tenant_id.eql(alpha));
     const wrong = store.resolveJoinIdentity(db, arena, gateway, dev_eui);
-    try check("wrong join EUI", wrong == .err and wrong.err == .not_found);
+    try check("wrong join EUI", support.isErr(wrong, error.NotFound));
     const scoped = store.loadSession(db, arena, beta, activation);
-    try check("session scoped by tenant", scoped == .err and scoped.err == .not_found);
+    try check("session scoped by tenant", support.isErr(scoped, error.NotFound));
     const candidates = try ok("candidates", store.devAddrCandidates(db, arena, dev_addr));
     try check("one candidate", candidates.len == 1 and sessionEql(candidates[0], try load(arena, db)));
     const keys = try ok("candidate keys", store.loadSessionKeys(db, arena, alpha, activation));
@@ -1311,8 +1311,7 @@ fn checkUplink(arena: Allocator, db: *Db) !void {
 
     const caller: Caller = .{ .arena = arena, .db = db };
     const first = try frame(arena, 0, 101);
-    const accepted = (try caller.decideAndAccept(0, first)) orelse return error.ExpectedFirstAcceptedUplink;
-    const a = try ok("first accepted uplink", accepted);
+    const a = (try caller.decideAndAccept(0, first)) orelse return error.ExpectedFirstAcceptedUplink;
     try check("first application sequence", a.application_sequence == 1);
     try check("version incremented", a.version.eql(revision(2)));
     try expectCells(arena, db, "frame and ACK deadline", "SELECT fcnt_up, confirmed, ack_expires_at_ms FROM uplink_frames", "0,1,1000;");
@@ -1323,27 +1322,32 @@ fn checkUplink(arena: Allocator, db: *Db) !void {
     const before = try radioState(arena, db);
     const session = try load(arena, db);
     const stale = caller.accept(revision(1), try frame(arena, 1, 102));
-    try check("stale CAS", stale == .err and stale.err == .stale_activation);
+    try check("stale CAS", support.isErr(stale, error.StaleActivation));
     try check("stale CAS changed nothing", std.mem.eql(u8, try radioState(arena, db), before) and sessionEql(try load(arena, db), session));
 
     try db.exec("UPDATE device_profiles SET device_class = 'B'");
     try db.exec("CREATE TEMP TRIGGER reject_event BEFORE INSERT ON application_events " ++
         "BEGIN      SELECT RAISE(ABORT, 'test rejection'); END");
     const rolled_back = UplinkTx.accept(db, arena, .{ .bit = true, .periodicity = 3 }, alpha, .{ .id = activation, .expected_version = session.version }, try frame(arena, 1, 102), &.{rx});
-    try check("application event failure rolls back", rolled_back == .err and rolled_back.err == .unavailable);
+    try check("application event failure rolls back", support.isErr(rolled_back, error.Unavailable));
     try expectCells(arena, db, "event failure also rolls back Class B state", "SELECT class_b_bit FROM device_class_b_state", "");
     try db.exec("DROP TRIGGER reject_event");
+    // This is found out only after the frame and its counter are written.
+    var undated = try frame(arena, 1, 102);
+    undated.received_at = "not a time";
+    const refused = UplinkTx.accept(db, arena, .{ .bit = true, .periodicity = 3 }, alpha, .{ .id = activation, .expected_version = session.version }, undated, &.{rx});
+    try check("a refused uplink leaves nothing behind", support.isErr(refused, error.InvalidFrame));
     try check("rollback changed nothing", std.mem.eql(u8, try radioState(arena, db), before) and sessionEql(try load(arena, db), session));
     try check("caller rejected repeated frame", try caller.decideAndAccept(0, first) == null);
     try check("caller rejected replay counter", try caller.decideAndAccept(-1, first) == null);
     try check("replay changed nothing", std.mem.eql(u8, try radioState(arena, db), before) and sessionEql(try load(arena, db), session));
     const pruned = try store.pruneApplicationEvents(db, arena, 4_102_444_800.0, 1);
-    try check("prune the first uplink event", pruned == .ok and pruned.ok == 1);
+    try check("prune the first uplink event", pruned == 1);
 
     var unconfirmed = try frame(arena, 1, 102);
     unconfirmed.acknowledgment = .unconfirmed;
     const second = (try caller.decideAndAccept(1, unconfirmed)) orelse return error.ExpectedUnconfirmedUplink;
-    try check("unconfirmed uplink must persist and retain event sequence", second == .ok and second.ok.application_sequence == 2);
+    try check("unconfirmed uplink must persist and retain event sequence", second.application_sequence == 2);
     try expectCells(arena, db, "unconfirmed uplink has no ACK deadline", "SELECT confirmed, ack_expires_at_ms FROM uplink_frames WHERE fcnt_up = 1", "0,NULL;");
     try support.expectConstraint(db, "unconfirmed uplink cannot have an ACK deadline", "CONSTRAINT: CHECK", "UPDATE uplink_frames SET ack_expires_at_ms = 1000 WHERE fcnt_up = 1");
     try support.expectConstraint(db, "confirmed ACK deadline must be positive", "CONSTRAINT: CHECK", "UPDATE uplink_frames SET ack_expires_at_ms = 0 WHERE fcnt_up = 0");
@@ -1380,7 +1384,7 @@ fn checkCandidateLimit(arena: Allocator, db: *Db) !void {
     try check("eight candidates", candidates.len == max);
     try addCandidate(arena, db, max);
     const overflow = store.devAddrCandidates(db, arena, dev_addr);
-    try check("overflow fails closed", overflow == .err and overflow.err == .candidate_limit);
+    try check("overflow fails closed", support.isErr(overflow, error.CandidateLimit));
 }
 
 fn checkRestart(arena: Allocator, db: *Db) !void {
@@ -1522,8 +1526,8 @@ test "lns_store schema: v5 upgrade" {
         "downlink_queue WHERE tenant_id = 'alpha'", "7,'legacy/1',x'00ff',NULL,NULL;");
     try expectCells(arena, &db, "v5 attempt preserved", "SELECT id, downlink_id, phy_payload FROM downlink_attempts WHERE " ++
         "tenant_id = 'alpha'", "9,7,x'aabb';");
-    const timing = store.DownlinkTx.loadAttemptTiming(&db, arena, alpha, 9);
-    try check("v5 attempt reloaded with its original tmst", timing == .ok and timing.ok == .tmst and timing.ok.tmst == 42);
+    const timing = try store.DownlinkTx.loadAttemptTiming(&db, arena, alpha, 9);
+    try check("v5 attempt reloaded with its original tmst", timing == .tmst and timing.tmst == 42);
     for ([_][]const u8{
         "UPDATE downlink_attempts SET concentrator_tmst = NULL",
         "UPDATE downlink_attempts SET station_xtime = 1, station_rctx = 2, " ++
@@ -1814,14 +1818,8 @@ const KeyRace = struct {
         // Both connections are open before either initializes the key.
         _ = self.barrier.fetchSub(1, .acq_rel);
         while (self.barrier.load(.acquire) != 0) try std.Thread.yield();
-        const key = switch (store.cursorKey(&db, arena, Random{ .race = self })) {
-            .ok => |k| k,
-            .err => return error.InitializeFailed,
-        };
-        const stored = switch (store.cursorKey(&db, arena, Refuse{ .race = self })) {
-            .ok => |k| k,
-            .err => return error.RereadFailed,
-        };
+        const key = store.cursorKey(&db, arena, Random{ .race = self }) catch return error.InitializeFailed;
+        const stored = store.cursorKey(&db, arena, Refuse{ .race = self }) catch return error.RereadFailed;
         if (!std.mem.eql(u8, key, stored)) return error.KeyChanged;
     }
 };
@@ -1874,7 +1872,7 @@ test "lns_store schema: application event retention" {
         .{ "no qualifying rows", 4.0, 500, 0, "4;" },
     }) |c| {
         const pruned = try store.pruneApplicationEvents(&db, arena, c[1], c[2]);
-        try check(c[0], pruned == .ok and pruned.ok == c[3]);
+        try check(c[0], pruned == c[3]);
         try expectCells(arena, &db, c[0], remaining, c[4]);
     }
     try expectCells(arena, &db, "pruning preserves sequence high-water mark", "SELECT last_sequence FROM application_event_sequences", "4;");

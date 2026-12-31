@@ -13,6 +13,7 @@ const support = @import("support.zig");
 const s = @import("schema_support.zig");
 const check = support.check;
 const ok = support.ok;
+const isErr = support.isErr;
 const DownlinkTx = store.DownlinkTx;
 const UplinkTx = store.UplinkTx;
 
@@ -90,11 +91,11 @@ const Radio = struct {
         return ok("outcome", DownlinkTx.recordOutcome(self.db, self.arena, s.alpha, attempt_id, now_ms, now_mono_ms, result));
     }
 
-    fn commitWith(self: Radio, plan: DownlinkTx.Plan, version: i64, claimed: DownlinkTx.Claimed, counter: i64) @import("compat").Result(DownlinkTx.Committed, store.Error) {
+    fn commitWith(self: Radio, plan: DownlinkTx.Plan, version: i64, claimed: DownlinkTx.Claimed, counter: i64) store.Error!DownlinkTx.Committed {
         return DownlinkTx.commitAttempt(self.db, self.arena, s.alpha, claimed.id, .{ .id = s.activation, .expected_version = s.revision(version) }, counter, "downlink radio bytes", plan, now_ms, 20);
     }
 
-    fn commit(self: Radio, version: i64, claimed: DownlinkTx.Claimed, counter: i64) @import("compat").Result(DownlinkTx.Committed, store.Error) {
+    fn commit(self: Radio, version: i64, claimed: DownlinkTx.Claimed, counter: i64) store.Error!DownlinkTx.Committed {
         return self.commitWith(self.plan, version, claimed, counter);
     }
 
@@ -102,10 +103,6 @@ const Radio = struct {
         return ok("expire", DownlinkTx.expireDue(self.db, self.arena, s.alpha, at_ms, mono_ms));
     }
 };
-
-fn isErr(result: anytype, comptime tag: std.meta.Tag(store.Error)) bool {
-    return result == .err and result.err == tag;
-}
 
 const downlink_events =
     \\SELECT correlation_id, json_extract(payload_json,'$.status'),
@@ -157,7 +154,7 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
         try s.insertSessionKeys(&db);
         const normal = request(21, .normal, null, "test");
         first = try ok("enqueue", DownlinkTx.enqueue(&db, arena, s.alpha, now_ms, normal));
-        try check("tenant FK", isErr(DownlinkTx.enqueue(&db, arena, s.beta, now_ms, normal), .not_found));
+        try check("tenant FK", isErr(DownlinkTx.enqueue(&db, arena, s.beta, now_ms, normal), error.NotFound));
         var changed = normal;
         changed.payload = "changed";
         try check("idempotent enqueue", try ok("enqueue", DownlinkTx.enqueue(&db, arena, s.alpha, now_ms, changed)) == first);
@@ -169,13 +166,13 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
         try check("piggyback applied to oldest high-priority intent", piggyback.id == older_high and piggyback.ack_required and piggyback.fport == 5);
         try db.exec("CREATE TRIGGER abort_attempt BEFORE INSERT ON downlink_attempts BEGIN " ++
             "SELECT RAISE(ABORT, 'test injected crash'); END");
-        try check("injected failure", isErr(r.commit(2, piggyback, 1), .unavailable));
+        try check("injected failure", isErr(r.commit(2, piggyback, 1), error.Unavailable));
         const after_abort = try s.load(arena, &db);
         try check("counter and revision rolled back", after_abort.a_fcnt_down == 0 and after_abort.version.eql(s.revision(2)));
         try expectStatus(arena, &db, "schedule rolled back", "downlink_queue", piggyback.id, "claimed");
         try check("no planned attempts survived rollback", (try support.snapshot(arena, &db, "downlink_attempts")).len == 0);
         try db.exec("DROP TRIGGER abort_attempt");
-        try check("stale activation CAS", isErr(r.commit(1, piggyback, 1), .stale_activation));
+        try check("stale activation CAS", isErr(r.commit(1, piggyback, 1), error.StaleActivation));
         const committed = try ok("committed attempt", r.commitWith(station_plan, 2, piggyback, 1));
         try expectStatus(arena, &db, "planned attempt", "downlink_attempts", committed.attempt_id, "planned");
         try expectStatus(arena, &db, "scheduled queue row", "downlink_queue", piggyback.id, "scheduled");
@@ -187,19 +184,19 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
     const r: Radio = .{ .arena = arena, .db = &db, .plan = plan };
     const restarted = try s.load(arena, &db);
     try check("committed counter survived restart", restarted.a_fcnt_down == 1);
-    const timing = DownlinkTx.loadAttemptTiming(&db, arena, s.alpha, attempt_id);
-    try check("Station timing reloaded after restart", timing == .ok and timing.ok == .xtime and
-        timing.ok.xtime.xtime == xtime and timing.ok.xtime.rctx == rctx and timing.ok.xtime.rx_delay_s == 1);
-    try check("Station timing is tenant scoped", isErr(DownlinkTx.loadAttemptTiming(&db, arena, s.beta, attempt_id), .not_found));
+    const timing = try DownlinkTx.loadAttemptTiming(&db, arena, s.alpha, attempt_id);
+    try check("Station timing reloaded after restart", timing == .xtime and
+        timing.xtime.xtime == xtime and timing.xtime.rctx == rctx and timing.xtime.rx_delay_s == 1);
+    try check("Station timing is tenant scoped", isErr(DownlinkTx.loadAttemptTiming(&db, arena, s.beta, attempt_id), error.NotFound));
     try check("outcome before handoff ignored", !try r.outcome(attempt_id, 40, .accepted));
     try r.submit(attempt_id);
     try expectStatus(arena, &db, "submitted attempt", "downlink_attempts", attempt_id, "submitted");
-    const wrong_tenant = DownlinkTx.recordOutcome(&db, arena, s.beta, attempt_id, now_ms, 50, .accepted);
-    try check("wrong tenant cannot apply outcome", wrong_tenant == .ok and !wrong_tenant.ok);
+    const wrong_tenant = try DownlinkTx.recordOutcome(&db, arena, s.beta, attempt_id, now_ms, 50, .accepted);
+    try check("wrong tenant cannot apply outcome", !wrong_tenant);
     try db.exec("CREATE TRIGGER abort_downlink_event BEFORE INSERT ON " ++
         "application_events WHEN new.event_type = 'application.downlink' BEGIN " ++
         "SELECT RAISE(ABORT, 'test event insert failure'); END");
-    try check("event failure rolls back outcome", isErr(DownlinkTx.recordOutcome(&db, arena, s.alpha, attempt_id, now_ms, 50, .accepted), .unavailable));
+    try check("event failure rolls back outcome", isErr(DownlinkTx.recordOutcome(&db, arena, s.alpha, attempt_id, now_ms, 50, .accepted), error.Unavailable));
     try expectStatus(arena, &db, "event failure rolls back outcome", "downlink_attempts", attempt_id, "submitted");
     try db.exec("DROP TRIGGER abort_downlink_event");
     try check("accepted outcome", try r.outcome(attempt_id, 50, .accepted));
@@ -208,7 +205,7 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
 
     const high = try r.claim();
     try check("priority ordering", high.id == newer_high and !high.ack_required);
-    try check("counter cannot be reused", isErr(r.commit(3, high, 1), .stale_activation));
+    try check("counter cannot be reused", isErr(r.commit(3, high, 1), error.StaleActivation));
     const high_attempt = (try ok("second commit", r.commit(3, high, 2))).attempt_id;
     try r.submit(high_attempt);
     try check("rejection applied", try r.outcome(high_attempt, 50, .{ .rejected = .collision_packet }));
@@ -229,7 +226,7 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
     try check("ACK-only intent", ack.ack_required and ack.fport == null and ack.payload.len == 0);
     try check("ACK takes precedence over older high-priority traffic", ack.id != waiting);
     const ack_attempt = (try ok("ACK-only commit", r.commit(6, ack, 1))).attempt_id;
-    try check("late handoff refused", isErr(DownlinkTx.recordHandoff(&db, arena, s.alpha, ack_attempt, now_ms, 100), .deadline_passed));
+    try check("late handoff refused", isErr(DownlinkTx.recordHandoff(&db, arena, s.alpha, ack_attempt, now_ms, 100), error.DeadlinePassed));
     try check("planned attempt misses its handoff", try r.expire(now_ms, 100) == 1);
     try expectStatus(arena, &db, "missed planned attempt fails its queue row", "downlink_queue", ack.id, "failed");
     try expectStatus(arena, &db, "missed planned attempt is rejected", "downlink_attempts", ack_attempt, "rejected");
@@ -313,13 +310,13 @@ test "lns_store: Basic Station outcomes correlate and retain reservation identit
         }) == null);
         var release_probe: ReservationProbe = .{ .reservations = &reservations };
 
-        const wrong_gateway = DownlinkTx.recordOutcomeFromGateway(&db, arena, .{ .bits = s.gateway.bits ^ 1 }, attempt.attempt_id, now_ms, 60, item.outcome);
-        try check("wrong Station router cannot correlate", wrong_gateway == .ok and wrong_gateway.ok == null);
+        const wrong_gateway = try DownlinkTx.recordOutcomeFromGateway(&db, arena, .{ .bits = s.gateway.bits ^ 1 }, attempt.attempt_id, now_ms, 60, item.outcome);
+        try check("wrong Station router cannot correlate", wrong_gateway == null);
         StationTxOutcome.complete(item.outcome, null, s.gateway, .{ .context = &release_probe, .call = ReservationProbe.release });
         try check("uncorrelated outcome preserves reservation", reservations.len == 1 and release_probe.calls == 0);
-        const result = DownlinkTx.recordOutcomeFromGateway(&db, arena, s.gateway, attempt.attempt_id, now_ms, 60, item.outcome);
-        try check("Station outcome returns reservation identity", result == .ok and result.ok != null and result.ok.?.tenant.eql(s.alpha) and result.ok.?.downlink_id == queue_id);
-        StationTxOutcome.complete(item.outcome, if (result == .ok) result.ok else null, s.gateway, .{ .context = &release_probe, .call = ReservationProbe.release });
+        const result = try DownlinkTx.recordOutcomeFromGateway(&db, arena, s.gateway, attempt.attempt_id, now_ms, 60, item.outcome);
+        try check("Station outcome returns reservation identity", result != null and result.?.tenant.eql(s.alpha) and result.?.downlink_id == queue_id);
+        StationTxOutcome.complete(item.outcome, result, s.gateway, .{ .context = &release_probe, .call = ReservationProbe.release });
         try check("confirmed attempt keeps reservation; failed attempt releases it", reservations.len == @as(usize, if (item.outcome == .accepted) 1 else 0));
         try check("only failed Station outcome releases", release_probe.calls == @as(usize, if (item.outcome == .accepted) 0 else 1));
         try expectStatus(arena, &db, "Station outcome status", "downlink_attempts", attempt.attempt_id, item.status);
@@ -348,10 +345,10 @@ test "lns_store schema: immediate downlinks" {
                 .handoff_deadline_ms = 100,
                 .outcome_deadline_ms = 200,
             }, now_ms, 20))).attempt_id;
-            const plan_timing = DownlinkTx.loadAttemptPlanTiming(db, self.arena, s.alpha, attempt_id);
-            try check("reload immediate timing", plan_timing == .ok and plan_timing.ok == .immediate and
-                isErr(DownlinkTx.loadAttemptTiming(db, self.arena, s.alpha, attempt_id), .invalid_transition) and
-                isErr(DownlinkTx.loadAttemptPlanTiming(db, self.arena, s.beta, attempt_id), .not_found));
+            const plan_timing = try DownlinkTx.loadAttemptPlanTiming(db, self.arena, s.alpha, attempt_id);
+            try check("reload immediate timing", plan_timing == .immediate and
+                isErr(DownlinkTx.loadAttemptTiming(db, self.arena, s.alpha, attempt_id), error.InvalidTransition) and
+                isErr(DownlinkTx.loadAttemptPlanTiming(db, self.arena, s.beta, attempt_id), error.NotFound));
             try check("Class B recovery leaves immediate attempts alone", !try ok("miss", DownlinkTx.missGps(db, self.arena, s.alpha, attempt_id, now_ms)));
             return attempt_id;
         }
@@ -379,8 +376,8 @@ test "lns_store schema: immediate downlinks" {
     }
     var db = try support.openDb(f.tmp.path);
     defer db.close();
-    const reloaded = DownlinkTx.loadAttemptPlanTiming(&db, arena, s.alpha, pending);
-    try check("reload pending immediate timing after restart", reloaded == .ok and reloaded.ok == .immediate);
+    const reloaded = try DownlinkTx.loadAttemptPlanTiming(&db, arena, s.alpha, pending);
+    try check("reload pending immediate timing after restart", reloaded == .immediate);
     try check("recovery closes a planned immediate attempt exactly once", try ok("miss", DownlinkTx.missImmediate(&db, arena, s.alpha, pending, now_ms)) and
         !try ok("miss", DownlinkTx.missImmediate(&db, arena, s.alpha, pending, now_ms)));
     try expectCells(arena, &db, "one event per terminal immediate downlink", downlink_events, "28,'acknowledged',1,'NONE';" ++

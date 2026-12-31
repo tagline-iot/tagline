@@ -307,7 +307,7 @@ pub const Bridge = struct {
         unknown_code: ?[]u8,
         operation: *AckOperation,
     };
-    const AckOperation = Store.Service.Op(*AckRequest, bool, void);
+    const AckOperation = Store.Service.Op(*AckRequest, bool);
 
     fn recordOutcome(self: *Bridge, tenant: Domain.TenantId, attempt_id: i64, outcome: Domain.Attempt.Outcome, now_ns: i64) void {
         const request = self.gpa.create(AckRequest) catch {
@@ -351,33 +351,24 @@ pub const Bridge = struct {
         };
         operation.* = .{ .context = request, .operation = runAck, .done = doneAck };
         self.pending_tx_acks += 1;
-        if (operation.write(self.runtime.ingress.store, .deadline) != null) {
+        operation.write(self.runtime.ingress.store, .deadline) catch {
             self.pending_tx_acks -= 1;
             self.counters.tx_acks_ignored += 1;
             destroyAck(request);
-        }
+        };
     }
 
-    fn runAck(request: *AckRequest, db: *Store.T) anyerror!@import("compat").Result(bool, void) {
+    fn runAck(request: *AckRequest, db: *Store.T) anyerror!bool {
         var arena_state = std.heap.ArenaAllocator.init(request.gpa);
         defer arena_state.deinit();
-        return switch (Store.DownlinkTx.recordOutcome(db, arena_state.allocator(), request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome)) {
-            .ok => |value| .{ .ok = value },
-            .err => .{ .err = {} },
-        };
+        return Store.DownlinkTx.recordOutcome(db, arena_state.allocator(), request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome);
     }
 
     fn doneAck(request: *AckRequest, result: AckOperation.Outcome) void {
         const self = request.bridge;
         self.pending_tx_acks -= 1;
-        if (result) |stored| switch (stored) {
-            .ok => |applied| if (applied) {
-                self.counters.tx_acks_applied += 1;
-            } else {
-                self.counters.tx_acks_ignored += 1;
-            },
-            .err => self.counters.tx_acks_ignored += 1,
-        } else |_| self.counters.tx_acks_ignored += 1;
+        const applied = result catch false;
+        if (applied) self.counters.tx_acks_applied += 1 else self.counters.tx_acks_ignored += 1;
         destroyAck(request);
     }
 

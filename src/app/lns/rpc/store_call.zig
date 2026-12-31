@@ -9,6 +9,7 @@ const store = @import("../store.zig");
 const Result = @import("compat").Result;
 const observability = @import("../../../lib/observability.zig");
 const ApiError = @import("api_error.zig").ApiError;
+const ofRejected = @import("api_error.zig").ofRejected;
 const domain = @import("../domain.zig");
 const RequestContext = @import("request_context.zig");
 
@@ -34,7 +35,7 @@ pub const StoreCall = struct {
         return struct {
             const Self = @This();
             const Db = store.T;
-            const StorageOp = store.Service.Op(*Self, T, E);
+            const StorageOp = store.Service.Op(*Self, Result(T, E));
 
             context: Context,
             operation: *const fn (Context, *Db) anyerror!Result(T, E),
@@ -66,18 +67,14 @@ pub const StoreCall = struct {
                     .done = complete,
                 };
 
-                const rejected = switch (mode) {
+                const admitted = switch (mode) {
                     .read => self.storage_op.read(calls.service),
                     .write => self.storage_op.write(calls.service, .normal),
                 };
-                if (rejected) |failure| {
+                admitted catch |rejected| {
                     self.record(.rejected);
-                    return switch (failure) {
-                        .overloaded => .{ .overloaded = .{ .retry_after_ms = self.retry_after_ms } },
-                        .unavailable => .{ .unavailable = .storage_unavailable },
-                        .job_error => |job_error| self.map_job_error(job_error),
-                    };
-                }
+                    return ofRejected(self.retry_after_ms, rejected);
+                };
                 return null;
             }
 
@@ -85,7 +82,7 @@ pub const StoreCall = struct {
                 return self.operation(self.context, db);
             }
 
-            fn complete(self: *Self, outcome: anyerror!Result(T, store.Service.Error(E))) void {
+            fn complete(self: *Self, outcome: StorageOp.Outcome) void {
                 const result = outcome catch |err| {
                     self.record(.raised);
                     self.done(self.context, err);
@@ -97,13 +94,8 @@ pub const StoreCall = struct {
                         self.done(self.context, .{ .ok = value });
                     },
                     .err => |failure| {
-                        const api_error = switch (failure) {
-                            .overloaded => ApiError{ .overloaded = .{ .retry_after_ms = self.retry_after_ms } },
-                            .unavailable => ApiError{ .unavailable = .storage_unavailable },
-                            .job_error => |job_error| self.map_job_error(job_error),
-                        };
                         self.record(.rejected);
-                        self.done(self.context, .{ .ok = .{ .err = api_error } });
+                        self.done(self.context, .{ .err = self.map_job_error(failure) });
                     },
                 }
             }

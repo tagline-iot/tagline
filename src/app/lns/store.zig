@@ -4,15 +4,15 @@
 //! Port shape: the root's transaction modules are separate files
 //! (`store/join_tx.zig`, `store/uplink_tx.zig`, `store/downlink_tx.zig`)
 //! sharing `store/common.zig`. Every function takes an arena for its
-//! results; a storage fault is `Error.unavailable`.
+//! results; a storage fault is `error.Unavailable`.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const common = @import("store/common.zig");
 const Db = common.Db;
 const Data = common.Data;
-const Result = common.Result;
 const Fault = common.Fault;
+const Failure = common.Failure;
 const domain = common.domain;
 
 pub const Rows = @import("store/rows.zig");
@@ -46,21 +46,21 @@ const blob_reader = struct {
     }
 }{};
 
-fn cursorKeyBody(db: *Db, arena: Allocator, random: anytype) Fault!Result([]const u8, Error) {
+fn cursorKeyBody(db: *Db, arena: Allocator, random: anytype) Failure![]const u8 {
     const found = try common.collect(Data, arena, db, "SELECT key FROM server_keys WHERE name = 'traffic_cursor'", &.{}, blob_reader);
     switch (found.len) {
         0 => {
             const key = try random.bytes(arena, 32);
-            if (key.len != 32) return .{ .err = .unavailable };
+            if (key.len != 32) return error.Unavailable;
             try db.run("INSERT INTO server_keys (name, key) VALUES " ++
                 "('traffic_cursor', ?)", &.{common.blob(key)});
-            return .{ .ok = key };
+            return key;
         },
         1 => return switch (found[0]) {
-            .blob => |key| if (key.len == 32) .{ .ok = key } else .{ .err = .unavailable },
-            else => .{ .err = .unavailable },
+            .blob => |key| if (key.len == 32) key else error.Unavailable,
+            else => error.Unavailable,
         },
-        else => return .{ .err = .unavailable },
+        else => return error.Unavailable,
     }
 }
 
@@ -68,12 +68,12 @@ fn cursorKeyBody(db: *Db, arena: Allocator, random: anytype) Fault!Result([]cons
 /// `random.bytes(arena, 32)` inside the writer transaction and persist the
 /// result before returning. The caller must supply cryptographically
 /// secure bytes. Storage failures and invalid key lengths are
-/// `unavailable`.
-pub fn cursorKey(db: *Db, arena: Allocator, random: anytype) Result([]const u8, Error) {
-    return common.protectResult([]const u8, common.inTx(db, Result([]const u8, Error), cursorKeyBody, .{ db, arena, random }));
+/// `Unavailable`.
+pub fn cursorKey(db: *Db, arena: Allocator, random: anytype) Error![]const u8 {
+    return common.transact([]const u8, db, cursorKeyBody, .{ db, arena, random });
 }
 
-fn pruneBody(db: *Db, arena: Allocator, cutoff: f64, limit: i64) Fault!Result(i64, Error) {
+fn pruneBody(db: *Db, arena: Allocator, cutoff: f64, limit: i64) Failure!i64 {
     // CURRENT_TIMESTAMP stores UTC at whole-second precision. Round the
     // cutoff up to preserve the strict comparison for fractional times.
     try db.run("DELETE FROM application_events WHERE rowid IN (SELECT rowid FROM " ++
@@ -81,17 +81,17 @@ fn pruneBody(db: *Db, arena: Allocator, cutoff: f64, limit: i64) Fault!Result(i6
         "ORDER BY created_at, rowid LIMIT ?)", &.{ .{ .float = @ceil(cutoff) }, Db.int(limit) });
     const deleted = try common.collect(i64, arena, db, "SELECT changes()", &.{}, common.int_reader);
     if (deleted.len != 1) return common.storageFail(db, "missing prune count");
-    return .{ .ok = deleted[0] };
+    return deleted[0];
 }
 
 /// Delete up to `limit` events created strictly before `cutoff` (Unix
 /// seconds) in one transaction and return the number deleted. Sequence
 /// high-water marks are preserved. A nonpositive `limit` or nonfinite
 /// `cutoff` is `error.InvalidArgument`.
-pub fn pruneApplicationEvents(db: *Db, arena: Allocator, cutoff: f64, limit: i64) error{InvalidArgument}!Result(i64, Error) {
+pub fn pruneApplicationEvents(db: *Db, arena: Allocator, cutoff: f64, limit: i64) (error{InvalidArgument} || Error)!i64 {
     if (limit <= 0) return error.InvalidArgument;
     if (!std.math.isFinite(cutoff)) return error.InvalidArgument;
-    return common.protectResult(i64, common.inTx(db, Result(i64, Error), pruneBody, .{ db, arena, cutoff, limit }));
+    return common.transact(i64, db, pruneBody, .{ db, arena, cutoff, limit });
 }
 
 fn RowReader(comptime R: type) type {
@@ -105,18 +105,18 @@ fn RowReader(comptime R: type) type {
     };
 }
 
-fn resolveGatewayInner(db: *Db, arena: Allocator, gateway: domain.Eui64) Fault!Result(Rows.Gateways, Error) {
+fn resolveGatewayInner(db: *Db, arena: Allocator, gateway: domain.Eui64) Failure!Rows.Gateways {
     return common.one(Rows.Gateways, try common.collect(Rows.Gateways, arena, db, "SELECT " ++ Rows.Gateways.columns ++
         " FROM gateways WHERE gateway_eui = ? AND enabled = 1 AND tenant_id " ++
         "IN (SELECT tenant_id FROM tenants WHERE enabled = 1)", &.{Db.text(try common.euiText(arena, gateway))}, RowReader(Rows.Gateways){}));
 }
 
 /// Resolve an enabled gateway in an enabled tenant.
-pub fn resolveGateway(db: *Db, arena: Allocator, gateway: domain.Eui64) Result(Rows.Gateways, Error) {
-    return common.protectResult(Rows.Gateways, resolveGatewayInner(db, arena, gateway));
+pub fn resolveGateway(db: *Db, arena: Allocator, gateway: domain.Eui64) Error!Rows.Gateways {
+    return common.protect(Rows.Gateways, resolveGatewayInner(db, arena, gateway));
 }
 
-fn resolveJoinIdentityInner(db: *Db, arena: Allocator, join_eui: domain.Eui64, dev_eui: domain.Eui64) Fault!Result(Rows.Devices, Error) {
+fn resolveJoinIdentityInner(db: *Db, arena: Allocator, join_eui: domain.Eui64, dev_eui: domain.Eui64) Failure!Rows.Devices {
     return common.one(Rows.Devices, try common.collect(Rows.Devices, arena, db, "SELECT " ++ Rows.Devices.columns ++
         " FROM devices WHERE join_eui = ? AND dev_eui = ? AND enabled = 1 AND " ++
         "tenant_id IN (SELECT tenant_id FROM tenants WHERE enabled = 1)", &.{
@@ -125,27 +125,27 @@ fn resolveJoinIdentityInner(db: *Db, arena: Allocator, join_eui: domain.Eui64, d
 }
 
 /// Resolve an enabled device in an enabled tenant.
-pub fn resolveJoinIdentity(db: *Db, arena: Allocator, join_eui: domain.Eui64, dev_eui: domain.Eui64) Result(Rows.Devices, Error) {
-    return common.protectResult(Rows.Devices, resolveJoinIdentityInner(db, arena, join_eui, dev_eui));
+pub fn resolveJoinIdentity(db: *Db, arena: Allocator, join_eui: domain.Eui64, dev_eui: domain.Eui64) Error!Rows.Devices {
+    return common.protect(Rows.Devices, resolveJoinIdentityInner(db, arena, join_eui, dev_eui));
 }
 
-fn candidatesInner(db: *Db, arena: Allocator, addr: domain.DevAddr) Fault!Result([]const Session, Error) {
+fn candidatesInner(db: *Db, arena: Allocator, addr: domain.DevAddr) Failure![]const Session {
     const max = domain.Resolution.max_candidates;
     const candidates = try common.collect(Session, arena, db, common.session_columns ++ common.session_source ++
         " AND s.dev_addr = ? ORDER BY s.tenant_id LIMIT ?", &.{ Db.int(addr.toInt64()), Db.int(max + 1) }, common.session_reader);
-    if (candidates.len > max) return .{ .err = .candidate_limit };
-    return .{ .ok = candidates };
+    if (candidates.len > max) return error.CandidateLimit;
+    return candidates;
 }
 
-/// Return at most eight active candidates, or `candidate_limit` on
+/// Return at most eight active candidates, or `CandidateLimit` on
 /// overflow.
-pub fn devAddrCandidates(db: *Db, arena: Allocator, addr: domain.DevAddr) Result([]const Session, Error) {
-    return common.protectResult([]const Session, candidatesInner(db, arena, addr));
+pub fn devAddrCandidates(db: *Db, arena: Allocator, addr: domain.DevAddr) Error![]const Session {
+    return common.protect([]const Session, candidatesInner(db, arena, addr));
 }
 
 /// Reload an active session without its keys.
-pub fn loadSession(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Result(Session, Error) {
-    return common.protectResult(Session, common.findSession(db, arena, tenant, activation));
+pub fn loadSession(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Error!Session {
+    return common.protect(Session, common.findSession(db, arena, tenant, activation));
 }
 
 const keys_reader = struct {
@@ -157,15 +157,15 @@ const keys_reader = struct {
     }
 }{};
 
-fn loadKeysInner(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Fault!Result(SessionKeys, Error) {
+fn loadKeysInner(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Failure!SessionKeys {
     const args = try common.sessionArgs(arena, tenant, activation);
     return common.one(SessionKeys, try common.collect(SessionKeys, arena, db, "SELECT s.network_session_key, s.application_session_key" ++
         common.session_source ++ common.session_scope, &args, keys_reader));
 }
 
 /// Read the active candidate's keys for authentication and decryption.
-pub fn loadSessionKeys(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Result(SessionKeys, Error) {
-    return common.protectResult(SessionKeys, loadKeysInner(db, arena, tenant, activation));
+pub fn loadSessionKeys(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Error!SessionKeys {
+    return common.protect(SessionKeys, loadKeysInner(db, arena, tenant, activation));
 }
 
 // PORT STATUS

@@ -17,7 +17,7 @@ const Request = struct {
     now_ms: i64,
     now_mono_ms: i64,
 };
-const Operation = Store.Service.Op(*Request, []const ExpiredSchedule, Store.Error);
+const Operation = Store.Service.Op(*Request, []const ExpiredSchedule);
 
 /// Call `poll` from the runtime's periodic coordinator tick. Store work runs
 /// on its worker; matching schedule reservations are released on completion.
@@ -49,16 +49,16 @@ pub const Sweep = struct {
         request.* = .{ .sweep = self, .op = op, .arena = std.heap.ArenaAllocator.init(self.gpa), .now_ms = now_ms, .now_mono_ms = @divTrunc(now_ns, std.time.ns_per_ms) };
         op.* = .{ .context = request, .operation = run, .done = done };
         self.pending = true;
-        if (op.write(self.service, .deadline) != null) {
+        op.write(self.service, .deadline) catch {
             self.pending = false;
             request.arena.deinit();
             self.gpa.destroy(request);
             self.gpa.destroy(op);
-        }
+        };
     }
 
-    fn run(request: *Request, db: *Store.T) anyerror!@import("compat").Result([]const ExpiredSchedule, Store.Error) {
-        var tenants = db.query(
+    fn run(request: *Request, db: *Store.T) anyerror![]const ExpiredSchedule {
+        var tenants = try db.query(
             "SELECT tenant_id FROM downlink_queue WHERE status IN ('queued','claimed','scheduled') AND expires_at_ms<=?1 " ++
                 "UNION SELECT tenant_id FROM downlink_queue WHERE status IN ('queued','claimed','scheduled') AND ack_expires_at_ms<=?1 " ++
                 "UNION SELECT tenant_id FROM downlink_queue WHERE status IN ('queued','claimed','scheduled') AND mac_deadline_monotonic_ms<=?2 " ++
@@ -71,31 +71,24 @@ pub const Sweep = struct {
                 "(SELECT 1 FROM device_activations d WHERE d.tenant_id=q.tenant_id " ++
                 "AND d.activation_id=q.activation_id AND d.ended_at IS NULL)",
             &.{ .{ .int = request.now_ms }, .{ .int = request.now_mono_ms } },
-        ) catch return .{ .err = .unavailable };
+        );
         defer tenants.deinit();
         var expired: std.ArrayList(ExpiredSchedule) = .empty;
-        while (tenants.next() catch return .{ .err = .unavailable }) {
-            const tenant = Domain.TenantId.ofString(tenants.columnText(0)) catch return .{ .err = .unavailable };
-            const due = switch (ClassB.expiring(request.arena.allocator(), db, tenant, request.now_ms, request.now_mono_ms)) {
-                .ok => |items| items,
-                .err => return .{ .err = .unavailable },
-            };
-            const transitions = switch (Store.DownlinkTx.expireDue(db, request.arena.allocator(), tenant, request.now_ms, request.now_mono_ms)) {
-                .ok => |count| count,
-                .err => return .{ .err = .unavailable },
-            };
+        while (try tenants.next()) {
+            const tenant = try Domain.TenantId.ofString(tenants.columnText(0));
+            const due = try ClassB.expiring(request.arena.allocator(), db, tenant, request.now_ms, request.now_mono_ms);
+            const transitions = try Store.DownlinkTx.expireDue(db, request.arena.allocator(), tenant, request.now_ms, request.now_mono_ms);
             if (transitions > 0) for (due) |item| try expired.append(request.arena.allocator(), .{ .tenant = tenant, .gateway = item.gateway, .queue_id = item.queue_id });
         }
-        return .{ .ok = try expired.toOwnedSlice(request.arena.allocator()) };
+        return try expired.toOwnedSlice(request.arena.allocator());
     }
 
     fn done(request: *Request, outcome: Operation.Outcome) void {
         const self = request.sweep;
         self.pending = false;
-        if (outcome) |result| switch (result) {
-            .ok => |expired| for (expired) |item| self.schedule.release(item.gateway, .{ .tenant = item.tenant, .attempt = item.queue_id }),
-            .err => std.log.err("downlink attempt expiry sweep failed", .{}),
-        } else |_| std.log.err("downlink attempt expiry sweep failed", .{});
+        if (outcome) |expired| {
+            for (expired) |item| self.schedule.release(item.gateway, .{ .tenant = item.tenant, .attempt = item.queue_id });
+        } else |err| std.log.err("downlink attempt expiry sweep failed: {s}", .{@errorName(err)});
         self.gpa.destroy(request.op);
         request.arena.deinit();
         self.gpa.destroy(request);

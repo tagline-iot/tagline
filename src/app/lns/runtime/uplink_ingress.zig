@@ -30,14 +30,13 @@ pub const Outcome = union(enum) {
     processed: Pipeline.Outcome,
     join_requested: struct { logical: Domain.Dedup.LogicalUplink, correlation_id: Domain.CorrelationId },
     class_c_discovered: struct { accepted: Pipeline.Accepted, work: ?ClassC.Work },
-    class_c_discovery_failed: Store.Error,
-    queue_rejected: enum { overloaded, unavailable },
+    queue_rejected: Store.Service.Rejected,
     worker_failed: anyerror,
 };
 
 pub const Ingested = enum { started, aggregated, dropped_observation_limit, dropped_capacity, dropped_allocation_failure };
 
-const WorkerOp = Store.Service.Op(*Submitted, Pipeline.Outcome, void);
+const WorkerOp = Store.Service.Op(*Submitted, Pipeline.Outcome);
 
 const OwnedAggregate = struct {
     value: Domain.Dedup,
@@ -54,67 +53,44 @@ const Submitted = struct {
     operation: *WorkerOp,
     owned_payload: []u8,
 
-    fn run(self: *Submitted, db: *Store.T) Allocator.Error!@import("compat").Result(Pipeline.Outcome, void) {
-        return .{ .ok = try Pipeline.process(
+    fn run(self: *Submitted, db: *Store.T) Allocator.Error!Pipeline.Outcome {
+        return Pipeline.process(
             self.request.arena,
             db,
             self.request.logical,
             self.request.correlation_id,
             self.request.received_at,
             self.request.ack_expires_at_ms,
-        ) };
+        );
     }
 
     fn done(self: *Submitted, outcome: WorkerOp.Outcome) void {
-        const result = outcome catch |err| {
-            self.completion.call(self.completion.context, .{ .worker_failed = err });
-            self.destroy();
-            return;
-        };
-        switch (result) {
-            .ok => |processed| switch (processed) {
-                .accepted => |accepted| {
-                    if (self.discoverClassC(accepted)) return;
-                    self.destroy();
-                    return;
-                },
-                else => self.completion.call(self.completion.context, .{ .processed = processed }),
-            },
-            .err => |err| switch (err) {
-                .overloaded => self.completion.call(self.completion.context, .{ .queue_rejected = .overloaded }),
-                .unavailable => self.completion.call(self.completion.context, .{ .queue_rejected = .unavailable }),
-                .job_error => self.completion.call(self.completion.context, .{ .worker_failed = error.UnexpectedJobError }),
-            },
-        }
+        if (outcome) |processed| {
+            // The discovery takes over the submission and ends it.
+            if (processed == .accepted) {
+                if (self.discoverClassC(processed.accepted)) return;
+            } else self.completion.call(self.completion.context, .{ .processed = processed });
+        } else |err| self.completion.call(self.completion.context, .{ .worker_failed = err });
         self.destroy();
     }
 
-    const DiscoveryOp = Store.Service.Op(*Discovery, ?ClassC.Work, Store.Error);
+    const DiscoveryOp = Store.Service.Op(*Discovery, ?ClassC.Work);
     const Discovery = struct {
         submitted: *Submitted,
         accepted: Pipeline.Accepted,
         arena: std.heap.ArenaAllocator,
         operation: *DiscoveryOp,
 
-        fn run(self: *Discovery, db: *Store.T) anyerror!@import("compat").Result(?ClassC.Work, Store.Error) {
+        fn run(self: *Discovery, db: *Store.T) anyerror!?ClassC.Work {
             return ClassC.queued(self.arena.allocator(), db, self.accepted.candidate.tenant_id, self.accepted.candidate.dev_eui, self.accepted.candidate.activation_id, self.submitted.now_ms);
         }
 
         fn done(self: *Discovery, outcome: DiscoveryOp.Outcome) void {
-            const submitted = self.submitted;
-            const result = outcome catch {
-                submitted.completion.call(submitted.completion.context, .{ .worker_failed = error.UnexpectedJobError });
-                self.cleanup();
-                return;
-            };
-            switch (result) {
-                .ok => |work| submitted.completion.call(submitted.completion.context, .{ .class_c_discovered = .{ .accepted = self.accepted, .work = work } }),
-                .err => |err| switch (err) {
-                    .job_error => |store_err| submitted.completion.call(submitted.completion.context, .{ .class_c_discovery_failed = store_err }),
-                    .overloaded => submitted.completion.call(submitted.completion.context, .{ .worker_failed = error.StoreQueueOverloaded }),
-                    .unavailable => submitted.completion.call(submitted.completion.context, .{ .worker_failed = error.StoreUnavailable }),
-                },
-            }
+            const completion = self.submitted.completion;
+            completion.call(completion.context, if (outcome) |work|
+                .{ .class_c_discovered = .{ .accepted = self.accepted, .work = work } }
+            else |err|
+                .{ .worker_failed = err });
             self.cleanup();
         }
 
@@ -139,16 +115,12 @@ const Submitted = struct {
         };
         discovery.* = .{ .submitted = self, .accepted = accepted, .arena = std.heap.ArenaAllocator.init(self.gpa), .operation = operation };
         operation.* = .{ .context = discovery, .operation = Discovery.run, .done = Discovery.done };
-        if (operation.read(self.store)) |rejected| {
+        operation.read(self.store) catch |err| {
             self.gpa.destroy(operation);
             self.gpa.destroy(discovery);
-            self.completion.call(self.completion.context, .{ .worker_failed = switch (rejected) {
-                .overloaded => error.StoreQueueOverloaded,
-                .unavailable => error.StoreUnavailable,
-                .job_error => error.UnexpectedJobError,
-            } });
+            self.completion.call(self.completion.context, .{ .queue_rejected = err });
             return false;
-        }
+        };
         return true;
     }
 
@@ -326,18 +298,12 @@ pub const Ingress = struct {
         // The allocator context must point to the arena in the heap-owned job.
         submitted.request.arena = submitted.arena.allocator();
         operation.* = .{ .context = submitted, .operation = Submitted.run, .done = Submitted.done };
-        if (operation.write(self.store, .normal)) |rejected| switch (rejected) {
-            .overloaded => completion.call(completion.context, .{ .queue_rejected = .overloaded }),
-            .unavailable => completion.call(completion.context, .{ .queue_rejected = .unavailable }),
-            .job_error => completion.call(completion.context, .{ .worker_failed = error.UnexpectedJobError }),
-        } else {
-            transferred = true;
-            payload_transferred = true;
-            return;
-        }
         transferred = true;
         payload_transferred = true;
-        submitted.destroy();
+        operation.write(self.store, .normal) catch |err| {
+            completion.call(completion.context, .{ .queue_rejected = err });
+            submitted.destroy();
+        };
     }
 };
 

@@ -78,26 +78,6 @@ fn revision(n: i64) domain.Revision {
     return domain.Revision.ofInt64(n) catch unreachable;
 }
 
-test "lns_rpc mapping: store errors" {
-    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const Case = struct { []const u8, store.Error, []const u8 };
-    for ([_]Case{
-        .{ "Not_found", .not_found, "NotFound device 0011223344556677" },
-        .{ "Conflict", .{ .conflict = .{ .current_revision = revision(7) } }, "Conflict revision_mismatch 7" },
-        .{ "Resource_in_use", .resource_in_use, "ResourceInUse " },
-        .{ "Invalid_transition", .invalid_transition, "Conflict invalid_state -" },
-        .{ "Unavailable", .unavailable, "Unavailable storage_unavailable" },
-        .{ "Stale_activation", .stale_activation, "INTERNAL_ERROR" },
-        .{ "Candidate_limit", .candidate_limit, "INTERNAL_ERROR" },
-        .{ "Invalid_frame", .invalid_frame, "INTERNAL_ERROR" },
-        .{ "Counter_exhausted", .counter_exhausted, "INTERNAL_ERROR" },
-        .{ "Deadline_passed", .deadline_passed, "INTERNAL_ERROR" },
-    }) |case| try expect(arena, case[0], ApiError.ofStore(subject, case[1]), case[2]);
-    try finish();
-}
-
 test "lns_rpc mapping: management errors" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
@@ -115,21 +95,15 @@ test "lns_rpc mapping: management errors" {
     try finish();
 }
 
-fn mapManagement(e: store.Management.Error) ApiError.ApiError {
-    return ApiError.ofManagement(subject, e);
-}
-
 test "lns_rpc mapping: storage service errors" {
     var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const E = store.Service.Error(store.Management.Error);
-    const Case = struct { []const u8, E, []const u8 };
+    const Case = struct { []const u8, store.Service.Rejected, []const u8 };
     for ([_]Case{
-        .{ "Overloaded", .overloaded, "Overloaded 500" },
-        .{ "Unavailable", .unavailable, "Unavailable storage_unavailable" },
-        .{ "Job_error", .{ .job_error = .already_exists }, "Conflict already_exists -" },
-    }) |case| try expect(arena, case[0], ApiError.ofService(500, store.Management.Error, mapManagement, case[1]), case[2]);
+        .{ "Overloaded", error.Overloaded, "Overloaded 500" },
+        .{ "Unavailable", error.Unavailable, "Unavailable storage_unavailable" },
+    }) |case| try expect(arena, case[0], ApiError.ofRejected(500, case[1]), case[2]);
     try finish();
 }
 

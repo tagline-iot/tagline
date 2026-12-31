@@ -79,7 +79,7 @@ const Serve = struct {
         complete: ?Station.Service.Confirm,
         arena: std.heap.ArenaAllocator,
     };
-    const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, ?Store.DownlinkTx.GatewayAttempt, Store.Error);
+    const StationOutcomeOp = Store.Service.Op(*StationOutcomeRequest, ?Store.DownlinkTx.GatewayAttempt);
     gpa: Allocator,
     config: CliConfig.Config,
     notifier: Systemd.Notifier = .{},
@@ -482,10 +482,7 @@ const Serve = struct {
         defer arena_state.deinit();
         const immediate: ClassB.ImmediateConfig = .{ .immediate_slack_us = 500_000, .guard_us = 100_000 };
         for (keys) |key| {
-            const reservations = switch (ClassB.reservations(arena_state.allocator(), &db, key.gateway, key.tenant, null, immediate.guard_us, immediate, now_ms)) {
-                .ok => |value| value,
-                .err => return error.StoreUnavailable,
-            };
+            const reservations = try ClassB.reservations(arena_state.allocator(), &db, key.gateway, key.tenant, null, immediate.guard_us, immediate, now_ms);
             for (reservations) |interval| try self.tx_schedule.restore(key.gateway, interval);
         }
     }
@@ -647,17 +644,14 @@ const Serve = struct {
         if (!ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending -= 1;
     }
 
-    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!@import("compat").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
+    fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!?Store.DownlinkTx.GatewayAttempt {
         return Store.DownlinkTx.recordOutcomeFromGateway(db, request.arena.allocator(), request.gateway, request.attempt_id, time.milliTimestamp(), @divTrunc(@as(i64, @intCast(request.serve.uv_runtime.clock().now())), std.time.ns_per_ms), request.outcome);
     }
 
     fn doneStationOutcome(request: *StationOutcomeRequest, outcome: StationOutcomeOp.Outcome) void {
         const serve = request.serve;
-        if (outcome) |result| {
-            switch (result) {
-                .ok => |recorded| StationTxOutcome.complete(request.outcome, recorded, request.gateway, .{ .context = serve, .call = releaseStationReservation }),
-                .err => {},
-            }
+        if (outcome) |recorded| {
+            StationTxOutcome.complete(request.outcome, recorded, request.gateway, .{ .context = serve, .call = releaseStationReservation });
         } else |_| {}
         const complete = request.complete;
         serve.gpa.destroy(request.op);
@@ -699,12 +693,12 @@ const Serve = struct {
             .arena = std.heap.ArenaAllocator.init(self.gpa),
         };
         op.* = .{ .context = request, .operation = runStationOutcome, .done = doneStationOutcome };
-        if (op.write(runtime.storeService(), .deadline) != null) {
+        op.write(runtime.storeService(), .deadline) catch {
             request.arena.deinit();
             self.gpa.destroy(request);
             self.gpa.destroy(op);
             return false;
-        }
+        };
         return true;
     }
 

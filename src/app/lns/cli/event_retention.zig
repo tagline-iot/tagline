@@ -14,7 +14,7 @@ const Request = struct {
     cutoff: f64,
     requested_at_ns: i64,
 };
-const Operation = Store.Service.Op(*Request, i64, Store.Error);
+const Operation = Store.Service.Op(*Request, i64);
 
 /// Poll from the runtime coordinator. A full batch is followed by a short
 /// delay so old events are drained quickly; a short batch waits the bounded
@@ -56,28 +56,25 @@ pub const Worker = struct {
         request.* = .{ .worker = self, .op = op, .arena = std.heap.ArenaAllocator.init(self.gpa), .cutoff = cutoff, .requested_at_ns = now_ns };
         op.* = .{ .context = request, .operation = run, .done = done };
         self.pending = true;
-        if (op.write(self.service, .normal) != null) {
+        op.write(self.service, .normal) catch {
             self.pending = false;
             request.arena.deinit();
             self.gpa.destroy(request);
             self.gpa.destroy(op);
-        }
+        };
     }
 
-    fn run(request: *Request, db: *Store.T) anyerror!@import("compat").Result(i64, Store.Error) {
-        return Store.pruneApplicationEvents(db, request.arena.allocator(), request.cutoff, batch_size) catch .{ .err = .unavailable };
+    fn run(request: *Request, db: *Store.T) anyerror!i64 {
+        return Store.pruneApplicationEvents(db, request.arena.allocator(), request.cutoff, batch_size);
     }
 
     fn done(request: *Request, outcome: Operation.Outcome) void {
         const self = request.worker;
         self.pending = false;
         var delay = self.interval_ns;
-        if (outcome) |result| switch (result) {
-            .ok => |deleted| if (deleted == batch_size) {
-                delay = full_batch_delay_ns;
-            },
-            .err => std.log.err("application-event retention sweep failed", .{}),
-        } else |_| std.log.err("application-event retention sweep failed", .{});
+        if (outcome) |deleted| {
+            if (deleted == batch_size) delay = full_batch_delay_ns;
+        } else |err| std.log.err("application-event retention sweep failed: {s}", .{@errorName(err)});
         self.next_poll_ns = request.requested_at_ns +| delay;
         self.gpa.destroy(request.op);
         request.arena.deinit();

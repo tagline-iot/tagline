@@ -8,7 +8,6 @@
 const std = @import("std");
 const time_mod = @import("../../lib/time.zig");
 const Allocator = std.mem.Allocator;
-const Result = @import("compat").Result;
 const Session = @import("lorawan").udp_session;
 const logger = @import("../../lib/logger.zig");
 const Eui64 = @import("domain.zig").Eui64;
@@ -42,7 +41,7 @@ const Entry = struct {
 };
 
 const Map = std.AutoHashMapUnmanaged(u64, Entry);
-const Operation = Store.Service.Op(*Recorder, void, void);
+const Operation = Store.Service.Op(*Recorder, void);
 
 /// Initialize in place; the address must stay stable while `pending`.
 pub const Recorder = struct {
@@ -121,10 +120,10 @@ pub const Recorder = struct {
         std.mem.swap(Map, &self.current, &self.writing);
         self.op = .{ .context = self, .operation = write, .done = done };
         self.pending = true;
-        if (self.op.write(self.service, .normal) != null) self.finish(false);
+        self.op.write(self.service, .normal) catch self.finish(false);
     }
 
-    fn write(self: *Recorder, db: *Store.T) anyerror!Result(void, void) {
+    fn write(self: *Recorder, db: *Store.T) anyerror!void {
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
         const arena = arena_state.allocator();
@@ -145,11 +144,10 @@ pub const Recorder = struct {
             };
         }
         try Store.GatewayStatus.record(db, arena, batch);
-        return .{ .ok = {} };
     }
 
     fn done(self: *Recorder, outcome: Operation.Outcome) void {
-        const stored = if (outcome) |result| result == .ok else |_| false;
+        const stored = if (outcome) |_| true else |_| false;
         if (!stored) logger.warn("lns.gateway", "status_write_failed", "gateway status could not be stored", .{});
         self.finish(stored);
     }

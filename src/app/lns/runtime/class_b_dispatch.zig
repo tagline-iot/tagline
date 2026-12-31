@@ -12,9 +12,9 @@ const StationService = @import("../station_server/service.zig");
 const GatewayCore = @import("lorawan").gateway_core;
 const core = @import("async");
 
-const PrepareOp = Store.Service.Op(*Dispatch, bool, Store.Error);
-const CommitOp = Store.Service.Op(*Dispatch, void, Store.Error);
-const HandoffOp = Store.Service.Op(*Dispatch, void, Store.Error);
+const PrepareOp = Store.Service.Op(*Dispatch, bool);
+const CommitOp = Store.Service.Op(*Dispatch, void);
+const HandoffOp = Store.Service.Op(*Dispatch, void);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
 pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("compat").Result(@import("lorawan").basic_station.Dnmsg, GatewayCore.Station.Error) {
@@ -62,51 +62,36 @@ const Dispatch = struct {
         return null;
     }
 
-    fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(bool, Store.Error) {
+    fn runPrepare(self: *Dispatch, db: *Store.T) anyerror!bool {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        const readiness = switch (ClassB.queued(self.arena.allocator(), db, self.candidate.tenant_id, self.candidate.dev_eui, self.candidate.activation_id, self.now_ms)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
-        if (readiness == .inactive) return .{ .ok = false };
+        const readiness = try ClassB.queued(self.arena.allocator(), db, self.candidate.tenant_id, self.candidate.dev_eui, self.candidate.activation_id, self.now_ms);
+        if (readiness == .inactive) return false;
         const work = readiness.queued;
-        if (work.gateways.len == 0) return .{ .ok = false };
-        const session = switch (Store.loadSession(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        if (work.gateways.len == 0) return false;
+        const session = try Store.loadSession(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id);
         const slots = try ClassB.slots(self.arena.allocator(), self.cfg, self.anchor, @intCast(self.bridge.listener.clock.now()), work.remaining_ms, session.candidate.dev_addr, work.periodicity);
-        if (slots.len == 0) return .{ .ok = false };
-        const keys = switch (Store.loadSessionKeys(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        if (slots.len == 0) return false;
+        const keys = try Store.loadSessionKeys(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id);
         defer {
             std.crypto.secureZero(u8, @constCast(keys.network_session_key));
             std.crypto.secureZero(u8, @constCast(keys.application_session_key));
         }
-        const counter = std.math.add(i64, session.a_fcnt_down, 1) catch return .{ .err = .counter_exhausted };
-        const framed = switch (try ClassA.frame(self.arena.allocator(), work.claim, ClassB.data_rate, "", session.candidate.dev_addr, counter, keys.network_session_key, keys.application_session_key)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        const counter = std.math.add(i64, session.a_fcnt_down, 1) catch return error.CounterExhausted;
+        const framed = try ClassA.frame(self.arena.allocator(), work.claim, ClassB.data_rate, "", session.candidate.dev_addr, counter, keys.network_session_key, keys.application_session_key);
         self.work = work;
         self.session = session;
         self.slots = slots;
         self.phy_payload = framed;
         self.frame_counter = counter;
-        return .{ .ok = true };
+        return true;
     }
 
     fn donePrepare(self: *Dispatch, outcome: PrepareOp.Outcome) void {
         const op = self.prepare_op.?;
         self.prepare_op = null;
         self.gpa.destroy(op);
-        const result = outcome catch return self.destroy();
-        switch (result) {
-            .err => self.destroy(),
-            .ok => |ready| if (!ready) self.destroy() else self.trySlot(),
-        }
+        const ready = outcome catch false;
+        if (ready) self.trySlot() else self.destroy();
     }
 
     fn trySlot(self: *Dispatch) void {
@@ -141,38 +126,27 @@ const Dispatch = struct {
         const op = self.gpa.create(CommitOp) catch return self.destroy();
         self.commit_op = op;
         op.* = .{ .context = self, .operation = runCommit, .done = doneCommit };
-        if (op.write(self.service, .normal) != null) self.destroy();
+        op.write(self.service, .normal) catch self.destroy();
     }
 
-    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
-        const work = self.work orelse return .{ .err = .invalid_frame };
-        const session = self.session orelse return .{ .err = .stale_activation };
-        const slot = self.slot orelse return .{ .err = .invalid_frame };
-        const gateway = self.gateway orelse return .{ .err = .invalid_frame };
+    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!void {
+        const work = self.work orelse return error.InvalidFrame;
+        const session = self.session orelse return error.StaleActivation;
+        const slot = self.slot orelse return error.InvalidFrame;
+        const gateway = self.gateway orelse return error.InvalidFrame;
         const radio: Store.DownlinkTx.Radio = .{ .gateway = gateway, .frequency_hz = ClassB.frequency_hz, .data_rate = ClassB.data_rate, .coding_rate = "4/5", .power_dbm = 16, .handoff_deadline_ms = slot.handoff_ms, .outcome_deadline_ms = slot.outcome_ms };
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        const committed = Store.DownlinkTx.commitGps(db, self.arena.allocator(), self.candidate.tenant_id, work.claim.id, .{ .id = self.candidate.activation_id, .expected_version = session.version }, self.frame_counter, self.phy_payload.?, slot.gps, radio, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms));
-        return switch (committed) {
-            .ok => |value| blk: {
-                self.attempt_id = value.attempt_id;
-                break :blk .{ .ok = {} };
-            },
-            .err => |err| .{ .err = err },
-        };
+        const committed = try Store.DownlinkTx.commitGps(db, self.arena.allocator(), self.candidate.tenant_id, work.claim.id, .{ .id = self.candidate.activation_id, .expected_version = session.version }, self.frame_counter, self.phy_payload.?, slot.gps, radio, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms));
+        self.attempt_id = committed.attempt_id;
     }
 
     fn doneCommit(self: *Dispatch, outcome: CommitOp.Outcome) void {
         const op = self.commit_op.?;
         self.commit_op = null;
         self.gpa.destroy(op);
-        const result = outcome catch return self.releaseAndDestroy();
-        switch (result) {
-            .err => self.releaseAndDestroy(),
-            .ok => {
-                const slot = self.slot orelse return self.releaseAndDestroy();
-                self.bridge.listener.clock.sleepUntil(&self.timer, @intCast(@max(slot.arm_us *% 1_000, 0)));
-            },
-        }
+        outcome catch return self.releaseAndDestroy();
+        const slot = self.slot orelse return self.releaseAndDestroy();
+        self.bridge.listener.clock.sleepUntil(&self.timer, @intCast(@max(slot.arm_us *% 1_000, 0)));
     }
 
     fn onArm(task: *core.Task) void {
@@ -188,46 +162,27 @@ const Dispatch = struct {
         const op = self.gpa.create(HandoffOp) catch return self.destroy();
         self.handoff_op = op;
         op.* = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
-        if (op.write(self.service, .deadline) != null) self.destroy();
+        op.write(self.service, .deadline) catch self.destroy();
     }
 
-    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
+    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!void {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        const mode = ClassB.currentMode(db, self.candidate.tenant_id, self.candidate.dev_eui, self.attempt_id.?, self.now_ms);
-        const eligible = switch (mode) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
-        if (!eligible) {
-            const missed = Store.DownlinkTx.missGps(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
-            return switch (missed) {
-                .ok => blk: {
-                    self.handoff_done = true;
-                    break :blk .{ .ok = {} };
-                },
-                .err => |err| .{ .err = err },
-            };
+        if (!try ClassB.currentMode(db, self.candidate.tenant_id, self.candidate.dev_eui, self.attempt_id.?, self.now_ms)) {
+            _ = try Store.DownlinkTx.missGps(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
+            self.handoff_done = true;
+            return;
         }
-        return switch (Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms))) {
-            .ok => .{ .ok = {} },
-            .err => |err| .{ .err = err },
-        };
+        try Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms));
     }
 
-    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
+    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!void {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        return switch (Store.DownlinkTx.missGps(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms)) {
-            .ok => .{ .ok = {} },
-            .err => |err| .{ .err = err },
-        };
+        _ = try Store.DownlinkTx.missGps(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
     }
 
-    fn runSendFailure(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
+    fn runSendFailure(self: *Dispatch, db: *Store.T) anyerror!void {
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        return switch (Store.DownlinkTx.recordOutcome(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms), .{ .rejected = .{ .unknown = "SEND_FAILED" } })) {
-            .ok => .{ .ok = {} },
-            .err => |err| .{ .err = err },
-        };
+        _ = try Store.DownlinkTx.recordOutcome(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(@as(i64, @intCast(self.bridge.listener.clock.now())), std.time.ns_per_ms), .{ .rejected = .{ .unknown = "SEND_FAILED" } });
     }
 
     fn enqueueMiss(self: *Dispatch) void {
@@ -235,15 +190,14 @@ const Dispatch = struct {
         const op = self.gpa.create(HandoffOp) catch return self.destroy();
         self.handoff_op = op;
         op.* = .{ .context = self, .operation = runMiss, .done = doneHandoff };
-        if (op.write(self.service, .deadline) != null) self.destroy();
+        op.write(self.service, .deadline) catch self.destroy();
     }
 
     fn doneHandoff(self: *Dispatch, outcome: HandoffOp.Outcome) void {
         const op = self.handoff_op.?;
         self.handoff_op = null;
         self.gpa.destroy(op);
-        const result = outcome catch return self.releaseAndDestroy();
-        if (result == .err) return self.releaseAndDestroy();
+        outcome catch return self.releaseAndDestroy();
         if (self.handoff_done) return self.releaseAndDestroy();
         const downlink = self.downlink orelse return self.releaseAndDestroy();
         const slot = self.slot orelse return self.releaseAndDestroy();
@@ -272,7 +226,7 @@ const Dispatch = struct {
         const failure = self.gpa.create(HandoffOp) catch return self.releaseAndDestroy();
         self.handoff_op = failure;
         failure.* = .{ .context = self, .operation = runSendFailure, .done = doneHandoff };
-        if (failure.write(self.service, .deadline) != null) self.releaseAndDestroy();
+        failure.write(self.service, .deadline) catch self.releaseAndDestroy();
     }
 
     fn keepReservation(self: *Dispatch) void {
@@ -311,10 +265,10 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
     @memcpy(saved[0..receptions.len], receptions);
     self.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .schedule = schedule, .completion = completion, .candidate = candidate, .receptions = saved, .reception_len = receptions.len, .anchor = anchor, .cfg = cfg, .arena = arena, .prepare_op = op, .now_ms = now_ms };
     op.* = .{ .context = self, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
-    if (op.read(service)) |_| {
+    op.read(service) catch {
         self.destroy();
         return false;
-    }
+    };
     self.counted = true;
     return true;
 }

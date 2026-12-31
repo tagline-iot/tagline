@@ -16,8 +16,9 @@ pub fn storageFail(db: *Db, message: []const u8) error{Db} {
     return db.fail(Db.Error.storageText(message));
 }
 
-/// OCaml `Storage.Db.tx`: commit when `f` returns, roll back on a fault.
-pub fn inTx(db: *Db, comptime T: type, comptime f: anytype, args: anytype) Fault!T {
+/// OCaml `Storage.Db.tx`: commit when `f` returns a value, roll back when it
+/// returns an error. A `Result` is a value, so its `err` commits too.
+pub fn inTx(db: *Db, comptime T: type, comptime f: anytype, args: anytype) !T {
     try db.begin();
     errdefer db.rollback();
     const result = try @call(.auto, f, args);

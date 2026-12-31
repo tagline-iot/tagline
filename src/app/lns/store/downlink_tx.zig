@@ -8,9 +8,9 @@ const payload_refs = @import("payload_refs.zig");
 const uplink_tx = @import("uplink_tx.zig");
 const Db = common.Db;
 const Data = common.Data;
-const Result = common.Result;
 const Error = common.Error;
 const Fault = common.Fault;
+const Failure = common.Failure;
 const domain = common.domain;
 const yojson = common.yojson;
 const parse = @import("compat").parse;
@@ -80,18 +80,15 @@ fn scope(arena: Allocator, tenant: TenantId, id: i64) Allocator.Error![2]Data {
     return .{ Db.text(try common.tenantText(arena, tenant)), Db.int(id) };
 }
 
-fn transition(state: DownlinkQueue, event: DownlinkQueue.Event) Result(DownlinkQueue, Error) {
-    return if (state.transition(event)) |s| .{ .ok = s } else |e| switch (e) {
-        error.IllegalTransition => .{ .err = .invalid_transition },
-        error.InvalidCounter => .{ .err = .counter_exhausted },
+fn transition(state: DownlinkQueue, event: DownlinkQueue.Event) error{ InvalidTransition, CounterExhausted }!DownlinkQueue {
+    return state.transition(event) catch |e| switch (e) {
+        error.IllegalTransition => error.InvalidTransition,
+        error.InvalidCounter => error.CounterExhausted,
     };
 }
 
 fn advance(db: *Db, state: DownlinkQueue, event: DownlinkQueue.Event) error{Db}!DownlinkQueue {
-    return switch (transition(state, event)) {
-        .ok => |s| s,
-        .err => common.storageFail(db, "invalid persisted value"),
-    };
+    return transition(state, event) catch common.storageFail(db, "invalid persisted value");
 }
 
 /// Rebuild an active queue state from its persisted status; terminal
@@ -132,7 +129,7 @@ const state_reader = struct {
     }
 }{};
 
-fn stateAndActivation(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Fault!Result(StateRow, Error) {
+fn stateAndActivation(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Failure!StateRow {
     const args = try scope(arena, tenant, id);
     return common.one(StateRow, try common.collect(StateRow, arena, db, "SELECT status, frame_counter, activation_id, expires_at_ms, " ++
         "ack_expires_at_ms, fport FROM downlink_queue WHERE tenant_id = ? AND id " ++
@@ -211,29 +208,17 @@ fn setTerminal(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms: i64
     try publishTerminal(db, arena, tenant, id, now_ms, statusName(state), code);
 }
 
-fn failClaimBody(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms: i64) Fault!Result(void, Error) {
-    switch (try stateAndActivation(db, arena, tenant, id)) {
-        .ok => |row| {
-            const queue = row.state orelse return .{ .ok = {} };
-            if (queue.status != .claimed) return .{ .ok = {} };
-            const state = switch (transition(queue, .fail)) {
-                .ok => |s| s,
-                .err => |e| return .{ .err = e },
-            };
-            try setTerminal(db, arena, tenant, id, now_ms, null, state);
-            return .{ .ok = {} };
-        },
-        .err => |e| return switch (e) {
-            .not_found => .{ .ok = {} },
-            else => .{ .err = e },
-        },
-    }
+fn failClaimBody(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms: i64) Failure!void {
+    const row = stateAndActivation(db, arena, tenant, id) catch |e| return if (e == error.NotFound) {} else e;
+    const queue = row.state orelse return;
+    if (queue.status != .claimed) return;
+    try setTerminal(db, arena, tenant, id, now_ms, null, try transition(queue, .fail));
 }
 
 /// Fail an uncommitted claim and publish its application outcome
 /// atomically. A missing or already transitioned claim is a no-op.
-pub fn failClaim(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms: i64) Result(void, Error) {
-    return common.protectResult(void, common.inTx(db, Result(void, Error), failClaimBody, .{ db, arena, tenant, id, now_ms }));
+pub fn failClaim(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms: i64) Error!void {
+    return common.transact(void, db, failClaimBody, .{ db, arena, tenant, id, now_ms });
 }
 
 fn schemaExists(db: *Db, arena: Allocator, tenant: TenantId, schema: ?PayloadSchemaRef) Fault!bool {
@@ -244,18 +229,18 @@ fn schemaExists(db: *Db, arena: Allocator, tenant: TenantId, schema: ?PayloadSch
     }) != 0;
 }
 
-fn enqueueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, schema: ?PayloadSchemaRef, request: Request) Fault!Result(i64, Error) {
+fn enqueueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, schema: ?PayloadSchemaRef, request: Request) Failure!i64 {
     const correlation = try scope(arena, tenant, request.correlation_id.toInt64());
     const existing = try common.collect(i64, arena, db, "SELECT id FROM downlink_queue WHERE tenant_id = ? AND " ++
         "correlation_id = ?", &correlation, common.int_reader);
     switch (existing.len) {
         0 => {},
-        1 => return .{ .ok = existing[0] },
-        else => return .{ .err = .unavailable },
+        1 => return existing[0],
+        else => return error.Unavailable,
     }
     const expired = if (request.expires_at_ms) |expiry| expiry <= now_ms or expiry <= 0 else false;
-    if (request.fport < 1 or request.fport > 223 or expired) return .{ .err = .invalid_frame };
-    if (!try schemaExists(db, arena, tenant, schema)) return .{ .err = .not_found };
+    if (request.fport < 1 or request.fport > 223 or expired) return error.InvalidFrame;
+    if (!try schemaExists(db, arena, tenant, schema)) return error.NotFound;
     const device = Db.text(try common.euiText(arena, request.dev_eui));
     const args = [_]Data{
         correlation[0],
@@ -285,15 +270,15 @@ fn enqueueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, schema:
 
 /// Return the original row ID when a correlation is replayed. Payload
 /// validation against the selected EU868 data rate belongs to the caller.
-pub fn enqueue(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, request: Request) Result(i64, Error) {
-    return common.protectResult(i64, common.inTx(db, Result(i64, Error), enqueueBody, .{ db, arena, tenant, now_ms, null, request }));
+pub fn enqueue(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, request: Request) Error!i64 {
+    return common.transact(i64, db, enqueueBody, .{ db, arena, tenant, now_ms, null, request });
 }
 
 /// Enqueue pre-encoded bytes with a pinned schema. For a new correlation,
-/// a schema identity missing from the tenant returns `not_found`. Replaying
+/// a schema identity missing from the tenant returns `NotFound`. Replaying
 /// a correlation returns the original row ID and preserves its reference.
-pub fn enqueueTyped(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, schema: PayloadSchemaRef, request: Request) Result(i64, Error) {
-    return common.protectResult(i64, common.inTx(db, Result(i64, Error), enqueueBody, .{ db, arena, tenant, now_ms, @as(?PayloadSchemaRef, schema), request }));
+pub fn enqueueTyped(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, schema: PayloadSchemaRef, request: Request) Error!i64 {
+    return common.transact(i64, db, enqueueBody, .{ db, arena, tenant, now_ms, @as(?PayloadSchemaRef, schema), request });
 }
 
 const optional_ref_reader = struct {
@@ -303,7 +288,7 @@ const optional_ref_reader = struct {
     }
 }{};
 
-fn payloadSchemaInner(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Fault!Result(?PayloadSchemaRef, Error) {
+fn payloadSchemaInner(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Failure!?PayloadSchemaRef {
     const args = try scope(arena, tenant, id);
     return common.one(?PayloadSchemaRef, try common.collect(?PayloadSchemaRef, arena, db, "SELECT q.schema_id, q.schema_version, s.content_hash FROM " ++
         "downlink_queue q LEFT JOIN payload_schemas s ON s.tenant_id = " ++
@@ -312,9 +297,9 @@ fn payloadSchemaInner(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Faul
 }
 
 /// Read a queued or historical downlink's schema reference. Raw and
-/// ACK-only rows return null. A missing row in the tenant is `not_found`.
-pub fn payloadSchema(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Result(?PayloadSchemaRef, Error) {
-    return common.protectResult(?PayloadSchemaRef, payloadSchemaInner(db, arena, tenant, id));
+/// ACK-only rows return null. A missing row in the tenant is `NotFound`.
+pub fn payloadSchema(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Error!?PayloadSchemaRef {
+    return common.protect(?PayloadSchemaRef, payloadSchemaInner(db, arena, tenant, id));
 }
 
 fn releasePiggyback(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64) Fault!void {
@@ -371,11 +356,8 @@ const claimed_reader = struct {
     }
 }{};
 
-fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i64, tenant: TenantId, activation: ActivationId, now_ms: i64) Fault!Result(?Claimed, Error) {
-    const session = switch (try common.findSession(db, arena, tenant, activation)) {
-        .ok => |s| s,
-        .err => |e| return .{ .err = e },
-    };
+fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i64, tenant: TenantId, activation: ActivationId, now_ms: i64) Failure!?Claimed {
+    const session = try common.findSession(db, arena, tenant, activation);
     try releasePiggyback(db, arena, tenant, now_ms);
     const application_deferred = if (rx1_mono_ms) |rx1| try deferApplication(db, arena, tenant, activation, now_ms, rx1) else false;
     const tenant_data = Db.text(try common.tenantText(arena, tenant));
@@ -395,12 +377,12 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
     }, claimed_reader);
     switch (candidates.len) {
         0 => {
-            const m = mac_only orelse return .{ .ok = null };
+            const m = mac_only orelse return null;
             // TS001-1.0.4 §4.3.1 FOpts length.
-            if (m.fopts.len == 0 or m.fopts.len > 15 or m.handoff_deadline_ms <= 0) return .{ .err = .invalid_frame };
+            if (m.fopts.len == 0 or m.fopts.len > 15 or m.handoff_deadline_ms <= 0) return error.InvalidFrame;
             // The existing uplink FK links RX1-only rows to their uplink.
             // `ack_required` still controls the radio ACK.
-            const id = switch (common.one(i64, try common.collect(i64, arena, db, "INSERT INTO downlink_queue (tenant_id, dev_eui, " ++
+            const id = try common.one(i64, try common.collect(i64, arena, db, "INSERT INTO downlink_queue (tenant_id, dev_eui, " ++
                 "activation_id, payload, priority, status, " ++
                 "created_at_ms, claimed_at_ms, " ++
                 "mac_deadline_monotonic_ms, ack_uplink_id, mac_fopts) " ++
@@ -410,25 +392,19 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
                 "AND confirmed = 0 RETURNING id", &.{
                 Db.int(now_ms), Db.int(now_ms),               Db.int(m.handoff_deadline_ms), common.blob(m.fopts),
                 tenant_data,    Db.int(activation.toInt64()), Db.int(m.uplink_id),
-            }, common.int_reader))) {
-                .ok => |v| v,
-                .err => |e| return .{ .err = e },
-            };
-            return .{ .ok = Claimed{ .id = id, .fport = null, .payload = "", .ack_required = false, .fopts = m.fopts } };
+            }, common.int_reader));
+            return Claimed{ .id = id, .fport = null, .payload = "", .ack_required = false, .fopts = m.fopts };
         },
         1 => {
             const claimed = candidates[0];
-            const state = switch (transition(DownlinkQueue.queued, .claim)) {
-                .ok => |s| s,
-                .err => |e| return .{ .err = e },
-            };
+            const state = try transition(DownlinkQueue.queued, .claim);
             try db.run("UPDATE downlink_queue SET status = ?, activation_id = ?, " ++
                 "claimed_at_ms = ? WHERE tenant_id = ? AND id = ?", &.{
                 Db.text(statusName(state)), Db.int(activation.toInt64()), Db.int(now_ms), tenant_data, Db.int(claimed.id),
             });
-            return .{ .ok = claimed };
+            return claimed;
         },
-        else => return .{ .err = .unavailable },
+        else => return error.Unavailable,
     }
 }
 
@@ -438,23 +414,22 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
 /// unconfirmed uplink. `rx1_mono_ms` is the transmit instant; it defers
 /// application data when a committed GPS frame for the activation
 /// transmits at or after RX1.
-pub fn claimNext(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i64, tenant: TenantId, activation: ActivationId, now_ms: i64) Result(?Claimed, Error) {
-    return common.protectResult(?Claimed, common.inTx(db, Result(?Claimed, Error), claimNextBody, .{ db, arena, mac_only, rx1_mono_ms, tenant, activation, now_ms }));
+pub fn claimNext(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i64, tenant: TenantId, activation: ActivationId, now_ms: i64) Error!?Claimed {
+    return common.transact(?Claimed, db, claimNextBody, .{ db, arena, mac_only, rx1_mono_ms, tenant, activation, now_ms });
 }
 
-fn releaseClaimBody(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Fault!Result(void, Error) {
+fn releaseClaimBody(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Failure!void {
     const s = try scope(arena, tenant, id);
     try db.run("DELETE FROM downlink_queue WHERE tenant_id = ? AND id = ? AND " ++
         "status = 'claimed' AND mac_deadline_monotonic_ms IS NOT NULL", &s);
     try db.run("UPDATE downlink_queue SET status = 'queued', claimed_at_ms = " ++
         "NULL WHERE tenant_id = ? AND id = ? AND status = 'claimed'", &s);
-    return .{ .ok = {} };
 }
 
 /// Return an uncommitted RX1 claim to the queue after a reservation
 /// conflict. Discard a synthetic MAC-answer-only row tied to this window.
-pub fn releaseClaim(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Result(void, Error) {
-    return common.protectResult(void, common.inTx(db, Result(void, Error), releaseClaimBody, .{ db, arena, tenant, id }));
+pub fn releaseClaim(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Error!void {
+    return common.transact(void, db, releaseClaimBody, .{ db, arena, tenant, id });
 }
 
 fn due(now: i64, deadline: ?i64) bool {
@@ -479,18 +454,15 @@ const CommitArgs = struct {
     now_mono_ms: i64,
 };
 
-fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Fault!Result(Committed, Error) {
-    const row = switch (try stateAndActivation(db, arena, c.tenant, c.id)) {
-        .ok => |r| r,
-        .err => |e| return .{ .err = e },
-    };
+fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Failure!Committed {
+    const row = try stateAndActivation(db, arena, c.tenant, c.id);
     const activation_id = c.activation.id.toInt64();
     const s = try scope(arena, c.tenant, c.id);
     var state: ?DownlinkQueue = row.state;
     switch (c.timing) {
         .gps, .immediate => {
             const ok = if (row.state) |q| q.status == .queued and row.fport != null and row.ack_expiry == null else false;
-            if (!ok) return .{ .err = .invalid_transition };
+            if (!ok) return error.InvalidTransition;
             const is_immediate = Db.int(@intFromBool(c.timing == .immediate));
             switch (try common.countRows(db, "SELECT 1 FROM downlink_queue q JOIN " ++
                 "device_activations d ON d.tenant_id = q.tenant_id AND " ++
@@ -502,47 +474,41 @@ fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Fault!Result(Committed, 
                 "pending.dev_eui = q.dev_eui AND ((? = 0 AND " ++
                 "a.gps_time_us IS NOT NULL) OR (? = 1 AND a.immediate " ++
                 "IS 1)) AND a.status IN ('planned','submitted'))", &.{ s[0], s[1], Db.int(activation_id), is_immediate, is_immediate })) {
-                0 => return .{ .err = .not_found },
+                0 => return error.NotFound,
                 1 => {},
-                else => return .{ .err = .unavailable },
+                else => return error.Unavailable,
             }
-            state = switch (transition(row.state.?, .claim)) {
-                .ok => |q| q,
-                .err => |e| return .{ .err = e },
-            };
+            state = try transition(row.state.?, .claim);
         },
         .rx1 => {},
     }
     const wrong_binding = if (row.activation) |bound| bound != activation_id else false;
     const unbound_rx1 = c.timing == .rx1 and row.activation == null;
-    if (wrong_binding or unbound_rx1) return .{ .err = .stale_activation };
+    if (wrong_binding or unbound_rx1) return error.StaleActivation;
     if (due(c.now_ms, row.expiry) or due(c.now_ms, row.ack_expiry) or c.now_mono_ms >= c.handoff_deadline_ms)
-        return .{ .err = .deadline_passed };
-    const scheduled = switch (transition(state orelse return .{ .err = .invalid_transition }, .{ .schedule = c.counter })) {
-        .ok => |q| q,
-        .err => |e| return .{ .err = e },
-    };
+        return error.DeadlinePassed;
+    const scheduled = try transition(state orelse return error.InvalidTransition, .{ .schedule = c.counter });
     const activation_scope = try common.sessionArgs(arena, c.tenant, c.activation.id);
     const sessions = try common.collect(common.Session, arena, db, common.session_columns ++ common.session_source ++ common.session_scope, &activation_scope, common.session_reader);
     const session = switch (sessions.len) {
-        0 => return .{ .err = .stale_activation },
-        1 => if (sessions[0].version.eql(c.activation.expected_version)) sessions[0] else return .{ .err = .stale_activation },
-        else => return .{ .err = .unavailable },
+        0 => return error.StaleActivation,
+        1 => if (sessions[0].version.eql(c.activation.expected_version)) sessions[0] else return error.StaleActivation,
+        else => return error.Unavailable,
     };
     const stored_counter, const column = if (row.fport == null)
         .{ session.n_fcnt_down, "n_fcnt_down" }
     else
         .{ session.a_fcnt_down, "a_fcnt_down" };
-    if (stored_counter == 0xffff_ffff) return .{ .err = .counter_exhausted };
-    if (c.counter != stored_counter +% 1) return .{ .err = .stale_activation };
+    if (stored_counter == 0xffff_ffff) return error.CounterExhausted;
+    if (c.counter != stored_counter +% 1) return error.StaleActivation;
     const version = try common.checked(db, Revision.ofInt64(session.version.toInt64() +% 1));
     const gateway = Db.text(try common.euiText(arena, c.gateway));
     switch (try common.countRows(db, "SELECT 1 FROM gateways WHERE tenant_id = ? AND " ++
         "gateway_eui = ? AND enabled = 1 AND (? = 0 OR " ++
         "class_b_downlink = 1)", &.{ s[0], gateway, Db.int(@intFromBool(c.timing == .gps)) })) {
-        0 => return .{ .err = .not_found },
+        0 => return error.NotFound,
         1 => {},
-        else => return .{ .err = .unavailable },
+        else => return error.Unavailable,
     }
     const counter_sql = try std.mem.concat(arena, u8, &.{ "UPDATE device_sessions SET ", column, " = ?, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = ? " ++
         "AND activation_id = ?" });
@@ -595,21 +561,21 @@ fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Fault!Result(Committed, 
         Db.int(c.handoff_deadline_ms), Db.int(c.outcome_deadline_ms),
         common.blob(c.phy_payload),    Db.int(c.now_ms),
     });
-    return .{ .ok = .{ .attempt_id = db.lastInsertRowid(), .version = version } };
+    return .{ .attempt_id = db.lastInsertRowid(), .version = version };
 }
 
-fn commit(db: *Db, arena: Allocator, c: CommitArgs) Result(Committed, Error) {
+fn commit(db: *Db, arena: Allocator, c: CommitArgs) Error!Committed {
     if (c.phy_payload.len == 0 or c.power_dbm > 16 or c.coding_rate.len == 0 or
         c.handoff_deadline_ms <= 0 or c.outcome_deadline_ms <= c.handoff_deadline_ms)
-        return .{ .err = .invalid_frame };
-    return common.protectResult(Committed, common.inTx(db, Result(Committed, Error), commitBody, .{ db, arena, c }));
+        return error.InvalidFrame;
+    return common.transact(Committed, db, commitBody, .{ db, arena, c });
 }
 
 /// Commit the immutable RX1 plan and PHY bytes with the next counter and
 /// activation revision. An application frame increments AFCntDown and an
 /// ACK-only frame increments NFCntDown. Station plans retain the original
 /// radio context and RX1 delay.
-pub fn commitAttempt(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, plan: Plan, now_ms: i64, now_mono_ms: i64) Result(Committed, Error) {
+pub fn commitAttempt(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, plan: Plan, now_ms: i64, now_mono_ms: i64) Error!Committed {
     return commit(db, arena, .{
         .tenant = tenant,
         .id = id,
@@ -640,7 +606,7 @@ pub const Radio = struct {
     outcome_deadline_ms: i64,
 };
 
-fn commitWith(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, timing: AttemptTiming, radio: Radio, now_ms: i64, now_mono_ms: i64) Result(Committed, Error) {
+fn commitWith(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, timing: AttemptTiming, radio: Radio, now_ms: i64, now_mono_ms: i64) Error!Committed {
     return commit(db, arena, .{
         .tenant = tenant,
         .id = id,
@@ -662,13 +628,13 @@ fn commitWith(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: 
 
 /// Claim a queued application downlink and commit a GPS attempt
 /// atomically, provided the device has no unfinished GPS attempt.
-pub fn commitGps(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, gps: GpsTime, radio: Radio, now_ms: i64, now_mono_ms: i64) Result(Committed, Error) {
+pub fn commitGps(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, gps: GpsTime, radio: Radio, now_ms: i64, now_mono_ms: i64) Error!Committed {
     return commitWith(db, arena, tenant, id, activation, counter, phy_payload, .{ .gps = gps }, radio, now_ms, now_mono_ms);
 }
 
 /// Claim a queued application downlink and commit an immediate attempt
 /// atomically, provided the device has no unfinished immediate attempt.
-pub fn commitImmediate(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, radio: Radio, now_ms: i64, now_mono_ms: i64) Result(Committed, Error) {
+pub fn commitImmediate(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, radio: Radio, now_ms: i64, now_mono_ms: i64) Error!Committed {
     return commitWith(db, arena, tenant, id, activation, counter, phy_payload, .immediate, radio, now_ms, now_mono_ms);
 }
 
@@ -737,60 +703,47 @@ const pending_reader = struct {
     }
 }{};
 
-fn findAttempt(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Fault!Result(Pending, Error) {
+fn findAttempt(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Failure!Pending {
     const args = try scope(arena, tenant, attempt_id);
     return common.one(Pending, try common.collect(Pending, arena, db, attempt_columns ++ attempt_source ++ " AND a.id = ?", &args, pending_reader));
 }
 
-fn planTimingInner(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Fault!Result(AttemptTiming, Error) {
-    return switch (try findAttempt(db, arena, tenant, attempt_id)) {
-        .ok => |p| .{ .ok = p.timing },
-        .err => |e| .{ .err = e },
-    };
+fn planTimingInner(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Failure!AttemptTiming {
+    return (try findAttempt(db, arena, tenant, attempt_id)).timing;
 }
 
 /// Reload any attempt's timing by tenant and attempt ID, including during
-/// recovery. `not_found` if the attempt does not exist in that tenant.
-pub fn loadAttemptPlanTiming(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Result(AttemptTiming, Error) {
-    return common.protectResult(AttemptTiming, planTimingInner(db, arena, tenant, attempt_id));
+/// recovery. `NotFound` if the attempt does not exist in that tenant.
+pub fn loadAttemptPlanTiming(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Error!AttemptTiming {
+    return common.protect(AttemptTiming, planTimingInner(db, arena, tenant, attempt_id));
 }
 
 /// Reload an RX1 attempt's radio timing. GPS or immediate attempts return
-/// `invalid_transition`; a missing attempt `not_found`.
-pub fn loadAttemptTiming(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Result(Rx1Plan.Timing, Error) {
-    return switch (loadAttemptPlanTiming(db, arena, tenant, attempt_id)) {
-        .ok => |t| switch (t) {
-            .rx1 => |radio| .{ .ok = radio },
-            .gps, .immediate => .{ .err = .invalid_transition },
-        },
-        .err => |e| .{ .err = e },
+/// `InvalidTransition`; a missing attempt `NotFound`.
+pub fn loadAttemptTiming(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64) Error!Rx1Plan.Timing {
+    return switch (try loadAttemptPlanTiming(db, arena, tenant, attempt_id)) {
+        .rx1 => |radio| radio,
+        .gps, .immediate => error.InvalidTransition,
     };
 }
 
-fn recordHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64) Fault!Result(void, Error) {
-    const pending = switch (try findAttempt(db, arena, tenant, attempt_id)) {
-        .ok => |p| p,
-        .err => |e| return .{ .err = e },
-    };
-    const attempt = pending.attempt orelse return .{ .err = .invalid_transition };
-    const queue = pending.queue orelse return .{ .err = .invalid_transition };
-    _ = Attempt.transition(attempt, .submit) catch return .{ .err = .invalid_transition };
-    const state = switch (transition(queue, .send)) {
-        .ok => |s| s,
-        .err => |e| return .{ .err = e },
-    };
+fn recordHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64) Failure!void {
+    const pending = try findAttempt(db, arena, tenant, attempt_id);
+    const attempt = pending.attempt orelse return error.InvalidTransition;
+    const queue = pending.queue orelse return error.InvalidTransition;
+    _ = Attempt.transition(attempt, .submit) catch return error.InvalidTransition;
+    const state = try transition(queue, .send);
     if (now_mono_ms >= pending.handoff_deadline or due(now_ms, pending.expiry) or due(now_ms, pending.ack_expiry))
-        return .{ .err = .deadline_passed };
+        return error.DeadlinePassed;
     const s = try scope(arena, tenant, attempt_id);
     try db.run("UPDATE downlink_attempts SET status = 'submitted' " ++
         "WHERE tenant_id = ? AND id = ?", &s);
     try setStatus(db, arena, tenant, pending.downlink_id, state);
-    return .{ .ok = {} };
 }
 
 /// Mark a planned attempt as submitted and its queue row as sent.
-pub fn recordHandoff(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64) Result(void, Error) {
-    return common.protectResult(void, common.inTx(db, Result(void, Error), recordHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, now_mono_ms }));
+pub fn recordHandoff(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64) Error!void {
+    return common.transact(void, db, recordHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, now_mono_ms });
 }
 
 fn rejectionCode(rejection: Attempt.Rejection) []const u8 {
@@ -806,40 +759,31 @@ fn rejectionCode(rejection: Attempt.Rejection) []const u8 {
     };
 }
 
-fn applyOutcome(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, pending: Pending, outcome: Attempt.Outcome) Fault!Result(bool, Error) {
-    const attempt = pending.attempt orelse return .{ .ok = false };
-    const queue = pending.queue orelse return .{ .ok = false };
-    _ = Attempt.transition(attempt, .{ .complete = outcome }) catch return .{ .ok = false };
+fn applyOutcome(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, pending: Pending, outcome: Attempt.Outcome) Failure!bool {
+    const attempt = pending.attempt orelse return false;
+    const queue = pending.queue orelse return false;
+    _ = Attempt.transition(attempt, .{ .complete = outcome }) catch return false;
     const status: []const u8, const code: ?[]const u8, const event: DownlinkQueue.Event = switch (outcome) {
         .accepted => .{ "accepted", "NONE", .acknowledge },
         .rejected => |r| .{ "rejected", rejectionCode(r), .fail },
         .timeout => .{ "timeout", null, .fail },
     };
-    const state = switch (transition(queue, event)) {
-        .ok => |s| s,
-        .err => |e| return .{ .err = e },
-    };
+    const state = try transition(queue, event);
     const s = try scope(arena, tenant, pending.attempt_id);
     try db.run("UPDATE downlink_attempts SET status = ?, tx_ack_code = ?, " ++
         "completed_at_ms = ? WHERE tenant_id = ? AND id = ?", &.{ Db.text(status), Db.optText(code), Db.int(now_ms), s[0], s[1] });
     try setTerminal(db, arena, tenant, pending.downlink_id, now_ms, code, state);
-    return .{ .ok = true };
+    return true;
 }
 
-fn recordOutcomeBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Fault!Result(bool, Error) {
-    const pending = switch (try findAttempt(db, arena, tenant, attempt_id)) {
-        .ok => |p| p,
-        .err => |e| return switch (e) {
-            .not_found => .{ .ok = false },
-            else => .{ .err = e },
-        },
-    };
+fn recordOutcomeBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Failure!bool {
+    const pending = findAttempt(db, arena, tenant, attempt_id) catch |e| return if (e == error.NotFound) false else e;
     const elapsed = now_mono_ms >= pending.outcome_deadline;
     const timely = switch (outcome) {
         .timeout => elapsed,
         .accepted, .rejected => !elapsed,
     };
-    if (!timely) return .{ .ok = false };
+    if (!timely) return false;
     return applyOutcome(db, arena, tenant, now_ms, pending, outcome);
 }
 
@@ -847,8 +791,8 @@ fn recordOutcomeBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i6
 /// false for unknown attempts, duplicates, premature timeouts or gateway
 /// outcomes at or after the outcome deadline. The application outcome
 /// event is written with the terminal state.
-pub fn recordOutcome(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Result(bool, Error) {
-    return common.protectResult(bool, common.inTx(db, Result(bool, Error), recordOutcomeBody, .{ db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome }));
+pub fn recordOutcome(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Error!bool {
+    return common.transact(bool, db, recordOutcomeBody, .{ db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome });
 }
 
 /// Apply a Basic Station confirmation, whose transport identifies attempts
@@ -857,53 +801,44 @@ pub fn recordOutcome(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i6
 /// completing it.
 pub const GatewayAttempt = struct { tenant: TenantId, downlink_id: i64 };
 
-pub fn recordOutcomeFromGateway(db: *Db, arena: Allocator, gateway: Eui64, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Result(?GatewayAttempt, Error) {
-    var rows = db.query("SELECT tenant_id, downlink_id FROM downlink_attempts WHERE id = ? AND gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return .{ .err = .unavailable };
+pub fn recordOutcomeFromGateway(db: *Db, arena: Allocator, gateway: Eui64, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Error!?GatewayAttempt {
+    var rows = db.query("SELECT tenant_id, downlink_id FROM downlink_attempts WHERE id = ? AND gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return error.Unavailable;
     defer rows.deinit();
-    const found = rows.next() catch return .{ .err = .unavailable };
-    if (!found) return .{ .ok = null };
-    const tenant = TenantId.ofString(rows.columnText(0)) catch return .{ .err = .unavailable };
+    if (!(rows.next() catch return error.Unavailable)) return null;
+    const tenant = TenantId.ofString(rows.columnText(0)) catch return error.Unavailable;
     const downlink_id = rows.columnInt(1);
-    return switch (recordOutcome(db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome)) {
-        .ok => .{ .ok = .{ .tenant = tenant, .downlink_id = downlink_id } },
-        .err => |err| .{ .err = err },
-    };
+    _ = try recordOutcome(db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome);
+    return .{ .tenant = tenant, .downlink_id = downlink_id };
 }
 
-fn missHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, kind: std.meta.Tag(AttemptTiming)) Fault!Result(bool, Error) {
-    const pending = switch (try findAttempt(db, arena, tenant, attempt_id)) {
-        .ok => |p| p,
-        .err => |e| return .{ .err = e },
-    };
-    const attempt = pending.attempt orelse return .{ .ok = false };
-    const queue = pending.queue orelse return .{ .ok = false };
-    if (attempt != .planned or pending.timing != kind) return .{ .ok = false };
-    const state = switch (transition(queue, .fail)) {
-        .ok => |s| s,
-        .err => |e| return .{ .err = e },
-    };
+fn missHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, kind: std.meta.Tag(AttemptTiming)) Failure!bool {
+    const pending = try findAttempt(db, arena, tenant, attempt_id);
+    const attempt = pending.attempt orelse return false;
+    const queue = pending.queue orelse return false;
+    if (attempt != .planned or pending.timing != kind) return false;
+    const state = try transition(queue, .fail);
     const s = try scope(arena, tenant, attempt_id);
     try db.run("UPDATE downlink_attempts SET status = 'rejected', " ++
         "tx_ack_code = 'TOO_LATE', completed_at_ms = ? WHERE " ++
         "tenant_id = ? AND id = ?", &.{ Db.int(now_ms), s[0], s[1] });
     try setTerminal(db, arena, tenant, pending.downlink_id, now_ms, null, state);
-    return .{ .ok = true };
+    return true;
 }
 
 /// Finish a GPS attempt whose handoff window was missed.
-pub fn missGps(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Result(bool, Error) {
-    return common.protectResult(bool, common.inTx(db, Result(bool, Error), missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .gps }));
+pub fn missGps(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Error!bool {
+    return common.transact(bool, db, missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .gps });
 }
 
 /// Finish a planned RX1 attempt whose gateway handoff failed.
-pub fn missRx1(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Result(bool, Error) {
-    return common.protectResult(bool, common.inTx(db, Result(bool, Error), missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .rx1 }));
+pub fn missRx1(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Error!bool {
+    return common.transact(bool, db, missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .rx1 });
 }
 
 /// Finish a planned immediate attempt after a missed handoff or on
 /// recovery, writing its application outcome event with the terminal state.
-pub fn missImmediate(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Result(bool, Error) {
-    return common.protectResult(bool, common.inTx(db, Result(bool, Error), missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .immediate }));
+pub fn missImmediate(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64) Error!bool {
+    return common.transact(bool, db, missHandoffBody, .{ db, arena, tenant, attempt_id, now_ms, .immediate });
 }
 
 const Expired = struct { id: i64, queue: ?DownlinkQueue };
@@ -914,19 +849,15 @@ const expired_reader = struct {
     }
 }{};
 
-fn expireDueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_mono_ms: i64) Fault!Result(i64, Error) {
+fn expireDueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_mono_ms: i64) Failure!i64 {
     try releasePiggyback(db, arena, tenant, now_ms);
     const tenant_data = Db.text(try common.tenantText(arena, tenant));
     const timed_out = try common.collect(Pending, arena, db, attempt_columns ++ attempt_source ++
         " AND a.status = 'submitted' AND a.deadline_monotonic_ms <= ?", &.{ tenant_data, Db.int(now_mono_ms) }, pending_reader);
     var count: i64 = 0;
     for (timed_out) |pending| {
-        switch (try applyOutcome(db, arena, tenant, now_ms, pending, .timeout)) {
-            .ok => |applied| if (applied) {
-                count += 1;
-            },
-            .err => return common.storageFail(db, "invalid persisted value"),
-        }
+        const applied = applyOutcome(db, arena, tenant, now_ms, pending, .timeout) catch return error.Unavailable;
+        if (applied) count += 1;
     }
     const expired = try common.collect(Expired, arena, db, "SELECT q.id, q.status, q.frame_counter FROM (" ++
         "SELECT id FROM downlink_queue WHERE tenant_id = ? AND status IN " ++
@@ -956,15 +887,15 @@ fn expireDueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_m
             "tenant_id = ? AND downlink_id = ? AND status = 'planned'", &.{ Db.int(now_ms), s[0], s[1] });
         try setTerminal(db, arena, tenant, e.id, now_ms, null, try advance(db, queue, if (missed) .fail else .expire));
     }
-    return .{ .ok = count + @as(i64, @intCast(expired.len)) };
+    return count + @as(i64, @intCast(expired.len));
 }
 
 /// Expire eligible queue rows and time out submitted attempts, returning
 /// the number of terminal transitions. `now_ms` and queue deadlines are
 /// Unix milliseconds; `now_mono_ms` and plan deadlines share one monotonic
 /// clock.
-pub fn expireDue(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_mono_ms: i64) Result(i64, Error) {
-    return common.protectResult(i64, common.inTx(db, Result(i64, Error), expireDueBody, .{ db, arena, tenant, now_ms, now_mono_ms }));
+pub fn expireDue(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_mono_ms: i64) Error!i64 {
+    return common.transact(i64, db, expireDueBody, .{ db, arena, tenant, now_ms, now_mono_ms });
 }
 
 // PORT STATUS

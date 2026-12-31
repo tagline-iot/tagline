@@ -1,13 +1,12 @@
 //! Definitions shared by the `lns_store.ml` root and its transaction
-//! modules (`join_tx.zig`, `uplink_tx.zig`, `downlink_tx.zig`): the error
-//! type, sessions, the `protect_result`/`tx` plumbing and the
+//! modules (`join_tx.zig`, `uplink_tx.zig`, `downlink_tx.zig`): the errors,
+//! sessions, the transaction plumbing and the
 //! application-event and ACK writers.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 pub const Db = @import("../../../lib/db/lns_storage.zig").Db;
 pub const Data = Db.Data;
-pub const Result = @import("compat").Result;
 pub const domain = @import("../domain.zig");
 const TenantId = domain.TenantId;
 const ActivationId = domain.ActivationId;
@@ -15,17 +14,17 @@ const Revision = domain.Revision;
 const Eui64 = domain.Eui64;
 const DevAddr = domain.DevAddr;
 
-pub const Error = union(enum) {
-    not_found,
-    conflict: struct { current_revision: Revision },
-    stale_activation,
-    resource_in_use,
-    candidate_limit,
-    invalid_frame,
-    invalid_transition,
-    counter_exhausted,
-    deadline_passed,
-    unavailable,
+/// What the radio path's store functions report. Every storage and
+/// allocation fault is `Unavailable`.
+pub const Error = error{
+    NotFound,
+    StaleActivation,
+    CandidateLimit,
+    InvalidFrame,
+    InvalidTransition,
+    CounterExhausted,
+    DeadlinePassed,
+    Unavailable,
 };
 
 pub const Session = struct {
@@ -42,8 +41,9 @@ pub const SessionKeys = struct {
 };
 
 const query = @import("../../../lib/db/lns_storage.zig").Query;
-/// A body's failure; `protectResult` makes every fault `unavailable`.
 pub const Fault = query.Fault;
+/// What the body of a store function returns; `protect` narrows it to `Error`.
+pub const Failure = Fault || Error;
 pub const storageFail = query.storageFail;
 
 /// OCaml `checked`.
@@ -51,18 +51,26 @@ pub fn checked(db: *Db, value: anytype) error{Db}!@typeInfo(@TypeOf(value)).erro
     return value catch storageFail(db, "invalid persisted value");
 }
 
-/// OCaml `protect_result`: any fault is `unavailable`.
-pub fn protectResult(comptime T: type, result: Fault!Result(T, Error)) Result(T, Error) {
-    return result catch .{ .err = .unavailable };
+/// OCaml `protect_result`: any fault is `Unavailable`.
+pub fn protect(comptime T: type, result: Failure!T) Error!T {
+    return result catch |e| switch (e) {
+        error.Db, error.OutOfMemory => error.Unavailable,
+        else => |failure| failure,
+    };
 }
 
 pub const inTx = query.inTx;
 
-pub fn one(comptime T: type, items: []const T) Result(T, Error) {
+/// Run `body` in one transaction. Any error rolls back what it wrote.
+pub fn transact(comptime T: type, db: *Db, comptime body: anytype, args: anytype) Error!T {
+    return protect(T, inTx(db, T, body, args));
+}
+
+pub fn one(comptime T: type, items: []const T) Error!T {
     return switch (items.len) {
-        0 => .{ .err = .not_found },
-        1 => .{ .ok = items[0] },
-        else => .{ .err = .unavailable },
+        0 => error.NotFound,
+        1 => items[0],
+        else => error.Unavailable,
     };
 }
 
@@ -139,8 +147,8 @@ pub fn sessionArgs(arena: Allocator, tenant: TenantId, activation: ActivationId)
     return .{ Db.text(try tenantText(arena, tenant)), Db.int(activation.toInt64()) };
 }
 
-/// The active session of `activation`, or `not_found`.
-pub fn findSession(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId) Fault!Result(Session, Error) {
+/// The active session of `activation`, or `NotFound`.
+pub fn findSession(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId) Failure!Session {
     const args = try sessionArgs(arena, tenant, activation);
     return one(Session, try collect(Session, arena, db, session_columns ++ session_source ++ session_scope, &args, session_reader));
 }

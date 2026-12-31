@@ -10,8 +10,8 @@ const support = @import("support.zig");
 const s = @import("schema_support.zig");
 const check = support.check;
 const ok = support.ok;
+const isErr = support.isErr;
 const JoinTx = store.JoinTx;
-const Result = @import("compat").Result;
 
 fn response(arena: Allocator, activation_id: i64, address: i64) !JoinTx.Accepted {
     const fingerprint = try arena.alloc(u8, 32);
@@ -40,7 +40,7 @@ const Join = struct {
         return ok("join allocation", JoinTx.loadAllocation(self.db, self.arena, s.alpha, s.dev_eui));
     }
 
-    fn commit(self: Join, expected_next_nwk_addr: i64, accepted: JoinTx.Accepted) Result(JoinTx.Committed, store.Error) {
+    fn commit(self: Join, expected_next_nwk_addr: i64, accepted: JoinTx.Accepted) store.Error!JoinTx.Committed {
         return JoinTx.commit(self.db, self.arena, s.alpha, s.dev_eui, support.eui("fedcba9876543210"), "join-reference", expected_next_nwk_addr, support.parse(domain.CorrelationId.ofInt64(100)), accepted);
     }
 
@@ -51,12 +51,8 @@ const Join = struct {
     }
 };
 
-fn is(result: Result(JoinTx.Committed, store.Error), expected: JoinTx.Committed) bool {
-    return result == .ok and result.ok == expected;
-}
-
-fn isErr(result: anytype, comptime tag: std.meta.Tag(store.Error)) bool {
-    return result == .err and result.err == tag;
+fn is(result: store.Error!JoinTx.Committed, expected: JoinTx.Committed) bool {
+    return if (result) |committed| committed == expected else |_| false;
 }
 
 test "lns_store schema: join storage" {
@@ -76,16 +72,16 @@ test "lns_store schema: join storage" {
         try s.insertSessionKeys(&db);
         const initial = try j.allocation();
         try check("new tenant allocation starts at one", initial.net_id == 0 and initial.next_nwk_addr == 1 and initial.active_dev_addrs.len == 0);
-        try check("allocation does not cross tenant boundary", isErr(JoinTx.loadAllocation(&db, arena, s.beta, s.dev_eui), .not_found));
+        try check("allocation does not cross tenant boundary", isErr(JoinTx.loadAllocation(&db, arena, s.beta, s.dev_eui), error.NotFound));
         try check("first join installs activation", is(j.commit(1, first), .installed));
         try check("first join records an application event", std.mem.eql(u8, try j.events(), "1,100,'11';"));
-        try check("old activation is inactive", isErr(store.loadSession(&db, arena, s.alpha, s.activation), .not_found));
+        try check("old activation is inactive", isErr(store.loadSession(&db, arena, s.alpha, s.activation), error.NotFound));
         try check("allocator advanced after commit", (try j.allocation()).next_nwk_addr == 2);
         _ = try ok("first uplink after join", store.UplinkTx.accept(&db, arena, null, s.alpha, .{ .id = first.activation_id, .expected_version = s.revision(1) }, try s.frame(arena, 0, 101), &.{s.rx}));
-        try check("stale allocation rejected", isErr(j.commit(1, second), .stale_activation));
+        try check("stale allocation rejected", isErr(j.commit(1, second), error.StaleActivation));
         try db.exec("CREATE TEMP TRIGGER abort_join BEFORE INSERT ON device_activations " ++
             "BEGIN SELECT RAISE(ABORT, 'test'); END");
-        try check("activation failure rolls back session replacement", isErr(j.commit(2, second), .unavailable));
+        try check("activation failure rolls back session replacement", isErr(j.commit(2, second), error.Unavailable));
         try check("rollback preserved allocator", (try j.allocation()).next_nwk_addr == 2);
     }
     var db = try support.openDb(tmp.path);
@@ -96,7 +92,7 @@ test "lns_store schema: join storage" {
     try check("replay preserved accepted uplink counter and allocation", session.version.eql(s.revision(2)) and (try j.allocation()).next_nwk_addr == 2);
     try check("rejected joins and replay added no join events", std.mem.eql(u8, try j.events(), "1,100,'11';"));
     try check("second join replaces activation", is(j.commit(2, second), .installed));
-    try check("superseded join cannot reinstall old activation", isErr(j.commit(3, first), .stale_activation));
+    try check("superseded join cannot reinstall old activation", isErr(j.commit(3, first), error.StaleActivation));
     try check("second join shares the sequence with the uplink", std.mem.eql(u8, try j.events(), "1,100,'11';3,100,'12';"));
     try db.exec("UPDATE tenant_dev_addr_state SET next_nwk_addr = 33554431 WHERE " ++
         "tenant_id = 'alpha'");

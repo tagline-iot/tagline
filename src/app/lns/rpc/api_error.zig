@@ -66,20 +66,8 @@ fn notFound(subject: Subject) ApiError {
     return .{ .not_found = .{ .resource = subject.resource, .id = subject.id } };
 }
 
-/// Radio-path errors cannot result from a management request and map to
-/// `internal`. `lns_store` does not report dependents, so handlers that can
-/// hit `resource_in_use` look them up and replace the empty list.
-pub fn ofStore(subject: Subject, e: store.Error) ApiError {
-    return switch (e) {
-        .not_found => notFound(subject),
-        .conflict => |c| .{ .conflict = .{ .revision_mismatch = c.current_revision } },
-        .resource_in_use => .{ .resource_in_use = &.{} },
-        .invalid_transition => .{ .conflict = .invalid_state },
-        .unavailable => .{ .unavailable = .storage_unavailable },
-        .stale_activation, .candidate_limit, .invalid_frame, .counter_exhausted, .deadline_passed => .internal,
-    };
-}
-
+/// `lns_store` does not report dependents, so handlers that can hit
+/// `resource_in_use` look them up and replace the empty list.
 pub fn ofManagement(subject: Subject, e: store.Management.Error) ApiError {
     return switch (e) {
         .not_found => notFound(subject),
@@ -92,13 +80,12 @@ pub fn ofManagement(subject: Subject, e: store.Management.Error) ApiError {
     };
 }
 
-/// A storage-service failure: a full queue is `overloaded`, a stopped
-/// service `storage_unavailable`, and a job error goes through `map`.
-pub fn ofService(retry_after_ms: i64, comptime E: type, map: anytype, e: store.Service.Error(E)) ApiError {
+/// A storage job that was not queued: a full queue is `overloaded`, a
+/// stopped service `storage_unavailable`.
+pub fn ofRejected(retry_after_ms: i64, e: store.Service.Rejected) ApiError {
     return switch (e) {
-        .overloaded => .{ .overloaded = .{ .retry_after_ms = retry_after_ms } },
-        .unavailable => .{ .unavailable = .storage_unavailable },
-        .job_error => |job| map(job),
+        error.Overloaded => .{ .overloaded = .{ .retry_after_ms = retry_after_ms } },
+        error.Unavailable => .{ .unavailable = .storage_unavailable },
     };
 }
 

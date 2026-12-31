@@ -53,7 +53,7 @@ fn releaseSchedule(context: *anyopaque, gateway: Domain.Eui64, tenant: Domain.Te
     schedule.release(gateway, .{ .tenant = tenant, .attempt = downlink_id });
 }
 
-const OutcomeOp = StoreService.Op(*AsyncOutcome, ?Store.DownlinkTx.GatewayAttempt, Store.Error);
+const OutcomeOp = StoreService.Op(*AsyncOutcome, ?Store.DownlinkTx.GatewayAttempt);
 const AsyncOutcome = struct {
     arena: std.heap.ArenaAllocator,
     gateway: Domain.Eui64,
@@ -63,15 +63,14 @@ const AsyncOutcome = struct {
     result: ?OutcomeOp.Outcome = null,
     completed: std.atomic.Value(bool) = .init(false),
 
-    fn run(self: *@This(), db: *Db) anyerror!@import("compat").Result(?Store.DownlinkTx.GatewayAttempt, Store.Error) {
+    fn run(self: *@This(), db: *Db) anyerror!?Store.DownlinkTx.GatewayAttempt {
         return Store.DownlinkTx.recordOutcomeFromGateway(db, self.arena.allocator(), self.gateway, self.attempt_id, 10, 60, self.outcome);
     }
 
     fn done(self: *@This(), result: OutcomeOp.Outcome) void {
         self.result = result;
-        if (result) |stored| switch (stored) {
-            .ok => |attempt| StationTxOutcome.complete(self.outcome, attempt, self.gateway, .{ .context = self.schedule, .call = releaseSchedule }),
-            .err => {},
+        if (result) |attempt| {
+            StationTxOutcome.complete(self.outcome, attempt, self.gateway, .{ .context = self.schedule, .call = releaseSchedule });
         } else |_| {}
         self.completed.store(true, .release);
     }
@@ -93,14 +92,9 @@ fn asyncOutcome(loop: *StationHarness.Loop, service: *StoreService.Service, sche
     var probe: AsyncOutcome = .{ .arena = std.heap.ArenaAllocator.init(async_gpa), .gateway = gateway, .attempt_id = attempt_id, .outcome = outcome, .schedule = schedule };
     defer probe.arena.deinit();
     var op: OutcomeOp = .{ .context = &probe, .operation = AsyncOutcome.run, .done = AsyncOutcome.done };
-    try testing.expect(op.write(service, .deadline) == null);
+    try op.write(service, .deadline);
     try waitOutcome(loop, &probe);
-    const operation = probe.result orelse return error.OutcomeOperationMissing;
-    const stored = try operation;
-    return switch (stored) {
-        .ok => |value| value,
-        .err => error.StoreOutcomeFailed,
-    };
+    return probe.result orelse error.OutcomeOperationMissing;
 }
 
 const AttemptFixture = struct { queue_id: i64, attempt_id: i64 };

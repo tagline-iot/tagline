@@ -18,15 +18,9 @@ const time_mod = @import("../../../lib/time.zig");
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
-const Result = @import("compat").Result;
 const schema = @import("schema.zig");
 
 pub const Priority = enum { deadline, normal };
-
-/// OCaml `'e error`.
-pub fn Error(comptime E: type) type {
-    return union(enum) { overloaded, unavailable, job_error: E };
-}
 
 /// An admission failure: the job is not queued and never completes.
 pub const Rejected = error{ Overloaded, Unavailable };
@@ -327,25 +321,21 @@ pub const Service = struct {
 };
 
 /// A typed job: `operation(context, db)` on the worker, then
-/// `done(context, outcome)` on the loop thread. A Zig error from the
-/// operation reaches `done` as an error (OCaml re-raised the exception).
-pub fn Op(comptime Ctx: type, comptime T: type, comptime E: type) type {
+/// `done(context, outcome)` on the loop thread with what it returned.
+pub fn Op(comptime Ctx: type, comptime T: type) type {
     return struct {
         const Self = @This();
-        pub const Outcome = anyerror!Result(T, Error(E));
+        pub const Outcome = anyerror!T;
 
         job: Job = .{ .run = runJob, .complete = completeJob },
         context: Ctx,
-        operation: *const fn (Ctx, *Db) anyerror!Result(T, E),
+        operation: *const fn (Ctx, *Db) anyerror!T,
         done: *const fn (Ctx, Outcome) void,
         outcome: Outcome = error.Pending,
 
         fn runJob(job: *Job, db: *Db) void {
             const self: *Self = @fieldParentPtr("job", job);
-            self.outcome = if (self.operation(self.context, db)) |r| switch (r) {
-                .ok => |v| .{ .ok = v },
-                .err => |e| .{ .err = .{ .job_error = e } },
-            } else |e| e;
+            self.outcome = self.operation(self.context, db);
         }
 
         fn completeJob(job: *Job) void {
@@ -353,27 +343,17 @@ pub fn Op(comptime Ctx: type, comptime T: type, comptime E: type) type {
             self.done(self.context, self.outcome);
         }
 
-        fn admitted(self: *Self, admission: Rejected!void) ?Error(E) {
-            admission catch |e| return switch (e) {
-                error.Overloaded => .overloaded,
-                error.Unavailable => .unavailable,
-            };
-            _ = self;
-            return null;
+        /// Queue as a write. After an error `done` is never called.
+        pub fn write(self: *Self, service: *Service, priority: Priority) Rejected!void {
+            return service.write(priority, &self.job);
         }
 
-        /// Queue as a write. A non-null result is an immediate rejection
-        /// and `done` is never called.
-        pub fn write(self: *Self, service: *Service, priority: Priority) ?Error(E) {
-            return self.admitted(service.write(priority, &self.job));
+        pub fn writeMaintenance(self: *Self, service: *Service) Rejected!void {
+            return service.writeMaintenance(&self.job);
         }
 
-        pub fn writeMaintenance(self: *Self, service: *Service) ?Error(E) {
-            return self.admitted(service.writeMaintenance(&self.job));
-        }
-
-        pub fn read(self: *Self, service: *Service) ?Error(E) {
-            return self.admitted(service.read(&self.job));
+        pub fn read(self: *Self, service: *Service) Rejected!void {
+            return service.read(&self.job);
         }
     };
 }
@@ -400,7 +380,7 @@ pub fn Op(comptime Ctx: type, comptime T: type, comptime E: type) type {
 // an accepted job still running, which must drain it.
 const testing = std.testing;
 const support = @import("test/support.zig");
-const ProbeOp = Op(*Probe, i64, []const u8);
+const ProbeOp = Op(*Probe, i64);
 const ProbeOutcome = ProbeOp.Outcome;
 
 fn threadId() usize {
@@ -469,16 +449,9 @@ fn onProbeDone(probe: *Probe, outcome: ProbeOutcome) void {
 
 fn expectOk(probe: *const Probe) !i64 {
     const outcome = probe.outcome orelse return error.NotCompleted;
-    const result = outcome catch |e| {
+    return outcome catch |e| {
         std.debug.print("unexpected job failure: {s}\n", .{@errorName(e)});
         return error.UnexpectedJobFailure;
-    };
-    return switch (result) {
-        .ok => |v| v,
-        .err => |e| {
-            std.debug.print("unexpected service error: {s}\n", .{@tagName(e)});
-            return error.UnexpectedServiceError;
-        },
     };
 }
 
@@ -488,22 +461,22 @@ fn gated(probe: *Probe) void {
     while (!probe.gate.load(.acquire)) time_mod.sleepMs(1);
 }
 
-fn slowWrite(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
+fn slowWrite(probe: *Probe, db: *Db) anyerror!i64 {
     try db.exec("CREATE TABLE work (kind TEXT)");
     gated(probe);
-    return .{ .ok = probe.ticks.?.load(.acquire) };
+    return probe.ticks.?.load(.acquire);
 }
 
-fn insertLabel(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
+fn insertLabel(probe: *Probe, db: *Db) anyerror!i64 {
     try db.run("INSERT INTO work VALUES (?)", &.{Db.text(probe.label)});
-    return .{ .ok = 0 };
+    return 0;
 }
 
-fn unreachableJob(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
+fn unreachableJob(_: *Probe, _: *Db) anyerror!i64 {
     @panic("rejected job ran");
 }
 
-fn readOrder(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
+fn readOrder(probe: *Probe, db: *Db) anyerror!i64 {
     var rows = try db.query("SELECT kind FROM work ORDER BY rowid", &.{});
     defer rows.deinit();
     var w: std.Io.Writer = .fixed(&probe.order);
@@ -514,7 +487,7 @@ fn readOrder(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
         try w.writeAll(rows.columnText(0));
     }
     probe.order_len = w.end;
-    return .{ .ok = 0 };
+    return 0;
 }
 
 fn startService(loop: *Loop, path: []const u8) !*Service {
@@ -527,7 +500,7 @@ fn startService(loop: *Loop, path: []const u8) !*Service {
     });
 }
 
-fn op(probe: *Probe, operation: *const fn (*Probe, *Db) anyerror!Result(i64, []const u8)) ProbeOp {
+fn op(probe: *Probe, operation: *const fn (*Probe, *Db) anyerror!i64) ProbeOp {
     return .{ .context = probe, .operation = operation, .done = onProbeDone };
 }
 
@@ -545,7 +518,7 @@ test "lns_store service: write priority, admission and drain" {
         var slow_probe: Probe = .{ .ticks = &ticks };
         var slow = op(&slow_probe, slowWrite);
         errdefer slow_probe.gate.store(true, .release);
-        try testing.expectEqual(@as(?Error([]const u8), null), slow.write(service, .normal));
+        try slow.write(service, .normal);
         try await(&slow_probe.started);
         try testing.expect(slow_probe.thread.load(.acquire) != threadId());
 
@@ -555,14 +528,14 @@ test "lns_store service: write priority, admission and drain" {
         var maintenance = op(&maintenance_probe, insertLabel);
         var normal = op(&normal_probe, insertLabel);
         var deadline = op(&deadline_probe, insertLabel);
-        try testing.expect(maintenance.writeMaintenance(service) == null);
-        try testing.expect(normal.write(service, .normal) == null);
-        try testing.expect(deadline.write(service, .deadline) == null);
+        try maintenance.writeMaintenance(service);
+        try normal.write(service, .normal);
+        try deadline.write(service, .deadline);
 
         var rejected_probe: Probe = .{};
         var rejected = op(&rejected_probe, unreachableJob);
-        try testing.expect(rejected.write(service, .normal).? == .overloaded);
-        try testing.expect(rejected.write(service, .deadline).? == .overloaded);
+        try testing.expectError(error.Overloaded, rejected.write(service, .normal));
+        try testing.expectError(error.Overloaded, rejected.write(service, .deadline));
 
         // The loop thread keeps running while the writer waits.
         for (0..10) |_| {
@@ -573,7 +546,7 @@ test "lns_store service: write priority, admission and drain" {
 
         service.stop();
         try testing.expect(!slow_probe.completed.load(.acquire));
-        try testing.expect(rejected.write(service, .normal).? == .unavailable);
+        try testing.expectError(error.Unavailable, rejected.write(service, .normal));
 
         slow_probe.gate.store(true, .release);
         service.shutdown();
@@ -588,25 +561,25 @@ test "lns_store service: write priority, admission and drain" {
         defer service.destroy();
         var probe: Probe = .{};
         var read = op(&probe, readOrder);
-        try testing.expect(read.read(service) == null);
+        try read.read(service);
         try loop.until(&probe.completed);
         _ = try expectOk(&probe);
         try testing.expectEqualStrings("deadline, normal, maintenance", probe.order[0..probe.order_len]);
     }
 }
 
-fn forbidden(_: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
-    db.exec("CREATE TABLE forbidden (id INTEGER)") catch return .{ .err = "storage" };
-    return .{ .ok = 0 };
+fn forbidden(_: *Probe, db: *Db) anyerror!i64 {
+    db.exec("CREATE TABLE forbidden (id INTEGER)") catch return error.Storage;
+    return 0;
 }
 
-fn gatedRead(probe: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
+fn gatedRead(probe: *Probe, _: *Db) anyerror!i64 {
     gated(probe);
-    return .{ .ok = 0 };
+    return 0;
 }
 
-fn answer(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
-    return .{ .ok = 42 };
+fn answer(_: *Probe, _: *Db) anyerror!i64 {
+    return 42;
 }
 
 test "lns_store service: query-only readers on distinct threads" {
@@ -621,10 +594,9 @@ test "lns_store service: query-only readers on distinct threads" {
 
     var forbidden_probe: Probe = .{};
     var write_attempt = op(&forbidden_probe, forbidden);
-    try testing.expect(write_attempt.read(service) == null);
+    try write_attempt.read(service);
     try loop.until(&forbidden_probe.completed);
-    const result = try (forbidden_probe.outcome.?);
-    try testing.expect(result == .err and result.err == .job_error);
+    try testing.expectError(error.Storage, forbidden_probe.outcome.?);
 
     var one_probe: Probe = .{};
     var two_probe: Probe = .{};
@@ -634,9 +606,9 @@ test "lns_store service: query-only readers on distinct threads" {
     }
     var one = op(&one_probe, gatedRead);
     var two = op(&two_probe, gatedRead);
-    try testing.expect(one.read(service) == null);
+    try one.read(service);
     try await(&one_probe.started);
-    try testing.expect(two.read(service) == null);
+    try two.read(service);
     try await(&two_probe.started);
     const first = one_probe.thread.load(.acquire);
     const second = two_probe.thread.load(.acquire);
@@ -644,10 +616,10 @@ test "lns_store service: query-only readers on distinct threads" {
 
     var pending_probe: Probe = .{};
     var pending = op(&pending_probe, answer);
-    try testing.expect(pending.read(service) == null);
+    try pending.read(service);
     var rejected_probe: Probe = .{};
     var rejected = op(&rejected_probe, unreachableJob);
-    try testing.expect(rejected.read(service).? == .overloaded);
+    try testing.expectError(error.Overloaded, rejected.read(service));
 
     service.stop();
     try testing.expect(!pending_probe.completed.load(.acquire));
@@ -659,15 +631,15 @@ test "lns_store service: query-only readers on distinct threads" {
     try testing.expectEqual(@as(i64, 42), try expectOk(&pending_probe));
 }
 
-fn failingJob(_: *Probe, _: *Db) anyerror!Result(i64, []const u8) {
+fn failingJob(_: *Probe, _: *Db) anyerror!i64 {
     return error.JobFailed;
 }
 
-fn gatedDrain(probe: *Probe, db: *Db) anyerror!Result(i64, []const u8) {
+fn gatedDrain(probe: *Probe, db: *Db) anyerror!i64 {
     gated(probe);
     try db.exec("CREATE TABLE drained (id INTEGER)");
     probe.finished.store(true, .release);
-    return .{ .ok = 0 };
+    return 0;
 }
 
 test "lns_store service: job errors reach the caller and destroy drains accepted work" {
@@ -683,12 +655,12 @@ test "lns_store service: job errors reach the caller and destroy drains accepted
         defer service.destroy();
         var failing_probe: Probe = .{};
         var failing = op(&failing_probe, failingJob);
-        try testing.expect(failing.write(service, .normal) == null);
+        try failing.write(service, .normal);
         try loop.until(&failing_probe.completed);
         try testing.expectError(error.JobFailed, failing_probe.outcome.?);
 
         var drain = op(&drain_probe, gatedDrain);
-        try testing.expect(drain.write(service, .normal) == null);
+        try drain.write(service, .normal);
         try await(&drain_probe.started);
         // The caller abandons the wait (OCaml: cancellation or a callback
         // exception). Release the gate from another thread while

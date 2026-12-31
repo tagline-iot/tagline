@@ -6,9 +6,9 @@ const Allocator = std.mem.Allocator;
 const common = @import("common.zig");
 const Db = common.Db;
 const Data = common.Data;
-const Result = common.Result;
 const Error = common.Error;
 const Fault = common.Fault;
+const Failure = common.Failure;
 const domain = common.domain;
 const TenantId = domain.TenantId;
 const ActivationId = domain.ActivationId;
@@ -51,7 +51,7 @@ const allocation_reader = struct {
     }
 }{};
 
-fn loadAllocationInner(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui64) Fault!Result(Allocation, Error) {
+fn loadAllocationInner(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui64) Failure!Allocation {
     const scope = try deviceScope(arena, tenant, dev_eui);
     const args = [_]Data{ scope[0], scope[1], scope[0] };
     const rows = try common.collect(AllocationRow, arena, db,
@@ -83,19 +83,19 @@ fn loadAllocationInner(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui
         \\ORDER BY dev_addr
         \\
     , &args, allocation_reader);
-    if (rows.len == 0) return .{ .err = .not_found };
+    if (rows.len == 0) return error.NotFound;
     // OCaml `int_of_string ("0x" ^ net_id)`; a failure raised.
     const hex = try std.mem.concat(arena, u8, &.{ "0x", rows[0].net_id });
     const net_id = parse.intOfString(hex) orelse return common.storageFail(db, "Failure(\"int_of_string\")");
     var addrs: std.ArrayList(DevAddr) = .empty;
     for (rows) |r| if (r.dev_addr) |a| try addrs.append(arena, a);
-    return .{ .ok = .{ .net_id = net_id, .next_nwk_addr = rows[0].next_addr, .active_dev_addrs = addrs.items } };
+    return .{ .net_id = net_id, .next_nwk_addr = rows[0].next_addr, .active_dev_addrs = addrs.items };
 }
 
 /// Read the device network policy, tenant sequence and occupied addresses
 /// among the next 32 private NetID candidates in one database snapshot.
-pub fn loadAllocation(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui64) Result(Allocation, Error) {
-    return common.protectResult(Allocation, loadAllocationInner(db, arena, tenant, dev_eui));
+pub fn loadAllocation(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui64) Error!Allocation {
+    return common.protect(Allocation, loadAllocationInner(db, arena, tenant, dev_eui));
 }
 
 const InUse = struct {
@@ -121,7 +121,7 @@ const Params = struct {
     correlation_id: CorrelationId,
 };
 
-fn commitBody(db: *Db, arena: Allocator, p: Params, accepted: Accepted) Fault!Result(Committed, Error) {
+fn commitBody(db: *Db, arena: Allocator, p: Params, accepted: Accepted) Failure!Committed {
     const scope = try deviceScope(arena, p.tenant, p.dev_eui);
     const tenant_data = scope[0];
     const activation = Db.int(accepted.activation_id.toInt64());
@@ -139,9 +139,9 @@ fn commitBody(db: *Db, arena: Allocator, p: Params, accepted: Accepted) Fault!Re
         \\  AND d.join_credential_ref = ? AND d.enabled AND t.enabled
         \\
     , &device_args)) {
-        0 => return .{ .err = .not_found },
+        0 => return error.NotFound,
         1 => {},
-        else => return .{ .err = .unavailable },
+        else => return error.Unavailable,
     }
     const match_args = [_]Data{ scope[1], address, fingerprint, payload, nwk_key, app_key, tenant_data, activation };
     const matches = try common.collect(bool, arena, db,
@@ -156,19 +156,16 @@ fn commitBody(db: *Db, arena: Allocator, p: Params, accepted: Accepted) Fault!Re
     , &match_args, bool_reader);
     switch (matches.len) {
         0 => {},
-        1 => return if (matches[0]) .{ .ok = .already_committed } else .{ .err = .stale_activation },
-        else => return .{ .err = .unavailable },
+        1 => return if (matches[0]) .already_committed else error.StaleActivation,
+        else => return error.Unavailable,
     }
-    const allocation = switch (try loadAllocationInner(db, arena, p.tenant, p.dev_eui)) {
-        .ok => |a| a,
-        .err => |e| return .{ .err = e },
-    };
+    const allocation = try loadAllocationInner(db, arena, p.tenant, p.dev_eui);
     const selected_ok = if (domain.DevAddrAlloc.allocate(allocation.next_nwk_addr, InUse{ .addrs = allocation.active_dev_addrs })) |candidate|
         candidate.dev_addr.eql(accepted.dev_addr) and candidate.next_sequence == accepted.next_nwk_addr
     else |_|
         false;
     if (allocation.net_id != 0 or allocation.next_nwk_addr != p.expected_next_nwk_addr or !selected_ok)
-        return .{ .err = .stale_activation };
+        return error.StaleActivation;
 
     try db.run(
         \\
@@ -215,14 +212,14 @@ fn commitBody(db: *Db, arena: Allocator, p: Params, accepted: Accepted) Fault!Re
     };
     const payload_json = try common.jsonString(db, arena, .{ .assoc = &members });
     _ = try common.insertApplicationEvent(db, arena, null, tenant_id, app_id, p.correlation_id.toInt64(), "application.join", payload_json);
-    return .{ .ok = .installed };
+    return .installed;
 }
 
 /// Install the authenticated join response, retire the previous session,
 /// advance the allocator and record the application join event in one
 /// writer transaction. Replaying the current activation leaves counters
 /// and allocator state intact and creates no additional event. A changed
-/// allocation or a superseded activation returns `stale_activation`.
+/// allocation or a superseded activation returns `StaleActivation`.
 /// Serialize fresh join exchanges per tenant.
 pub fn commit(
     db: *Db,
@@ -234,13 +231,13 @@ pub fn commit(
     expected_next_nwk_addr: i64,
     correlation_id: CorrelationId,
     accepted: Accepted,
-) Result(Committed, Error) {
+) Error!Committed {
     const payload_size = accepted.join_accept_payload.len;
     if (accepted.fingerprint.len != 32 or accepted.keys.network_session_key.len != 16 or
         accepted.keys.application_session_key.len != 16 or (payload_size != 17 and payload_size != 33) or
         accepted.next_nwk_addr < 1 or accepted.next_nwk_addr > 0x1ff_ffff or
         expected_next_nwk_addr < 1 or expected_next_nwk_addr > 0x1ff_ffff)
-        return .{ .err = .invalid_frame };
+        return error.InvalidFrame;
     const p: Params = .{
         .tenant = tenant,
         .dev_eui = dev_eui,
@@ -249,7 +246,7 @@ pub fn commit(
         .expected_next_nwk_addr = expected_next_nwk_addr,
         .correlation_id = correlation_id,
     };
-    return common.protectResult(Committed, common.inTx(db, Result(Committed, Error), commitBody, .{ db, arena, p, accepted }));
+    return common.transact(Committed, db, commitBody, .{ db, arena, p, accepted });
 }
 
 // PORT STATUS

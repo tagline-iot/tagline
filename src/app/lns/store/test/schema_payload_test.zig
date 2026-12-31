@@ -241,7 +241,7 @@ const Uplinks = struct {
     arena: Allocator,
     db: *Db,
 
-    fn accept(self: Uplinks, phy_payload: []const u8, fcnt: i64, correlation: i64, payload: ?UplinkTx.ApplicationPayload) !@import("compat").Result(UplinkTx.Accepted, store.Error) {
+    fn accept(self: Uplinks, phy_payload: []const u8, fcnt: i64, correlation: i64, payload: ?UplinkTx.ApplicationPayload) !UplinkTx.Accepted {
         var fr = try s.frame(self.arena, fcnt, correlation);
         fr.phy_payload = phy_payload;
         fr.application_payload = payload;
@@ -253,7 +253,7 @@ const Uplinks = struct {
     }
 
     fn commit(self: Uplinks, fcnt: i64, correlation: i64, payload: ?UplinkTx.ApplicationPayload) !i64 {
-        return (try ok("accept uplink", try self.accept(s.rx.phy_payload, fcnt, correlation, payload))).uplink_id;
+        return (try ok("accept uplink", self.accept(s.rx.phy_payload, fcnt, correlation, payload))).uplink_id;
     }
 };
 
@@ -275,8 +275,7 @@ fn downlinkRequest(correlation: i64) DownlinkTx.Request {
 }
 
 fn schemaIs(result: anytype, expected: ?PayloadSchemaRef) bool {
-    if (result != .ok) return false;
-    const actual = result.ok orelse return expected == null;
+    const actual = (result catch return false) orelse return expected == null;
     return if (expected) |e| actual.eql(e) else false;
 }
 
@@ -313,11 +312,11 @@ test "lns_store schema: uplink and downlink payload schema refs" {
     const pinned_v2 = try up.commit(2, 202, payload);
     const absent = try up.commit(3, 203, null);
     const empty = try up.commit(4, 204, .{ .port = 5, .payload = "" });
-    const fport0 = try up.accept(s.rx.phy_payload, 5, 205, .{ .port = 0, .payload = "MAC command" });
-    try check("FPort 0 cannot be presented as an application payload", fport0 == .err and fport0.err == .invalid_frame);
+    const fport0 = up.accept(s.rx.phy_payload, 5, 205, .{ .port = 0, .payload = "MAC command" });
+    try check("FPort 0 cannot be presented as an application payload", support.isErr(fport0, error.InvalidFrame));
     // The radio runtime supplies no application payload for FPort 0.
     const mac_phy_payload = "\x40\x2a\x00\x00\x00\x00\x05\x00\x00\x01\x00\x00\x00\x00";
-    const mac = (try ok("accept authenticated MAC-only frame", try up.accept(mac_phy_payload, 5, 205, null))).uplink_id;
+    const mac = (try ok("accept authenticated MAC-only frame", up.accept(mac_phy_payload, 5, 205, null))).uplink_id;
 
     const batch = [_]i64{ pinned_v2, absent, pinned_v1, pinned_v1, empty, unbound, mac };
     try check("batch returns only pinned refs and preserves historical versions", refsAre(Registry.refsForUplinks(&db, arena, s.alpha, &batch), &.{
@@ -373,8 +372,8 @@ test "lns_store schema: uplink and downlink payload schema refs" {
         \\            WHERE r.tenant_id = NEW.tenant_id AND u.correlation_id = NEW.correlation_id)
         \\          BEGIN SELECT RAISE(ABORT, 'reject after pinning'); END
     );
-    const aborted = try up.accept(s.rx.phy_payload, 6, 206, payload);
-    try check("application event failure after pinning aborts acceptance", aborted == .err and aborted.err == .unavailable);
+    const aborted = up.accept(s.rx.phy_payload, 6, 206, payload);
+    try check("application event failure after pinning aborts acceptance", support.isErr(aborted, error.Unavailable));
     try check("accept rollback restores frames, events and refs", std.mem.eql(u8, try support.snapshot(arena, &db, "uplink_payload_refs"), before) and
         std.mem.eql(u8, try s.radioState(arena, &db), before_radio));
 
@@ -383,16 +382,16 @@ test "lns_store schema: uplink and downlink payload schema refs" {
     try check("raw downlink has no schema", schemaIs(DownlinkTx.payloadSchema(&db, arena, s.alpha, raw), null));
     try check("typed downlink exposes pinned schema", schemaIs(DownlinkTx.payloadSchema(&db, arena, s.alpha, typed), v1));
     const scoped = DownlinkTx.payloadSchema(&db, arena, s.beta, typed);
-    try check("typed downlink read is tenant-scoped", scoped == .err and scoped.err == .not_found);
+    try check("typed downlink read is tenant-scoped", support.isErr(scoped, error.NotFound));
     const foreign = DownlinkTx.enqueueTyped(&db, arena, s.alpha, 1000, beta_only, downlinkRequest(302));
-    try check("typed enqueue rejects a foreign schema identity", foreign == .err and foreign.err == .not_found);
+    try check("typed enqueue rejects a foreign schema identity", support.isErr(foreign, error.NotFound));
     try support.expectConstraint(&db, "queue FK rejects a schema version in another tenant", "CONSTRAINT: FOREIGN KEY", try std.fmt.allocPrint(arena, "UPDATE downlink_queue SET schema_version = 3 WHERE tenant_id = " ++
         "'alpha' AND id = {d}", .{typed}));
     const wrong_hash = try PayloadSchemaRef.make(schema_id, 1, &v2.content_hash);
     const mismatch = DownlinkTx.enqueueTyped(&db, arena, s.alpha, 1000, wrong_hash, downlinkRequest(302));
-    try check("typed enqueue rejects a hash mismatch", mismatch == .err and mismatch.err == .not_found);
+    try check("typed enqueue rejects a hash mismatch", support.isErr(mismatch, error.NotFound));
     const typed_replay = DownlinkTx.enqueueTyped(&db, arena, s.alpha, 1000, v2, downlinkRequest(301));
-    try check("typed replay preserves the original schema", typed_replay == .ok and typed_replay.ok == typed and
+    try check("typed replay preserves the original schema", try typed_replay == typed and
         schemaIs(DownlinkTx.payloadSchema(&db, arena, s.alpha, typed), v1));
 
     const schemas_before_retention = try support.snapshot(arena, &db, "payload_schemas");

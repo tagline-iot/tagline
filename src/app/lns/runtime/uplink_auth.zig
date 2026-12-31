@@ -59,26 +59,21 @@ pub fn authenticate(
         error.Malformed => .invalid_frame,
         error.Unsupported => .unsupported_frame,
     } };
-    const sessions = switch (Store.devAddrCandidates(db, arena, frame.devAddr())) {
-        .ok => |value| value,
-        .err => |err| return .{ .err = if (err == .candidate_limit) .candidate_limit else .{ .storage = err } },
-    };
+    const sessions = Store.devAddrCandidates(db, arena, frame.devAddr()) catch |err|
+        return .{ .err = if (err == error.CandidateLimit) .candidate_limit else .{ .storage = err } };
     var checked: [Domain.Resolution.max_candidates]Domain.Resolution.Checked = undefined;
     var authenticated: [Domain.Resolution.max_candidates]CandidateAuth = undefined;
     var auth_len: usize = 0;
     for (sessions) |session| {
-        const keys = Store.loadSessionKeys(db, arena, session.candidate.tenant_id, session.candidate.activation_id);
-        const session_keys = switch (keys) {
-            .ok => |value| value,
-            .err => |err| if (err == .not_found) continue else return .{ .err = .{ .storage = err } },
-        };
+        const session_keys = Store.loadSessionKeys(db, arena, session.candidate.tenant_id, session.candidate.activation_id) catch |err|
+            if (err == error.NotFound) continue else return .{ .err = .{ .storage = err } };
         defer {
             std.crypto.secureZero(u8, @constCast(session_keys.network_session_key));
             std.crypto.secureZero(u8, @constCast(session_keys.application_session_key));
         }
         var network = switch (Crypto.Key.ofString(session_keys.network_session_key)) {
             .ok => |key| key,
-            .err => return .{ .err = .{ .storage = .unavailable } },
+            .err => return .{ .err = .{ .storage = error.Unavailable } },
         };
         defer network.wipe();
         const fcnt = frame.authenticate(session.uplink_counter, &network);
@@ -117,14 +112,9 @@ pub fn authenticate(
     const accepted_fcnt = fcnt orelse return .{ .err = .authentication_failed };
     const accepted_version = activation_version orelse return .{ .err = .authentication_failed };
     const accepted_counter = uplink_counter orelse return .{ .err = .authentication_failed };
-    const profile = Store.Management.DeviceSessions.get(db, arena, selected.tenant_id, selected.dev_eui);
-    const class_b_periodicity = switch (profile) {
-        .ok => |value| value.ping_slot_periodicity,
-        .err => |err| return .{ .err = .{ .storage = switch (err) {
-            .not_found => .not_found,
-            .unavailable => .unavailable,
-            else => .unavailable,
-        } } },
+    const profile = switch (Store.Management.DeviceSessions.get(db, arena, selected.tenant_id, selected.dev_eui)) {
+        .ok => |value| value,
+        .err => |err| return .{ .err = .{ .storage = if (err == .not_found) error.NotFound else error.Unavailable } },
     };
     const receptions = logical.receptions.slice();
     if (receptions.len != gateways.len) return .{ .err = .tenant_mismatch };
@@ -139,11 +129,8 @@ pub fn authenticate(
         .fcnt = accepted_fcnt,
         .activation_version = accepted_version,
         .uplink_counter = accepted_counter,
-        .class_b_periodicity = class_b_periodicity,
-        .profile_class = switch (profile) {
-            .ok => |value| value.device_class,
-            .err => unreachable,
-        },
+        .class_b_periodicity = profile.ping_slot_periodicity,
+        .profile_class = profile.device_class,
         .best = retained.items[0],
         .other_receptions = retained.items[1..],
     } };
@@ -164,13 +151,8 @@ pub fn authenticateFromStore(
     var gateways: [Domain.Dedup.max_observations]GatewayEvidence = undefined;
     for (receptions, 0..) |reception, index| {
         const gateway_id: Domain.Eui64 = .{ .bits = reception.uplink.gateway };
-        const row = switch (Store.resolveGateway(db, arena, gateway_id)) {
-            .ok => |value| value,
-            .err => |err| if (err == .not_found)
-                return .{ .err = .tenant_mismatch }
-            else
-                return .{ .err = .{ .storage = err } },
-        };
+        const row = Store.resolveGateway(db, arena, gateway_id) catch |err|
+            return .{ .err = if (err == error.NotFound) .tenant_mismatch else .{ .storage = err } };
         gateways[index] = .{
             .gateway = row.gateway_eui,
             .tenant = .{ .owner = row.tenant_id, .authorized_tenants = &.{} },

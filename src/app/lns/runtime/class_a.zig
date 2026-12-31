@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Crypto = @import("lorawan").crypto;
@@ -32,18 +31,18 @@ pub fn frame(
     counter: i64,
     network: []const u8,
     application: []const u8,
-) Allocator.Error!Result([]const u8, Store.Error) {
-    if (counter > 0xffff_ffff) return .{ .err = .counter_exhausted };
-    if (!fits(data_rate, claim.fport != null, @intCast(claim.payload.len), @intCast(fopts.len))) return .{ .err = .invalid_frame };
+) (Allocator.Error || Store.Error)![]const u8 {
+    if (counter > 0xffff_ffff) return error.CounterExhausted;
+    if (!fits(data_rate, claim.fport != null, @intCast(claim.payload.len), @intCast(fopts.len))) return error.InvalidFrame;
 
     var network_key = switch (Crypto.Key.ofString(network)) {
         .ok => |key| key,
-        .err => return .{ .err = .invalid_frame },
+        .err => return error.InvalidFrame,
     };
     defer network_key.wipe();
     var application_key = switch (Crypto.Key.ofString(application)) {
         .ok => |key| key,
-        .err => return .{ .err = .invalid_frame },
+        .err => return error.InvalidFrame,
     };
     defer application_key.wipe();
 
@@ -58,7 +57,7 @@ pub fn frame(
         claim.fport orelse 0,
         claim.payload,
     );
-    if (encrypted == .err) return .{ .err = .invalid_frame };
+    if (encrypted == .err) return error.InvalidFrame;
 
     const data = switch (Phy.data(
         Phy.DownlinkFlags,
@@ -70,24 +69,24 @@ pub fn frame(
         ciphertext,
     )) {
         .ok => |value| value,
-        .err => return .{ .err = .invalid_frame },
+        .err => return error.InvalidFrame,
     };
     const zero_mic = [_]u8{ 0, 0, 0, 0 };
     const packet = switch (Phy.make(&zero_mic, .{ .unconfirmed_data_down = data })) {
         .ok => |value| value,
-        .err => return .{ .err = .invalid_frame },
+        .err => return error.InvalidFrame,
     };
     var wire_buffer: [Phy.max_phy_payload_bytes]u8 = undefined;
     const unsigned = Phy.encode(packet, &wire_buffer);
     const body = unsigned[0 .. unsigned.len - 4];
     const mic = switch (Crypto.Mic.dataDownlink(&network_key, dev_addr.bits, @truncate(@as(u64, @bitCast(counter))), body)) {
         .ok => |value| value,
-        .err => return .{ .err = .invalid_frame },
+        .err => return error.InvalidFrame,
     };
     const output = try arena.alloc(u8, body.len + mic.len);
     @memcpy(output[0..body.len], body);
     @memcpy(output[body.len..], &mic);
-    return .{ .ok = output };
+    return output;
 }
 
 pub const Deadline = struct { tenant: Domain.TenantId, monotonic_ms: i64 };
@@ -115,12 +114,9 @@ fn queryDeadlines(arena: Allocator, db: *Store.T) anyerror![]Deadline {
 }
 
 /// Earliest durable radio deadline for each tenant. Storage/decoding faults
-/// map to `unavailable`, as in `Storage.Db.protect` in the OCaml service.
-pub fn deadlines(arena: Allocator, db: *Store.T) Result([]Deadline, Store.Error) {
-    return switch (Storage.Db.protect(db, []Deadline, queryDeadlines(arena, db))) {
-        .ok => |items| .{ .ok = items },
-        .err => .{ .err = .unavailable },
-    };
+/// map to `Unavailable`, as in `Storage.Db.protect` in the OCaml service.
+pub fn deadlines(arena: Allocator, db: *Store.T) Store.Error![]Deadline {
+    return queryDeadlines(arena, db) catch error.Unavailable;
 }
 
 // PORT STATUS

@@ -10,8 +10,8 @@ const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const GatewayCore = @import("lorawan").gateway_core;
 
-const DispatchOp = Store.Service.Op(*Dispatch, void, Store.Error);
-const HandoffOp = Store.Service.Op(*Dispatch, void, Store.Error);
+const DispatchOp = Store.Service.Op(*Dispatch, void);
+const HandoffOp = Store.Service.Op(*Dispatch, void);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
 const Dispatch = struct {
@@ -40,34 +40,25 @@ const Dispatch = struct {
     plan: ClassC.Plan,
     downlink: ?GatewayCore.Downlink = null,
 
-    fn run(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
+    fn run(self: *Dispatch, db: *Store.T) anyerror!void {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
         const elapsed_ms = @divTrunc(now_ns -% self.now_ns, std.time.ns_per_ms);
         const expires_in_ms = self.expires_in_ms -| elapsed_ms;
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        const session = switch (Store.loadSession(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        const session = try Store.loadSession(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id);
         const claimed = self.claim;
-        if (claimed.fport == null or claimed.ack_required) return .{ .err = .invalid_frame };
-        const next_counter = std.math.add(i64, session.a_fcnt_down, 1) catch return .{ .err = .counter_exhausted };
-        const keys = switch (Store.loadSessionKeys(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        if (claimed.fport == null or claimed.ack_required) return error.InvalidFrame;
+        const next_counter = std.math.add(i64, session.a_fcnt_down, 1) catch return error.CounterExhausted;
+        const keys = try Store.loadSessionKeys(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id);
         defer {
             std.crypto.secureZero(u8, @constCast(keys.network_session_key));
             std.crypto.secureZero(u8, @constCast(keys.application_session_key));
         }
-        const encoded = switch (try ClassA.frame(self.arena.allocator(), claimed, ClassC.data_rate, "", session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        const encoded = try ClassA.frame(self.arena.allocator(), claimed, ClassC.data_rate, "", session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key);
         const mono_ms = @divTrunc(now_ns, std.time.ns_per_ms);
-        if (expires_in_ms <= 0) return .{ .err = .deadline_passed };
+        if (expires_in_ms <= 0) return error.DeadlinePassed;
         const deadline = self.deadline_mono_ms;
-        if (deadline <= mono_ms) return .{ .err = .deadline_passed };
+        if (deadline <= mono_ms) return error.DeadlinePassed;
         const outcome_deadline = @max(self.plan.outcome_deadline_ms, deadline +| 1);
         const radio: Store.DownlinkTx.Radio = .{
             .gateway = self.gateway,
@@ -78,50 +69,39 @@ const Dispatch = struct {
             .handoff_deadline_ms = deadline,
             .outcome_deadline_ms = outcome_deadline,
         };
-        const committed = switch (Store.DownlinkTx.commitImmediate(db, self.arena.allocator(), self.candidate.tenant_id, claimed.id, .{ .id = self.candidate.activation_id, .expected_version = session.version }, next_counter, encoded, radio, self.now_ms, mono_ms)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        const committed = try Store.DownlinkTx.commitImmediate(db, self.arena.allocator(), self.candidate.tenant_id, claimed.id, .{ .id = self.candidate.activation_id, .expected_version = session.version }, next_counter, encoded, radio, self.now_ms, mono_ms);
         self.attempt_id = committed.attempt_id;
         self.deadline_mono_ms = deadline;
         self.downlink = .{ .gateway = self.gateway.bits, .phy_payload = encoded, .frequency_hz = ClassC.frequency_hz, .data_rate = ClassC.data_rate, .timing = .immediate };
-        return .{ .ok = {} };
+        return;
     }
 
     fn done(self: *Dispatch, outcome: DispatchOp.Outcome) void {
         self.gpa.destroy(self.op);
         self.op_destroyed = true;
-        const result = outcome catch {
+        outcome catch return self.destroy();
+        const downlink = self.downlink orelse {
             self.destroy();
             return;
         };
-        switch (result) {
-            .err => self.destroy(),
-            .ok => {
-                const downlink = self.downlink orelse {
-                    self.destroy();
-                    return;
-                };
-                const attempt = self.attempt_id orelse {
-                    self.destroy();
-                    return;
-                };
-                const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
-                self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-                self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = attempt } }) catch {
-                    self.enqueueMiss(attempt);
-                    return;
-                };
-                const op = self.gpa.create(HandoffOp) catch {
-                    self.destroy();
-                    return;
-                };
-                self.handoff_op = op;
-                self.keep_reservation = true;
-                op.* = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
-                if (op.write(self.service, .deadline) != null) self.destroy();
-            },
-        }
+        const attempt = self.attempt_id orelse {
+            self.destroy();
+            return;
+        };
+        const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
+        self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
+        self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = attempt } }) catch {
+            self.enqueueMiss(attempt);
+            return;
+        };
+        const op = self.gpa.create(HandoffOp) catch {
+            self.destroy();
+            return;
+        };
+        self.handoff_op = op;
+        self.keep_reservation = true;
+        op.* = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
+        op.write(self.service, .deadline) catch self.destroy();
     }
 
     fn enqueueMiss(self: *Dispatch, attempt: i64) void {
@@ -133,31 +113,20 @@ const Dispatch = struct {
         self.handoff_is_miss = true;
         op.* = .{ .context = self, .operation = runMiss, .done = doneHandoff };
         self.attempt_id = attempt;
-        if (op.write(self.service, .deadline) != null) self.destroy();
+        op.write(self.service, .deadline) catch self.destroy();
     }
 
-    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
+    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!void {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
-        return switch (Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(now_ns, std.time.ns_per_ms))) {
-            .ok => .{ .ok = {} },
-            .err => |err| .{ .err = err },
-        };
+        try Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(now_ns, std.time.ns_per_ms));
     }
 
-    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!@import("compat").Result(void, Store.Error) {
-        return switch (Store.DownlinkTx.missImmediate(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms)) {
-            .ok => .{ .ok = {} },
-            .err => |err| .{ .err = err },
-        };
+    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!void {
+        _ = try Store.DownlinkTx.missImmediate(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
     }
 
     fn doneHandoff(self: *Dispatch, outcome: HandoffOp.Outcome) void {
-        const result = outcome catch {
-            if (!self.handoff_is_miss) return self.retryMiss();
-            self.destroy();
-            return;
-        };
-        if (result == .err and !self.handoff_is_miss) return self.retryMiss();
+        outcome catch if (!self.handoff_is_miss) return self.retryMiss();
         self.destroy();
     }
 
@@ -210,6 +179,6 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
     // From here on `destroy` reports the completion, so the answer is true.
     const decision = schedule.reserve(gateway, plan.interval) catch .busy;
     dispatch.reservation_held = decision == .reserved;
-    if (decision == .busy or op.write(service, .normal) != null) dispatch.destroy();
+    if (decision == .busy) dispatch.destroy() else op.write(service, .normal) catch dispatch.destroy();
     return true;
 }

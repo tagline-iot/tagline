@@ -46,23 +46,20 @@ pub fn accept(
         .exhausted => return .{ .err = .{ .counter = .exhausted } },
     };
 
-    const keys = Store.loadSessionKeys(db, arena, authenticated.candidate.tenant_id, authenticated.candidate.activation_id);
-    const session_keys = switch (keys) {
-        .ok => |value| value,
-        .err => |err| return .{ .err = .{ .storage = err } },
-    };
+    const session_keys = Store.loadSessionKeys(db, arena, authenticated.candidate.tenant_id, authenticated.candidate.activation_id) catch |err|
+        return .{ .err = .{ .storage = err } };
     defer {
         std.crypto.secureZero(u8, @constCast(session_keys.network_session_key));
         std.crypto.secureZero(u8, @constCast(session_keys.application_session_key));
     }
     var network = switch (Crypto.Key.ofString(session_keys.network_session_key)) {
         .ok => |key| key,
-        .err => return .{ .err = .{ .storage = .unavailable } },
+        .err => return .{ .err = .{ .storage = error.Unavailable } },
     };
     defer network.wipe();
     var application = switch (Crypto.Key.ofString(session_keys.application_session_key)) {
         .ok => |key| key,
-        .err => return .{ .err = .{ .storage = .unavailable } },
+        .err => return .{ .err = .{ .storage = error.Unavailable } },
     };
     defer application.wipe();
 
@@ -84,7 +81,7 @@ pub fn accept(
     receptions[0] = authenticated.best.uplink;
     for (authenticated.other_receptions, 1..) |reception, index| receptions[index] = reception.uplink;
 
-    const persisted = switch (Store.UplinkTx.accept(
+    const persisted = Store.UplinkTx.accept(
         db,
         arena,
         .{ .bit = authenticated.frame.classB(), .periodicity = authenticated.class_b_periodicity },
@@ -100,10 +97,7 @@ pub fn accept(
             .received_at = received_at,
         },
         receptions,
-    )) {
-        .ok => |value| value,
-        .err => |err| return .{ .err = .{ .storage = err } },
-    };
+    ) catch |err| return .{ .err = .{ .storage = err } };
     return .{ .ok = .{ .persisted = persisted, .decrypted = decrypted } };
 }
 

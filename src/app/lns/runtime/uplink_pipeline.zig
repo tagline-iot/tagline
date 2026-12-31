@@ -1,7 +1,6 @@
 //! Runtime handoff for a deduplicated uplink on the Store writer worker.
 
 const Allocator = @import("std").mem.Allocator;
-const Result = @import("compat").Result;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Auth = @import("uplink_auth.zig");
@@ -32,18 +31,6 @@ pub const Request = struct {
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
 };
-
-/// Directly usable as the operation for `Store.Service.Op(Request, Outcome, void)`.
-pub fn run(request: Request, db: *Store.T) Allocator.Error!Result(Outcome, void) {
-    return .{ .ok = try process(
-        request.arena,
-        db,
-        request.logical,
-        request.correlation_id,
-        request.received_at,
-        request.ack_expires_at_ms,
-    ) };
-}
 
 /// Process one completed deduplication aggregate. Run as a Store writer
 /// operation: it resolves gateway evidence and session keys, then invokes

@@ -15,10 +15,7 @@ pub fn routerConfig(gpa: Allocator, db: *Store.T, router: u64) Allocator.Error!?
 }
 
 fn routerConfigWithArena(gpa: Allocator, arena: Allocator, db: *Store.T, router: u64) Allocator.Error!?RouterConfig.Built {
-    const gateway = switch (Store.resolveGateway(db, arena, Domain.Eui64{ .bits = router })) {
-        .ok => |value| value,
-        .err => return null,
-    };
+    const gateway = Store.resolveGateway(db, arena, Domain.Eui64{ .bits = router }) catch return null;
     if (gateway.transport != .basic_station) return null;
     const area_id = gateway.area_id orelse return null;
     const area = switch (Store.Management.Areas.get(db, arena, gateway.tenant_id, area_id)) {

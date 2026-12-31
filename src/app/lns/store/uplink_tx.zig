@@ -6,9 +6,9 @@ const common = @import("common.zig");
 const payload_refs = @import("payload_refs.zig");
 const Db = common.Db;
 const Data = common.Data;
-const Result = common.Result;
 const Error = common.Error;
 const Fault = common.Fault;
+const Failure = common.Failure;
 const domain = common.domain;
 const yojson = common.yojson;
 const TenantId = domain.TenantId;
@@ -190,25 +190,22 @@ const OptInt = struct {
     }
 };
 
-fn updateClassB(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId, dev_eui: Eui64, received_at: []const u8, class_b: ?ClassB) Fault!Result(bool, Error) {
-    const update = class_b orelse return .{ .ok = false };
+fn updateClassB(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId, dev_eui: Eui64, received_at: []const u8, class_b: ?ClassB) Failure!bool {
+    const update = class_b orelse return false;
     const profiles = try common.collect([]const u8, arena, db, "SELECT p.device_class FROM devices d JOIN device_profiles p ON " ++
         "p.tenant_id = d.tenant_id AND p.id = d.device_profile_id WHERE " ++
         "d.tenant_id = ? AND d.dev_eui = ?", &.{
         Db.text(try common.tenantText(arena, tenant)), Db.text(try common.euiText(arena, dev_eui)),
     }, common.text_reader);
-    const profile = switch (common.one([]const u8, profiles)) {
-        .ok => |p| p,
-        .err => |e| return .{ .err = e },
-    };
-    if (!std.mem.eql(u8, profile, "B")) return .{ .ok = std.mem.eql(u8, profile, "A") and update.bit };
+    const profile = try common.one([]const u8, profiles);
+    if (!std.mem.eql(u8, profile, "B")) return std.mem.eql(u8, profile, "A") and update.bit;
     var last: Data = .null;
     if (update.bit) {
         const found = try common.collect(?i64, arena, db, "SELECT CAST(strftime('%s', ?1) AS INTEGER) * 1000 + " ++
             "CAST(substr(strftime('%f', ?1), 4, 3) AS INTEGER)", &.{Db.text(received_at)}, OptInt{});
-        if (found.len != 1) return .{ .err = .invalid_frame };
-        const ms = found[0] orelse return .{ .err = .invalid_frame };
-        if (ms < 0) return .{ .err = .invalid_frame };
+        if (found.len != 1) return error.InvalidFrame;
+        const ms = found[0] orelse return error.InvalidFrame;
+        if (ms < 0) return error.InvalidFrame;
         last = Db.int(ms);
     }
     const scope = try common.sessionArgs(arena, tenant, activation);
@@ -221,7 +218,7 @@ fn updateClassB(db: *Db, arena: Allocator, tenant: TenantId, activation: Activat
         "coalesce(excluded.last_class_b_uplink_ms, last_class_b_uplink_ms)", &.{
         scope[0], scope[1], Db.int(@intFromBool(update.bit)), common.nullableInt(update.periodicity), last,
     });
-    return .{ .ok = false };
+    return false;
 }
 
 const Updated = struct { version: Revision, dev_eui: Eui64, dev_addr: DevAddr };
@@ -237,7 +234,7 @@ const updated_reader = struct {
     }
 }{};
 
-fn acceptBody(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, activation: ActivationRef, frame: Frame, receptions: []const Uplink) Fault!Result(Accepted, Error) {
+fn acceptBody(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, activation: ActivationRef, frame: Frame, receptions: []const Uplink) Failure!Accepted {
     const scope = try common.sessionArgs(arena, tenant, activation.id);
     const updated = try common.collect(Updated, arena, db, "UPDATE device_activations SET version = version + 1 WHERE " ++
         "tenant_id = ? AND activation_id = ? AND version = ? AND " ++
@@ -249,7 +246,7 @@ fn acceptBody(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, act
         "d.enabled = 1 AND t.enabled = 1) RETURNING version, " ++
         "dev_eui, dev_addr", &.{ scope[0], scope[1], Db.int(activation.expected_version.toInt64()) }, updated_reader);
     switch (updated.len) {
-        0 => return .{ .err = .stale_activation },
+        0 => return error.StaleActivation,
         1 => {},
         else => return common.storageFail(db, "unexpected activation update"),
     }
@@ -286,10 +283,7 @@ fn acceptBody(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, act
         payload,                                     Db.text(frame.received_at),
     });
     const uplink_id = db.lastInsertRowid();
-    const unexpected_class_b_bit = switch (try updateClassB(db, arena, tenant, activation.id, dev_eui, frame.received_at, class_b)) {
-        .ok => |b| b,
-        .err => |e| return .{ .err = e },
-    };
+    const unexpected_class_b_bit = try updateClassB(db, arena, tenant, activation.id, dev_eui, frame.received_at, class_b);
     switch (frame.acknowledgment) {
         .unconfirmed => {},
         .confirmed => |c| try common.markAck(db, arena, tenant_id, activation.id, dev_eui, uplink_id, c.expires_at_ms),
@@ -302,7 +296,7 @@ fn acceptBody(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, act
         const schema = if (a.payload.len == 0) null else try resolveSchema(db, arena, tenant_id, uplink_id, dev_eui, a.port);
         application_sequence = try writeEvent(db, arena, tenant_id, app_id, candidate, uplink_id, frame, receptions, a.port, a.payload, schema);
     }
-    return .{ .ok = .{ .uplink_id = uplink_id, .version = version, .application_sequence = application_sequence, .unexpected_class_b_bit = unexpected_class_b_bit } };
+    return .{ .uplink_id = uplink_id, .version = version, .application_sequence = application_sequence, .unexpected_class_b_bit = unexpected_class_b_bit };
 }
 
 /// Persist a fresh, authenticated frame. The caller applies
@@ -310,10 +304,10 @@ fn acceptBody(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, act
 /// resolved tenant; `received_at` is the server's UTC timestamp. A
 /// confirmed frame records its ACK obligation and expiry. `class_b`
 /// updates the active Class B profile's per-activation state.
-pub fn accept(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, activation: ActivationRef, frame: Frame, receptions: []const Uplink) Result(Accepted, Error) {
+pub fn accept(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, activation: ActivationRef, frame: Frame, receptions: []const Uplink) Error!Accepted {
     const valid_class_b = if (class_b) |u| (if (u.periodicity) |p| p >= 0 and p <= 7 else true) else true;
-    if (!(valid_class_b and validFrame(frame, receptions))) return .{ .err = .invalid_frame };
-    return common.protectResult(Accepted, common.inTx(db, Result(Accepted, Error), acceptBody, .{ db, arena, class_b, tenant, activation, frame, receptions }));
+    if (!(valid_class_b and validFrame(frame, receptions))) return error.InvalidFrame;
+    return common.transact(Accepted, db, acceptBody, .{ db, arena, class_b, tenant, activation, frame, receptions });
 }
 
 // PORT STATUS

@@ -158,8 +158,17 @@ pub fn check(label: []const u8, passed: bool) !void {
     }
 }
 
-/// The value of an `ok` result, or fail with `label` (OCaml `ok`).
-pub fn ok(label: []const u8, result: anytype) !@FieldType(@TypeOf(result), "ok") {
+fn Value(comptime R: type) type {
+    return if (@typeInfo(R) == .error_union) @typeInfo(R).error_union.payload else @FieldType(R, "ok");
+}
+
+/// The value of an error union or of a management `Result`, or fail with
+/// `label` (OCaml `ok`).
+pub fn ok(label: []const u8, result: anytype) !Value(@TypeOf(result)) {
+    if (@typeInfo(@TypeOf(result)) == .error_union) return result catch |e| {
+        std.debug.print("{s}: {s}\n", .{ label, @errorName(e) });
+        return error.UnexpectedError;
+    };
     return switch (result) {
         .ok => |v| v,
         .err => |e| {
@@ -167,4 +176,9 @@ pub fn ok(label: []const u8, result: anytype) !@FieldType(@TypeOf(result), "ok")
             return error.UnexpectedError;
         },
     };
+}
+
+/// Whether `result` failed with `expected`.
+pub fn isErr(result: anytype, expected: anyerror) bool {
+    return if (result) |_| false else |e| e == expected;
 }

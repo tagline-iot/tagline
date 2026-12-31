@@ -73,7 +73,7 @@ pub const Coordinator = struct {
         for (flight.logical.receptions.items[0..flight.logical.receptions.len]) |*reception| reception.uplink.phy_payload = flight.logical.phy_payload;
         flight.logical.best.uplink.phy_payload = flight.logical.phy_payload;
         flight.resolve_op = .{ .context = flight, .operation = Flight.resolve, .done = Flight.resolved };
-        if (flight.resolve_op.read(self.store) != null) flight.finish();
+        flight.resolve_op.read(self.store) catch flight.finish();
     }
 };
 
@@ -85,8 +85,8 @@ const Selection = struct {
     plan: Domain.Rx1Plan,
     transport: Store.Rows.Gateways.Transport,
 };
-const ResolveOp = Store.Service.Op(*Flight, ?Selection, Store.Error);
-const CommitOp = Store.Service.Op(*Flight, Store.JoinTx.Committed, Store.Error);
+const ResolveOp = Store.Service.Op(*Flight, ?Selection);
+const CommitOp = Store.Service.Op(*Flight, Store.JoinTx.Committed);
 
 const Flight = struct {
     owner: *Coordinator,
@@ -106,30 +106,21 @@ const Flight = struct {
     activation: Domain.ActivationId = undefined,
     dev_addr: Domain.DevAddr = undefined,
 
-    fn resolve(self: *Flight, db: *Store.T) anyerror!Result(?Selection, Store.Error) {
+    fn resolve(self: *Flight, db: *Store.T) anyerror!?Selection {
         const arena = self.arena.allocator();
-        const device = switch (Store.resolveJoinIdentity(db, arena, self.join_eui, self.dev)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+        const device = try Store.resolveJoinIdentity(db, arena, self.join_eui, self.dev);
         for (self.logical.receptions.slice()) |reception| {
-            const gateway = switch (Store.resolveGateway(db, arena, .{ .bits = reception.uplink.gateway })) {
-                .ok => |value| value,
-                .err => continue,
-            };
+            const gateway = Store.resolveGateway(db, arena, .{ .bits = reception.uplink.gateway }) catch continue;
             if (!gateway.tenant_id.eql(device.tenant_id)) continue;
             const plan = Domain.Rx1Plan.plan(.join_accept, reception.uplink) catch continue;
             switch (gateway.transport) {
                 .basic_station => if (plan.timing != .xtime) continue,
                 .semtech_udp => if (plan.timing != .tmst) continue,
             }
-            const allocation = switch (Store.JoinTx.loadAllocation(db, arena, device.tenant_id, self.dev)) {
-                .ok => |value| value,
-                .err => |err| return .{ .err = err },
-            };
-            return .{ .ok = .{ .tenant = device.tenant_id, .credential_ref = device.join_credential_ref, .allocation = allocation, .reception = reception, .plan = plan, .transport = gateway.transport } };
+            const allocation = try Store.JoinTx.loadAllocation(db, arena, device.tenant_id, self.dev);
+            return .{ .tenant = device.tenant_id, .credential_ref = device.join_credential_ref, .allocation = allocation, .reception = reception, .plan = plan, .transport = gateway.transport };
         }
-        return .{ .ok = null };
+        return null;
     }
 
     fn nowMs(self: *Flight) i64 {
@@ -141,12 +132,12 @@ const Flight = struct {
     }
 
     fn resolved(self: *Flight, outcome: ResolveOp.Outcome) void {
-        const result = outcome catch return self.finish();
-        const selected = if (result == .ok) result.ok orelse {
-            std.log.warn("Station join has no eligible RX1 reception", .{});
+        const resolution = outcome catch |err| {
+            std.log.warn("Station join resolution failed: {s}", .{@errorName(err)});
             return self.finish();
-        } else {
-            std.log.warn("Station join resolution failed: {s}", .{@tagName(result.err)});
+        };
+        const selected = resolution orelse {
+            std.log.warn("Station join has no eligible RX1 reception", .{});
             return self.finish();
         };
         if (self.owner.stopping) return self.finish();
@@ -219,10 +210,10 @@ const Flight = struct {
         self.activation = Domain.ActivationId.ofString(result.ok.activation_id) catch return self.finish();
         self.dev_addr = Domain.DevAddr.ofString(result.ok.dev_addr) catch return self.finish();
         self.commit_op = .{ .context = self, .operation = commit, .done = committed };
-        if (self.commit_op.write(self.owner.store, .deadline) != null) self.finish();
+        self.commit_op.write(self.owner.store, .deadline) catch self.finish();
     }
 
-    fn commit(self: *Flight, db: *Store.T) anyerror!Result(Store.JoinTx.Committed, Store.Error) {
+    fn commit(self: *Flight, db: *Store.T) anyerror!Store.JoinTx.Committed {
         const selected = self.selection.?;
         const reply = self.reply.?;
         var fingerprint: [32]u8 = undefined;
@@ -231,9 +222,12 @@ const Flight = struct {
     }
 
     fn committed(self: *Flight, outcome: CommitOp.Outcome) void {
-        const result = outcome catch return self.finish();
-        if (result != .ok or result.ok != .installed) {
-            std.log.warn("Station join session was not installed", .{});
+        const result = outcome catch |err| {
+            std.log.warn("Station join session was not installed: {s}", .{@errorName(err)});
+            return self.finish();
+        };
+        if (result != .installed) {
+            std.log.warn("Station join session was already installed", .{});
             return self.finish();
         }
         const selected = self.selection.?;
@@ -307,7 +301,7 @@ const RecoveryPage = struct {
     }
 };
 
-const RecoveryOp = Store.Service.Op(*Recovery, bool, Store.Error);
+const RecoveryOp = Store.Service.Op(*Recovery, bool);
 const Recovery = struct {
     owner: *Coordinator,
     arena: std.heap.ArenaAllocator,
@@ -348,24 +342,18 @@ const Recovery = struct {
             self.handoff.rx1_plan.station_timing = timing;
         }
         self.op = .{ .context = self, .operation = validate, .done = validated };
-        if (self.op.read(owner.store) != null) self.finish();
+        self.op.read(owner.store) catch self.finish();
     }
 
-    fn validate(self: *Recovery, db: *Store.T) anyerror!Result(bool, Store.Error) {
-        self.tenant = Domain.TenantId.ofString(self.handoff.tenant_id) catch return .{ .ok = false };
-        self.dev = Domain.Eui64.ofString(self.handoff.dev_eui) catch return .{ .ok = false };
-        self.activation = Domain.ActivationId.ofString(self.handoff.activation_id) catch return .{ .ok = false };
-        self.gateway = Domain.Eui64.ofString(self.handoff.rx1_plan.gateway_eui) catch return .{ .ok = false };
-        const session = switch (Store.loadSession(db, self.arena.allocator(), self.tenant.?, self.activation.?)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
-        const gateway = switch (Store.resolveGateway(db, self.arena.allocator(), self.gateway.?)) {
-            .ok => |value| value,
-            .err => |err| return .{ .err = err },
-        };
+    fn validate(self: *Recovery, db: *Store.T) anyerror!bool {
+        self.tenant = Domain.TenantId.ofString(self.handoff.tenant_id) catch return false;
+        self.dev = Domain.Eui64.ofString(self.handoff.dev_eui) catch return false;
+        self.activation = Domain.ActivationId.ofString(self.handoff.activation_id) catch return false;
+        self.gateway = Domain.Eui64.ofString(self.handoff.rx1_plan.gateway_eui) catch return false;
+        const session = try Store.loadSession(db, self.arena.allocator(), self.tenant.?, self.activation.?);
+        const gateway = try Store.resolveGateway(db, self.arena.allocator(), self.gateway.?);
         const timing_ok = if (self.handoff.rx1_plan.station_timing != null) gateway.transport == .basic_station else gateway.transport == .semtech_udp;
-        return .{ .ok = session.candidate.dev_eui.eql(self.dev.?) and gateway.tenant_id.eql(self.tenant.?) and timing_ok };
+        return session.candidate.dev_eui.eql(self.dev.?) and gateway.tenant_id.eql(self.tenant.?) and timing_ok;
     }
 
     fn dataRate(self: *Recovery) ?GatewayCore.DataRate {
@@ -380,14 +368,8 @@ const Recovery = struct {
     }
 
     fn validated(self: *Recovery, outcome: RecoveryOp.Outcome) void {
-        const result = outcome catch {
-            self.record(.REJECTED);
-            return;
-        };
-        if (result != .ok or !result.ok) {
-            self.record(.REJECTED);
-            return;
-        }
+        const valid = outcome catch false;
+        if (!valid) return self.record(.REJECTED);
         if (self.nowMs() >= self.handoff.rx1_plan.deadline_monotonic_ms) return self.finish();
         if (self.handoff.rx1_plan.station_timing != null) {
             const station = self.owner.station orelse return self.finish();
