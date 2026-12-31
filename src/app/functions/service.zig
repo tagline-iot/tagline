@@ -3101,7 +3101,13 @@ test "link actions: the relay runs a delete's nullify and cascade work in batche
         }
         fn done(self: *@This()) bool {
             for ([_][]const u8{ "c1", "c2", "c3", "c4", "c5" }) |comment| if (self.has("comments", comment)) return false;
-            return !self.has("replies", "r1") and self.tagsOf("p2", "[\"t2\"]") and self.tagsOf("p3", "[\"t2\"]");
+            if (self.has("replies", "r1") or !self.tagsOf("p2", "[\"t2\"]") or !self.tagsOf("p3", "[\"t2\"]")) return false;
+            // The last part is marked delivered a moment after its writes show.
+            var conn = self.store.lockConnection() catch return false;
+            defer conn.release();
+            const open = conn.conn.prepare("SELECT count(*) FROM outbox WHERE destination = 'links:on-delete' AND state <> 'delivered';") catch return false;
+            defer open.deinit();
+            return (open.next() catch return false) and open.readInt64(0) == 0;
         }
     };
     var gone = Gone{ .store = store };
