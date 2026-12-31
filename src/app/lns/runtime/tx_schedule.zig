@@ -197,10 +197,3 @@ test "running out of memory reserves nothing and leaks nothing" {
         }
     }.run, .{});
 }
-
-// PORT STATUS
-// source: lib/lns_runtime/tx_schedule.ml
-// status: complete
-// divergences: one map on the loop thread instead of an actor per gateway,
-//   so requests answer at once and cannot time out, and the number of
-//   gateways has no limit; `earliest_fit` has no caller and is not ported.

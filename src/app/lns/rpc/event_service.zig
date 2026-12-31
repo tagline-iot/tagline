@@ -448,12 +448,6 @@ fn CallState(comptime Call: type) type {
     };
 }
 
-// PORT STATUS
-// source: lib/lns_rpc/event_service.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: Pollers is a single-loop waiter list; committed-event notifications
-//       wake tenant waiters and each waiter rechecks durable SQLite state.
-
 test "storage finishing after the deadline frees the event call" {
     const lifetime = @import("test/lifetime_support.zig");
     const State = CallState(lifetime.Call);

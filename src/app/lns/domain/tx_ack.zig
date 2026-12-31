@@ -24,7 +24,3 @@ pub fn ofString(code: []const u8) Outcome {
     // Slice 5.
     return table.get(code) orelse .{ .rejected = .{ .unknown = code } };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/tx_ack.ml (+ .mli)
-// status: complete

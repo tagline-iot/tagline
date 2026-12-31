@@ -369,8 +369,3 @@ pub const Bridge = struct {
         request.gpa.destroy(request);
     }
 };
-
-// PORT STATUS
-// source: bin/lns/gateway_bridge.ml
-// status: active UDP receive, uplink callbacks, downlink send/token tracking,
-//         and TX_ACK routing ported; runtime tx outcome callbacks are injected.

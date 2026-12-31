@@ -190,7 +190,3 @@ pub fn loadWithDiagnostic(gpa: Allocator, station: Config.StationConfig, diagnos
 }
 
 // Ensure callback-facing dependencies remain explicit at the boundary.
-// PORT STATUS
-// source: bin/lns/station_listener.ml
-// status: TLS/key checks, client CA, bearer credentials, certificate map and
-//         Station listener limits and public-URI SAN matching are ported.

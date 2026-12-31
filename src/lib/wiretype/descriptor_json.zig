@@ -219,9 +219,3 @@ pub fn ofString(arena: Allocator, input: []const u8) Allocator.Error!Result(json
     };
     return .{ .ok = v };
 }
-
-// PORT STATUS
-// source: lib/wiretype/descriptor_json.ml (+ .mli)
-// status: complete
-// divergences: exceptions → error.Syntax; the recursive state machine is a
-//   loop over the same explicit stack; values live in a caller arena.

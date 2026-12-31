@@ -111,7 +111,3 @@ pub fn load(gpa: Allocator, path: []const u8) (Allocator.Error || error{Malforme
     defer gpa.free(contents);
     return parse(gpa, contents);
 }
-
-// PORT STATUS
-// source: bin/lns/station_credentials.ml
-// status: parser, private-file checks and constant-time bearer verification ported.

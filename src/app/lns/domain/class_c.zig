@@ -58,9 +58,3 @@ pub fn outcomeTimeout(handoff_us: i64, immediate_slack_us: i64, airtime_us: i64)
 pub fn payloadFits(payload_length: i64) bool {
     return Eu868.payloadFits(0, .without_repeater, .frm_payload, JoinPolicy.rx2.dr, payload_length);
 }
-
-// PORT STATUS
-// source: lib/lns_domain/class_c.ml (+ .mli)
-// status: complete
-// divergences: labelled arguments are positional; the `private` hold record
-//   is a plain struct.

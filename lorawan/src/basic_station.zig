@@ -1062,13 +1062,3 @@ pub fn encodeServerMessage(gpa: Allocator, outgoing: Outgoing) Allocator.Error![
     writeServerMessage(&out.writer, outgoing) catch return error.OutOfMemory;
     return out.toOwnedSlice();
 }
-
-// PORT STATUS
-// source: lib/basic_station/basic_station.ml (+ .mli)
-// status: complete
-// divergences: decoders take an arena and `limits` explicitly (OCaml
-//   `?limits` → pass `default_limits`); EUIs are `u64` bit patterns
-//   (OCaml signed int64 of the same bits); `router_config` and `dnmsg`
-//   hold their encoded JSON (OCaml keeps a Yojson tree) and are freed
-//   with `deinit`; encoders write JSON directly in Yojson's byte format;
-//   `updf_to_phy_payload` writes into a caller buffer; ints are `i64`.

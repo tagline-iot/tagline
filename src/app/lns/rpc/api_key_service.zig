@@ -402,8 +402,3 @@ fn CallState(comptime Call: type) type {
         }
     };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/api_key_service.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: handlers use the generated async dispatcher and keep request data in a detached arena

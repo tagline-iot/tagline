@@ -46,7 +46,3 @@ pub const Handler = struct {
         Calls.delete(self.service, reply, args);
     }
 };
-
-// PORT STATUS
-// source: idl/tagline/v1/network.thrift (AreaService)
-// note: implemented from contract because original OCaml source is absent from this checkout.

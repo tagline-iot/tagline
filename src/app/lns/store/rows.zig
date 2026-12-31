@@ -865,11 +865,3 @@ test "lns_store rows: values decode, pad legacy rows and name the bad column" {
     nan[8] = .{ .float = std.math.nan(f64) };
     try std.testing.expectEqualStrings("latitude", (try Gateways.ofValues(arena, &nan)).err.invalid_column);
 }
-
-// PORT STATUS
-// source: lib/lns_store/rows.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: per-table `decode` → comptime column specs (`columns` derived from
-//       them); text/blob copied into the caller's allocator; `private`
-//       records are plain structs; `Invalid_column` → `Error.invalid_column`
-//       with the static name; `transport_to_string` → `Transport.wire`

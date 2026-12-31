@@ -129,9 +129,3 @@ pub const ServiceEnv = struct {
         };
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/service_env.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: `random : int -> string` becomes a fill callback; `new_verifier`
-//       becomes `VerifierJob` because PBKDF2 must not block the libuv loop

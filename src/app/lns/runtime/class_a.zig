@@ -87,7 +87,3 @@ pub fn frame(
     @memcpy(output[body.len..], &mic);
     return output;
 }
-
-// PORT STATUS
-// source: lib/lns_runtime/class_a.ml
-// status: frame encoding, EU868 size checks and durable tenant deadlines ported.

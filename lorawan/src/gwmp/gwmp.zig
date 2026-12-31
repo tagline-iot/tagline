@@ -238,14 +238,6 @@ pub fn encode(gpa: Allocator, packet: Packet) Allocator.Error![]u8 {
     return out.toOwnedSlice();
 }
 
-// PORT STATUS
-// source: lib/lorawan/gwmp.ml (+ .mli)
-// status: complete
-// divergences: `Gateway_eui.t` is `[8]u8` (`to_string` → `.bytes`);
-//   `Token.t` is `u16` (`Token.of_int` → `tokenOfInt`); decoded JSON
-//   borrows from the input; `error_to_string` → `Error.format`; `encode`
-//   allocates (or `write` streams).
-
 // Port of test/lorawan/gwmp_test.ml.
 const testing = std.testing;
 const eui_raw = "\xaa\x55\x5a\x00\x00\x00\x01\x01";
@@ -401,10 +393,3 @@ test "gwmp eui" {
     try testing.expect(eui.order(GatewayEui.ofHex("ab00000000000000").?) == .lt);
     try testing.expect(tokenOfInt(-1) == null and tokenOfInt(0x10000) == null and tokenOfInt(0xFFFF).? == 0xFFFF);
 }
-
-// PORT STATUS
-// source: test/lorawan/gwmp_test.ml
-// status: complete
-// divergences: the random corpus uses `std.Random.DefaultPrng` seeded 42
-//   (not OCaml's `Random.State`), so the corpus differs; the property is
-//   the same.

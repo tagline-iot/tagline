@@ -105,11 +105,6 @@ pub const Pending = struct {
     }
 };
 
-// PORT STATUS
-// source: bin/lns/gateway_route.ml
-// status: PUSH_DATA decoding, gateway IDs, TX_ACK translation and bounded
-//         downlink token routing ported; exact diagnostic formatting pending.
-
 // Data and join downlinks become PULL_RESP packets a gateway accepts.
 const testing = std.testing;
 

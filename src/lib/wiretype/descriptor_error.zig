@@ -43,8 +43,3 @@ pub fn format(self: DescriptorError, w: *std.Io.Writer) std.Io.Writer.Error!void
     try w.print("{s} at ", .{self.code()});
     try fmt.writeEscapedString(w, self.pointer);
 }
-
-// PORT STATUS
-// source: lib/wiretype/descriptor_error.ml (+ .mli)
-// status: complete
-// divergences: variant-per-code → {kind, pointer}; pp → format.

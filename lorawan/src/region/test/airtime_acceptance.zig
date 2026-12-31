@@ -48,7 +48,3 @@ test "airtime acceptance" {
     try testing.expectEqual(@as(i64, 869_525_000), Eu868.default_ping_slot_frequency_hz);
     try testing.expectEqual(@as(i64, 3), Eu868.default_ping_slot_dr);
 }
-
-// PORT STATUS
-// source: test/lorawan_region/airtime_acceptance.ml
-// status: complete

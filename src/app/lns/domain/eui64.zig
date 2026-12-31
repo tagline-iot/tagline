@@ -48,8 +48,3 @@ pub fn compare(a: Eui64, b: Eui64) std.math.Order {
 pub fn format(self: Eui64, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll(&self.toString());
 }
-
-// PORT STATUS
-// source: lib/lns_domain/eui64.ml (+ .mli)
-// status: complete
-// divergences: stored as `u64`; `to_string` returns a `[16]u8`.

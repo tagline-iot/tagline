@@ -617,10 +617,3 @@ pub fn leaves(arena: Allocator, schema: *const Schema, inputs: []const LeafInput
         .err => |e| .{ .err = e },
     };
 }
-
-// PORT STATUS
-// source: lib/wiretype/encode.ml (+ .mli)
-// status: complete
-// divergences: plan closures → a `Plan` tree run by `run`; Invalid_input →
-//   error.Invalid with the error on the state; maps → sorted child lists /
-//   hash maps where order is unobservable; results in a caller arena.

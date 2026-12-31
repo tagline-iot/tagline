@@ -55,9 +55,3 @@ pub fn PositiveInt64(comptime name: []const u8) type {
         }
     };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/positive_int64.ml (+ .mli)
-// status: complete
-// divergences: `include Positive_int64` → the `PositiveInt64(name)` type
-//   function; `to_string` writes into a caller buffer.

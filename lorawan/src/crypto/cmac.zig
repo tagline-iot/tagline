@@ -18,11 +18,6 @@ pub fn mic(key: *const Key, message: []const u8) [4]u8 {
     return mac(key, message)[0..4].*;
 }
 
-// PORT STATUS
-// source: lib/lorawan_crypto/cmac.ml (+ .mli)
-// todos: 0    confidence: high
-// note: merged onto ../cmac.zig; RFC 4493 vectors in the tests below
-
 // Port of test/lorawan_crypto/cmac_test.ml.
 const std = @import("std");
 const crypto = @import("../crypto.zig");

@@ -448,7 +448,3 @@ test "lns_store schema: printable downlink correlations" {
     const reused = Queue.enqueue(&db, arena, s.alpha, context, .{ .key = "downlink-1", .fingerprint = &fingerprint_b }, req);
     try check("changed fingerprint conflicts", reused == .err and reused.err == .idempotency_key_reused);
 }
-
-// PORT STATUS
-// source: test/lns_store/schema_test.ml (lines 417-903)
-// todos: 0    confidence: medium

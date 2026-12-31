@@ -604,10 +604,6 @@ fn joinError(arena: Allocator, err: JoinClient.CommissioningError, resource: []c
     };
 }
 
-// PORT STATUS
-// source: idl/tagline/v1/devices.thrift (DeviceService)
-// note: implemented from contract; original OCaml source not present in this checkout.
-
 test "a created device frees its call once" {
     const lifetime = @import("test/lifetime_support.zig");
     const State = CallState(lifetime.Call);

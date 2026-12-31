@@ -759,13 +759,3 @@ pub fn runServe(gpa: Allocator, args: ServeArgs) u8 {
     loop.run(.default);
     return if (server.failed) 1 else 0;
 }
-
-// PORT STATUS
-// source: bin/lns-basic/command.ml
-// status: complete
-// divergences: logs are the JSON records of `logger` (the OCaml text is the
-//   `message`); startup and listener failures, and the listening address,
-//   are `listener_started`/`listener_failed`/`startup_failed` log events
-//   instead of OCaml's `lorawan: …` stderr lines; at most 256 distinct EUIs are listed in the
-//   "accepting" log line; help says `$(mname) lns serve` (the program name)
-//   instead of the hard-coded `cli lns serve`

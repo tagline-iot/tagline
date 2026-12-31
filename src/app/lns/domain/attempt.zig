@@ -72,8 +72,3 @@ pub fn transition(state: State, event: Event) Error!State {
         .finished => error.IllegalTransition,
     };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/attempt.ml (+ .mli)
-// status: complete
-// divergences: `t` → `State`; `Unknown of string` borrows its code.

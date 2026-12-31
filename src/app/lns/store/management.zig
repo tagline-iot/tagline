@@ -2007,15 +2007,6 @@ pub const PayloadBinding = struct {
     }
 };
 
-// PORT STATUS
-// source: lib/lns_store/management.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: `Make` functor → `Repo(Key, Row, spec)`; closures → body functions
-//       run by `inTx`/`idempotent` with argument tuples; optional args →
-//       `?T` parameters and `ListOptions`; every function takes an arena;
-//       `Invalid_argument` on `max_versions` → `error.InvalidArgument`;
-//       `Tenant` is `Tenants` (one struct with `listAll`/`bootstrap`)
-
 // Port of test/lns_store/management_test.ml.
 const testing = std.testing;
 const support = @import("test/support.zig");

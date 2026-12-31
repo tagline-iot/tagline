@@ -48,8 +48,3 @@ pub fn submitUplink(context: *anyopaque, submission: *Server.Service.Submission)
         else => if (adapter.dropped) |callback| callback.call(callback.context, result),
     }
 }
-
-// PORT STATUS
-// source: Basic Station `submit_uplink` lifecycle in station_server/service.zig
-// status: station packet is copied before `Submission.done`; cancellation and
-//         aggregate ownership are handled.

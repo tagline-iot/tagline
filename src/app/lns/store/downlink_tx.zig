@@ -897,11 +897,3 @@ fn expireDueBody(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_m
 pub fn expireDue(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64, now_mono_ms: i64) Error!i64 {
     return common.transact(i64, db, expireDueBody, .{ db, arena, tenant, now_ms, now_mono_ms });
 }
-
-// PORT STATUS
-// source: lib/lns_store/lns_store.ml (module Downlink_tx)
-// todos: 0    confidence: medium
-// note: split out of the root; optional args (`?mac_only`, `?rx1_mono_ms`)
-//       → leading `?T` parameters; `commit_gps`/`commit_immediate` take a
-//       `Radio` struct instead of seven labelled arguments; `miss_handoff`
-//       predicate → the timing tag

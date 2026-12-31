@@ -30,7 +30,3 @@ pub const PayloadSchemaRef = @import("domain/payload_schema_ref.zig");
 test {
     @import("std").testing.refAllDecls(@This());
 }
-
-// PORT STATUS
-// source: lib/lns_domain/dune (library root)
-// status: complete

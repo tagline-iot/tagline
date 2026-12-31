@@ -100,8 +100,3 @@ pub fn accept(
     ) catch |err| return .{ .err = .{ .storage = err } };
     return .{ .ok = .{ .persisted = persisted, .decrypted = decrypted } };
 }
-
-// PORT STATUS
-// source: post-authentication stage in lib/lns_runtime/lns_runtime.ml
-// status: fresh counter check, payload decryption and atomic UplinkTx adapter ported;
-//         clock and profile values are supplied by the lifecycle caller.

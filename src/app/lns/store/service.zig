@@ -358,16 +358,6 @@ pub fn Op(comptime Ctx: type, comptime T: type) type {
     };
 }
 
-// PORT STATUS
-// source: lib/lns_store/service.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: domains → std.Thread; streams → intrusive FIFOs under a
-//       std.Io.Mutex; promises → `Job.complete` on the loop via uv_async;
-//       `with_service` → `start`/`shutdown`/`destroy` (start and shutdown
-//       block the loop thread while workers open or drain; `stop` is the
-//       non-blocking half of shutdown); job errors
-//       reach the completion instead of being re-raised
-
 // Port of `test/lns_store/service_test.ml`: write priority and ordering,
 // admission limits, query-only readers on distinct threads, draining on
 // shutdown and startup failure.
@@ -702,11 +692,3 @@ test "lns_store service: an invalid database path fails startup" {
         .reader_count = 0,
     }));
 }
-
-// PORT STATUS
-// source: test/lns_store/service_test.ml
-// todos: 0    confidence: medium
-// note: Eio promises → atomics + a private uv loop; cancelled_wait_test and
-//       exception_test merge into the destroy-drains test (Zig has no
-//       cancellation of a plain wait); the job exception → a Zig error
-//       delivered to the completion

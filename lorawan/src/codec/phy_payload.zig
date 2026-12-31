@@ -367,11 +367,6 @@ pub fn encode(packet: PhyPayload, out: *[max_phy_payload_bytes]u8) []u8 {
     return out[0..cursor.len];
 }
 
-// PORT STATUS
-// source: lib/lorawan_codec/phy_payload.ml (+ .mli)
-// todos: 0    confidence: high
-// note: borrowed slices instead of copied strings; encode into a caller buffer
-
 // Port of test/lorawan_codec/phy_payload_test.ml.
 const equal = @import("compat").equal.eql;
 const P = @import("../codec.zig").PhyPayload;

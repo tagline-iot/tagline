@@ -255,8 +255,3 @@ pub fn Operation(comptime Context: type, comptime T: type, comptime Exc: type) t
         }
     };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/request.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: owned operation and timer replace Eio timeout fibers; handler yields via completion callback

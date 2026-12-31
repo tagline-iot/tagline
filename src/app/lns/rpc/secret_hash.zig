@@ -130,9 +130,3 @@ pub fn parse(scheme: Scheme, text: []const u8) ?Verifier {
     v.iterations = checkIterations(iterations) catch return null;
     return v;
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/secret_hash.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `Pbkdf.pbkdf2 ~prf:SHA256` → std.crypto.pwhash.pbkdf2 + HmacSha256;
-//       `Invalid_argument` → `error.InvalidArgument`

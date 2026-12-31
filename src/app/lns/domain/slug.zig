@@ -52,9 +52,3 @@ pub fn Slug(comptime name: []const u8) type {
         }
     };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/slug.ml (+ .mli)
-// status: complete
-// divergences: `include Slug` → the `Slug(name)` type function; the text is
-//   an inline `[63]u8` instead of a string.

@@ -90,6 +90,7 @@ pub const Clock = struct {
     }
 };
 
+/// Longer records are dropped.
 pub const max_line = 4096;
 
 pub const Reporter = struct {
@@ -267,11 +268,3 @@ pub const Adapter = struct {
     }
     const vtable: O.Observer.VTable = .{ .enabled = enabledFn, .emit = emitFn, .now_ns = nowNs, .random_bytes = randomBytes };
 };
-
-// PORT STATUS
-// source: lib/observability/logs/observability_logs.ml
-// status: complete
-// deviations: no global `Logs`: an explicit `Reporter` (levels per source,
-//   trusted components, clock, sink) and `Adapter`; untyped messages are
-//   `Reporter.message(component, level, text)` with no header or tags;
-//   records longer than `max_line` bytes are dropped.

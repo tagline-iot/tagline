@@ -1129,12 +1129,6 @@ pub fn openDb(gpa: std.mem.Allocator, path: []const u8) Result(Db, Db.Error) {
     return Db.open(gpa, path, &migrations);
 }
 
-// PORT STATUS
-// source: lib/lns_store/schema.ml (+ .mli)
-// todos: 0    confidence: high
-// note: SQL literals converted mechanically; `downlink_tables` → comptime
-//       `downlinkTables`; `open_db` takes an allocator
-
 // Port of `test/lns_store/schema_test.ml`, part 1: the schema, row
 // decoders, constraints, the uplink transaction, candidate lookup,
 // restart, migration upgrades, the cursor key and event retention. The
@@ -1878,9 +1872,3 @@ test "lns_store schema: application event retention" {
     try testing.expectError(error.InvalidArgument, store.pruneApplicationEvents(&db, arena, 1.0, 0));
     try testing.expectError(error.InvalidArgument, store.pruneApplicationEvents(&db, arena, std.math.nan(f64), 1));
 }
-
-// PORT STATUS
-// source: test/lns_store/schema_test.ml (lines 1-420, 999-1070, 1589-1963)
-// todos: 0    confidence: medium
-// note: `Sqlite3.row_data` comparisons → `support.cells` text; the forked
-//       cursor-key race → two threads with separate connections

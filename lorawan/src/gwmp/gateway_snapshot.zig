@@ -260,14 +260,6 @@ fn fail(entries: *std.ArrayList(Entry), gpa: Allocator, e: Error) Allocator.Erro
     return .{ .err = e };
 }
 
-// PORT STATUS
-// source: lib/lorawan/gateway_snapshot.ml (+ .mli)
-// status: complete
-// divergences: `decode` takes an allocator for the entry list (`boot_id`
-//   borrows from the input); `encode` also streams via `write`;
-//   `Duplicate_eui.eui` is a `[16]u8` hex string; `error_to_string` →
-//   `Error.format`.
-
 // Port of test/lorawan/gateway_snapshot_test.ml.
 const testing = std.testing;
 const Address = @import("udp_session.zig").Address;
@@ -441,8 +433,3 @@ test "gateway snapshot never raises" {
         try neverRaises(buf[0..n]);
     }
 }
-
-// PORT STATUS
-// source: test/lorawan/gateway_snapshot_test.ml
-// status: complete
-// divergences: random corpora use `std.Random.DefaultPrng` seeded 0x5eed.

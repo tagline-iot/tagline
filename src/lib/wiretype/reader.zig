@@ -94,9 +94,3 @@ pub fn readGroup(self: *Reader, endian: Schema.ByteOrder, order: Schema.BitOrder
     }
     return .{ .ok = out[0..fields.len] };
 }
-
-// PORT STATUS
-// source: lib/wiretype/reader.ml (+ .mli)
-// status: complete
-// divergences: bytes borrow the input; read_group writes into a caller
-//   slice (≤ 32 members by layout).

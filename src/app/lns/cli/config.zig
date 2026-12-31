@@ -286,8 +286,3 @@ pub fn validate(arena: Allocator, raw: Raw) Allocator.Error!Result(Config, []con
         .dev = raw.dev,
     } };
 }
-
-// PORT STATUS
-// source: bin/lns/config.ml
-// status: typed validation and listener/join/timing invariants ported; argv
-//         parsing is handled by cli/command.zig.

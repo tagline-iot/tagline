@@ -68,8 +68,3 @@ pub const Worker = struct {
         self.pending = false;
     }
 };
-
-// PORT STATUS
-// source: bin/lns/event_retention.ml
-// todos: 0    confidence: medium
-// note: Eio loop becomes the serve coordinator tick; pruning uses the async Store worker.

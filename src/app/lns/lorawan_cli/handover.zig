@@ -192,12 +192,6 @@ pub fn writeSnapshot(dir: []const u8, contents: []const u8, msg: *Message) bool 
     return false;
 }
 
-// PORT STATUS
-// source: bin/lns-basic/handover.ml
-// status: complete
-// divergences: messages are formatted into fixed buffers (truncated past
-//   512 bytes); `open_lock` reports its failure instead of raising
-
 test "writeSnapshot replaces the snapshot and leaves no temporary file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

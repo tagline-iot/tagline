@@ -162,8 +162,3 @@ pub fn authenticateFromStore(
     const evidence = gateways[0..receptions.len];
     return authenticate(arena, db, logical, evidence, evidence[0]);
 }
-
-// PORT STATUS
-// source: `authenticate` in lib/lns_runtime/lns_runtime.ml
-// status: frame validation, session MIC resolution and tenant reception
-// filtering ported; service queue/trace adaptation remains with the root.

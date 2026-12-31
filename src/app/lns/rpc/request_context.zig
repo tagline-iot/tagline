@@ -114,8 +114,3 @@ pub fn authorize(context: *const RequestContext, principal: Principal, required:
         .trace = context.trace,
     } };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/request_context.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `generate_request_id` closure → `generator.generateRequestId()`

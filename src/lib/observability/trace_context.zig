@@ -170,14 +170,6 @@ pub fn child(t: TraceContext, span_id: [8]u8) TraceContext {
     return c;
 }
 
-// PORT STATUS
-// source: lib/observability/trace_context.ml (+ .mli)
-// status: complete
-// divergences: IDs are fixed arrays ([32]u8/[16]u8 hex; root/child take
-//   [16]u8/[8]u8, so the Invalid_argument length check is a type);
-//   tracestate borrows the decode input; duplicate keys checked pairwise
-//   (≤ 257 members by the 512-byte bound) instead of a Set.
-
 // Port of test/observability/trace_context_test.ml.
 const testing = std.testing;
 const valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";

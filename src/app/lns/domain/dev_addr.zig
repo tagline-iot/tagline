@@ -72,8 +72,3 @@ pub fn compare(a: DevAddr, b: DevAddr) std.math.Order {
 pub fn format(self: DevAddr, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.writeAll(&self.toString());
 }
-
-// PORT STATUS
-// source: lib/lns_domain/dev_addr.ml (+ .mli)
-// status: complete
-// divergences: stored as `u32`; `to_string` returns a `[8]u8`.

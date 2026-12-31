@@ -250,8 +250,3 @@ fn listenerLess(_: void, a: System.ListenerHealth, b: System.ListenerHealth) boo
         .eq, .gt => false,
     };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/system_service.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: health probes are injected providers; listener snapshots are copied and ordered per response

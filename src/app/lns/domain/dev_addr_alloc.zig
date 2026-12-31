@@ -34,8 +34,3 @@ pub fn allocate(sequence: i64, is_in_use: anytype) Error!Candidate {
     }
     return error.AddressExhausted;
 }
-
-// PORT STATUS
-// source: lib/lns_domain/dev_addr_alloc.ml (+ .mli)
-// status: complete
-// divergences: the `is_in_use` closure → a context with `isInUse`.

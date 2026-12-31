@@ -202,9 +202,3 @@ test "gateway core udp to txpk" {
     const e = (try Udp.toTxpk(a, base, d)).err;
     try testing.expectEqualStrings("txpk.size", e.invalid_txpk.invalid_value.field);
 }
-
-// PORT STATUS
-// source: test/gateway_core/gateway_core_test.ml
-// status: complete
-// divergences: MHdr 256 / DevNonce 65536 cases are type-level (u8/u16);
-//   a reserved MHdr bit case replaces the first.

@@ -117,7 +117,7 @@ pub fn int64OfString(s: []const u8) ?i64 {
 
 extern fn strtod(nptr: [*:0]const u8, endptr: ?*[*:0]const u8) f64;
 
-/// `float_of_string_opt`.
+/// `float_of_string_opt`. Refuses inputs over 255 bytes.
 pub fn floatOfString(s: []const u8) ?f64 {
     var buf: [256]u8 = undefined;
     var n: usize = 0;
@@ -164,12 +164,6 @@ pub const Quoted = struct {
         return writeQuoted(w, self.s);
     }
 };
-
-// PORT STATUS
-// source: OCaml stdlib `int_of_string_opt` (runtime/ints.c parse_intnat),
-//   `float_of_string_opt` (runtime/floats.c), `String.escaped`
-// status: complete
-// divergences: `floatOfString` refuses inputs over 255 bytes
 
 test "ocaml Int64.of_string_opt" {
     // Captured from OCaml 5 `Int64.of_string_opt`.

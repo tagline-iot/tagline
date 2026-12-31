@@ -309,9 +309,3 @@ pub fn accept(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, act
     if (!(valid_class_b and validFrame(frame, receptions))) return error.InvalidFrame;
     return common.transact(Accepted, db, acceptBody, .{ db, arena, class_b, tenant, activation, frame, receptions });
 }
-
-// PORT STATUS
-// source: lib/lns_store/lns_store.ml (module Uplink_tx)
-// todos: 0    confidence: medium
-// note: split out of the root; `?class_b` → leading `?ClassB` parameter;
-//       `application_payload` pair → `ApplicationPayload`

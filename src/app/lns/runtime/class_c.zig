@@ -126,7 +126,3 @@ pub fn ready(arena: Allocator, db: *Store.T, tenant: TenantId, gateway: Eui64, n
     const reader: ready_reader = .{ .tenant = tenant };
     return Query.collect(Domain.Resolution.Candidate, arena, db, "SELECT s.dev_eui,s.activation_id,s.dev_addr FROM device_sessions s JOIN device_activations a ON a.tenant_id=s.tenant_id AND a.activation_id=s.activation_id JOIN devices d ON d.tenant_id=s.tenant_id AND d.dev_eui=s.dev_eui JOIN tenants u ON u.tenant_id=s.tenant_id WHERE s.tenant_id=?1 AND s.active=1 AND a.ended_at IS NULL AND d.enabled=1 AND u.enabled=1 AND EXISTS (SELECT 1 FROM downlink_queue q WHERE q.tenant_id=?1 AND q.dev_eui=s.dev_eui AND q.status='queued' AND (q.activation_id IS NULL OR q.activation_id=s.activation_id) AND (q.expires_at_ms IS NULL OR q.expires_at_ms>?3) AND (q.ack_expires_at_ms IS NULL OR q.ack_expires_at_ms>?3)) AND EXISTS (SELECT 1 FROM uplink_receptions r WHERE r.tenant_id=?1 AND r.gateway_eui=?2 AND r.uplink_id=(SELECT max(f.id) FROM uplink_frames f WHERE f.tenant_id=?1 AND f.activation_id=s.activation_id)) ORDER BY s.dev_eui", &args, reader) catch error.Unavailable;
 }
-
-// PORT STATUS
-// source: lib/lns_runtime/class_c.ml
-// status: planning, RX1 holds, Class C queue/readiness and recovery helpers ported.

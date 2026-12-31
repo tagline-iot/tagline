@@ -11,7 +11,3 @@ pub const orchestrator = @import("admin_idl_orchestrator").Define(wire, .{});
 test "admin idl generates and type-checks" {
     @import("std").testing.refAllDecls(orchestrator);
 }
-
-// PORT STATUS
-// source: lib/admin_idl/dune (generated orchestrator.ml)
-// status: complete

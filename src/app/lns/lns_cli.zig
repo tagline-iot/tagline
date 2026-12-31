@@ -128,9 +128,3 @@ pub fn execute(gpa: Allocator, prog: []const u8, prepared: Prepared) u8 {
         },
     };
 }
-
-// PORT STATUS
-// source: bin/cli.ml
-// status: partial: `lorawan` and `lns init` are dispatched; `lns serve`
-//   lifecycle remains in progress
-// divergences: the program name is the executable's (`tagline`), not `cli`

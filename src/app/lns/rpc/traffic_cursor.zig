@@ -126,9 +126,3 @@ pub const TrafficCursor = struct {
         return .{ .items = items, .next_cursor = next };
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/traffic_cursor.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: key is borrowed from server configuration; cursors and positions
-//       borrow request data or are allocated in the caller's arena

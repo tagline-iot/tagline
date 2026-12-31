@@ -73,9 +73,3 @@ pub const Notifier = struct {
         };
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/notifier.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `make sink` → `Notifier{context, sink}`; `to_string` → `{f}`
-//       formatting; OCaml re-raised fatal exceptions, Zig has none

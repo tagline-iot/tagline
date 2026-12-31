@@ -283,7 +283,3 @@ fn toApplication(arena: Allocator, row: Store.Management.Applications.Row) Alloc
         .updated_at = updated,
     } };
 }
-
-// PORT STATUS
-// source: idl/tagline/v1/applications.thrift (ApplicationService)
-// note: implemented from contract because original OCaml source is absent from this checkout.

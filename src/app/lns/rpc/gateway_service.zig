@@ -554,10 +554,6 @@ fn gatewayDependents(arena: Allocator, db: *Store.T, tenant: domain.TenantId, ga
     return refs.items;
 }
 
-// PORT STATUS
-// source: idl/tagline/v1/network.thrift (GatewayService)
-// note: implemented from contract because original OCaml source is absent from this checkout.
-
 test "releasing the delete lease frees its call once" {
     const lifetime = @import("test/lifetime_support.zig");
     const State = CallState(lifetime.Call);

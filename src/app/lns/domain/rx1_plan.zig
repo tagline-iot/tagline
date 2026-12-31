@@ -76,8 +76,3 @@ pub fn feasible(self: *const Rx1Plan, guard_ns: ?i64, now_mono: i64, received_mo
     const budget: u64 = @intCast(self.delay_ns - guard);
     return if (elapsed <= budget) .feasible else .missed_window;
 }
-
-// PORT STATUS
-// source: lib/lns_domain/rx1_plan.ml (+ .mli)
-// status: complete
-// divergences: `?guard` → `?i64`; `feasible` is a method.

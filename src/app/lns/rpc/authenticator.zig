@@ -230,8 +230,3 @@ pub const Authenticator = struct {
         return self.cache.len();
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/authenticator.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: storage and PBKDF2 complete through owned callbacks; time and limiter are explicit

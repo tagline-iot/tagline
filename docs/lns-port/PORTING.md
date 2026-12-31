@@ -149,7 +149,6 @@ The layering rule from `AGENTS.md` still applies: `src/lib` holds protocol codec
 - OCaml `Buffer.t` → `compat/buffer.zig` (owns its bytes; appends return `error.OutOfMemory`).
 - Records/strings decoded from input **borrow** the input (BORROW_PARAM) unless the OCaml value outlives it. Say so in the module doc. ASTs with lists take a caller arena (ARENA_REQUEST).
 - Lists bounded by the wire (at most one item per input byte, ≤255) → a fixed-capacity array (`MacCommand.CommandList`) instead of an allocator.
-- Each ported file ends with a `// PORT STATUS` block: source, todos, confidence, notes.
 - RPC error mapping (`lns_rpc/api_error.ml`) is ported exactly. Thrift exception IDs and messages are wire contract.
 - **No key bytes** in logs, errors, events, formatting or RPC replies, except the session keys in the internal join reply. `+SECRET` values are `secureZero`d before free.
 

@@ -155,14 +155,6 @@ pub fn isDiscovery(self: WssBase, resource: []const u8) bool {
         std.mem.endsWith(u8, resource, suffix);
 }
 
-// PORT STATUS
-// source: lib/basic_station_server/basic_station_server.ml
-//   (`valid_public_wss_base`, `data_path`, `endpoint`, the base trimming in
-//   `create`, the discovery check in `upgrade`)
-// status: complete
-// divergences: strict parser instead of `Uri.of_string` (see the module
-//   doc); bases OCaml accepts only through its lenient parse are rejected.
-
 // `WssBase` against the OCaml `uri` library: the rows are the output of a
 // scratch OCaml program run in the source switch (`Uri.of_string`, the
 // `valid_public_wss_base` match, the base trimming of `create`, then

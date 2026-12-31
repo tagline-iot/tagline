@@ -137,10 +137,3 @@ pub const Mode = struct {
         return validPeriodicity(p) and last >= 0 and now >= last and now - last <= timeout;
     }
 };
-
-// PORT STATUS
-// source: lib/lns_domain/class_b.ml (+ .mli)
-// status: complete
-// divergences: `Gps_time.t` → `GpsTime` (an `i64` wrapper); `beacon_time`
-//   returns the `u32` the MAC codec carries; slot lists → `Slots` (≤128);
-//   the `offset` closure → a context plus a comptime function.

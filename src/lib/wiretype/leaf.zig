@@ -87,10 +87,3 @@ pub fn toValue(arena: Allocator, schema: *const Schema, inputs: []const Input) A
     for (inputs, entries) |i, *e| e.* = .{ .path = i.path, .value = rawValue(i.raw) };
     return encode.leaves(arena, schema, entries);
 }
-
-// PORT STATUS
-// source: lib/wiretype/leaf.ml (+ .mli)
-// status: complete
-// divergences: `t` is not private (Zig has no private fields); paths and
-//   normalizations live in a caller arena; to_value's `(string * input)
-//   list` → `[]const Input`.

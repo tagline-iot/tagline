@@ -167,10 +167,3 @@ pub fn normalize(arena: Allocator, raw: i64, scale: Decimal, offset: Decimal) (N
     const exact = try add(arena, product, split(offset_buf, offset));
     return .{ .decimal = exact, .double = std.fmt.parseFloat(f64, exact) catch unreachable };
 }
-
-// PORT STATUS
-// source: lib/wiretype/decimal.ml (+ .mli)
-// status: complete
-// divergences: t = borrowed canonical slice; normalize allocates in a
-//   caller arena; the `Sys.max_string_length` guard of `add` (unreachable
-//   for ≤ 1 KiB descriptors) is dropped.

@@ -77,9 +77,3 @@ pub fn buildWithBeacon(gpa: Allocator, beacon_enabled: bool, region: []const u8,
 pub fn build(gpa: Allocator, region: []const u8, net_id: []const u8) (Allocator.Error || Error)!Built {
     return buildWithBeacon(gpa, false, region, net_id);
 }
-
-// PORT STATUS
-// source: lib/basic_station_server/router_config.ml (+ .mli)
-// status: complete
-// divergences: the result owns the encoded config (`deinit`); the DR list is
-//   a `[16]Bs.DataRate`; errors are a Zig error set.

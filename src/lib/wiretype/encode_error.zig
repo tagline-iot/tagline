@@ -32,8 +32,3 @@ pub fn format(self: EncodeError, w: *std.Io.Writer) std.Io.Writer.Error!void {
     try w.print("{s} at ", .{self.code()});
     try fmt.writeEscapedString(w, self.path);
 }
-
-// PORT STATUS
-// source: lib/wiretype/encode_error.ml (+ .mli)
-// status: complete
-// divergences: variant-per-code → {kind, path}; pp → format.

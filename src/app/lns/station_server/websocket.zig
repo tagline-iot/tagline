@@ -182,14 +182,6 @@ pub fn acceptKey(key: []const u8) [28]u8 {
     return out;
 }
 
-// PORT STATUS
-// source: ocaml-websocket `read_frame`/`make_read_frame`/`write_frame_to_buf`
-//   (as pinned in the source switch) and `valid_close` from
-//   lib/basic_station_server/basic_station_server.ml
-// status: complete (server mode only)
-// divergences: incremental instead of blocking reads (see the module doc);
-//   unmasking in place.
-
 // The Station framing and upgrade parser against bytes produced by the
 // pinned OCaml libraries (ocaml-websocket `write_frame_to_buf ~mode:Server`,
 // `Frame.close`, `b64_encoded_sha1sum`, and Cohttp's `Response.write_header`

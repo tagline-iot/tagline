@@ -77,9 +77,3 @@ pub fn transition(self: DownlinkQueue, event: Event) Error!DownlinkQueue {
     };
     return .{ .status = next, .consumed_counter = self.consumed_counter };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/downlink_queue.ml (+ .mli)
-// status: complete
-// divergences: the abstract `t` is a plain struct (`status`,
-//   `consumed_counter` are fields instead of accessors).

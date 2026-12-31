@@ -1433,23 +1433,6 @@ fn logDecodeError(phase: Policy.Phase, err: Bs.DecodeError) void {
     });
 }
 
-// PORT STATUS
-// source: lib/basic_station_server/basic_station_server.ml (`create`, `run`,
-//   `handle`, `upgrade`, `discovery`, `receive`, `serve_data`, `enqueue`,
-//   `confirm`, `timesync`, `sender`/`send_via`/`send`, counts,
-//   `render_metrics`)
-// status: complete
-// divergences: callbacks take a context pointer; `submit_uplink` completes
-//   a `Submission` (reading pauses until then; cancelled when the
-//   connection ends); `on_confirm` is a `Confirm`; `run` is the listener's
-//   accept callback and `cancel` ends it; `await_ingress`/`await_outbound`
-//   wait on `work_changed` while `ingressWork`/`outboundWork` are non-zero;
-//   a `Sender` names its connection by serial (no GC); renegotiation and
-//   early data cannot be enabled, so `validate` has no TLS case; writes
-//   never block, so a written downlink counts as sent once handed to the
-//   transport; the close waits (bounded by the handshake timeout) for
-//   written bytes to reach the kernel.
-
 // Port of test/basic_station_server/service_test.ml.
 //
 // The scenarios run the service on a libuv loop with a mock clock and a

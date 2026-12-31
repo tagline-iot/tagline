@@ -12,7 +12,3 @@ pub const Value = union(enum) {
 
     pub const Member = struct { name: []const u8, value: Value };
 };
-
-// PORT STATUS
-// source: lib/wiretype/value.ml (+ .mli)
-// status: complete

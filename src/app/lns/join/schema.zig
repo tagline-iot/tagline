@@ -263,7 +263,3 @@ const v9 =
     );
 
 pub const migrations = [_][]const u8{ v1, v2, v3, v4, v5, v6, v7, v8, v9 };
-
-// PORT STATUS
-// source: lib/lns_join/schema.ml (+ .mli)
-// todos: 0    confidence: high

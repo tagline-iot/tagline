@@ -421,21 +421,6 @@ fn toAddress(address: S.Address) uv.Address {
         .{ .ip6 = .{ .bytes = address.bytes, .port = address.port } };
 }
 
-// PORT STATUS
-// source: lib/lorawan/udp_listener.ml (+ .mli)
-// status: complete
-// divergences: libuv instead of Eio: `create`/`of_socket` take the loop,
-//   a `RunQueue` and a `Clock` (`Options`) and heap-allocate a `Listener`
-//   (`destroy`); `run` starts receiving and returns, cancelling it is
-//   `stop`; `Eio.Cancel.protect` is implicit (a receive callback finishes
-//   before anything else runs); `of_socket` serves a `dup` of the fd
-//   (libuv closes what it adopts) and takes over `session`; the uplink
-//   queue holds owned JSON copies (`QueuedUplink.deinit`), and an uplink
-//   whose copy cannot be allocated is dropped and counted; replies use
-//   `uv_udp_try_send`, queueing a copy on `EAGAIN`; `Send_failed` carries
-//   the error name; `Invalid_argument` → `error.InvalidArgument`;
-//   `on_transmit_ready` → `TransmitReady` callback.
-
 // Port of test/lorawan/udp_listener_test.ml: loopback integration tests.
 // Binds 127.0.0.1 on a port chosen by the OS; never uses 1700.
 const testing = std.testing;
@@ -841,12 +826,3 @@ test "udp listener handover" {
     try testing.expectEqual(0, missing);
     try testing.expectEqual(0, dup);
 }
-
-// PORT STATUS
-// source: test/lorawan/udp_listener_test.ml
-// status: complete
-// divergences: one libuv backend instead of eio_posix and eio_linux (the
-//   existing-socket suite runs once); listeners bind port 0 and read it
-//   back (`localPort`) instead of probing a free port; cancelling `run`
-//   with `Fiber.first` → `stop`; the client thread is a `std.Thread` with
-//   poll(2) timeouts.

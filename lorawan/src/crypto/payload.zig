@@ -62,11 +62,6 @@ pub fn encrypt(
 /// Applies the same XOR keystream as `encrypt`.
 pub const decrypt = encrypt;
 
-// PORT STATUS
-// source: lib/lorawan_crypto/payload.ml (+ .mli)
-// todos: 0    confidence: high
-// note: caller-provided output buffer instead of a fresh string (no allocation on the radio path)
-
 // Port of test/lorawan_crypto/payload_test.ml.
 const crypto = @import("../crypto.zig");
 const hex = @import("test/hex.zig").hex;

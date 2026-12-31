@@ -434,11 +434,6 @@ pub fn encodeDownlink(commands: []const Downlink, out: []u8) []u8 {
     return out[0..cursor.len];
 }
 
-// PORT STATUS
-// source: lib/lorawan_codec/mac_command.ml (+ .mli)
-// todos: 0    confidence: high
-// note: bounded-int modules → Zig int types; lists → CommandList; Buffer → caller slice
-
 // Port of test/lorawan_codec/mac_command_test.ml.
 const M = @import("../codec.zig").MacCommand;
 const DownResult = @import("compat").Result(M.CommandList(M.Downlink), M.Error);

@@ -152,10 +152,3 @@ pub fn Pending(comptime V: type) type {
         }
     };
 }
-
-// PORT STATUS
-// source: lib/basic_station_server/policy.ml (+ .mli)
-// status: complete
-// divergences: `Routes`/`Pending` are mutable (see the module doc); router
-//   keys are `u64` EUIs; `iter` → `ids`/`items` slices; closures → context
-//   plus comptime function; `Invalid_argument` → `error.InvalidArgument`.

@@ -30,7 +30,3 @@ pub fn decode(arena: Allocator, text: []const u8) Allocator.Error!?[]const []con
     }
     return out;
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/string_list_json.ml (+ .mli)
-// todos: 0    confidence: high

@@ -400,10 +400,6 @@ fn CallState(comptime Call: type) type {
     };
 }
 
-// PORT STATUS
-// source: lib/lns_rpc/user_service.ml (+ .mli)
-// status: tenant user CRUD handlers ported; password verifier is asynchronous.
-
 test "a failed password hash frees its call once" {
     const lifetime = @import("test/lifetime_support.zig");
     const State = CallState(lifetime.Call);

@@ -128,7 +128,3 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(Notifier.Notifier);
     std.testing.refAllDecls(Validate);
 }
-
-// PORT STATUS
-// source: lib/lns_rpc (library root)
-// todos: rest of the library    confidence: medium

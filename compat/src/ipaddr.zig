@@ -309,9 +309,3 @@ fn formatV6(w: *std.Io.Writer, g: [8]u16) std.Io.Writer.Error!void {
         i += 1;
     }
 }
-
-// PORT STATUS
-// source: ipaddr (opam, as pinned by tagline-lns): `with_port_of_string`,
-//   `V4.to_string`, `V6.to_string`
-// status: complete for these functions
-// divergences: none known (checked against goldens from the OCaml library)

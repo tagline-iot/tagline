@@ -136,10 +136,3 @@ pub fn finalize(self: *const Dedup) LogicalUplink {
     std.sort.insertion(Reception, receptions.items[0..receptions.len], {}, lessThan);
     return .{ .phy_payload = self.phy_payload, .receptions = receptions, .best = receptions.items[0] };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/dedup.ml (+ .mli)
-// status: complete
-// divergences: `?window_ns` → `?i64`; `Invalid_argument` →
-//   `error.InvalidArgument`; reception lists → fixed arrays; `finalize`
-//   sorts all receptions at once (same total order as sort + merge).

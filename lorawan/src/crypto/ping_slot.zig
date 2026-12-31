@@ -16,8 +16,3 @@ pub fn offset(beacon_time: u32, dev_addr: u32, periodicity: u3) u32 {
     const value: u32 = std.mem.readInt(u16, random[0..2], .little);
     return value % (@as(u32, 1) << (@as(u5, 5) + periodicity));
 }
-
-// PORT STATUS
-// source: lib/lorawan_crypto/ping_slot.ml (+ .mli)
-// todos: 0    confidence: high
-// note: periodicity: int + Invalid_argument → u3 (PORTING.md §10 divergence row)

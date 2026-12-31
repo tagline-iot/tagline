@@ -238,13 +238,6 @@ fn writeTo(self: *const Metrics, gpa: Allocator, w: *std.Io.Writer) (Allocator.E
     }
 }
 
-// PORT STATUS
-// source: lib/observability/metrics.ml (+ .mli)
-// status: complete
-// divergences: create → init(gpa)/deinit; updates return Allocator.Error;
-//   Invalid_argument → error.InvalidArgument; render sorts series by label
-//   set (OCaml Hashtbl.iter order is unspecified).
-
 // Port of test/observability/metrics_test.ml.
 const testing = std.testing;
 

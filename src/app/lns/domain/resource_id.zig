@@ -3,7 +3,3 @@
 //! Port of lib/lns_domain/resource_id.ml.
 
 pub const ResourceId = @import("slug.zig").Slug("ResourceId");
-
-// PORT STATUS
-// source: lib/lns_domain/resource_id.ml (+ .mli)
-// status: complete

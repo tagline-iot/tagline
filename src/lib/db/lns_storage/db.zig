@@ -392,15 +392,6 @@ pub fn open(gpa: std.mem.Allocator, path: []const u8, migrations: []const []cons
     return .{ .ok = db };
 }
 
-// PORT STATUS
-// source: lib/storage/db.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: statements, transactions and the connection come from the shared
-//       `dbstore` package (no direct sqlite3_* calls); Unix → `os.fs` and
-//       `os.process`;
-//       `query` row closure → Rows iterator; `protect` maps non-Db errors
-//       to @errorName instead of Printexc text; `open` takes an allocator
-
 // Port of test/storage/db_test.ml: shared SQLite plumbing — private paths,
 // migrations, transactions, errors.
 const testing = std.testing;

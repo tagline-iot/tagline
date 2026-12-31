@@ -41,8 +41,3 @@ pub fn format(self: DecodeError, w: *std.Io.Writer) std.Io.Writer.Error!void {
     if (self.location.bit_offset) |bit| try w.print(", bit {d}", .{bit});
     try w.writeByte(')');
 }
-
-// PORT STATUS
-// source: lib/wiretype/decode_error.ml (+ .mli)
-// status: complete
-// divergences: variant-per-code → {kind, location}; pp → format.

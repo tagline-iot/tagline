@@ -89,9 +89,3 @@ pub const Pool = struct {
         job.complete(job);
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/derivation.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: `{ run : (unit -> string) -> string }` → `Job{work, complete}`;
-//       domains + semaphore → `uv_queue_work` with a FIFO bound

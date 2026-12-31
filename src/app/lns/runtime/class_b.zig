@@ -277,8 +277,3 @@ pub fn currentMode(db: *Store.T, tenant: TenantId, dev_eui: Eui64, attempt_id: i
     if (!(rows.next() catch return error.Unavailable)) return false;
     return Domain.ClassB.Mode.eligible(.b, rows.columnInt(0), rows.columnInt(1) *% 1_000, rows.columnInt(2), now_ms);
 }
-
-// PORT STATUS
-// source: lib/lns_runtime/class_b.ml
-// status: slot selection, downlink work/recovery queries, reservation recovery,
-// expiry, mode validation and arm deadline ported.

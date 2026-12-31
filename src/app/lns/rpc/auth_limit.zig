@@ -63,9 +63,3 @@ pub const Limiter = struct {
         }
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/auth_limit.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `admit` returns `?i64` (null = Ok); fiber-local `with_connection`/
-//       `current` → a per-connection `Limiter` owned by the server

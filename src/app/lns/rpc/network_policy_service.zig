@@ -300,7 +300,3 @@ fn toNetworkPolicy(arena: Allocator, row: Store.Management.NetworkPolicies.Row) 
         .updated_at = updated,
     } };
 }
-
-// PORT STATUS
-// source: idl/tagline/v1/network.thrift (NetworkPolicyService)
-// note: implemented from contract because original OCaml source is absent from this checkout.

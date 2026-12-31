@@ -682,18 +682,6 @@ pub fn decodeTxAck(arena: Allocator, s: []const u8) Allocator.Error!Result(TxAck
     return run(TxAck, arena, D.txAck, s);
 }
 
-// PORT STATUS
-// source: lib/lorawan/gwmp_json.ml (+ .mli)
-// status: complete
-// divergences: decoders take an arena (results and error strings live
-//   there); `Invalid_json` carries "syntax error" instead of Yojson's
-//   message, and nesting deeper than `yojson.max_depth` (4096) is
-//   `invalid_json` where OCaml returned `Wrong_type`; optional arguments of
-//   `txpk` → `TxpkOptions`; `lora_data_rate_{to,of}_string` →
-//   `LoraDataRate.format`/`parse`; `tx_ack_{to,of}_string` →
-//   `TxAck.toString`/`ofString`; base64 is a local lenient decoder
-//   matching `Base64.decode ~pad:false` (unused trailing bits ignored).
-
 // Port of test/lorawan/gwmp_json_test.ml: realistic payloads, every error
 // case, txpk round trips, TX_ACK values and robustness on malformed input.
 const testing = std.testing;
@@ -1147,11 +1135,3 @@ test "gwmp json robustness" {
     try neverRaises(&(@as([depth]u8, @splat('[')) ++ @as([depth]u8, @splat(']'))));
     try neverRaises(&@as([Gwmp.max_json_bytes]u8, @splat('[')));
 }
-
-// PORT STATUS
-// source: test/lorawan/gwmp_json_test.ml
-// status: complete
-// divergences: random corpora use `std.Random.DefaultPrng` (seed
-//   0x6a502026) instead of OCaml's `Random.State.make [|0x6a50; 2026|]`;
-//   "never raises" means every decoder returns ok or a typed error with no
-//   leak.

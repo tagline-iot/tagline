@@ -82,9 +82,3 @@ pub fn writeGroup(self: *Writer, endian: Schema.ByteOrder, order: Schema.BitOrde
     if (used != bits) return .{ .err = .{ .invalid_layout = start } };
     return self.writeInt(endian, bits, false, container);
 }
-
-// PORT STATUS
-// source: lib/wiretype/writer.ml (+ .mli)
-// status: complete
-// divergences: OCaml's Buffer.t → compat Buffer; appends may fail with
-//   Allocator.Error.

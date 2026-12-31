@@ -293,9 +293,3 @@ pub const Ingress = struct {
         };
     }
 };
-
-// PORT STATUS
-// source: gateway actor deduplication and Store handoff in lib/lns_runtime/lns_runtime.ml
-// status: bounded aggregate lifecycle and asynchronous writer submission ported;
-//         accepted uplinks now trigger async Class C queue discovery; the
-//         completion consumer must still claim, schedule and transmit work.

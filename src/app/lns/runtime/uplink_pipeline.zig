@@ -72,8 +72,3 @@ fn findGpsAnchor(best: Domain.Dedup.Reception, others: []const Domain.Dedup.Rece
     for (others) |reception| if (reception.uplink.gps_time_us) |gps_us| if (Domain.ClassB.GpsTime.ofUs(gps_us)) |gps| return .{ .gps_us = gps, .mono_ns = reception.received_mono_ns };
     return null;
 }
-
-// PORT STATUS
-// source: gateway actor deduplicated-uplink stage in lib/lns_runtime/lns_runtime.ml
-// status: authentication-to-transaction handoff ported; gateway actor and its
-//         clock/identifier/profile providers remain to be ported.

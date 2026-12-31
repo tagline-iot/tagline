@@ -196,12 +196,3 @@ pub const Station = struct {
         };
     }
 };
-
-// PORT STATUS
-// source: lib/gateway_core/gateway_core.ml (+ .mli)
-// status: complete
-// divergences: `?class_a:(window * rx_delay)` → `ClassA`; optional
-//   arguments → `DnmsgOptions`; `to_uplink` copies the payload into an
-//   arena; Station field types (`u8` MHdr, `u16` DevNonce, `u32` Freq)
-//   make the OCaml range checks on them type-level (the MHdr bit check
-//   stays).

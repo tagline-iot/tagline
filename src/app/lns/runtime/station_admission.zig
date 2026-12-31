@@ -26,7 +26,3 @@ pub const Adapter = struct {
         completion.complete(completion.context, .{ .config = built.config, .data_rates = &built.data_rates });
     }
 };
-
-// PORT STATUS
-// source: Station router admission callback
-// status: Store-backed config is delivered through the async completion API.

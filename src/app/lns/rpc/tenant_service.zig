@@ -318,7 +318,3 @@ fn toTenant(arena: Allocator, row: Store.Management.Tenants.Row) Allocator.Error
     const updated = Timestamp.ofSql(row.updated_at) orelse return .{ .err = .internal };
     return .{ .ok = .{ .id = try arena.dupe(u8, row.tenant_id.toString()), .name = try arena.dupe(u8, row.name), .enabled = row.enabled, .revision = row.revision.toInt64(), .created_at = created, .updated_at = updated } };
 }
-
-// PORT STATUS
-// source: idl/tagline/v1/tenancy.thrift (TenantService)
-// note: original OCaml source was absent from this checkout; implemented against the contract and store management API.

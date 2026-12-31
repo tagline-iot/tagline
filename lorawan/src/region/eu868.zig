@@ -142,12 +142,6 @@ pub const beacon_frame_length: i64 = 17;
 /// router_config.bcning).
 pub const beacon_layout = [3]i64{ 2, 8, beacon_frame_length };
 
-// PORT STATUS
-// source: lib/lorawan_region/eu868.ml (+ .mli)
-// status: complete
-// divergences: `?fopts_length`/`?downlink_hz` → explicit arguments (0 /
-//   null); `beacon_layout` is a `[3]i64`.
-
 // Port of test/lorawan_region/eu868_test.ml.
 const std = @import("std");
 const testing = std.testing;
@@ -296,7 +290,3 @@ test "eu868 router config" {
     const expected = [8][3]i64{ .{ 12, 125, 0 }, .{ 11, 125, 0 }, .{ 10, 125, 0 }, .{ 9, 125, 0 }, .{ 8, 125, 0 }, .{ 7, 125, 0 }, .{ 7, 250, 0 }, .{ 0, 0, 0 } };
     for (drs, 0..) |dr, i| try expectInts(if (i < 8) &expected[i] else &.{ -1, 0, 0 }, dr);
 }
-
-// PORT STATUS
-// source: test/lorawan_region/eu868_test.ml
-// status: complete

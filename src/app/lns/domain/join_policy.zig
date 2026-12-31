@@ -51,7 +51,3 @@ pub const rx_delay: i64 = 1;
 
 /// The MVP omits the CFList.
 pub const cf_list: ?[]const u8 = null;
-
-// PORT STATUS
-// source: lib/lns_domain/join_policy.ml (+ .mli)
-// status: complete

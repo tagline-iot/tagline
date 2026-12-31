@@ -89,9 +89,3 @@ pub fn ofSql(text: []const u8) ?i64 {
     const ms = (((hour * 60 + minute) * 60) + second) * 1000 + millis;
     return daysFromCivil(year, month, day) * ms_per_day + ms;
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/timestamp.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `to_sql` writes into a caller buffer; `Invalid_argument` →
-//       `error.InvalidArgument`

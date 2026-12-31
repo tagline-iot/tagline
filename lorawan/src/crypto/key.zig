@@ -37,8 +37,3 @@ pub fn wipe(self: *Key) void {
 pub fn format(_: Key, writer: *std.Io.Writer) std.Io.Writer.Error!void {
     try writer.writeAll("<key>");
 }
-
-// PORT STATUS
-// source: lib/lorawan_crypto/key.ml (+ .mli)
-// todos: 0    confidence: high
-// note: wipe/format are additions required by PORTING.md §7 (+SECRET)

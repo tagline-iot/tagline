@@ -91,11 +91,6 @@ pub fn deriveSessionKeys(app_key: *const Key, join_nonce: i64, net_id: i64, dev_
     return .{ .ok = keys };
 }
 
-// PORT STATUS
-// source: lib/lorawan_crypto/join.ml (+ .mli)
-// todos: 0    confidence: high
-// note: OCaml `int` params kept as i64 so out-of-range values are reported, as in the OCaml
-
 // Port of test/lorawan_crypto/join_test.ml.
 const crypto = @import("../crypto.zig");
 const hex = @import("test/hex.zig").hex;

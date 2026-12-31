@@ -248,8 +248,3 @@ pub fn commit(
     };
     return common.transact(Committed, db, commitBody, .{ db, arena, p, accepted });
 }
-
-// PORT STATUS
-// source: lib/lns_store/lns_store.ml (module Join_tx)
-// todos: 0    confidence: medium
-// note: split out of the root; `is_in_use` closure → `InUse` struct

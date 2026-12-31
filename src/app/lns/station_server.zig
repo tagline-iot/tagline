@@ -194,13 +194,3 @@ pub fn count(value: u62) u62 {
 test {
     std.testing.refAllDecls(@This());
 }
-
-// PORT STATUS
-// source: lib/basic_station_server/basic_station_server.ml (+ .mli)
-// status: complete — types, `Certificate_credentials` and labels here;
-//   the service in station_server/service.zig (framing: websocket.zig,
-//   upgrade: upgrade_request.zig, TLS: the lw_uv shim per D6).
-// divergences: `Certificate_credentials` takes certificate DER instead of
-//   `X509.Certificate.t`, and `create` reports a Zig error (`message` gives
-//   the OCaml text); gateway EUIs are `u64`; counters are `u62`
-//   (OCaml `max_int` = 2^62 - 1). See service.zig for the service.

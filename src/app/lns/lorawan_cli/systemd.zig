@@ -56,7 +56,8 @@ pub fn takeListenFdPreservingEnvironment(name: []const u8) Taken {
 }
 
 fn takeListenFdImpl(name: []const u8, clear_environment: bool) Taken {
-    // Copy the values before unsetting them: unsetenv may free them.
+    // Copy the values before unsetting them: unsetenv may free them. Longer
+    // values are truncated.
     var copies: [3][4096]u8 = undefined;
     var values: [3]?[]const u8 = undefined;
     for (env_names, 0..) |n, i| {
@@ -216,13 +217,6 @@ pub const Notifier = struct {
         }
     }
 };
-
-// PORT STATUS
-// source: bin/lns-basic/systemd.ml
-// status: complete
-// divergences: `SO_TYPE` is compared with `SOCK_DGRAM` directly (Zig's
-//   constant is the platform's); environment values longer than 4096
-//   bytes are truncated before parsing
 
 // Port of test/lorawan/systemd_test.ml: `takeListenFd` removes the
 // socket-activation variables whatever the outcome, and `Notifier` removes

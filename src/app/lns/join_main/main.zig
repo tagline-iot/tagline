@@ -354,17 +354,6 @@ pub fn main(init: std.process.Init) !u8 {
     return serve(init.gpa, parsed, &reporter);
 }
 
-// PORT STATUS
-// source: bin/lns_join/main.ml
-// todos: 0    confidence: medium
-// note: Eio fibers → one libuv loop (uv_signal for SIGTERM, uv_timer for
-//       the expiry sweep and the 2 s drain bound, uv stream for stdin EOF);
-//       Cmdliner → the shared `argv` package (help, usage errors and exit
-//       codes 123 error, 124 usage, 125 internal);
-//       startup failures and the listener are `lib/logger` events
-//       (`startup_failed`, `listener_failed`, `listener_started`) instead of
-//       OCaml's `lns-join: …` stderr lines
-
 // The command line of `tagline-lns-join` (Cmdliner's behaviour in
 // `bin/lns_join/main.ml`), read with the shared `argv` package.
 const testing = std.testing;
@@ -449,7 +438,3 @@ test "lns_join main: help" {
         }
     }
 }
-
-// PORT STATUS
-// source: bin/lns_join/main.ml (Cmdliner term)
-// todos: 0    confidence: high

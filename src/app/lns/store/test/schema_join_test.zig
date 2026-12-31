@@ -99,7 +99,3 @@ test "lns_store schema: join storage" {
     const wrapped = try j.allocation();
     try check("allocation reports occupied addresses across wraparound", wrapped.active_dev_addrs.len == 1 and wrapped.active_dev_addrs[0].eql(second.dev_addr));
 }
-
-// PORT STATUS
-// source: test/lns_store/schema_test.ml (lines 904-998)
-// todos: 0    confidence: medium

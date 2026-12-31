@@ -167,10 +167,3 @@ fn loadKeysInner(db: *Db, arena: Allocator, tenant: domain.TenantId, activation:
 pub fn loadSessionKeys(db: *Db, arena: Allocator, tenant: domain.TenantId, activation: domain.ActivationId) Error!SessionKeys {
     return common.protect(SessionKeys, loadKeysInner(db, arena, tenant, activation));
 }
-
-// PORT STATUS
-// source: lib/lns_store/lns_store.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: Join_tx/Uplink_tx/Downlink_tx and the shared helpers are separate
-//       files; `cursor_key ~random` takes a `random` value with
-//       `bytes(arena, n)`; `Invalid_argument` → `error.InvalidArgument`

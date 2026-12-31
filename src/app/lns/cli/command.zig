@@ -205,8 +205,3 @@ pub fn serveArgs(m: *argv.Matches) argv.Matches.Error!Config.Config {
         },
     };
 }
-
-// PORT STATUS
-// source: bin/lns/command.ml
-// status: Config.Raw option parsing and validation are ported; serve lifecycle
-//         and runtime-only options remain to be ported.

@@ -218,9 +218,3 @@ pub fn dataRateText(arena: Allocator, rate: @import("lorawan").gateway_core.Data
         .fsk => |f| decimal(arena, f.bitrate),
     };
 }
-
-// PORT STATUS
-// source: lib/lns_store/lns_store.ml (shared helpers; split out of the root)
-// todos: 0    confidence: medium
-// note: the root's helpers live here so the transaction modules can be
-//       separate files; every function takes an arena

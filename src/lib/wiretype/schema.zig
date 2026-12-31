@@ -1560,12 +1560,3 @@ pub fn rootScope(self: *const Schema) *const Scope {
 pub fn canonicalBytes(self: *const Schema) []const u8 {
     return self.canonical;
 }
-
-// PORT STATUS
-// source: lib/wiretype/schema.ml (+ .mli)
-// status: complete
-// divergences: accessor functions → public struct fields; Validation_error
-//   → error.Validation with the error on the validator; record/reference
-//   identity (`==`) → lookup by JSON pointer / site; OCaml Map/Set →
-//   hash maps plus explicit sorting where iteration order is observable
-//   (types, effects, free-name keys); scopes and errors live in the arena.

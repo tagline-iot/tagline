@@ -98,8 +98,3 @@ pub fn serve(
         .connection_semaphore = connection_limit,
     }, listener, dispatch);
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/server.ml (+ .mli)
-// status: Unix/TCP/TLS serving, shared connection limits, and per-connection
-//         authentication limiter ported.

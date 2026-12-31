@@ -18,8 +18,3 @@ pub fn make(device_profile_id: ResourceId, direction: Direction, fport: i64) Err
     if (fport < 1 or fport > 223) return error.InvalidFport;
     return .{ .device_profile_id = device_profile_id, .direction = direction, .fport = fport };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/payload_binding.ml (+ .mli)
-// status: complete
-// divergences: the `private` record is a plain struct; build it with `make`.

@@ -158,10 +158,3 @@ pub fn ofList(gpa: Allocator, capacity: i64, intervals: []const Interval) (Alloc
     }
     return .{ .ok = self };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/tx_reservation.ml (+ .mli)
-// status: complete
-// divergences: mutable set with preallocated storage and `clone` (see the
-//   module doc); `reserve` returns `?Error`; `earliest_fit` scans without
-//   sorting; `Invalid_argument` → `error.InvalidArgument`.

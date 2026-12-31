@@ -170,10 +170,3 @@ pub fn toDeclared(comptime Exc: type, arena: Allocator, e: ApiError) Allocator.E
         .internal => null,
     };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/api_error.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: the per-method `declared` record of constructors → the generated
-//       `<method>_exception` union, whose field for each `Common` exception
-//       type is found at comptime; `undeclared` is a union without it

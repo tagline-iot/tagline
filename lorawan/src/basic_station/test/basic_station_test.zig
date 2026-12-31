@@ -396,9 +396,3 @@ test "basic station other outgoing fixtures" {
         \\{"router":"0:0:0:1","error":"unknown router"}
     , try B.encodeServerMessage(a, .{ .router_info = .{ .router_error = .{ .router = 1, .@"error" = "unknown router" } } }));
 }
-
-// PORT STATUS
-// source: test/basic_station/basic_station_test.ml
-// status: complete
-// divergences: `Json.sort` comparison → `sortedEqual`; adds byte-exact
-//   checks of the encodings against output captured from the OCaml build.

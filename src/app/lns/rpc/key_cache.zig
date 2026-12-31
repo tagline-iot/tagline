@@ -130,8 +130,3 @@ pub const KeyCache = struct {
         return self.length_value;
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/key_cache.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: bounded LRU slots replace Hashtbl; fingerprints are fixed-size SHA-256 values

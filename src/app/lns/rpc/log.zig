@@ -21,8 +21,3 @@ pub fn warn(event: []const u8, message: []const u8) void {
 pub fn err(event: []const u8, message: []const u8) void {
     logger.err(source, event, message, .{});
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/log.ml
-// todos: 0    confidence: high
-// note: `Logs` source → `lib/logger.zig` scope "lns_rpc" (as lorawan_cli)

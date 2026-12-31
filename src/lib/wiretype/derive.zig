@@ -553,15 +553,3 @@ pub fn Codec(comptime T: type) type {
         }
     };
 }
-
-// PORT STATUS
-// source: lib/ppx_wiretype/ppx_wiretype_runtime.ml (+ the descriptor side of
-//   lib/ppx_wiretype/ppx_wiretype.ml, which has no Zig counterpart: D8)
-// status: complete
-// deviations: attributes are `wiretype`/`wiretype_fields` declarations
-//   checked at comptime; typed `encode`/`decode` go through the value
-//   interpreter (`to_value` + `Interp`) instead of the generated
-//   `Codec.Read`/`Codec.Write` fast path, so they agree with it by
-//   construction (the OCaml acceptance test's differential property);
-//   schemas are built explicitly into a caller arena (`Codec.init`), not at
-//   module initialization; ppx diagnostics are compile errors.

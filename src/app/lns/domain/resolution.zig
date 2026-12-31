@@ -69,9 +69,3 @@ pub fn decide(gateway: GatewayEvidence, candidates: []const Checked) Decision {
         else => .ambiguous_session,
     };
 }
-
-// PORT STATUS
-// source: lib/lns_domain/resolution.ml (+ .mli)
-// status: complete
-// divergences: `(candidate * mic_result) list` → `[]const Checked`; the
-//   filters are counted in one pass.

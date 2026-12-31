@@ -1106,12 +1106,6 @@ pub fn listPending(db: *Db, arena: Allocator, boot_id: []const u8, now_monotonic
     return protectResult(Page, listBody(db, arena, boot_id, now_monotonic_ms, limit, cursor));
 }
 
-// PORT STATUS
-// source: lib/lns_join/commissioning.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: `now_monotonic_ms` closure → `Clock`; `?protect_join_state`/`?boot_id`
-//       → explicit parameters; every function takes a result arena
-
 // Port of `test/lns_join/commissioning_test.ml`.
 const testing = std.testing;
 const support = @import("test/support.zig");
@@ -1301,7 +1295,3 @@ test "lns_join commissioning: deletion guard" {
     defer used.deinit();
     try check("deletion preserves used nonces", try used.next() and used.columnInt(0) == 7 and !try used.next());
 }
-
-// PORT STATUS
-// source: test/lns_join/commissioning_test.ml
-// todos: 0    confidence: high

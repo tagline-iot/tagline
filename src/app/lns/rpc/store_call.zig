@@ -148,9 +148,3 @@ pub fn managementContext(
         };
     }
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/store_call.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: asynchronous `Operation` replaces Eio's direct return; the caller
-//       supplies the mapping from its storage error type to `ApiError`

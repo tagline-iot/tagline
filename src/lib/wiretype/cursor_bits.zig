@@ -47,8 +47,3 @@ pub fn memberShift(order: Schema.BitOrder, width: usize, used: usize, bits: usiz
         .lsb_first => used,
     });
 }
-
-// PORT STATUS
-// source: lib/wiretype/cursor_bits.ml (+ .mli)
-// status: complete
-// divergences: widths typed u6 (≤ 48 by validation).

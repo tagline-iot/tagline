@@ -460,17 +460,6 @@ pub const Session = struct {
     }
 };
 
-// PORT STATUS
-// source: lib/lorawan/udp_session.ml (+ .mli)
-// status: complete
-// divergences: the state is mutable (`handle`/`downlink`/`restore` update
-//   it; `clone` copies) instead of a persistent value; `create` returns
-//   `error.InvalidArgument` for `Invalid_argument` and preallocates both
-//   tables so `handle` and `downlink` never allocate; `step.replies` (at
-//   most one ack) → `Step.reply`; `downlink` encodes into a caller
-//   `DownlinkBuffer`; `export` → `exportEntries` (allocated, EUI order);
-//   `Gateway_set` → an allowlist slice at `create`; counters are `u64`.
-
 // Port of test/lorawan/udp_session_test.ml. The Zig session is mutable:
 // where the OCaml test reuses an earlier state value, this port `clone`s.
 const testing = std.testing;
@@ -874,9 +863,3 @@ test "udp session restore bound and duplicates" {
     try testing.expectEqual(RestoreStats{}, try empty.restore(0, &.{}));
     try testing.expectEqual(0, empty.gatewayCount());
 }
-
-// PORT STATUS
-// source: test/lorawan/udp_session_test.ml
-// status: complete
-// divergences: mutable session (`clone` where OCaml reuses a state);
-//   `Gateway_set` equality → allowlist membership checks.

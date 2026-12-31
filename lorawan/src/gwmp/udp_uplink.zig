@@ -143,10 +143,3 @@ pub fn toTxpk(arena: Allocator, o: TxpkOptions, downlink: G.Downlink) Allocator.
         .err => |e| .{ .err = .{ .invalid_txpk = e } },
     };
 }
-
-// PORT STATUS
-// source: lib/lorawan/udp_uplink.ml (+ .mli)
-// status: complete
-// divergences: optional arguments of `to_txpk` → `TxpkOptions`;
-//   `to_txpk` takes an arena for `Gwmp_json` error strings; payloads are
-//   borrowed.

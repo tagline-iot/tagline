@@ -22,7 +22,3 @@ pub const Principal = struct {
         return Scope.grants(self.scopes, scope);
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/principal.ml (+ .mli)
-// todos: 0    confidence: high

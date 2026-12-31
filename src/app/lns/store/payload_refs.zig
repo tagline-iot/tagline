@@ -34,9 +34,3 @@ pub fn ofRow(gpa: std.mem.Allocator, rows: *const Db.Rows, offset: usize) (Db.Fa
     owned.schema_id = try gpa.dupe(u8, schema_id);
     return owned;
 }
-
-// PORT STATUS
-// source: lib/lns_store/payload_refs.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `of_row` takes an allocator for the schema ID and returns
-//       `error.Db` (OCaml `Storage.Db.fail`)

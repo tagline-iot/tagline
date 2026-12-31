@@ -134,9 +134,3 @@ test "lns_rpc mapping: wire exceptions" {
     check("undeclared exception is internal", try ApiError.toDeclared(Undeclared, arena, .{ .unauthenticated = .missing }) == null);
     try finish();
 }
-
-// PORT STATUS
-// source: test/lns_rpc/mapping_test.ml
-// todos: context_table, trace_metadata, trace_wire, authorize_table,
-//        scope_table, config_validation (with request_context/request/server)
-// confidence: medium

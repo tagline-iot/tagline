@@ -185,8 +185,3 @@ pub const Runtime = struct {
         self.forwarded.on_close(self.forwarded.context, router, reason);
     }
 };
-
-// PORT STATUS
-// source: LNS runtime lifecycle in lib/lns_runtime/lns_runtime.ml
-// status: Station callback composition, monotonic dedup expiry and Store
-//         ingress lifecycle ported; application-specific providers remain injected.

@@ -437,12 +437,3 @@ fn Method(comptime name: []const u8, comptime V: type, comptime E: type, comptim
         }
     };
 }
-
-// PORT STATUS
-// source: lib/lns_join_client/lns_join_client.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: blocking fiber calls → callbacks on the loop thread; the generated
-//       client encodes through a capturing transport and decodes through a
-//       replaying one; `Timeout.run` → a `core.Clock` budget timer covering
-//       connect + exchange, and an over-budget reply is a timeout as in
-//       OCaml; Eio cancellation has no equivalent (no in-flight cancel)

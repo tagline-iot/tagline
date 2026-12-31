@@ -64,9 +64,3 @@ pub fn eql(a: PayloadSchemaRef, b: PayloadSchemaRef) bool {
     return std.mem.eql(u8, a.schema_id, b.schema_id) and a.version == b.version and
         std.mem.eql(u8, &a.content_hash, &b.content_hash);
 }
-
-// PORT STATUS
-// source: lib/lns_domain/payload_schema_ref.ml (+ .mli)
-// status: complete
-// divergences: the `private` record is a plain struct; `schema_id` borrows;
-//   the hash is a fixed array.

@@ -60,11 +60,6 @@ pub fn verifyDownlink(nwk_s_key: *const Key, dev_addr: u32, fcnt: u32, mic: []co
     return verify(1, nwk_s_key, dev_addr, fcnt, mic, message);
 }
 
-// PORT STATUS
-// source: lib/lorawan_crypto/mic.ml (+ .mli)
-// todos: 0    confidence: high
-// note: int32 bit patterns → u32
-
 // Port of test/lorawan_crypto/mic_test.ml.
 const crypto = @import("../crypto.zig");
 const hex = @import("test/hex.zig").hex;

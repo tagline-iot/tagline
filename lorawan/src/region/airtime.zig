@@ -61,8 +61,3 @@ pub fn timeOnAirUs(o: Options) ?i64 {
         },
     }
 }
-
-// PORT STATUS
-// source: lib/lorawan_region/airtime.ml (+ .mli)
-// status: complete
-// divergences: labelled arguments → `Options`.

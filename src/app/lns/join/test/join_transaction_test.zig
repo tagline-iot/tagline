@@ -283,7 +283,3 @@ test "lns_join transaction: v7 handoff migration" {
         handoff.rx1_plan.timing == .tmst and handoff.rx1_plan.timing.tmst == 0xffff_ffff and
         handoff.rx1_plan.frequency_hz == 868_100_000 and handoff.rx1_plan.deadline_monotonic_ms == 500);
 }
-
-// PORT STATUS
-// source: test/lns_join/join_transaction_test.ml
-// todos: 0    confidence: high

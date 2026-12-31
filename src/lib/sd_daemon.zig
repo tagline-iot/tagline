@@ -244,12 +244,3 @@ pub fn notifyAddress(s: []const u8) Result(NotifyAddress, Error) {
         else => bad,
     };
 }
-
-// PORT STATUS
-// source: lib/lorawan/sd_daemon.ml (+ .mli)
-// status: complete
-// divergences: labelled arguments → `ListenFdsOptions`; `listen_fds`
-//   writes into a caller `[max_listen_fds]ListenFd` buffer; `message` is a
-//   union rendered by `format`/`render` (no allocation); `Abstract` keeps
-//   the name without the leading NUL, which `NotifyAddress.sunPath` adds;
-//   `error_to_string` → `Error.format`.

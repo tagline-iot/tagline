@@ -153,12 +153,3 @@ pub fn validKey(key: []const u8) bool {
     }
     return true;
 }
-
-// PORT STATUS
-// source: `Http.Private.Parser.request` (pinned `http` library) and
-//   `Cohttp.Request.Private.Make.read`/`is_valid_uri`, `valid_key` from
-//   lib/basic_station_server/basic_station_server.ml
-// status: complete for request heads (no bodies)
-// divergences: `Uri.of_string` scheme detection is the RFC 3986 regex
-//   prefix; header values are trimmed as `to_string_trim` (never past the
-//   line).

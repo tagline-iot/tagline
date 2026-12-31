@@ -503,11 +503,3 @@ test "lns_join client: Station handoff survives restart" {
         std.meta.eql(timing.*, station_timing.*) and
         std.mem.eql(u8, handoff.phy_payload, accepted.phy_payload) and std.mem.eql(u8, handoff.handoff_id, accepted.handoff_id));
 }
-
-// PORT STATUS
-// source: test/lns_join/client_test.ml
-// todos: 0    confidence: medium
-// note: Eio_mock net → a real Unix socket (no listener for the connect
-//       case; a server that never answers for the exchange case) with the
-//       client on a `core.MockClock`; blocking calls → `Api`, which runs
-//       the loop until the callback ran

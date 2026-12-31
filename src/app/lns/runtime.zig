@@ -199,8 +199,3 @@ pub const Runtime = struct {
         gpa.destroy(self);
     }
 };
-
-// PORT STATUS
-// source: Lns_runtime.create in lib/lns_runtime/lns_runtime.ml
-// status: Store and Station lifecycle composition plus uplink ingress wiring
-//         ported; RPC services and post-uplink MAC/downlink effects remain separate.

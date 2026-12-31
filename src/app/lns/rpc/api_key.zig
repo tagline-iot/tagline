@@ -58,9 +58,3 @@ pub fn fingerprint(token: []const u8) [32]u8 {
     std.crypto.hash.sha2.Sha256.hash(token, &out, .{});
     return out;
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/api_key.ml (+ .mli)
-// todos: 0    confidence: high
-// note: `random : int -> string` → a value with `bytes(arena, n)` (as
-//       `store.cursorKey`); `Invalid_argument` → `error.InvalidArgument`

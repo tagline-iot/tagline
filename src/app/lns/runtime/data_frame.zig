@@ -129,7 +129,3 @@ pub const Frame = struct {
         return .{ .ok = .{ .fopts = fopts, .port0 = null, .application_payload = .{ .port = port.?, .bytes = plaintext } } };
     }
 };
-
-// PORT STATUS
-// source: lib/lns_runtime/data_frame.ml (+ .mli)
-// status: frame decode, authentication, counter decision and payload decryption ported.

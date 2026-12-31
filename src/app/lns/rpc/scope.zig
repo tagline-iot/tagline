@@ -86,7 +86,3 @@ pub const Scope = enum {
         return false;
     }
 };
-
-// PORT STATUS
-// source: lib/lns_rpc/scope.ml (+ .mli)
-// todos: 0    confidence: high

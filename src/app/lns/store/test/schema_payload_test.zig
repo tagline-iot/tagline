@@ -418,7 +418,3 @@ test "lns_store schema: uplink and downlink payload schema refs" {
         "'telemetry' AND version = 1");
     try check("retention preserves the typed downlink ref", schemaIs(DownlinkTx.payloadSchema(&db, arena, s.alpha, typed), v1));
 }
-
-// PORT STATUS
-// source: test/lns_store/schema_test.ml (lines 1071-1588)
-// todos: 0    confidence: medium

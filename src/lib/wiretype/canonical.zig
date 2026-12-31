@@ -19,8 +19,3 @@ pub fn contentHash(schema: *const Schema) [7 + 64]u8 {
     out[7..].* = std.fmt.bytesToHex(digest, .lower);
     return out;
 }
-
-// PORT STATUS
-// source: lib/wiretype/canonical.ml (+ .mli)
-// status: complete
-// divergences: Digestif → std.crypto Sha256; the hash is a fixed array.

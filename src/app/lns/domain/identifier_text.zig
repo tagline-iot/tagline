@@ -18,7 +18,3 @@ pub fn hasHexWidth(width: usize, text: []const u8) bool {
     for (text) |c| if (!isHexDigit(c)) return false;
     return true;
 }
-
-// PORT STATUS
-// source: lib/lns_domain/identifier_text.ml (+ .mli)
-// status: complete

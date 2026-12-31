@@ -331,7 +331,3 @@ fn toDeviceProfile(arena: Allocator, row: Store.Management.DeviceProfiles.Row) A
         .class_b_timeout_s = if (row.class_b_timeout_s) |v| @intCast(v) else null,
     } };
 }
-
-// PORT STATUS
-// source: idl/tagline/v1/devices.thrift (DeviceProfileService)
-// note: implemented from contract because original OCaml source is absent from this checkout.

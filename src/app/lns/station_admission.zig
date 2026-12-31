@@ -62,7 +62,3 @@ pub fn loadRouterConfig(gpa: Allocator, db_path: []const u8, router: u64) Alloca
     defer db.close();
     return routerConfigWithArena(gpa, arena, &db, router);
 }
-
-// PORT STATUS
-// source: bin/lns/station_admission.ml
-// status: enabled gateway/area/policy resolution and EU868 router config ported.

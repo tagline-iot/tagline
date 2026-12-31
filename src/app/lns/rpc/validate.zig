@@ -233,8 +233,3 @@ pub fn page(request: ?*const Common.PageRequest) Result(Page, ApiError) {
     if (cursor) |c| if (c.len > 256) return .{ .err = invalid("page.cursor", "malformed") };
     return .{ .ok = .{ .limit = limit, .cursor = cursor } };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/validate.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: scopes returns a caller-arena slice; strings and page cursors borrow.

@@ -3,8 +3,3 @@
 
 pub const Command = @import("lorawan_cli/command.zig");
 pub const Systemd = @import("lorawan_cli/systemd.zig");
-
-// PORT STATUS
-// source: bin/lns-basic (dune library `lorawan_cli`)
-// status: complete
-// divergences: see the module files

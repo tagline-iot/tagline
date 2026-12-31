@@ -210,7 +210,3 @@ fn CallState(comptime Call: type) type {
         }
     };
 }
-
-// PORT STATUS
-// source: lib/lns_rpc/uplink_service.ml (+ .mli)
-// status: projection, cursor reads, and async Thrift handlers ported.

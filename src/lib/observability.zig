@@ -464,17 +464,6 @@ pub const Memory = struct {
     const vtable: Observer.VTable = .{ .enabled = enabled, .emit = emit, .now_ns = nowNs, .random_bytes = randomBytes };
 };
 
-// PORT STATUS
-// source: lib/observability/observability.ml (+ .mli)
-// status: complete
-// divergences: `t` closures → `Observer{ctx, vtable}`; `make` → a caller
-//   VTable; `combine` → `Combined`; `metrics_observer` → `MetricsObserver`
-//   (dropped updates on allocation failure); `random_bytes n` fills a
-//   buffer; `with_span` callbacks are `f(ctx, child)` returning `Result` or
-//   an error union of one (a Zig error is `Raised` and propagates, as the
-//   OCaml reraise); `Memory.entries` → `snapshot()`, emitted entries are
-//   dropped on allocation failure; contexts borrow their tracestate.
-
 test "a metric that cannot get memory for its series is counted as dropped" {
     var failing: std.testing.FailingAllocator = .init(std.testing.allocator, .{});
     var m = Metrics.init(failing.allocator());

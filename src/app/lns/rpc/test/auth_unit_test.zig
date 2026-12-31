@@ -186,9 +186,3 @@ test "lns_rpc auth: failure limiter" {
     check("invalid window", AuthLimit.Limiter.init(.{ .max_failures = 1, .window = std.math.inf(f64) }) == error.InvalidArgument);
     try finish();
 }
-
-// PORT STATUS
-// source: test/lns_rpc/auth_unit_test.ml
-// todos: cache (key_cache) and validation (validate) sections; the
-//        `with_connection`/`current` checks move to the server port
-// confidence: medium

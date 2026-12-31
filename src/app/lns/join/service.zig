@@ -615,13 +615,6 @@ pub fn dispatcher(limits: wire.Limits, handler: *Handler) Dispatcher {
     return .{ .limits = limits, .handler = handler };
 }
 
-// PORT STATUS
-// source: lib/lns_join/service.ml (+ .mli)
-// todos: 0    confidence: medium
-// note: first-class handler module → `Handler` struct over the generated
-//       synchronous `Dispatcher`; `failwith "unexpected …"` →
-//       `error.UnexpectedJoinServiceTransitionError` (INTERNAL_ERROR)
-
 // Port of `test/lns_join/service_test.ml`: the JoinService contract
 // through `tagline-lns-join` (spawned like dune's `%{exe:...}`), and the
 // handoff deadlines against an in-process dispatcher with a fixed clock.
@@ -1109,10 +1102,3 @@ test "lns_join service: handoff deadlines" {
     try check("unanswered submission expires at the correlation cutoff", (try calls.health()).pending_handoffs == 0);
     try calls.expectOutcome("NONE", unanswered, .ACCEPTED, .TIMEOUT, false);
 }
-
-// PORT STATUS
-// source: test/lns_join/service_test.ml
-// todos: 0    confidence: medium
-// note: Eio processes → fork/execve + waitpid; the executable path comes
-//       from the `lns_test_paths` build option (dune `%{exe:...}`); the
-//       blocking client call → `Sync`, which runs the loop until the reply

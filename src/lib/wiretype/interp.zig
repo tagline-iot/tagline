@@ -228,10 +228,3 @@ pub fn decode(arena: Allocator, schema: *const Schema, payload: []const u8) Allo
 pub fn encode(arena: Allocator, schema: *const Schema, value: Value) Allocator.Error!Result([]const u8, EncodeError) {
     return encode_.tree(arena, schema, value);
 }
-
-// PORT STATUS
-// source: lib/wiretype/interp.ml (+ .mli)
-// status: complete
-// divergences: results in a caller arena (byte leaves borrow the payload);
-//   the leaf is built before `emit` checks the cap only to share code —
-//   the cap is checked first, as in OCaml, so no leaf escapes.

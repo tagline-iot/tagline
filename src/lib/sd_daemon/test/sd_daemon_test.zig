@@ -131,7 +131,3 @@ test "sd daemon error strings" {
         try testing.expect((try std.fmt.bufPrint(&b, "{f}", .{e})).len > 0);
     }
 }
-
-// PORT STATUS
-// source: test/lorawan/sd_daemon_test.ml
-// status: complete
