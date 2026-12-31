@@ -7,7 +7,10 @@ const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
-const DataRate = @import("lorawan").gateway_core.DataRate;
+const GatewayCore = @import("lorawan").gateway_core;
+const DataRate = GatewayCore.DataRate;
+const Bs = @import("lorawan").basic_station;
+const Result = @import("compat").Result;
 const Clock = @import("async").Clock;
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const Station = @import("../station_server/service.zig");
@@ -46,15 +49,11 @@ pub const Link = struct {
         return @intFromFloat(self.wall_now() * 1000.0);
     }
 
-    pub fn reachesUdp(self: *const Link, gateway: Domain.Eui64) bool {
-        const bridge = self.bridge orelse return false;
-        return bridge.hasGatewayPath(self.nowNs(), gateway.bits);
-    }
-
     /// Whether the gateway is connected, over either protocol.
     pub fn reaches(self: *const Link, gateway: Domain.Eui64) bool {
         if (self.station) |station| if (station.sender(gateway.bits) != null) return true;
-        return self.reachesUdp(gateway);
+        const bridge = self.bridge orelse return false;
+        return bridge.hasGatewayPath(self.nowNs(), gateway.bits);
     }
 
     /// Look at the queue again in a second.
@@ -115,6 +114,11 @@ pub const Airtime = struct {
         self.held = null;
     }
 };
+
+/// A Class B or C downlink as the gateway's Basic Station takes it.
+pub fn stationMessage(arena: Allocator, sender: Station.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!Result(Bs.Dnmsg, GatewayCore.Station.Error) {
+    return GatewayCore.Station.toDnmsg(arena, .{ .fsk_bitrate = 50_000, .data_rates = sender.dataRates(), .dev_eui = dev_eui.bits, .diid = diid, .priority = 0 }, downlink);
+}
 
 /// Encodes a claimed downlink with the keys of its session. The bytes belong
 /// to `arena`; the keys are wiped before returning.

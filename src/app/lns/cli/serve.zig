@@ -399,6 +399,8 @@ const Serve = struct {
                 .clock = clock,
                 .wall_now = stationWallNow,
                 .utc_gps_offset_s = self.config.utc_gps_offset_s,
+                .on_transmit_ready = onGatewayTransmitReady,
+                .transmit_ready_context = self,
             };
             self.lns.?.attachStation(loaded.config, options) catch |err| {
                 logger.err("lns.station", "listener_failed", "could not start the Basic Station listener; is the port in use?", .{

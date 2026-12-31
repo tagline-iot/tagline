@@ -57,14 +57,25 @@ const Dispatch = struct {
 
     fn doneHandoff(self: *Dispatch, outcome: WriteOp.Outcome) void {
         outcome catch return self.enqueue(runMiss, doneFailed);
-        const bridge = self.link.bridge.?;
-        bridge.sendImmediateData(self.link.nowNs(), self.handoff_deadline_ms, power_dbm, self.downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id } }) catch |err| {
-            self.rejection = if (err == error.late) .too_late else .{ .unknown = "SEND_FAILED" };
+        self.send() catch |err| {
+            self.rejection = if (err == error.late or err == error.TooLate) .too_late else .{ .unknown = "SEND_FAILED" };
             return self.enqueue(runRejected, doneFailed);
         };
         self.airtime.keep();
         // The outcome of the attempt wakes the device again.
         self.end(.wait);
+    }
+
+    fn send(self: *Dispatch) !void {
+        if (self.link.station) |station| if (station.sender(self.gateway.bits)) |sender| {
+            const message = switch (try Shared.stationMessage(self.arena.allocator(), sender, self.candidate.dev_eui, self.attempt_id, self.downlink)) {
+                .ok => |value| value,
+                .err => return error.invalid,
+            };
+            return sender.send(.{ .handoff_deadline_mono_ms = self.handoff_deadline_ms, .expires_mono_ms = self.outcome_deadline_ms }, .{ .downlink = .{ .diid = self.attempt_id, .message = message } });
+        };
+        const bridge = self.link.bridge orelse return error.unavailable;
+        return bridge.sendImmediateData(self.link.nowNs(), self.handoff_deadline_ms, power_dbm, self.downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id } });
     }
 
     fn doneFailed(self: *Dispatch, outcome: WriteOp.Outcome) void {
@@ -112,7 +123,7 @@ pub fn start(link: *const Shared.Link, report: Shared.Report, cfg: ClassC.Config
     var free_at_us: ?i64 = null;
     var airtime: Shared.Airtime = .{ .schedule = link.schedule };
     const gateway = for (work.gateways) |gateway| {
-        if (!link.reachesUdp(gateway)) continue;
+        if (!link.reaches(gateway)) continue;
         if (airtime.reserve(gateway, plan.interval)) break gateway;
         const at = link.schedule.earliestFit(gateway, plan.interval.start, plan.interval.stop - plan.interval.start) orelse continue;
         free_at_us = @min(free_at_us orelse at, at);

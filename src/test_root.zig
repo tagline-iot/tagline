@@ -20,6 +20,7 @@ test {
     _ = @import("app/lns/store/test/schema_downlink_test.zig");
     _ = @import("app/lns/runtime/station_tx_outcome.zig");
     _ = @import("app/lns/runtime/station_outcome_schedule_test.zig");
+    _ = @import("app/lns/runtime/test/station_class_c_test.zig");
     _ = @import("app/lns/runtime/tx_schedule.zig");
     _ = @import("app/lns/runtime/downlink_dispatch.zig");
     _ = @import("app/lns/store/test/schema_payload_test.zig");

@@ -142,6 +142,7 @@ gpa: Allocator,
 config: Config,
 callbacks: Callbacks,
 on_transmit_ready: ?*const fn (*anyopaque, u64) void,
+transmit_ready_context: *anyopaque,
 queue: *core.RunQueue,
 clock: core.Clock,
 wall_now: *const fn () f64,
@@ -203,6 +204,8 @@ pub const Options = struct {
     wall_now: *const fn () f64,
     utc_gps_offset_s: i64 = 18,
     on_transmit_ready: ?*const fn (*anyopaque, u64) void = null,
+    /// For `on_transmit_ready`; null for the context of the callbacks.
+    transmit_ready_context: ?*anyopaque = null,
 };
 
 /// `create`: validates and binds. `loop` is null for a service that only
@@ -214,6 +217,7 @@ pub fn init(self: *Service, gpa: Allocator, loop: ?uv.Loop, config: Config, call
         .config = config,
         .callbacks = callbacks,
         .on_transmit_ready = options.on_transmit_ready,
+        .transmit_ready_context = options.transmit_ready_context orelse callbacks.context,
         .queue = options.queue,
         .clock = options.clock,
         .wall_now = options.wall_now,
@@ -1045,7 +1049,7 @@ pub const Connection = struct {
         self.installed = true;
         self.state = .active;
         const prior_open = if (previous) |old| !old.closing else false;
-        if (!prior_open) if (service.on_transmit_ready) |ready| ready(service.callbacks.context, self.router);
+        if (!prior_open) if (service.on_transmit_ready) |ready| ready(service.transmit_ready_context, self.router);
         if (previous) |old| {
             old.closing = true;
             old.finish(.replaced);
@@ -1439,7 +1443,7 @@ fn logDecodeError(phase: Policy.Phase, err: Bs.DecodeError) void {
 // raw-socket client (station_tls_fixture.zig); each waits at most five real seconds.
 const testing = std.testing;
 const GatewayCore = @import("lorawan").gateway_core;
-const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
+const DownlinkDispatch = @import("../runtime/downlink_dispatch.zig");
 const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const Domain = @import("../domain.zig");
 const Store = @import("../store.zig");
@@ -2074,7 +2078,7 @@ test "service Class B beacon configuration and downlink" {
         .data_rate = .{ .lora = .{ .spreading_factor = 9, .bandwidth_hz = 125_000 } },
         .timing = .{ .gps = 1_384_035_213_125_000 },
     };
-    const message = switch (try ClassBDispatch.stationMessage(testing.allocator, router_sender, .{ .bits = H.router }, 73, class_b_downlink)) {
+    const message = switch (try DownlinkDispatch.stationMessage(testing.allocator, router_sender, .{ .bits = H.router }, 73, class_b_downlink)) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };
@@ -2100,7 +2104,7 @@ test "service Class B beacon configuration and downlink" {
     StationTxOutcome.complete(.accepted, confirmed_attempt, .{ .bits = H.router }, .{ .context = &reservation_probe, .call = ReservationProbe.release });
     try testing.expectEqual(@as(usize, 0), reservation_probe.calls);
 
-    const failed_message = switch (try ClassBDispatch.stationMessage(testing.allocator, router_sender, .{ .bits = H.router }, 74, class_b_downlink)) {
+    const failed_message = switch (try DownlinkDispatch.stationMessage(testing.allocator, router_sender, .{ .bits = H.router }, 74, class_b_downlink)) {
         .ok => |m| m,
         .err => return error.TestUnexpectedResult,
     };

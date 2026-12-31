@@ -7,18 +7,11 @@ const Domain = @import("../domain.zig");
 const ClassB = @import("class_b.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const Shared = @import("downlink_dispatch.zig");
-const StationService = @import("../station_server/service.zig");
 const GatewayCore = @import("lorawan").gateway_core;
 const core = @import("async");
-const Bs = @import("lorawan").basic_station;
-const Result = @import("compat").Result;
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool);
 const WriteOp = Store.Service.Op(*Dispatch, void);
-
-pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!Result(Bs.Dnmsg, GatewayCore.Station.Error) {
-    return GatewayCore.Station.toDnmsg(arena, .{ .fsk_bitrate = 50_000, .data_rates = sender.dataRates(), .dev_eui = dev_eui.bits, .diid = diid, .priority = 0 }, downlink);
-}
 
 pub const Dispatch = struct {
     link: *const Shared.Link,
@@ -180,7 +173,7 @@ pub const Dispatch = struct {
         const slot = self.slot.?;
         const gateway = self.gateway.?;
         if (self.link.station) |station| if (station.sender(gateway.bits)) |sender| {
-            const message = switch (stationMessage(self.arena.allocator(), sender, self.candidate.dev_eui, self.attempt_id.?, downlink) catch return self.enqueueSendFailure()) {
+            const message = switch (Shared.stationMessage(self.arena.allocator(), sender, self.candidate.dev_eui, self.attempt_id.?, downlink) catch return self.enqueueSendFailure()) {
                 .ok => |value| value,
                 .err => return self.enqueueSendFailure(),
             };
