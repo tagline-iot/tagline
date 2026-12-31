@@ -28,13 +28,14 @@ const Dispatch = struct {
     arena: std.heap.ArenaAllocator,
     /// The one job in flight, assigned just before it is queued.
     write_op: WriteOp = undefined,
-    handoff_is_miss: bool = false,
+    /// Why the gateway did not get the frame.
+    rejection: Domain.Attempt.Rejection = .too_late,
     attempt_id: ?i64 = null,
     deadline_mono_ms: i64 = 0,
     plan: ClassC.Plan,
     downlink: ?GatewayCore.Downlink = null,
 
-    fn run(self: *Dispatch, db: *Store.T) anyerror!void {
+    fn runCommit(self: *Dispatch, db: *Store.T) anyerror!void {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
         const elapsed_ms = @divTrunc(now_ns -% self.now_ns, std.time.ns_per_ms);
         const expires_in_ms = self.expires_in_ms -| elapsed_ms;
@@ -64,36 +65,53 @@ const Dispatch = struct {
         self.downlink = .{ .gateway = self.gateway.bits, .phy_payload = encoded, .frequency_hz = ClassC.frequency_hz, .data_rate = ClassC.data_rate, .timing = .immediate };
     }
 
-    fn done(self: *Dispatch, outcome: WriteOp.Outcome) void {
+    /// Records the handoff before the frame is sent, so that a frame on the
+    /// air is never recorded as missed.
+    fn doneCommit(self: *Dispatch, outcome: WriteOp.Outcome) void {
         outcome catch return self.destroy();
-        const downlink = self.downlink orelse return self.destroy();
-        const attempt = self.attempt_id orelse return self.destroy();
-        const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
-        self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
-        self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = attempt } }) catch return self.enqueueMiss();
-        self.airtime.keep();
-        self.write_op = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
-        self.write_op.write(self.service, .deadline) catch self.destroy();
-    }
-
-    fn enqueueMiss(self: *Dispatch) void {
-        self.handoff_is_miss = true;
-        self.write_op = .{ .context = self, .operation = runMiss, .done = doneHandoff };
-        self.write_op.write(self.service, .deadline) catch self.destroy();
-    }
-
-    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!void {
-        const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
-        try Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms, @divTrunc(now_ns, std.time.ns_per_ms));
-    }
-
-    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!void {
-        _ = try Store.DownlinkTx.missImmediate(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
+        self.enqueue(runHandoff, doneHandoff);
     }
 
     fn doneHandoff(self: *Dispatch, outcome: WriteOp.Outcome) void {
-        outcome catch if (!self.handoff_is_miss) return self.enqueueMiss();
+        outcome catch return self.enqueue(runMiss, doneFinish);
+        const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
+        self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, 14, self.downlink.?, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } }) catch |err| {
+            self.rejection = if (err == error.late) .too_late else .{ .unknown = "SEND_FAILED" };
+            return self.enqueue(runRejected, doneFinish);
+        };
+        self.airtime.keep();
         self.destroy();
+    }
+
+    fn doneFinish(self: *Dispatch, outcome: WriteOp.Outcome) void {
+        // The expiry sweep ends an attempt that could not be ended here.
+        outcome catch |err| std.log.warn("Class C downlink bookkeeping failed: {s}", .{@errorName(err)});
+        self.destroy();
+    }
+
+    fn enqueue(self: *Dispatch, operation: *const fn (*Dispatch, *Store.T) anyerror!void, done: *const fn (*Dispatch, WriteOp.Outcome) void) void {
+        self.write_op = .{ .context = self, .operation = operation, .done = done };
+        self.write_op.write(self.service, .deadline) catch self.destroy();
+    }
+
+    fn wallMs(self: *Dispatch) i64 {
+        return @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
+    }
+
+    fn monoMs(self: *Dispatch) i64 {
+        return @intCast(@divTrunc(self.bridge.listener.clock.now(), std.time.ns_per_ms));
+    }
+
+    fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!void {
+        try Store.DownlinkTx.recordHandoff(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.wallMs(), self.monoMs());
+    }
+
+    fn runMiss(self: *Dispatch, db: *Store.T) anyerror!void {
+        _ = try Store.DownlinkTx.missImmediate(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.wallMs());
+    }
+
+    fn runRejected(self: *Dispatch, db: *Store.T) anyerror!void {
+        _ = try Store.DownlinkTx.recordOutcome(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.wallMs(), self.monoMs(), .{ .rejected = self.rejection });
     }
 
     fn destroy(self: *Dispatch) void {
@@ -123,7 +141,7 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
         return false;
     };
     dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .airtime = .{ .schedule = schedule }, .candidate = candidate, .claim = .{ .id = claim.id, .fport = claim.fport, .payload = payload, .ack_required = claim.ack_required }, .gateway = gateway, .now_ms = now_ms, .now_ns = now_ns, .expires_in_ms = expires_in_ms, .arena = arena, .deadline_mono_ms = deadline, .plan = plan };
-    dispatch.write_op = .{ .context = dispatch, .operation = Dispatch.run, .done = Dispatch.done };
+    dispatch.write_op = .{ .context = dispatch, .operation = Dispatch.runCommit, .done = Dispatch.doneCommit };
     if (!dispatch.airtime.reserve(gateway, plan.interval)) {
         dispatch.destroy();
         return false;
