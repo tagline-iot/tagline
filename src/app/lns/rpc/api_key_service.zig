@@ -141,14 +141,6 @@ pub const Service = struct {
     request_env: *Request.Env,
     services: *ServiceEnv,
     authenticator: *Authenticator,
-
-    pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator) Service {
-        return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator };
-    }
-
-    pub fn handler(self: *Service) Handler {
-        return .{ .service = self };
-    }
 };
 
 pub const Handler = struct {

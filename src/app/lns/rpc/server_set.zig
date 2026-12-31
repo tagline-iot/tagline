@@ -1,4 +1,4 @@
-//! Own several Thrift listeners serving one stable LNS processor.
+//! Own several Thrift listeners serving the services of one owner.
 //! Bind all configured sockets before accepting on any of them. Stop drains
 //! in-flight calls; listener handles close asynchronously and own themselves.
 
@@ -18,7 +18,7 @@ const Binding = struct {
 
     fn dispatch(ctx: *const anyopaque, call: *Thrift.Call) void {
         const self: *const Binding = @ptrCast(@alignCast(ctx));
-        self.set.processor.dispatch(call);
+        self.set.router.start(self.set.router.ctx, call);
     }
 
     fn onStopped(server: *Thrift.Server) void {
@@ -36,12 +36,11 @@ const Slot = struct {
 pub const ServerSet = struct {
     gpa: Allocator,
     slots: []Slot,
-    processor: @import("processor.zig").Processor(Thrift.Call),
+    router: Thrift.Dispatch,
     active_servers: usize = 0,
     stopping: bool = false,
 
-    /// Bind every configured endpoint while retaining the processor at this
-    /// stable address. The `ServiceOwner` and all of its dependencies must
+    /// Bind every configured endpoint. The `ServiceOwner` and all of its dependencies must
     /// remain alive and stationary until this set drains.
     pub fn init(
         self: *ServerSet,
@@ -57,7 +56,7 @@ pub const ServerSet = struct {
         self.* = .{
             .gpa = gpa,
             .slots = slots,
-            .processor = owner.processor(),
+            .router = owner.dispatch(),
         };
         for (configs, slots) |config, *slot| {
             slot.listener = RpcListener.listen(gpa, loop, config, backlog) catch |err| {

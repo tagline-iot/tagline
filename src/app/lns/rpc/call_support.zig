@@ -1,6 +1,7 @@
 //! The lifecycle every management RPC call shares: owning a copy of the
-//! arguments, authenticating, running one storage job, finishing the request once, replying, and freeing
-//! the call state when nothing can call back into it.
+//! arguments, authenticating, running one storage job, finishing the request
+//! once, replying, and freeing the call state when nothing can call back into
+//! it.
 //!
 //! A service's `CallState` keeps its own fields and steps, and aliases the
 //! functions it needs from `Lifecycle` (`const finishApi = Support.finishApi;`),

@@ -12,7 +12,6 @@ const TrafficRead = @import("traffic_read.zig");
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const ApiError = @import("api_error.zig").ApiError;
 const ApiErrors = @import("api_error.zig");
-const Authenticator = @import("authenticator.zig").Authenticator;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -124,15 +123,7 @@ pub const Service = struct {
     allocator: Allocator,
     request_env: *Request.Env,
     services: *ServiceEnv,
-    authenticator: *Authenticator,
     cursors: *Cursor,
-
-    pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator, cursors: *Cursor) Service {
-        return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator, .cursors = cursors };
-    }
-    pub fn handler(self: *Service) Handler {
-        return .{ .service = self };
-    }
 };
 
 pub const Handler = struct {

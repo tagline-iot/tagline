@@ -9,7 +9,6 @@ const Db = @import("../../../lib/db/lns_storage/db.zig");
 const DbQuery = @import("../../../lib/db/lns_storage/query.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
-const Authenticator = @import("authenticator.zig").Authenticator;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -128,16 +127,8 @@ pub const Service = struct {
     allocator: Allocator,
     request_env: *Request.Env,
     services: *ServiceEnv,
-    authenticator: *Authenticator,
     cursors: *Cursor,
     notifier: Notifier,
-
-    pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator, cursors: *Cursor, notifier: Notifier) Service {
-        return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator, .cursors = cursors, .notifier = notifier };
-    }
-    pub fn handler(self: *Service) Handler {
-        return .{ .service = self };
-    }
 };
 
 pub const Handler = struct {

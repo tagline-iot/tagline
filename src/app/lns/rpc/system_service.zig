@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Authenticator = @import("authenticator.zig").Authenticator;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -124,16 +123,7 @@ fn validVersion(version: []const u8) bool {
 pub const Service = struct {
     allocator: Allocator,
     request_env: *Request.Env,
-    authenticator: *Authenticator,
     config: *const Config,
-
-    pub fn init(allocator: Allocator, request_env: *Request.Env, authenticator: *Authenticator, config: *const Config) Service {
-        return .{ .allocator = allocator, .request_env = request_env, .authenticator = authenticator, .config = config };
-    }
-
-    pub fn handler(self: *Service) Handler {
-        return .{ .service = self };
-    }
 };
 
 pub const Handler = struct {

@@ -6,7 +6,6 @@ const domain = @import("../domain.zig");
 const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
-const Authenticator = @import("authenticator.zig").Authenticator;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -102,15 +101,7 @@ pub const Service = struct {
     allocator: Allocator,
     request_env: *Request.Env,
     services: *ServiceEnv,
-    authenticator: *Authenticator,
     join_client: *JoinClient.Client,
-
-    pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator, join_client: *JoinClient.Client) Service {
-        return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator, .join_client = join_client };
-    }
-    pub fn handler(self: *Service) Handler {
-        return .{ .service = self };
-    }
 };
 
 pub const Handler = struct {

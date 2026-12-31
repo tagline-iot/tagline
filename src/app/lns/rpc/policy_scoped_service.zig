@@ -9,7 +9,6 @@ const domain = @import("../domain.zig");
 const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
-const Authenticator = @import("authenticator.zig").Authenticator;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Scope = @import("scope.zig").Scope;
@@ -80,14 +79,6 @@ pub fn PolicyScoped(comptime spec: Spec) type {
             allocator: Allocator,
             request_env: *Request.Env,
             services: *ServiceEnv,
-            authenticator: *Authenticator,
-
-            pub fn init(allocator: Allocator, request_env: *Request.Env, services: *ServiceEnv, authenticator: *Authenticator) Service {
-                return .{ .allocator = allocator, .request_env = request_env, .services = services, .authenticator = authenticator };
-            }
-            pub fn handler(self: *Service) spec.Handler {
-                return .{ .service = self };
-            }
         };
 
         /// Reply to the generated `list` method; the other operations match.

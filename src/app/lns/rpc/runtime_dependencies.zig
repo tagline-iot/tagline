@@ -129,13 +129,13 @@ pub const Runtime = struct {
         return .{
             .allocator = self.gpa,
             .request_env = &self.request_env,
-            .service_env = &self.service_env,
+            .services = &self.service_env,
             .authenticator = &self.authenticator,
-            .system_config = system_config,
+            .config = system_config,
             .join_client = join_client,
-            .cursor = &self.cursor,
+            .cursors = &self.cursor,
             .notifier = notifier,
-            .event_pollers = &self.event_pollers,
+            .pollers = &self.event_pollers,
         };
     }
 

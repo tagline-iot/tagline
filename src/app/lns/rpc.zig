@@ -22,7 +22,6 @@ pub const EventService = @import("rpc/event_service.zig");
 pub const GatewayService = @import("rpc/gateway_service.zig");
 pub const UplinkService = @import("rpc/uplink_service.zig");
 pub const UserService = @import("rpc/user_service.zig");
-pub const Processor = @import("rpc/processor.zig");
 pub const Server = @import("rpc/server.zig");
 pub const Listener = @import("listeners/rpc_listener.zig");
 pub const ServiceOwner = @import("rpc/service_owner.zig");
@@ -115,20 +114,9 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(UserService.Service);
     std.testing.refAllDecls(UserService.Handler);
     std.testing.refAllDecls(Tenancy.UserService.AsyncDispatcher(UserService.Handler, @import("thrift_uv").Call));
-    std.testing.refAllDecls(Processor);
-    std.testing.refAllDecls(Processor.Services(@import("thrift_uv").Call));
-    std.testing.refAllDecls(Processor.Processor(@import("thrift_uv").Call));
     std.testing.refAllDecls(Server);
     std.testing.refAllDecls(Server.Limits);
     std.testing.refAllDecls(@import("thrift_uv").ConnectionSemaphore);
-    const RpcCall = @import("thrift_uv").Call;
-    const processor = Processor.Processor(RpcCall).noServices(@import("thrift").wire.default_limits);
-    if (false) {
-        processor.dispatch(@ptrFromInt(0));
-        _ = processor.asDispatch();
-        const services = Processor.Services(RpcCall).noServices().with("SystemService", undefined);
-        _ = services.withConfiguration(.{}).withDevices(null).withTrafficReads(null, null).withTraffic(null);
-    }
     std.testing.refAllDecls(EventService.Pollers);
     std.testing.refAllDecls(EventService.Service);
     std.testing.refAllDecls(EventService.Handler);
