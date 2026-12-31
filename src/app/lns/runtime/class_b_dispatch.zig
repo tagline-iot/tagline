@@ -188,7 +188,10 @@ const Dispatch = struct {
             self.airtime.keep();
             return self.destroy();
         };
-        if (self.bridge.sendData(now_ns, slot.handoff_ms, 16, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } })) |_| {
+        // The UDP protocol carries whole milliseconds, and slots start on a half.
+        var rounded = downlink;
+        rounded.timing.gps +%= ClassB.udpRoundingUs(downlink.timing.gps);
+        if (self.bridge.sendData(now_ns, slot.handoff_ms, 16, rounded, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = self.attempt_id.? } })) |_| {
             self.airtime.keep();
             return self.destroy();
         } else |_| {
