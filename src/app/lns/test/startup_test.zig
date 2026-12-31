@@ -8,6 +8,7 @@
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
+const Store = @import("../store.zig");
 const H = @import("startup_support.zig");
 const fs = @import("os").fs;
 
@@ -129,6 +130,19 @@ test "lns startup: lns serve logs each listener" {
 
     try testing.expectEqual(@as(?u8, 0), try server.stop());
     _ = try server.expectEvent(f.arena(), "lns", "stopping");
+
+    // Clients keep their cursors, so the next start must sign with this key.
+    var db = switch (Store.openDb(testing.allocator, try f.path("lns.db"))) {
+        .ok => |opened| opened,
+        .err => return error.OpenFailed,
+    };
+    defer db.close();
+    const NoKey = struct {
+        pub fn bytes(_: @This(), _: Allocator, _: usize) Allocator.Error![]const u8 {
+            return "";
+        }
+    };
+    try testing.expectEqual(@as(usize, 32), (try Store.cursorKey(&db, f.arena(), NoKey{})).len);
 }
 
 test "lns startup: lns serve logs listener_failed when the udp port is taken" {

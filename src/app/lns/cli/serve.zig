@@ -69,6 +69,14 @@ const GatewayTenant = struct { gateway: @import("../domain.zig").Eui64, tenant: 
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
 
+const SecureRandom = struct {
+    pub fn bytes(_: SecureRandom, arena: std.mem.Allocator, n: usize) std.mem.Allocator.Error![]const u8 {
+        const out = try arena.alloc(u8, n);
+        @import("os").randomBytes(out);
+        return out;
+    }
+};
+
 const Serve = struct {
     const StationOutcomeRequest = struct {
         serve: *Serve,
@@ -107,6 +115,7 @@ const Serve = struct {
     join_ready: bool = false,
     station_joins: ?JoinDispatch.Coordinator = null,
     dependencies: Rpc.RuntimeDependencies.Runtime = undefined,
+    cursor_key: [32]u8 = undefined,
     dependencies_ready: bool = false,
     system_config: ?Rpc.SystemService.Config = null,
     owner: Rpc.ServiceOwner.Owner = undefined,
@@ -215,7 +224,13 @@ const Serve = struct {
             .ok => |opened| opened,
             .err => return error.DatabaseOpen,
         };
-        db.close();
+        {
+            defer db.close();
+            var arena: std.heap.ArenaAllocator = .init(self.gpa);
+            defer arena.deinit();
+            const key = try Store.cursorKey(&db, arena.allocator(), SecureRandom{});
+            self.cursor_key = key[0..32].*;
+        }
         if (self.config.station) |station_config| {
             if (station_config.credentials) |path| try validateStationCredentials(self.gpa, path);
             var diagnostic: ?StationListener.Diagnostic = null;
@@ -281,7 +296,7 @@ const Serve = struct {
             },
             .in_process => logger.info("lns.join", "ready", "join service runs in-process; AppKeys are handled inside the LNS process", .{ .mode = "in_process" }),
         }
-        self.dependencies.init(self.gpa, self.loop, clock, self.lns.?.storeService(), observability.noop, .{}) catch return error.DependenciesInit;
+        self.dependencies.init(self.gpa, self.loop, clock, self.lns.?.storeService(), observability.noop, .{ .cursor_key = self.cursor_key }) catch return error.DependenciesInit;
         self.dependencies_ready = true;
         self.dependencies.bindJoinRuntime(&self.join_runtime);
 

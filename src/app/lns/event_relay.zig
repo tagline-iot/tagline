@@ -165,6 +165,14 @@ pub const Relay = struct {
         const batch = switch (response) {
             .ok => |value| value,
             .err => |err| {
+                if (tenant.cursor.len > 0 and refusesCursor(err)) {
+                    // The LNS no longer knows this position, and never will.
+                    logger.warn("lns_event_relay", "cursor_refused", "LNS refused the tenant's event position; relaying again from the oldest retained event", .{ .tenant_id = tenant.id });
+                    const start = self.allocator.dupe(u8, "") catch return;
+                    self.allocator.free(tenant.cursor);
+                    tenant.cursor = start;
+                    return;
+                }
                 logger.warn("lns_event_relay", "poll_rejected", "LNS tenant event relay poll was rejected", .{ .tenant_id = tenant.id, .error_name = @tagName(err) });
                 return;
             },
@@ -189,3 +197,17 @@ pub const Relay = struct {
         }
     }
 };
+
+const PollError = @FieldType(rpc.EventBatchResult, "err");
+
+fn refusesCursor(err: PollError) bool {
+    return err == .declared and err.declared == .invalid and
+        std.mem.eql(u8, err.declared.invalid.field, "after_cursor");
+}
+
+test "lns event relay: only a refused position restarts the relay" {
+    const testing = std.testing;
+    try testing.expect(refusesCursor(.{ .declared = .{ .invalid = .{ .field = "after_cursor", .reason = "malformed" } } }));
+    try testing.expect(!refusesCursor(.{ .declared = .{ .invalid = .{ .field = "max_events", .reason = "out_of_range" } } }));
+    try testing.expect(!refusesCursor(.{ .declared = .{ .overloaded = .{ .retry_after_ms = 100 } } }));
+}

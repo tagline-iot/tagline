@@ -26,6 +26,9 @@ const JoinRuntime = @import("../runtime/join_client_runtime.zig").Runtime;
 const System = @import("system.zig").System;
 
 pub const Config = struct {
+    /// Signs event and page cursors. It must stay the same across restarts:
+    /// clients keep their cursors.
+    cursor_key: [32]u8,
     derivation_parallelism: usize = 4,
     secret_hash_iterations: u32 = SecretHash.default_iterations,
     key_cache_capacity: usize = 1024,
@@ -55,7 +58,7 @@ pub const Runtime = struct {
     pub const InitError = Allocator.Error || error{InvalidArgument};
 
     /// Initialize worker-safe derivation, API-key authentication, request
-    /// context, secure cursor signing and bounded Event polling.
+    /// context, cursor signing and bounded Event polling.
     pub fn init(
         self: *Runtime,
         gpa: Allocator,
@@ -70,7 +73,7 @@ pub const Runtime = struct {
             .clock = clock,
             .store = store,
             .request_id = undefined,
-            .cursor_key = undefined,
+            .cursor_key = config.cursor_key,
             .derivation_pool = undefined,
             .authenticator = undefined,
             .service_env = undefined,
@@ -98,7 +101,6 @@ pub const Runtime = struct {
             config.auth_retry_after_ms,
         );
         errdefer self.authenticator.deinit();
-        os.randomBytes(&self.cursor_key);
         self.cursor = try TrafficCursor.init(&self.cursor_key);
         self.request_env = try Request.Env.init(
             gpa,
