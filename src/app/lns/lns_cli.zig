@@ -14,6 +14,7 @@ const lorawan = @import("lorawan_cli.zig").Command;
 const lns = @import("cli/command.zig");
 const lns_serve = @import("cli/serve.zig");
 const lns_init = @import("cli/init.zig");
+const CliConfig = @import("cli/config.zig");
 
 /// The `lns` application with its validated serve command.
 pub const lns_cmd: argv.Command = lns.cmd;
@@ -33,7 +34,7 @@ pub const Prepared = union(enum) {
     /// Help or a usage error was written: exit with this status.
     exit: u8,
     lorawan_serve: lorawan.ServeArgs,
-    lns_serve: @import("cli/config.zig").Config,
+    lns_serve: CliConfig.Config,
     lns_init: lns.InitArgs,
     lns,
 };

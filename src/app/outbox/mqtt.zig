@@ -177,7 +177,7 @@ test "MQTT publisher waits for CONNACK and PUBACK and maps a binary event" {
     var scripted = Scripted.init("\x20\x02\x00\x00\x40\x02\x00\x01");
     defer scripted.deinit();
     var publisher = Publisher{ .factory = scriptedFactory, .factory_context = &scripted };
-    var event = @import("transport.zig").testEvent();
+    var event = transport_mod.testEvent();
     defer event.deinit(std.testing.allocator);
     std.testing.allocator.free(event.destination);
     event.destination = try std.testing.allocator.dupe(u8, "devices/one");

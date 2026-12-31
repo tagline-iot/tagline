@@ -6,6 +6,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 pub const Db = @import("../../../lib/db/lns_storage.zig").Db;
+const GatewayCore = @import("lorawan").gateway_core;
 pub const Data = Db.Data;
 pub const domain = @import("../domain.zig");
 const TenantId = domain.TenantId;
@@ -212,7 +213,7 @@ pub fn markAck(db: *Db, arena: Allocator, tenant_id: []const u8, activation: Act
 }
 
 /// OCaml `data_rate`: "SF<sf>BW<kHz>" or the FSK bit rate.
-pub fn dataRateText(arena: Allocator, rate: @import("lorawan").gateway_core.DataRate) Allocator.Error![]const u8 {
+pub fn dataRateText(arena: Allocator, rate: GatewayCore.DataRate) Allocator.Error![]const u8 {
     return switch (rate) {
         .lora => |l| std.fmt.allocPrint(arena, "SF{d}BW{d}", .{ l.spreading_factor, @divTrunc(l.bandwidth_hz, 1000) }),
         .fsk => |f| decimal(arena, f.bitrate),

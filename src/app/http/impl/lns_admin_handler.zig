@@ -3,6 +3,7 @@ const std = @import("std");
 const context_mod = @import("../../../lib/http/context.zig");
 const client_mod = @import("../../lns_rpc_client.zig");
 const rpc = @import("../../lns/rpc.zig");
+const response_mod = @import("../../../lib/http/response.zig");
 
 const Pending = struct {
     allocator: std.mem.Allocator,
@@ -230,7 +231,7 @@ fn complete(pending: *Pending, result: anytype) void {
     deferred.finish();
 }
 
-fn setFallback(response: *@import("../../../lib/http/response.zig").Response) void {
+fn setFallback(response: *response_mod.Response) void {
     response.status = .internal_server_error;
 }
 

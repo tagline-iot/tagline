@@ -436,8 +436,8 @@ pub fn encodeDownlink(commands: []const Downlink, out: []u8) []u8 {
 
 // Port of test/lorawan_codec/mac_command_test.ml.
 const M = @import("../codec.zig").MacCommand;
-const DownResult = @import("compat").Result(M.CommandList(M.Downlink), M.Error);
-const UpResult = @import("compat").Result(M.Decoded(M.Uplink), M.TooLarge);
+const DownResult = Result(M.CommandList(M.Downlink), M.Error);
+const UpResult = Result(M.Decoded(M.Uplink), M.TooLarge);
 
 fn Vector(comptime T: type) type {
     return struct { label: []const u8, bytes: []const u8, command: T };

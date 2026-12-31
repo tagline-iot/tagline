@@ -2,6 +2,7 @@
 //! Execution).
 
 const std = @import("std");
+const Db = @import("../../lib/db.zig").Db;
 
 const fn_support = @import("../functions/test/support.zig");
 const service_mod = @import("../functions/service.zig");
@@ -163,7 +164,7 @@ test "a failing task fails the run with its error code; starts are checked and i
 
 /// A second connection to the tenant's database. The relay thread writes
 /// the outbox on its own connection; `dbstore.create` waits for its lock.
-fn tenantDb(fixture: *Fixture) !*@import("../../lib/db.zig").Db {
+fn tenantDb(fixture: *Fixture) !*Db {
     const path = try std.fs.path.join(testing.allocator, &.{ fixture.tenant_directory, "acme.db" });
     defer testing.allocator.free(path);
     return dbstore.create(testing.allocator, path);

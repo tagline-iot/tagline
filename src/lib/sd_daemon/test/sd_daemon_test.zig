@@ -3,6 +3,7 @@
 const std = @import("std");
 const testing = std.testing;
 const D = @import("../../sd_daemon.zig");
+const Result = @import("compat").Result;
 
 const Opts = struct {
     pid: i64 = 42,
@@ -13,7 +14,7 @@ const Opts = struct {
 
 var buf: [D.max_listen_fds]D.ListenFd = undefined;
 
-fn fds(o: Opts) @import("compat").Result([]D.ListenFd, D.Error) {
+fn fds(o: Opts) Result([]D.ListenFd, D.Error) {
     return D.listenFds(.{ .pid = o.pid, .listen_pid = o.listen_pid, .listen_fds = o.listen_fds, .listen_fdnames = o.listen_fdnames }, &buf);
 }
 

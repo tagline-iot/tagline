@@ -6,6 +6,9 @@ const std = @import("std");
 const fn_support = @import("../functions/test/support.zig");
 const service_mod = @import("../functions/service.zig");
 const source_mod = @import("source.zig");
+const runner = @import("runner.zig");
+const time = @import("../../lib/time.zig");
+const cron_source = @import("cron_source.zig");
 
 const testing = std.testing;
 const Fixture = fn_support.Fixture;
@@ -148,7 +151,7 @@ const spec =
     \\{"function":"ingest","source":{"type":"mqtt","url":"mqtt://broker.test","topics":["sensors/#"]},"batch":{"max_messages":3,"max_wait_ms":20}}
 ;
 
-const fast = @import("runner.zig").Options{ .poll_ms = 5, .backoff_base_ms = 5, .backoff_max_ms = 20, .pending_check_ms = 5 };
+const fast = runner.Options{ .poll_ms = 5, .backoff_base_ms = 5, .backoff_max_ms = 20, .pending_check_ms = 5 };
 
 const KvEquals = struct {
     fixture: *Fixture,
@@ -303,17 +306,17 @@ const FastClock = struct {
     const start_fake: i64 = 1_800_000_000_000;
 
     fn now() i64 {
-        return start_fake + (@import("../../lib/time.zig").milliTimestamp() - start_real) * 1000;
+        return start_fake + (time.milliTimestamp() - start_real) * 1000;
     }
 
     fn create(_: ?*anyopaque, allocator: std.mem.Allocator, target: source_mod.Target) anyerror!source_mod.Source {
-        const cron = try @import("cron_source.zig").CronSource.create(allocator, target.spec.source.cron, now);
+        const cron = try cron_source.CronSource.create(allocator, target.spec.source.cron, now);
         return cron.source();
     }
 };
 
 test "cron workers run their function on schedule" {
-    FastClock.start_real = @import("../../lib/time.zig").milliTimestamp();
+    FastClock.start_real = time.milliTimestamp();
     var fixture: Fixture = undefined;
     try fixture.initWith(.{ .worker_sources = .{ .create = FastClock.create }, .worker_options = fast });
     defer fixture.deinit();

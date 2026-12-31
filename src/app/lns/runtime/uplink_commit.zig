@@ -8,6 +8,7 @@ const Domain = @import("../domain.zig");
 const Auth = @import("uplink_auth.zig");
 const Frame = @import("data_frame.zig").Frame;
 const Crypto = @import("lorawan").crypto;
+const GatewayCore = @import("lorawan").gateway_core;
 
 pub const Rejection = union(enum) {
     counter: enum { replay, retransmission, conflict, gap_too_large, exhausted, mismatch },
@@ -77,7 +78,7 @@ pub fn accept(
         break :blk .{ .confirmed = .{ .expires_at_ms = expiry } };
     } else .unconfirmed;
 
-    const receptions = try arena.alloc(@import("lorawan").gateway_core.Uplink, 1 + authenticated.other_receptions.len);
+    const receptions = try arena.alloc(GatewayCore.Uplink, 1 + authenticated.other_receptions.len);
     receptions[0] = authenticated.best.uplink;
     for (authenticated.other_receptions, 1..) |reception, index| receptions[index] = reception.uplink;
 

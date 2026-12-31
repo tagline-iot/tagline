@@ -6,6 +6,7 @@ const uv = @import("uv");
 const rpc = @import("../lns_rpc_client.zig");
 const FunctionService = @import("../functions/service.zig").Service;
 const logger = @import("../../lib/logger.zig");
+const Common = @import("../lns/rpc/common.zig").Common;
 
 const TenantCursor = struct {
     id: []u8,
@@ -83,7 +84,7 @@ pub const Relay = struct {
             self.discovering = false;
             return;
         };
-        const page: @import("../lns/rpc/common.zig").Common.PageRequest = .{ .limit = 100, .cursor = cursor };
+        const page: Common.PageRequest = .{ .limit = 100, .cursor = cursor };
         self.connection.listTenants(request.arena.allocator(), self.api_key, "lns-event-relay", page, request, onTenants) catch {
             request.destroy();
             self.discovering = false;

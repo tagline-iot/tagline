@@ -12,6 +12,7 @@
 //!     POST   /api/workflows/:tenant/:name/runs/:runId/cancel cancel a running run
 
 const std = @import("std");
+const services_mod = @import("../../../lib/http/services.zig");
 
 const context_mod = @import("../../../lib/http/context.zig");
 const support = @import("../functions_support.zig");
@@ -317,7 +318,7 @@ test "workflows: put, get, list, versions and delete with their errors" {
     defer fixture.deinit();
     _ = try fixture.service.deploy("acme", "check", "{}", "export function handler(e) { return e; }");
 
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const request_mod = @import("../../../lib/http/request.zig");
     const one = "{\"start\":\"a\",\"states\":{\"a\":{\"type\":\"task\",\"function\":\"check\",\"end\":true}}}";
@@ -380,11 +381,11 @@ test "runs: start, idempotent start, list and read over HTTP" {
     _ = try fixture.service.putWorkflow("acme", "other", "{\"start\":\"s\",\"states\":{\"s\":{\"type\":\"succeed\"}}}", &diagnostic);
     _ = try fixture.service.putWorkflow("acme", "pause", "{\"start\":\"w\",\"states\":{\"w\":{\"type\":\"wait\",\"seconds\":60,\"end\":true}}}", &diagnostic);
 
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const request_mod = @import("../../../lib/http/request.zig");
     const Call = struct {
-        fn run(svc: @import("../../../lib/http/services.zig").Services, handler: *const fn (*Context) anyerror!void, name: []const u8, run_id: []const u8, target: []const u8, body: []const u8, status: response_mod.Status, contains: []const u8) !void {
+        fn run(svc: services_mod.Services, handler: *const fn (*Context) anyerror!void, name: []const u8, run_id: []const u8, target: []const u8, body: []const u8, status: response_mod.Status, contains: []const u8) !void {
             var ctx = Context.init(testing.allocator, svc, request_mod.Request.init(.GET, target, "/x", body, &.{}));
             defer ctx.deinit();
             const route_params = [_]context_mod.RouteParam{ .{ .name = "tenant", .value = "acme" }, .{ .name = "name", .value = name }, .{ .name = "runId", .value = run_id } };

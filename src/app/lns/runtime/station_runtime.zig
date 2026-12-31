@@ -9,6 +9,8 @@ const IngressMod = @import("uplink_ingress.zig");
 const StationIngress = @import("station_ingress.zig");
 const Admission = @import("station_admission.zig");
 const StoreAdmission = @import("../station_admission.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const Bs = @import("lorawan").basic_station;
 
 pub const Config = struct {
     max_pending_uplinks: usize,
@@ -108,7 +110,7 @@ pub const Runtime = struct {
 
     /// UDP and Station share the deduplication timer. Every observation must
     /// keep the timer armed even when no further packets arrive.
-    pub fn ingest(self: *Runtime, uplink: @import("lorawan").gateway_core.Uplink, received_mono_ns: i64) IngressMod.Ingested {
+    pub fn ingest(self: *Runtime, uplink: GatewayCore.Uplink, received_mono_ns: i64) IngressMod.Ingested {
         const result = self.ingress.ingest(uplink, received_mono_ns, self.adapter.completion);
         self.armTimer();
         return result;
@@ -165,7 +167,7 @@ pub const Runtime = struct {
         self.armTimer();
     }
 
-    fn onMessage(context: *anyopaque, router: u64, message: @import("lorawan").basic_station.Incoming) void {
+    fn onMessage(context: *anyopaque, router: u64, message: Bs.Incoming) void {
         const self = fromContext(context);
         self.forwarded.on_message(self.forwarded.message_context orelse self.forwarded.context, router, message);
     }

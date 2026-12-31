@@ -1,4 +1,5 @@
 const std = @import("std");
+const request_mod = @import("../../lib/http/request.zig");
 
 const context_mod = @import("../../lib/http/context.zig");
 const repository_mod = @import("../repository/repository.zig");
@@ -640,7 +641,7 @@ test "IHandler rejects invalid paging and sorting query params" {
 
 fn testContext(
     allocator: std.mem.Allocator,
-    method: @import("../../lib/http/request.zig").Method,
+    method: request_mod.Method,
     path: []const u8,
     body: []const u8,
     id_param: ?[]const u8,
@@ -648,7 +649,7 @@ fn testContext(
     var ctx = context_mod.Context.init(
         allocator,
         undefined,
-        @import("../../lib/http/request.zig").Request.init(method, path, path, body, &.{}),
+        request_mod.Request.init(method, path, path, body, &.{}),
     );
     if (id_param) |id| {
         ctx.params.append(allocator, .{ .name = "id", .value = id }) catch unreachable;

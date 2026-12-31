@@ -3088,7 +3088,7 @@ test "link actions: the relay runs a delete's nullify and cascade work in batche
     _ = try documents.write(store, .{ .delete = .{ .collection = "posts", .id = "p1" } }, .{});
     fixture.service.documentsChanged("acme");
     const Gone = struct {
-        store: *@import("../../lib/db/kv.zig").Store,
+        store: *kv.Store,
         fn has(self: *@This(), collection: []const u8, id: []const u8) bool {
             var document = (documents.get(self.store, testing.allocator, collection, id, .{}) catch return true) orelse return false;
             document.deinit();
@@ -3141,7 +3141,7 @@ test "link actions: a function's delete queues the work; it runs from the outbox
     );
     _ = try fixture.service.enqueue("acme", "remove", "http", "{\"id\":\"u1\"}", null);
     const Gone = struct {
-        store: *@import("../../lib/db/kv.zig").Store,
+        store: *kv.Store,
         fn done(self: *@This()) bool {
             var document = (documents.get(self.store, testing.allocator, "sessions", "s1", .{}) catch return false) orelse return true;
             document.deinit();
@@ -3177,7 +3177,7 @@ test "link actions: a dead batch is listed and, queued again, runs" {
     try testing.expectEqualStrings("on-delete:1", dead[0].event_id);
     try testing.expectEqual(@as(usize, 1), try fixture.service.requeueLinkActions("acme", null));
     const Gone = struct {
-        store: *@import("../../lib/db/kv.zig").Store,
+        store: *kv.Store,
         fn done(self: *@This()) bool {
             var document = (documents.get(self.store, testing.allocator, "comments", "c1", .{}) catch return false) orelse return true;
             document.deinit();

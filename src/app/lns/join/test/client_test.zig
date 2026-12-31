@@ -17,6 +17,7 @@ const Result = @import("compat").Result;
 const domain = @import("../../domain.zig");
 const join = @import("../../join.zig");
 const JC = @import("../../join_client.zig");
+const positive_int64 = @import("../../domain/positive_int64.zig");
 const C = join.Commissioning;
 const Join = join.Join;
 const support = @import("support.zig");
@@ -231,7 +232,7 @@ fn scenarios(api: Api, db: *Db, credential_ref: []const u8) !Pair {
     const accepted = try ok("same nonce succeeds on first authenticated free join", try api.submit(first));
     try check("first join allocated first address", !accepted.replayed and std.mem.eql(u8, accepted.dev_addr, "00000001"));
     const activation = try domain.ActivationId.ofString(accepted.activation_id);
-    var buf: [@import("../../domain/positive_int64.zig").max_text_length]u8 = undefined;
+    var buf: [positive_int64.max_text_length]u8 = undefined;
     try check("activation ID is canonical", std.mem.eql(u8, activation.toString(&buf), accepted.activation_id));
     const page = try ok("list pending handoffs", try api.pending("pending", .{ .limit = 1, .cursor = null }));
     if (page.handoffs.len != 1) return error.ExpectedOnePendingHandoff;

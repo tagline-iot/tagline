@@ -9,6 +9,7 @@ const CliConfig = @import("../cli/config.zig");
 const Join = @import("../join.zig");
 const JoinClient = @import("../join_client.zig").Client;
 const Db = @import("../../../lib/db/lns_storage.zig").Db;
+const uv = @import("uv");
 
 pub const Runtime = struct {
     gpa: Allocator,
@@ -29,7 +30,7 @@ pub const Runtime = struct {
     pub fn init(
         self: *Runtime,
         gpa: Allocator,
-        loop: @import("uv").Loop,
+        loop: uv.Loop,
         clock: AsyncCore.Clock,
         config: CliConfig.Join,
         timeout_seconds: f64,

@@ -58,7 +58,7 @@ test "mock transport passes retryable and permanent results through" {
     defer retry.deinit();
     var permanent = Mock.init(std.testing.allocator, .permanent);
     defer permanent.deinit();
-    var event = @import("transport.zig").testEvent();
+    var event = transport_mod.testEvent();
     defer event.deinit(std.testing.allocator);
     try std.testing.expectEqual(.retryable, retry.transport().publish(event));
     try std.testing.expectEqual(.permanent, permanent.transport().publish(event));

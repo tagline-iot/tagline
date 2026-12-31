@@ -2156,7 +2156,7 @@ test "service Class C immediate downlink and confirmation" {
     try client.closeNormally();
 }
 
-fn expectUplink(actual: @import("lorawan").gateway_core.Uplink, data_rate: @import("lorawan").gateway_core.DataRate, payload: []const u8) !void {
+fn expectUplink(actual: GatewayCore.Uplink, data_rate: GatewayCore.DataRate, payload: []const u8) !void {
     try testing.expectEqual(H.router, actual.gateway);
     try testing.expectEqualSlices(u8, payload, actual.phy_payload);
     try testing.expectEqual(@as(i64, 868_100_000), actual.frequency_hz);

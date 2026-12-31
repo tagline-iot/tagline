@@ -9,6 +9,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const lns_storage = @import("../../../lib/db/lns_storage.zig");
+const parse = @import("compat").parse;
 const Db = lns_storage.Db;
 const Data = Db.Data;
 const query = lns_storage.Query;
@@ -1074,7 +1075,7 @@ fn listBody(db: *Db, arena: Allocator, boot_id: []const u8, now_monotonic_ms: i6
         if (count != 4) return invalid_cursor;
         const position = try std.mem.concat(arena, u8, &.{ parts[0], ":", parts[1], ":", parts[2] });
         if (!crypto.ctEqual(parts[3], try sign(arena, &key, boot_id, position))) return invalid_cursor;
-        const deadline = @import("compat").parse.int64OfString(parts[0]) orelse return invalid_cursor;
+        const deadline = parse.int64OfString(parts[0]) orelse return invalid_cursor;
         break :blk .{ .deadline = deadline, .id = parts[1], .tenant_id = parts[2] };
     } else .{ .deadline = 0, .id = "", .tenant_id = "" };
     const rows = try query.collect(PendingHandoff, arena, db,
@@ -1126,19 +1127,19 @@ const Ops = struct {
     arena: Allocator,
     db: *Db,
 
-    fn prepare(self: Ops, request_id: []const u8) @import("compat").Result(Credential, Error) {
+    fn prepare(self: Ops, request_id: []const u8) Result(Credential, Error) {
         return prepareCredential(self.db, self.arena, request_id, sample_tenant_id, sample_dev_eui, sample_join_eui, &sample_app_key);
     }
 
-    fn activate(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("compat").Result(Credential, Error) {
+    fn activate(self: Ops, request_id: []const u8, credential_ref: []const u8) Result(Credential, Error) {
         return activateCredential(self.db, self.arena, request_id, sample_tenant_id, sample_dev_eui, credential_ref);
     }
 
-    fn delete(self: Ops, request_id: []const u8, credential_ref: []const u8) @import("compat").Result(void, Error) {
+    fn delete(self: Ops, request_id: []const u8, credential_ref: []const u8) Result(void, Error) {
         return deleteCredential(self.db, self.arena, false, request_id, sample_tenant_id, sample_dev_eui, credential_ref);
     }
 
-    fn requireActive(self: Ops, credential_ref: []const u8) @import("compat").Result(void, Error) {
+    fn requireActive(self: Ops, credential_ref: []const u8) Result(void, Error) {
         return requireActiveFn(self.db, self.arena, sample_tenant_id, sample_dev_eui, sample_join_eui, credential_ref);
     }
 };

@@ -64,8 +64,8 @@ pub fn verifyDownlink(nwk_s_key: *const Key, dev_addr: u32, fcnt: u32, mic: []co
 const crypto = @import("../crypto.zig");
 const hex = @import("test/hex.zig").hex;
 const Mic = crypto.Mic;
-const Compute = fn (*const Key, u32, u32, []const u8) @import("compat").Result([4]u8, Mic.Error);
-const Verify = fn (*const Key, u32, u32, []const u8, []const u8) @import("compat").Result(void, Mic.Error);
+const Compute = fn (*const Key, u32, u32, []const u8) Result([4]u8, Mic.Error);
+const Verify = fn (*const Key, u32, u32, []const u8, []const u8) Result(void, Mic.Error);
 
 fn keyOfHex(comptime text: []const u8) Key {
     return Key.ofString(&hex(text)).ok;
@@ -93,7 +93,7 @@ fn flipBit(comptime n: usize, bytes: [n]u8, bit: usize) [n]u8 {
     return modified;
 }
 
-fn expectMismatch(result: @import("compat").Result(void, Mic.Error)) !void {
+fn expectMismatch(result: Result(void, Mic.Error)) !void {
     try std.testing.expect(result == .err and result.err == .mic_mismatch);
 }
 

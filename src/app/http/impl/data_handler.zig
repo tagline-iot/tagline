@@ -32,6 +32,8 @@
 const std = @import("std");
 const os = @import("os");
 const functions = @import("functions");
+const services_mod = @import("../../../lib/http/services.zig");
+const request_mod = @import("../../../lib/http/request.zig");
 
 const context_mod = @import("../../../lib/http/context.zig");
 const support = @import("../functions_support.zig");
@@ -427,7 +429,7 @@ test "batch-get reads documents by id in order, null for a missing one" {
     _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{\"name\":\"ann\"}" } }, .{});
     _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u2", .data = "{\"name\":\"bob\"}" } }, .{});
 
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const Request = @import("../../../lib/http/request.zig").Request;
     const Case = struct { tenant: []const u8, body: []const u8, status: response_mod.Status, contains: []const u8 };
@@ -478,7 +480,7 @@ test "include: get, query and batch-get answer the referenced documents beside t
     _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{\"name\":\"ann\"}" } }, .{});
     _ = try documents.write(store, .{ .create = .{ .collection = "posts", .id = "p1", .data = "{\"authorId\":\"u1\"}" } }, .{});
 
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const Request = @import("../../../lib/http/request.zig").Request;
     const params = [_]context_mod.RouteParam{ .{ .name = "tenant", .value = "acme" }, .{ .name = "collection", .value = "posts" }, .{ .name = "id", .value = "p1" } };
@@ -518,10 +520,10 @@ test "links: declared over HTTP, a restricted delete is 409 naming the referring
     _ = try documents.write(store, .{ .create = .{ .collection = "users", .id = "u1", .data = "{}" } }, .{});
     _ = try documents.write(store, .{ .create = .{ .collection = "posts", .id = "p1", .data = "{\"authorId\":\"u1\"}" } }, .{});
 
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const Request = @import("../../../lib/http/request.zig").Request;
-    const Case = struct { handler: *const fn (*Context) anyerror!void, method: @import("../../../lib/http/request.zig").Method = .GET, collection: []const u8, field_or_id: []const u8, target: []const u8 = "/x", body: []const u8 = "", status: response_mod.Status, contains: []const u8 };
+    const Case = struct { handler: *const fn (*Context) anyerror!void, method: request_mod.Method = .GET, collection: []const u8, field_or_id: []const u8, target: []const u8 = "/x", body: []const u8 = "", status: response_mod.Status, contains: []const u8 };
     const cases = [_]Case{
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "authorId", .body = "{\"target\":\"users\",\"onDelete\":\"restrict\"}", .status = .ok, .contains = "\"onDelete\":\"restrict\"" },
         .{ .handler = ensureLink, .collection = "posts", .field_or_id = "x", .body = "{\"target\":\"users\",\"onDelete\":\"setDefault\"}", .status = .bad_request, .contains = "invalid_body" },
@@ -570,7 +572,7 @@ test "link actions over HTTP: dead batches listed, queued again by id or all" {
             "('acme', 'on-delete:1', 'links:on-delete', 'on-delete', 'posts/p1', CAST('{\"collection\":\"posts\",\"id\":\"p1\",\"seq\":1,\"part\":2}' AS BLOB), 5, 'dead', 0, 0, 'database is locked')," ++
             "('acme', 'on-delete:2', 'links:on-delete', 'on-delete', 'posts/p2', CAST('not json' AS BLOB), 1, 'dead', 0, 1, NULL);");
     }
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const Request = @import("../../../lib/http/request.zig").Request;
     const Case = struct { handler: *const fn (*Context) anyerror!void, body: []const u8 = "", status: response_mod.Status, contains: []const u8 };

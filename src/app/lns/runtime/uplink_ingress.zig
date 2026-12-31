@@ -6,6 +6,8 @@ const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Pipeline = @import("uplink_pipeline.zig");
 const ClassC = @import("class_c.zig");
+const GatewayCore = @import("lorawan").gateway_core;
+const Codec = @import("lorawan").codec;
 
 pub const Metadata = struct {
     correlation_id: Domain.CorrelationId,
@@ -190,7 +192,7 @@ pub const Ingress = struct {
 
     /// Add one validated radio observation, first emitting windows already
     /// due at its monotonic receive time.
-    pub fn ingest(self: *Ingress, uplink: @import("lorawan").gateway_core.Uplink, received_mono_ns: i64, completion: Completion) Ingested {
+    pub fn ingest(self: *Ingress, uplink: GatewayCore.Uplink, received_mono_ns: i64, completion: Completion) Ingested {
         const payload = self.gpa.dupe(u8, uplink.phy_payload) catch return .dropped_allocation_failure;
         return self.ingestOwned(uplink, payload, received_mono_ns, completion);
     }
@@ -200,7 +202,7 @@ pub const Ingress = struct {
     /// by an aggregate regardless of the result.
     pub fn ingestOwned(
         self: *Ingress,
-        uplink: @import("lorawan").gateway_core.Uplink,
+        uplink: GatewayCore.Uplink,
         owned_payload: []u8,
         received_mono_ns: i64,
         completion: Completion,
@@ -262,7 +264,7 @@ pub const Ingress = struct {
             completion.call(completion.context, .{ .worker_failed = err });
             return;
         };
-        const phy = @import("lorawan").codec.PhyPayload.decode(null, logical.phy_payload);
+        const phy = Codec.PhyPayload.decode(null, logical.phy_payload);
         if (phy == .ok and phy.ok.payload == .join_request) {
             completion.call(completion.context, .{ .join_requested = .{ .logical = logical, .correlation_id = metadata.correlation_id } });
             return;

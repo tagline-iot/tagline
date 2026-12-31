@@ -20,6 +20,7 @@
 //! admin credentials.
 
 const std = @import("std");
+const services_mod = @import("../../../lib/http/services.zig");
 
 const context_mod = @import("../../../lib/http/context.zig");
 const support = @import("../functions_support.zig");
@@ -282,7 +283,7 @@ test "a deployed version is returned with its manifest and source" {
     _ = try fixture.service.deploy("acme", "pay", "{\"debug\":{\"capture_events\":true}}", "export const handler = () => 1;");
     _ = try fixture.service.deploy("acme", "pay", "{}", "export const handler = () => 2;");
 
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const Request = @import("../../../lib/http/request.zig").Request;
     var ctx = Context.init(testing.allocator, services, Request.init(.GET, "/", "/", "", &.{}));
@@ -306,7 +307,7 @@ test "a function of several files: deployed with its modules, run, and returned 
     var fixture: fn_support.Fixture = undefined;
     try fixture.initWith(.{});
     defer fixture.deinit();
-    var services: @import("../../../lib/http/services.zig").Services = undefined;
+    var services: services_mod.Services = undefined;
     services.functions = fixture.service;
     const Request = @import("../../../lib/http/request.zig").Request;
 

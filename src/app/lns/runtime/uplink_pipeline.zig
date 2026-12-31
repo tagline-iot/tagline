@@ -5,6 +5,8 @@ const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Auth = @import("uplink_auth.zig");
 const Commit = @import("uplink_commit.zig");
+const DataFrame = @import("data_frame.zig");
+const ClassB = @import("class_b.zig");
 
 pub const Outcome = union(enum) {
     authentication_rejected: Auth.Rejection,
@@ -14,11 +16,11 @@ pub const Outcome = union(enum) {
 
 pub const Accepted = struct {
     persisted: Store.UplinkTx.Accepted,
-    decrypted: @import("data_frame.zig").Frame.Decrypted,
+    decrypted: DataFrame.Frame.Decrypted,
     candidate: Domain.Resolution.Candidate,
     best_reception: Domain.Dedup.Reception,
     receptions: []const Domain.Dedup.Reception,
-    gps_anchor: ?@import("class_b.zig").Anchor,
+    gps_anchor: ?ClassB.Anchor,
     profile_class: Domain.ClassC.ProfileClass,
 };
 
@@ -67,7 +69,7 @@ pub fn process(
     };
 }
 
-fn findGpsAnchor(best: Domain.Dedup.Reception, others: []const Domain.Dedup.Reception) ?@import("class_b.zig").Anchor {
+fn findGpsAnchor(best: Domain.Dedup.Reception, others: []const Domain.Dedup.Reception) ?ClassB.Anchor {
     if (best.uplink.gps_time_us) |gps_us| if (Domain.ClassB.GpsTime.ofUs(gps_us)) |gps| return .{ .gps_us = gps, .mono_ns = best.received_mono_ns };
     for (others) |reception| if (reception.uplink.gps_time_us) |gps_us| if (Domain.ClassB.GpsTime.ofUs(gps_us)) |gps| return .{ .gps_us = gps, .mono_ns = reception.received_mono_ns };
     return null;

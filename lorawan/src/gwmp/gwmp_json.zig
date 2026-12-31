@@ -701,7 +701,7 @@ const Arena = struct {
     }
 };
 
-fn okOf(comptime T: type, r: @import("compat").Result(T, Error)) !T {
+fn okOf(comptime T: type, r: Result(T, Error)) !T {
     return switch (r) {
         .ok => |v| v,
         .err => |e| {

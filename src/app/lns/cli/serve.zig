@@ -31,6 +31,11 @@ const GwmpSession = @import("lorawan").udp_session;
 const MetricsListener = @import("../listeners/metrics_listener.zig").Listener;
 const StationCredentials = @import("../station_credentials.zig");
 const BasicStation = @import("lorawan").basic_station;
+const GatewayCore = @import("lorawan").gateway_core;
+const GatewayBridge = @import("../gateway_bridge.zig");
+const UplinkIngress = @import("../runtime/uplink_ingress.zig");
+const Timestamp = @import("../rpc/timestamp.zig");
+const wire = @import("thrift").wire;
 
 fn validateStationCredentials(gpa: Allocator, path: []const u8) anyerror!void {
     const contents = switch (try StationCredentials.readFile(gpa, path, true, StationCredentials.max_bytes)) {
@@ -64,14 +69,14 @@ fn validateStationCredentials(gpa: Allocator, path: []const u8) anyerror!void {
 }
 const Domain = @import("../domain.zig");
 
-const GatewayTenant = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId };
+const GatewayTenant = struct { gateway: Domain.Eui64, tenant: Domain.TenantId };
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
 
 const SecureRandom = struct {
     pub fn bytes(_: SecureRandom, arena: std.mem.Allocator, n: usize) std.mem.Allocator.Error![]const u8 {
         const out = try arena.alloc(u8, n);
-        @import("os").randomBytes(out);
+        randomBytes(out);
         return out;
     }
 };
@@ -193,7 +198,7 @@ const Serve = struct {
         return self.gps_anchor;
     }
 
-    fn observeUplink(context: *anyopaque, uplink: @import("lorawan").gateway_core.Uplink, received_mono_ns: i64) void {
+    fn observeUplink(context: *anyopaque, uplink: GatewayCore.Uplink, received_mono_ns: i64) void {
         const self: *Serve = @ptrCast(@alignCast(context));
         self.gateway_activity.received(@bitCast(uplink.gateway), time.milliTimestamp());
         const gateway_gps_us = uplink.gps_time_us orelse return;
@@ -310,7 +315,7 @@ const Serve = struct {
             &self.join_runtime,
             .ignore,
         );
-        self.owner.init(owner_dependencies, @import("thrift").wire.default_limits);
+        self.owner.init(owner_dependencies, wire.default_limits);
         self.owner_ready = true;
         if (self.config.udp != null or self.config.station != null) {
             self.setupTxSchedule() catch return error.TxScheduleSetup;
@@ -485,8 +490,8 @@ const Serve = struct {
             var items: std.ArrayList(GatewayTenant) = .empty;
             defer items.deinit(self.gpa);
             while (try rows.next()) {
-                const tenant = @import("../domain.zig").TenantId.ofString(rows.columnText(0)) catch return error.InvalidReservation;
-                const gateway = @import("../domain.zig").Eui64.ofString(rows.columnText(1)) catch return error.InvalidReservation;
+                const tenant = Domain.TenantId.ofString(rows.columnText(0)) catch return error.InvalidReservation;
+                const gateway = Domain.Eui64.ofString(rows.columnText(1)) catch return error.InvalidReservation;
                 try items.append(self.gpa, .{ .gateway = gateway, .tenant = tenant });
             }
             break :blk try items.toOwnedSlice(self.gpa);
@@ -504,7 +509,7 @@ const Serve = struct {
     fn attachUdp(self: *Serve) !void {
         const udp_config = self.config.udp orelse return;
         const listener_config = GwmpUdp.default_config;
-        const callbacks: @import("../gateway_bridge.zig").Callbacks = .{ .context = self, .observe_uplink = observeUplink, .observe_packet = observePacket, .observe_transmit = observeTransmit, .transmit_ready = onGatewayTransmitReady };
+        const callbacks: GatewayBridge.Callbacks = .{ .context = self, .observe_uplink = observeUplink, .observe_packet = observePacket, .observe_transmit = observeTransmit, .transmit_ready = onGatewayTransmitReady };
         switch (udp_config) {
             .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
             .fd => |name| {
@@ -595,7 +600,7 @@ const Serve = struct {
         }
     }
 
-    fn metadata(context: *anyopaque, arena: Allocator, _: @import("../domain.zig").Dedup.LogicalUplink) anyerror!@import("../runtime/uplink_ingress.zig").Metadata {
+    fn metadata(context: *anyopaque, arena: Allocator, _: Domain.Dedup.LogicalUplink) anyerror!UplinkIngress.Metadata {
         const self: *Serve = @ptrCast(@alignCast(context));
         _ = self;
         var random: u64 = 0;
@@ -606,7 +611,7 @@ const Serve = struct {
         const correlation = try Domain.CorrelationId.ofInt64(@intCast(random));
         const now_ms = time.milliTimestamp();
         var stamp: [23]u8 = undefined;
-        const received_at = try arena.dupe(u8, try @import("../rpc/timestamp.zig").toSql(now_ms, &stamp));
+        const received_at = try arena.dupe(u8, try Timestamp.toSql(now_ms, &stamp));
         return .{
             .correlation_id = correlation,
             .received_at = received_at,
@@ -615,7 +620,7 @@ const Serve = struct {
         };
     }
 
-    fn ingressDone(context: *anyopaque, outcome: @import("../runtime/uplink_ingress.zig").Outcome) void {
+    fn ingressDone(context: *anyopaque, outcome: UplinkIngress.Outcome) void {
         const self: *Serve = @ptrCast(@alignCast(context));
         if (self.stopping) return;
         if (outcome == .join_requested) {

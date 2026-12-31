@@ -6,6 +6,7 @@ const mock = @import("mock.zig");
 const relay_mod = @import("relay.zig");
 const transport = @import("transport.zig");
 const uv_mod = @import("uv");
+const outbox_repository = @import("../repository/impl/outbox_repository.zig");
 
 const Scripted = struct {
     response: []const u8,
@@ -76,7 +77,7 @@ const RetryScripts = struct {
     }
 };
 
-fn event() std.mem.Allocator.Error!@import("../repository/impl/outbox_repository.zig").Event {
+fn event() std.mem.Allocator.Error!outbox_repository.Event {
     return transport.testEvent();
 }
 

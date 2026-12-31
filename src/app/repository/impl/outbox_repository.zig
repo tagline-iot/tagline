@@ -724,7 +724,7 @@ const dbstore = @import("../../../lib/db/dbstore.zig");
 const migrations = @import("../../migrations.zig");
 
 const TestDb = struct {
-    db: *@import("../../../lib/db.zig").Db,
+    db: *db_mod.Db,
     path: []u8,
 
     fn open(tmp: *std.testing.TmpDir) !TestDb {
@@ -757,7 +757,7 @@ const Snapshot = struct {
     }
 };
 
-fn state(db: *@import("../../../lib/db.zig").Db, event_id: []const u8) !Snapshot {
+fn state(db: *db_mod.Db, event_id: []const u8) !Snapshot {
     const stmt = try db.prepare(
         "SELECT state, attempts, lease_token, lease_expires_at_ms, delivered_at_ms FROM outbox WHERE event_id = ?;",
     );

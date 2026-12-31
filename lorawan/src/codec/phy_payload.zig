@@ -371,7 +371,7 @@ pub fn encode(packet: PhyPayload, out: *[max_phy_payload_bytes]u8) []u8 {
 const equal = @import("compat").equal.eql;
 const P = @import("../codec.zig").PhyPayload;
 const sample_mic = hex("DE AD BE EF");
-const Vector = struct { label: []const u8, mtype: i64, built: @import("compat").Result(P.PhyPayload, P.Error), raw: []const u8 };
+const Vector = struct { label: []const u8, mtype: i64, built: Result(P.PhyPayload, P.Error), raw: []const u8 };
 const sample_ciphertext = "abcdefghijklmnop";
 
 fn hex(comptime literal: []const u8) *const [hexLen(literal)]u8 {
@@ -404,7 +404,7 @@ const sample_dev_addr: u32 = 0x89abcdef;
 const up: P.UplinkFlags = .{ .adr = true, .adr_ack_req = true, .ack = false, .class_b = true };
 const down: P.DownlinkFlags = .{ .adr = false, .ack = true, .f_pending = true };
 
-fn buildData(comptime Flags: type, flags: Flags, fopts: []const u8, fport: ?i64, frm_payload: []const u8) @import("compat").Result(P.Data(Flags), P.Error) {
+fn buildData(comptime Flags: type, flags: Flags, fopts: []const u8, fport: ?i64, frm_payload: []const u8) Result(P.Data(Flags), P.Error) {
     return P.data(Flags, flags, sample_dev_addr, 0xabcd, fopts, fport, frm_payload);
 }
 
@@ -488,7 +488,7 @@ fn isMalformed(result: anytype) bool {
     return result == .err and result.err == .malformed;
 }
 
-fn expectErr(expected: P.Error, result: @import("compat").Result(P.PhyPayload, P.Error)) !void {
+fn expectErr(expected: P.Error, result: Result(P.PhyPayload, P.Error)) !void {
     try std.testing.expect(result == .err);
     try std.testing.expect(equal(expected, result.err));
 }

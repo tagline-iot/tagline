@@ -11,6 +11,8 @@ const dbstore = @import("dbstore");
 const functions_service_mod = @import("../functions/service.zig");
 const station_credentials_mod = @import("station_credentials.zig");
 const station_listener_mod = @import("listeners/station_listener.zig");
+const Domain = @import("domain.zig");
+const Station = @import("station_server.zig");
 
 const payload_stream_manifest = "{\"triggers\":[{\"type\":\"http\"}],\"grants\":{\"publish\":[\"stream:lns-payload\"]}}";
 const dashboard_manifest = "{\"triggers\":[{\"type\":\"http\",\"event\":\"request\"}],\"grants\":{\"publish\":[\"stream:lns-payload\"]}}";
@@ -358,7 +360,7 @@ fn loadPlan(allocator: std.mem.Allocator, lns_path: []const u8, join_path: []con
         try gw_rows.bindText(1, id);
         while (try gw_rows.next()) {
             const eui = try dupeColumn(a, &gw_rows, 0);
-            const parsed_eui = @import("domain.zig").Eui64.ofString(eui) catch return error.InvalidDatabase;
+            const parsed_eui = Domain.Eui64.ofString(eui) catch return error.InvalidDatabase;
             const bearer_station = if (station_credentials) |*credentials| credentials.entries.contains(parsed_eui.bits) else false;
             const certificate_station = if (station_client_map) |*credentials| certificateMapHasGateway(credentials, parsed_eui.bits) else false;
             const basic_station = bearer_station or certificate_station;
@@ -430,7 +432,7 @@ fn readStationCredentials(allocator: std.mem.Allocator, path: []const u8) !?stat
     return try station_credentials_mod.parse(allocator, bytes[0..length]);
 }
 
-fn readStationClientMap(allocator: std.mem.Allocator, path: []const u8) !?@import("station_server.zig").CertificateCredentials {
+fn readStationClientMap(allocator: std.mem.Allocator, path: []const u8) !?Station.CertificateCredentials {
     const file = fs.open(path, .{ .follow_symlinks = false }) catch return error.InvalidCredentials;
     defer file.close();
     const bytes = try allocator.alloc(u8, 1_048_577);
@@ -442,7 +444,7 @@ fn readStationClientMap(allocator: std.mem.Allocator, path: []const u8) !?@impor
     return try station_listener_mod.parseCertificateMap(allocator, bytes[0..length], &diagnostic);
 }
 
-fn certificateMapHasGateway(credentials: *@import("station_server.zig").CertificateCredentials, gateway: u64) bool {
+fn certificateMapHasGateway(credentials: *Station.CertificateCredentials, gateway: u64) bool {
     var iterator = credentials.entries.valueIterator();
     while (iterator.next()) |value| if (value.* == gateway) return true;
     return false;

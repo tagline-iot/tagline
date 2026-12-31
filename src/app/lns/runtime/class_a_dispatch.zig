@@ -12,6 +12,8 @@ const Clock = @import("async").Clock;
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const GatewayCore = @import("lorawan").gateway_core;
 const Mac = @import("lorawan").codec.MacCommand;
+const DataFrame = @import("data_frame.zig");
+const ClassB = @import("class_b.zig");
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool);
 const WriteOp = Store.Service.Op(*Dispatch, void);
@@ -234,7 +236,7 @@ const Dispatch = struct {
     }
 };
 
-fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decrypted, reception: Domain.Dedup.Reception, gps_anchor: ?@import("class_b.zig").Anchor) Allocator.Error![]const Mac.Downlink {
+fn makeAnswers(arena: Allocator, decrypted: DataFrame.Frame.Decrypted, reception: Domain.Dedup.Reception, gps_anchor: ?ClassB.Anchor) Allocator.Error![]const Mac.Downlink {
     var answers: std.ArrayList(Mac.Downlink) = .empty;
     const gps = if (reception.uplink.gps_time_us) |us|
         Domain.ClassB.GpsTime.ofUs(us)
@@ -256,7 +258,7 @@ fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decr
     return answers.toOwnedSlice(arena);
 }
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, completion: Shared.Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, completion: Shared.Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: DataFrame.Frame.Decrypted, gps_anchor: ?ClassB.Anchor, uplink_id: i64, now_ms: i64) bool {
     if (receptions.len == 0) return false;
     const dispatch = gpa.create(Dispatch) catch return false;
     const now_ns: i64 = @intCast(clock.now());

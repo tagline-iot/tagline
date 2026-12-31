@@ -11,6 +11,7 @@ const GatewayCore = @import("lorawan").gateway_core;
 const Eu868 = @import("lorawan").region.Eu868;
 const PingSlot = @import("lorawan").crypto.PingSlot;
 const TxSchedule = @import("tx_schedule.zig");
+const Query = @import("../../../lib/db/lns_storage.zig").Query;
 
 const GpsTime = Domain.ClassB.GpsTime;
 const ActivationId = Domain.ActivationId;
@@ -132,7 +133,7 @@ const queued_sql =
 
 fn queryQueued(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: Eui64, activation: ActivationId, now_ms: i64) anyerror!Readiness {
     const args = [_]Db.Data{ dbInt(activation.toInt64()), dbText(tenant.toString()), dbText(&dev_eui.toString()), dbInt(now_ms) };
-    const candidates = try @import("../../../lib/db/lns_storage.zig").Query.collect(QueuedRow, arena, db, queued_sql, &args, queued_reader);
+    const candidates = try Query.collect(QueuedRow, arena, db, queued_sql, &args, queued_reader);
     if (candidates.len != 1) return .inactive;
     const q = candidates[0];
     if (!Domain.ClassB.Mode.eligible(.b, q.last, q.timeout_seconds *% 1_000, q.periodicity, now_ms)) return .inactive;
@@ -157,7 +158,7 @@ fn loadGateways(arena: Allocator, db: *Store.T, tenant: TenantId, activation: Ac
             return Eui64.ofString(row.columnText(0)) catch return error.Db;
         }
     }{};
-    return @import("../../../lib/db/lns_storage.zig").Query.collect(Eui64, arena, db, sql, &args, reader);
+    return Query.collect(Eui64, arena, db, sql, &args, reader);
 }
 fn loadPreviousTx(arena: Allocator, db: *Store.T, tenant: TenantId, activation: ActivationId) anyerror!?i64 {
     const args = [_]Db.Data{ dbText(tenant.toString()), dbInt(activation.toInt64()) };
@@ -186,7 +187,7 @@ pub fn armed(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: Eui64) S
             };
         }
     }{};
-    const items = @import("../../../lib/db/lns_storage.zig").Query.collect(Armed, arena, db, "SELECT a.id,q.id,a.gateway_eui,a.gps_time_us,a.phy_payload,a.handoff_deadline_monotonic_ms FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE q.tenant_id=?1 AND q.dev_eui=?2 AND a.gps_time_us IS NOT NULL AND a.status='planned' LIMIT 1", &args, reader) catch return error.Unavailable;
+    const items = Query.collect(Armed, arena, db, "SELECT a.id,q.id,a.gateway_eui,a.gps_time_us,a.phy_payload,a.handoff_deadline_monotonic_ms FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE q.tenant_id=?1 AND q.dev_eui=?2 AND a.gps_time_us IS NOT NULL AND a.status='planned' LIMIT 1", &args, reader) catch return error.Unavailable;
     return if (items.len == 0) null else items[0];
 }
 
@@ -196,7 +197,7 @@ const recovery_reader = struct {
     }
 }{};
 pub fn recover(arena: Allocator, db: *Store.T) Store.Error![]const Recovery {
-    return @import("../../../lib/db/lns_storage.zig").Query.collect(Recovery, arena, db, "SELECT q.tenant_id,q.dev_eui,q.activation_id FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE a.gps_time_us IS NOT NULL AND a.status='planned'", &.{}, recovery_reader) catch error.Unavailable;
+    return Query.collect(Recovery, arena, db, "SELECT q.tenant_id,q.dev_eui,q.activation_id FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE a.gps_time_us IS NOT NULL AND a.status='planned'", &.{}, recovery_reader) catch error.Unavailable;
 }
 
 pub fn active(db: *Store.T, tenant: TenantId, dev_eui: Eui64) Store.Error!?Domain.Resolution.Candidate {
@@ -267,7 +268,7 @@ pub fn expiring(arena: Allocator, db: *Store.T, tenant: TenantId, now_ms: i64, n
             return .{ .dev_eui = Eui64.ofString(row.columnText(0)) catch return error.Db, .gateway = Eui64.ofString(row.columnText(1)) catch return error.Db, .queue_id = row.columnInt(2), .gps = row.columnInt(3) != 0, .missed = row.columnInt(4) != 0, .immediate = row.columnInt(5) != 0 };
         }
     }{};
-    return @import("../../../lib/db/lns_storage.zig").Query.collect(Expiry, arena, db, "SELECT q.dev_eui,a.gateway_eui,q.id,a.gps_time_us IS NOT NULL,a.status='planned',a.immediate IS 1 FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE a.tenant_id=?1 AND ((a.status='planned' AND q.status='scheduled' AND (a.handoff_deadline_monotonic_ms<=?2 OR q.expires_at_ms<=?3 OR q.ack_expires_at_ms<=?3)) OR (a.status='submitted' AND a.deadline_monotonic_ms<=?2))", &args, reader) catch error.Unavailable;
+    return Query.collect(Expiry, arena, db, "SELECT q.dev_eui,a.gateway_eui,q.id,a.gps_time_us IS NOT NULL,a.status='planned',a.immediate IS 1 FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE a.tenant_id=?1 AND ((a.status='planned' AND q.status='scheduled' AND (a.handoff_deadline_monotonic_ms<=?2 OR q.expires_at_ms<=?3 OR q.ack_expires_at_ms<=?3)) OR (a.status='submitted' AND a.deadline_monotonic_ms<=?2))", &args, reader) catch error.Unavailable;
 }
 
 pub fn currentMode(db: *Store.T, tenant: TenantId, dev_eui: Eui64, attempt_id: i64, now_ms: i64) Store.Error!bool {

@@ -11,11 +11,13 @@ const Bridge = @import("../gateway_bridge.zig").Bridge;
 const StationService = @import("../station_server/service.zig");
 const GatewayCore = @import("lorawan").gateway_core;
 const core = @import("async");
+const Bs = @import("lorawan").basic_station;
+const Result = @import("compat").Result;
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool);
 const WriteOp = Store.Service.Op(*Dispatch, void);
 
-pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("compat").Result(@import("lorawan").basic_station.Dnmsg, GatewayCore.Station.Error) {
+pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!Result(Bs.Dnmsg, GatewayCore.Station.Error) {
     return GatewayCore.Station.toDnmsg(arena, .{ .fsk_bitrate = 50_000, .data_rates = sender.dataRates(), .dev_eui = dev_eui.bits, .diid = diid, .priority = 0 }, downlink);
 }
 

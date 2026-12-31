@@ -6,6 +6,7 @@ const Allocator = std.mem.Allocator;
 const yojson = @import("compat").yojson;
 const Bs = @import("../../basic_station.zig");
 const G = @import("../../gateway_core.zig");
+const Result = @import("compat").Result;
 const Station = G.Station;
 const Gwmp = @import("../../gwmp/gwmp.zig");
 const Json = @import("../../gwmp/gwmp_json.zig");
@@ -71,7 +72,7 @@ const downlink: G.Downlink = .{
     .timing = .immediate,
 };
 
-fn convert(a: Allocator, class_a: ?Station.ClassA, rctx: ?i64, d: G.Downlink) !@import("compat").Result(Bs.Dnmsg, Station.Error) {
+fn convert(a: Allocator, class_a: ?Station.ClassA, rctx: ?i64, d: G.Downlink) !Result(Bs.Dnmsg, Station.Error) {
     return Station.toDnmsg(a, .{ .fsk_bitrate = 50_000, .class_a = class_a, .rctx = rctx, .data_rates = &rates, .dev_eui = 0xff01020304050607, .diid = std.math.maxInt(i64), .priority = 255 }, d);
 }
 

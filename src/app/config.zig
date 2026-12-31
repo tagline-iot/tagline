@@ -580,7 +580,7 @@ fn resolveAbsolutePathValue(allocator: std.mem.Allocator, path: []const u8) ![]u
 
 fn currentPathAlloc(allocator: std.mem.Allocator) ![]u8 {
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    return allocator.dupe(u8, try @import("os").process.cwd(&buffer));
+    return allocator.dupe(u8, try os.cwd(&buffer));
 }
 
 test "validate accepts config even when frontend root is missing" {

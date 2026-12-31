@@ -40,14 +40,14 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     var lns_uv_runtime: UvRuntime = undefined;
     var lns_uv_runtime_initialized = false;
     defer if (lns_uv_runtime_initialized) lns_uv_runtime.close(null);
-    var lns_rpc_connection: ?*@import("lns_rpc_client.zig").Connection = null;
+    var lns_rpc_connection: ?*LnsRpcClient.Connection = null;
     defer if (lns_rpc_connection) |connection| {
         app.lns_rpc = null;
         connection.destroy();
     };
     var lns_event_relay: ?*LnsEventRelay = null;
     defer if (lns_event_relay) |relay| relay.deinit();
-    var orchestrator_rpc_connection: ?*@import("lns_rpc_client.zig").Connection = null;
+    var orchestrator_rpc_connection: ?*LnsRpcClient.Connection = null;
     defer if (orchestrator_rpc_connection) |connection| connection.destroy();
     var lns_rpc_dispatcher: LnsRpcDispatcher = undefined;
     var lns_rpc_bridge: ?*LnsRpcBridge = null;
@@ -62,7 +62,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     }
 
     if (runtime_config.lns_rpc_unix) |socket_path| {
-        lns_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
+        lns_rpc_connection = LnsRpcClient.Connection.connect(
             app.allocator,
             loop,
             lns_uv_runtime.clock(),
@@ -91,7 +91,7 @@ pub fn run(app: *app_mod.App, runtime_config: *const app_mod.Config) !void {
     }
 
     if (runtime_config.orchestrator_rpc_unix) |socket_path| {
-        orchestrator_rpc_connection = @import("lns_rpc_client.zig").Connection.connect(
+        orchestrator_rpc_connection = LnsRpcClient.Connection.connect(
             app.allocator,
             loop,
             lns_uv_runtime.clock(),

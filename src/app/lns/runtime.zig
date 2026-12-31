@@ -10,6 +10,7 @@ const GatewayBridge = @import("gateway_bridge.zig");
 const UdpListener = @import("../../lib/gwmp/udp_listener.zig");
 const UdpSession = @import("lorawan").udp_session;
 const CliConfig = @import("cli/config.zig");
+const core = @import("async");
 
 pub const JoinClientRuntime = @import("runtime/join_client_runtime.zig").Runtime;
 
@@ -26,7 +27,7 @@ pub const Config = struct {
 pub const Runtime = struct {
     gpa: Allocator,
     loop: uv.Loop,
-    queue: *@import("async").RunQueue,
+    queue: *core.RunQueue,
     store: *Store.Service.Service,
     station: ?*Station.Service = null,
     uplink: StationRuntime.Runtime,

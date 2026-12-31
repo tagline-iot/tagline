@@ -8,9 +8,10 @@ const Domain = @import("../domain.zig");
 const Crypto = @import("lorawan").crypto;
 const Phy = @import("lorawan").codec.PhyPayload;
 const Eu868 = @import("lorawan").region.Eu868;
+const GatewayCore = @import("lorawan").gateway_core;
 
 /// EU868 regional payload-limit check for a downlink frame.
-pub fn fits(data_rate: @import("lorawan").gateway_core.DataRate, has_port: bool, payload_length: i64, fopts_length: i64) bool {
+pub fn fits(data_rate: GatewayCore.DataRate, has_port: bool, payload_length: i64, fopts_length: i64) bool {
     if (fopts_length > 15) return false;
     const dr = Eu868.drOfDataRate(data_rate) orelse return false;
     return if (has_port)
@@ -24,7 +25,7 @@ pub fn fits(data_rate: @import("lorawan").gateway_core.DataRate, has_port: bool,
 pub fn frame(
     arena: Allocator,
     claim: Store.DownlinkTx.Claimed,
-    data_rate: @import("lorawan").gateway_core.DataRate,
+    data_rate: GatewayCore.DataRate,
     fopts: []const u8,
     dev_addr: Domain.DevAddr,
     counter: i64,

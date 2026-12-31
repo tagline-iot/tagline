@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const domain = @import("../domain.zig");
 const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
+const store_support = @import("../store/test/support.zig");
 const ApiError = ApiErrors.ApiError;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
@@ -695,7 +696,7 @@ test "a credential prepared after the deadline is deleted unless it is needed" {
             var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
             defer arena_state.deinit();
             const credential = Commissioning.prepareCredential(&backend.join_db, arena_state.allocator(), "request-1", lifetime.tenant, steps.dev_eui, steps.join_eui, &steps.app_key).ok;
-            var db = try @import("../store/test/support.zig").openDb(backend.store_path.path);
+            var db = try store_support.openDb(backend.store_path.path);
             defer db.close();
             try db.run("UPDATE devices SET join_credential_ref = ?", &.{Store.T.text(credential.credential_ref)});
         }

@@ -8,6 +8,7 @@ const Credentials = @import("../station_credentials.zig");
 const Server = @import("../station_server.zig");
 const uv = @import("uv");
 const Bs = @import("lorawan").basic_station;
+const Domain = @import("../domain.zig");
 
 pub const Error = Allocator.Error || error{
     InvalidConfiguration,
@@ -94,7 +95,7 @@ pub fn parseCertificateMap(gpa: Allocator, contents: []const u8, diagnostic: *?D
         if (rows.items.len >= 4096) return mapError(diagnostic, "too many credential entries");
         const split = std.mem.indexOfScalar(u8, line, ' ') orelse return mapError(diagnostic, "expected fingerprint and gateway EUI");
         if (split == 0 or split + 1 >= line.len or std.mem.indexOfScalar(u8, line[split + 1 ..], ' ') != null) return mapError(diagnostic, "expected fingerprint and gateway EUI");
-        const gateway = @import("../domain.zig").Eui64.ofString(line[split + 1 ..]) catch return mapError(diagnostic, "invalid gateway EUI");
+        const gateway = Domain.Eui64.ofString(line[split + 1 ..]) catch return mapError(diagnostic, "invalid gateway EUI");
         try rows.append(gpa, .{ .fingerprint_sha256 = line[0..split], .gateway = gateway.bits });
     }
     if (rows.items.len == 0) return mapError(diagnostic, "file is empty");
