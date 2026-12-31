@@ -42,12 +42,6 @@ fn tokenError(value: []const u8) ?[]const u8 {
     return null;
 }
 
-/// 1 to `max_token_length` printable ASCII characters (0x21..0x7e), the
-/// grammar of `request_id` and `idempotency_key`.
-pub fn validToken(value: []const u8) bool {
-    return tokenError(value) == null;
-}
-
 fn checkToken(field: []const u8, value: ?[]const u8) ?ApiError {
     const v = value orelse return null;
     const reason = tokenError(v) orelse return null;
@@ -56,7 +50,8 @@ fn checkToken(field: []const u8, value: ?[]const u8) ?ApiError {
 
 /// Check, in order: an absent context or empty `api_key` is
 /// `unauthenticated.missing`; `request_id` and `idempotency_key` must
-/// satisfy `validToken`; `acting_tenant_id` must be absent for `global`
+/// be 1 to `max_token_length` printable ASCII characters (0x21..0x7e);
+/// `acting_tenant_id` must be absent for `global`
 /// methods ("not_allowed") and a valid id otherwise ("malformed").
 /// `generate_request_id` runs only when `request_id` is absent. Trace
 /// metadata is advisory: malformed values are ignored, never rejected.

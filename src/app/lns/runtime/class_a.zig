@@ -1,4 +1,4 @@
-//! Class A downlink frame validation, encoding and deadline queries.
+//! Class A downlink frame validation and encoding.
 //! OCaml `lib/lns_runtime/class_a.ml`.
 
 const std = @import("std");
@@ -8,7 +8,6 @@ const Domain = @import("../domain.zig");
 const Crypto = @import("lorawan").crypto;
 const Phy = @import("lorawan").codec.PhyPayload;
 const Eu868 = @import("lorawan").region.Eu868;
-const Storage = @import("../../../lib/db/lns_storage.zig");
 
 /// EU868 regional payload-limit check for a downlink frame.
 pub fn fits(data_rate: @import("lorawan").gateway_core.DataRate, has_port: bool, payload_length: i64, fopts_length: i64) bool {
@@ -87,36 +86,6 @@ pub fn frame(
     @memcpy(output[0..body.len], body);
     @memcpy(output[body.len..], &mic);
     return output;
-}
-
-pub const Deadline = struct { tenant: Domain.TenantId, monotonic_ms: i64 };
-
-const deadline_sql =
-    "SELECT tenant_id, MIN(deadline) FROM ( " ++
-    "SELECT a.tenant_id, CASE a.status WHEN 'planned' THEN " ++
-    "a.handoff_deadline_monotonic_ms ELSE a.deadline_monotonic_ms END AS deadline " ++
-    "FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id = a.tenant_id " ++
-    "AND q.id = a.downlink_id WHERE (a.status = 'planned' AND q.status = 'scheduled') " ++
-    "OR (a.status = 'submitted' AND q.status = 'sent') UNION ALL " ++
-    "SELECT tenant_id, mac_deadline_monotonic_ms FROM downlink_queue " ++
-    "WHERE status = 'claimed' AND mac_deadline_monotonic_ms IS NOT NULL) " ++
-    "GROUP BY tenant_id";
-
-fn queryDeadlines(arena: Allocator, db: *Store.T) anyerror![]Deadline {
-    var rows = try db.query(deadline_sql, &.{});
-    defer rows.deinit();
-    var out: std.ArrayList(Deadline) = .empty;
-    while (try rows.next()) {
-        const tenant = Domain.TenantId.ofString(rows.columnText(0)) catch return db.fail(Storage.Db.Error.storageText("invalid downlink tenant"));
-        try out.append(arena, .{ .tenant = tenant, .monotonic_ms = rows.columnInt(1) });
-    }
-    return out.toOwnedSlice(arena);
-}
-
-/// Earliest durable radio deadline for each tenant. Storage/decoding faults
-/// map to `Unavailable`, as in `Storage.Db.protect` in the OCaml service.
-pub fn deadlines(arena: Allocator, db: *Store.T) Store.Error![]Deadline {
-    return queryDeadlines(arena, db) catch error.Unavailable;
 }
 
 // PORT STATUS

@@ -27,14 +27,6 @@ pub fn optional(comptime T: type, rows: *const Db.Rows, index: usize, read: anyt
     return read(rows, index);
 }
 
-/// SQL arguments for `(time > ? OR (time = ? AND id > ?)) LIMIT ?`.
-/// `position == null` supplies SQL NULLs, matching the source helper.
-pub fn pageBounds(position: ?struct { time: []const u8, id: []const u8 }, limit: usize) [4]Db.Data {
-    const time: Db.Data = if (position) |p| Db.text(p.time) else .null;
-    const id: Db.Data = if (position) |p| Db.text(p.id) else .null;
-    return .{ time, time, id, Db.int(@intCast(limit + 1)) };
-}
-
 /// OCaml `Int32.of_float (Float.round value)` (ties away from zero).
 pub fn rssi(value: f64) i32 {
     return @intFromFloat(@round(value));

@@ -505,8 +505,6 @@ pub const Gateways = struct {
     beacon_enabled: bool,
     class_b_downlink: bool,
 
-    pub const transportToString = Transport.wire;
-
     const spec = [_]Column{
         col("gateway_eui", eui),
         col("tenant_id", tenant_id),

@@ -23,8 +23,6 @@ const Rpc = idl.JoinService;
 
 /// A handler bug: an impossible Commissioning error for the method. The
 /// transport answers `INTERNAL_ERROR` (OCaml `failwith`).
-const Unexpected = error{UnexpectedJoinServiceTransitionError};
-
 fn Input(comptime V: type) type {
     return Result(V, C.Error);
 }
@@ -644,8 +642,6 @@ const T = transport.Error;
 const sample_tenant = "tenant-a";
 const sample_dev_eui = "87654321fedcba98";
 const sample_join_eui = "123456789abcdef0";
-const Served = struct { env: *Env, client: *transport.Client, process: Process };
-
 const executable: []const u8 = @import("lns_test_paths").lns_join_exe;
 
 const app_key: [16]u8 = @splat(0x42);

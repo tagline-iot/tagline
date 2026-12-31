@@ -150,10 +150,6 @@ pub fn futureTimestamp(field: []const u8, now_ms: i64, value: i64) Result(i64, A
     return .{ .ok = value };
 }
 
-pub fn tenantId(field: []const u8, value: []const u8) Result(domain.TenantId, ApiError) {
-    return .{ .ok = domain.TenantId.ofString(value) catch return .{ .err = invalid(field, "malformed") } };
-}
-
 fn lowerHex(value: []const u8, length: usize) bool {
     if (value.len != length) return false;
     for (value) |ch| if (!((ch >= '0' and ch <= '9') or (ch >= 'a' and ch <= 'f'))) return false;
@@ -165,17 +161,9 @@ pub fn eui64(field: []const u8, value: []const u8) Result(domain.Eui64, ApiError
     return .{ .ok = domain.Eui64.ofString(value) catch return .{ .err = invalid(field, "malformed") } };
 }
 
-pub fn netId(field: []const u8, value: []const u8) Result([]const u8, ApiError) {
-    return if (lowerHex(value, 6)) .{ .ok = value } else .{ .err = invalid(field, "malformed") };
-}
-
 pub fn int32Range(field: []const u8, min: i64, max: i64, value: i32) Result(i64, ApiError) {
     const wide: i64 = value;
     return if (wide < min or wide > max) .{ .err = invalid(field, "out_of_range") } else .{ .ok = wide };
-}
-
-pub fn int64Range(field: []const u8, min: i64, max: i64, value: i64) Result(i64, ApiError) {
-    return if (value < min or value > max) .{ .err = invalid(field, "out_of_range") } else .{ .ok = value };
 }
 
 pub fn floatRange(field: []const u8, min: f64, max: f64, value: f64) Result(f64, ApiError) {
@@ -183,13 +171,6 @@ pub fn floatRange(field: []const u8, min: f64, max: f64, value: f64) Result(f64,
         .{ .err = invalid(field, "out_of_range") }
     else
         .{ .ok = value };
-}
-
-pub fn printableSecret(field: []const u8, value: []const u8) Result([]const u8, ApiError) {
-    if (value.len == 0) return .{ .err = invalid(field, "empty") };
-    if (value.len > 256) return .{ .err = invalid(field, "too_long") };
-    for (value) |ch| if (ch < 0x21 or ch > 0x7e) return .{ .err = invalid(field, "malformed") };
-    return .{ .ok = value };
 }
 
 fn unknown(field: []const u8) Result(void, ApiError) {

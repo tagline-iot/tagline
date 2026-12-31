@@ -191,9 +191,6 @@ pub fn count(value: u62) u62 {
     return if (value < std.math.maxInt(u62)) value + 1 else value;
 }
 
-/// Checks the public discovery endpoint without opening a socket.
-pub const validPublicWssBase = WssBase.valid;
-
 test {
     std.testing.refAllDecls(@This());
 }

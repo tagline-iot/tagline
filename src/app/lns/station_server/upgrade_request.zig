@@ -65,13 +65,6 @@ fn isTchar(c: u8) bool {
     };
 }
 
-fn isSpace(c: u8) bool {
-    return switch (c) {
-        ' ', '\x0c', '\n', '\r', '\t' => true,
-        else => false,
-    };
-}
-
 const Fail = error{ Partial, Invalid, OutOfMemory };
 
 const Source = struct {

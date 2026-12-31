@@ -7,7 +7,6 @@ const StdinWatcher = @import("uv").stdin.Watcher;
 const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const UvRuntime = @import("uv").runtime;
-const core = @import("async");
 const time = @import("../../../lib/time.zig");
 const logger = @import("../../../lib/logger.zig");
 const observability = @import("../../../lib/observability.zig");

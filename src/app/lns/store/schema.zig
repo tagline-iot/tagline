@@ -1142,7 +1142,6 @@ pub fn openDb(gpa: std.mem.Allocator, path: []const u8) Result(Db, Db.Error) {
 // `schema_payload_test.zig` and `schema_join_test.zig`.
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
-const gateway_core = @import("lorawan").gateway_core;
 const store = @import("../store.zig");
 const rows = @import("rows.zig");
 const domain = @import("../domain.zig");

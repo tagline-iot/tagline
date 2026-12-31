@@ -44,11 +44,6 @@ pub fn plan(cfg: Config, now_us: i64, airtime_us: i64, tag: TxTag) Plan {
     return .{ .handoff_us = handoff, .interval = interval, .handoff_deadline_ms = handoff_deadline, .outcome_deadline_ms = outcome_deadline };
 }
 
-pub fn recoveredInterval(cfg: Config, handoff_deadline_ms: i64, airtime_us: i64, tag: TxTag) TxInterval {
-    const handoff = handoff_deadline_ms *% 1_000 -% cfg.immediate_slack_us;
-    return Decision.reservation(handoff, cfg.immediate_slack_us, airtime_us, cfg.guard_us, tag);
-}
-
 pub const Uplink = struct { received_us: i64, rx1_delay_us: i64, rx1_airtime_us: ?i64 };
 pub fn hold(cfg: Config, uplink: Uplink) Decision.Rx1Hold {
     return Decision.rx1Hold(uplink.received_us, uplink.rx1_delay_us, cfg.guard_us, cfg.rx1_hold_us, uplink.rx1_airtime_us);
@@ -56,7 +51,6 @@ pub fn hold(cfg: Config, uplink: Uplink) Decision.Rx1Hold {
 
 pub const Work = struct { claim: Store.DownlinkTx.Claimed, remaining_ms: i64, gateways: []const Eui64 };
 pub const ProfileClass = Decision.ProfileClass;
-pub const Unsent = struct { tenant: TenantId, attempt: i64 };
 pub const Recovery = struct { tenant: TenantId, dev_eui: Eui64 };
 
 fn text(value: []const u8) Db.Data {
@@ -110,15 +104,6 @@ pub fn profileClass(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: E
     if (std.mem.eql(u8, class, "B")) return .b;
     if (std.mem.eql(u8, class, "C")) return .c;
     return error.Unavailable;
-}
-
-const unsent_reader = struct {
-    pub fn read(_: @This(), _: Allocator, row: *const Db.Rows) Fault!Unsent {
-        return .{ .tenant = TenantId.ofString(row.columnText(0)) catch return error.Db, .attempt = row.columnInt(1) };
-    }
-}{};
-pub fn unsent(arena: Allocator, db: *Store.T) Store.Error![]const Unsent {
-    return Query.collect(Unsent, arena, db, "SELECT tenant_id,id FROM downlink_attempts WHERE immediate IS 1 AND status='planned' ORDER BY id", &.{}, unsent_reader) catch error.Unavailable;
 }
 
 const recovery_reader = struct {

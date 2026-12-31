@@ -10,7 +10,6 @@ const time_mod = @import("../../lib/time.zig");
 const Allocator = std.mem.Allocator;
 const Session = @import("lorawan").udp_session;
 const logger = @import("../../lib/logger.zig");
-const Eui64 = @import("domain.zig").Eui64;
 const Store = @import("store.zig");
 
 const Activity = Store.GatewayStatus.Activity;

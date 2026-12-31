@@ -63,7 +63,6 @@ pub fn decide(state: State, received: i64, fingerprint: []const u8) Decision {
 // divergences: `state` → `State` (the fingerprint borrows).
 
 // Port of test/lns_domain/fcnt_up_test.ml.
-const testing = std.testing;
 const FcntUp = @import("../domain.zig").FcntUp;
 const Case = struct { []const u8, State, i64, []const u8, Decision };
 

@@ -9,7 +9,6 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const Store = @import("../store.zig");
 const ApiError = @import("api_error.zig").ApiError;
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");

@@ -10,10 +10,6 @@ const UdpUplink = @import("lorawan").udp_uplink;
 const Core = @import("lorawan").gateway_core;
 const Domain = @import("domain.zig");
 
-pub fn gatewayId(eui: Gwmp.GatewayEui) i64 {
-    return @bitCast(eui.toU64());
-}
-
 pub fn gatewayEui(id: i64) Gwmp.GatewayEui {
     var bytes: [8]u8 = undefined;
     std.mem.writeInt(u64, &bytes, @as(u64, @bitCast(id)), .big);
