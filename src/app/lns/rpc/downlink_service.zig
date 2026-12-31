@@ -285,7 +285,6 @@ fn CallState(comptime Call: type) type {
                 .err => |err| return .{ .ok = .{ .err = mapDownlinkStoreError(self.arena(), err, value.dev_eui) } },
             };
             const item = try self.queuedDownlink(input, receipt);
-            self.service.notifier.notify(.{ .downlink_queued = .{ .tenant = tenant, .downlink_id = item.id, .device = value.dev_eui } });
             return .{ .ok = .{ .ok = .{ .downlink = item } } };
         }
         fn fingerprint(self: *Self, input: *const Traffic.DownlinkEnqueue, value: Input) Allocator.Error![32]u8 {
@@ -364,7 +363,6 @@ fn CallState(comptime Call: type) type {
             try db.run("INSERT INTO audit_events (id, tenant_id, actor_type, actor_id, action, resource_type, resource_id, correlation_id, result, detail_json, created_at) VALUES (lower(hex(randomblob(16))), ?, 'api_key', ?, 'cancel', 'downlink', ?, ?, 'success', ?, strftime('%Y-%m-%d %H:%M:%f', ? / 1000.0, 'unixepoch'))", &.{ Db.text(tenant), Db.text(context.key_id.toString()), Db.text(self.raw_id.?), Db.text(try std.fmt.allocPrint(self.arena(), "{d}", .{context.correlation_id.toInt64()})), Db.text(detail), Db.int(now) });
             try self.cancellationEvent(db, tenant, id, now, context.correlation_id.toInt64());
             try db.commit();
-            self.service.notifier.notify(.{ .application_events_committed = .{ .tenant = self.authorized.?.tenant } });
             var cancelled = item;
             cancelled.status = .CANCELLED;
             cancelled.ack_required = false;
@@ -480,7 +478,23 @@ fn CallState(comptime Call: type) type {
         pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "downlink", .id = "", .field = "downlink" }, err);
         }
+        /// Tell the runtime about a write. This runs on the loop, unlike
+        /// `storageRun`: the runtime's state belongs to that thread.
+        fn notifyChanged(self: *Self, stored: Response) void {
+            const tenant = self.authorized.?.tenant;
+            switch (self.method) {
+                .enqueue => {
+                    const device = domain.Eui64.ofString(stored.downlink.dev_eui) catch return;
+                    self.service.notifier.notify(.{ .downlink_queued = .{ .tenant = tenant, .downlink_id = stored.downlink.id, .device = device } });
+                },
+                .cancel => self.service.notifier.notify(.{ .application_events_committed = .{ .tenant = tenant } }),
+                .list, .get, .enqueue_typed => {},
+            }
+        }
         pub fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
+            if (result) |stored| {
+                if (stored == .ok and stored.ok == .ok) self.notifyChanged(stored.ok.ok);
+            } else |_| {}
             self.finishStore(result catch .{ .err = .{ .unavailable = .storage_unavailable } });
         }
         pub fn sendResponse(self: *Self, value: Response) void {

@@ -51,7 +51,6 @@ pub fn hold(cfg: Config, uplink: Uplink) Decision.Rx1Hold {
 
 pub const Work = struct { claim: Store.DownlinkTx.Claimed, remaining_ms: i64, gateways: []const Eui64 };
 pub const ProfileClass = Decision.ProfileClass;
-pub const Recovery = struct { tenant: TenantId, dev_eui: Eui64 };
 
 fn text(value: []const u8) Db.Data {
     return .{ .text = value };
@@ -100,15 +99,6 @@ pub fn profileClass(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: E
     if (std.mem.eql(u8, class, "B")) return .b;
     if (std.mem.eql(u8, class, "C")) return .c;
     return error.Unavailable;
-}
-
-const recovery_reader = struct {
-    pub fn read(_: @This(), _: Allocator, row: *const Db.Rows) Fault!Recovery {
-        return .{ .tenant = TenantId.ofString(row.columnText(0)) catch return error.Db, .dev_eui = Eui64.ofString(row.columnText(1)) catch return error.Db };
-    }
-}{};
-pub fn recover(arena: Allocator, db: *Store.T, now_ms: i64) Store.Error![]const Recovery {
-    return Query.collect(Recovery, arena, db, "SELECT DISTINCT s.tenant_id,s.dev_eui FROM device_sessions s JOIN device_activations a ON a.tenant_id=s.tenant_id AND a.activation_id=s.activation_id JOIN devices d ON d.tenant_id=s.tenant_id AND d.dev_eui=s.dev_eui JOIN device_profiles p ON p.tenant_id=d.tenant_id AND p.id=d.device_profile_id JOIN tenants u ON u.tenant_id=s.tenant_id WHERE s.active=1 AND a.ended_at IS NULL AND d.enabled=1 AND u.enabled=1 AND p.device_class='C' AND EXISTS (SELECT 1 FROM uplink_frames f WHERE f.tenant_id=s.tenant_id AND f.activation_id=s.activation_id) AND EXISTS (SELECT 1 FROM downlink_queue q WHERE q.tenant_id=s.tenant_id AND q.dev_eui=s.dev_eui AND q.status='queued' AND q.fport IS NOT NULL AND q.ack_required=0 AND (q.activation_id IS NULL OR q.activation_id=s.activation_id) AND (q.expires_at_ms IS NULL OR q.expires_at_ms>?1)) ORDER BY s.tenant_id,s.dev_eui", &.{int(now_ms)}, recovery_reader) catch error.Unavailable;
 }
 
 const ready_reader = struct {

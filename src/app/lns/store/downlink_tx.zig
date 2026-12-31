@@ -799,16 +799,25 @@ pub fn recordOutcome(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i6
 /// by `(gateway, diid)` rather than by tenant. The durable attempt ID is
 /// unique in the Store; the gateway check prevents a different router from
 /// completing it.
-pub const GatewayAttempt = struct { tenant: TenantId, downlink_id: i64 };
+pub const GatewayAttempt = struct { tenant: TenantId, downlink_id: i64, dev_eui: Eui64 };
 
 pub fn recordOutcomeFromGateway(db: *Db, arena: Allocator, gateway: Eui64, attempt_id: i64, now_ms: i64, now_mono_ms: i64, outcome: Attempt.Outcome) Error!?GatewayAttempt {
-    var rows = db.query("SELECT tenant_id, downlink_id FROM downlink_attempts WHERE id = ? AND gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return error.Unavailable;
+    var rows = db.query("SELECT a.tenant_id, a.downlink_id, q.dev_eui FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id = a.tenant_id AND q.id = a.downlink_id WHERE a.id = ? AND a.gateway_eui = ? LIMIT 1", &.{ Db.int(attempt_id), Db.text(&gateway.toString()) }) catch return error.Unavailable;
     defer rows.deinit();
     if (!(rows.next() catch return error.Unavailable)) return null;
     const tenant = TenantId.ofString(rows.columnText(0)) catch return error.Unavailable;
     const downlink_id = rows.columnInt(1);
+    const dev_eui = Eui64.ofString(rows.columnText(2)) catch return error.Unavailable;
     _ = try recordOutcome(db, arena, tenant, attempt_id, now_ms, now_mono_ms, outcome);
-    return .{ .tenant = tenant, .downlink_id = downlink_id };
+    return .{ .tenant = tenant, .downlink_id = downlink_id, .dev_eui = dev_eui };
+}
+
+/// The device an attempt was for.
+pub fn attemptDevice(db: *Db, tenant: TenantId, attempt_id: i64) Error!Eui64 {
+    var rows = db.query("SELECT q.dev_eui FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id = a.tenant_id AND q.id = a.downlink_id WHERE a.tenant_id = ? AND a.id = ?", &.{ Db.text(tenant.toString()), Db.int(attempt_id) }) catch return error.Unavailable;
+    defer rows.deinit();
+    if (!(rows.next() catch return error.Unavailable)) return error.NotFound;
+    return Eui64.ofString(rows.columnText(0)) catch error.Unavailable;
 }
 
 fn missHandoffBody(db: *Db, arena: Allocator, tenant: TenantId, attempt_id: i64, now_ms: i64, kind: std.meta.Tag(AttemptTiming)) Failure!bool {

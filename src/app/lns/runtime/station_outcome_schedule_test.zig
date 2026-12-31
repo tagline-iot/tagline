@@ -248,12 +248,12 @@ test "Station outcomes release or retain real TxSchedule reservations" {
 
     const confirmed_interval: TxSchedule.Interval = .{ .start = 1_000_000, .stop = 1_001_000, .tag = .{ .tenant = tenant, .attempt = 73 } };
     try testing.expectEqual(TxSchedule.Decision.reserved, try schedule.reserve(gateway, confirmed_interval));
-    StationTxOutcome.complete(.accepted, .{ .tenant = tenant, .downlink_id = 73 }, gateway, .{ .context = &reservation, .call = Reservation.release });
+    StationTxOutcome.complete(.accepted, .{ .tenant = tenant, .downlink_id = 73, .dev_eui = .{ .bits = 1 } }, gateway, .{ .context = &reservation, .call = Reservation.release });
     try testing.expectEqual(TxSchedule.Decision.busy, try schedule.reserve(gateway, .{ .start = confirmed_interval.start, .stop = confirmed_interval.stop, .tag = .{ .tenant = tenant, .attempt = 74 } }));
 
     const failed_interval: TxSchedule.Interval = .{ .start = 2_000_000, .stop = 2_001_000, .tag = .{ .tenant = tenant, .attempt = 75 } };
     try testing.expectEqual(TxSchedule.Decision.reserved, try schedule.reserve(gateway, failed_interval));
-    StationTxOutcome.complete(.{ .rejected = .{ .unknown = "STATION_FAILED" } }, .{ .tenant = tenant, .downlink_id = 75 }, gateway, .{ .context = &reservation, .call = Reservation.release });
+    StationTxOutcome.complete(.{ .rejected = .{ .unknown = "STATION_FAILED" } }, .{ .tenant = tenant, .downlink_id = 75, .dev_eui = .{ .bits = 1 } }, gateway, .{ .context = &reservation, .call = Reservation.release });
     try testing.expectEqual(TxSchedule.Decision.reserved, try schedule.reserve(gateway, .{ .start = failed_interval.start, .stop = failed_interval.stop, .tag = .{ .tenant = tenant, .attempt = 76 } }));
 }
 

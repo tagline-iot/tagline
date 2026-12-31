@@ -53,7 +53,8 @@ pub const Event = union(enum) {
     }
 };
 
-/// The sink must not block for long; it should enqueue and return. A sink
+/// Call it on the loop thread: the sink wakes runtime state that belongs
+/// there. The sink must not block for long; it should enqueue and return. A sink
 /// failure is logged (identifiers only) and dropped, because the write has
 /// already committed.
 pub const Notifier = struct {

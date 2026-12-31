@@ -2096,7 +2096,7 @@ test "service Class B beacon configuration and downlink" {
     try testing.expect(confirmed.outcome == .confirmed);
     var reservation_probe: ReservationProbe = .{};
     const tenant = try Domain.TenantId.ofString("alpha");
-    const confirmed_attempt: Store.DownlinkTx.GatewayAttempt = .{ .tenant = tenant, .downlink_id = 73 };
+    const confirmed_attempt: Store.DownlinkTx.GatewayAttempt = .{ .tenant = tenant, .downlink_id = 73, .dev_eui = .{ .bits = 1 } };
     StationTxOutcome.complete(.accepted, confirmed_attempt, .{ .bits = H.router }, .{ .context = &reservation_probe, .call = ReservationProbe.release });
     try testing.expectEqual(@as(usize, 0), reservation_probe.calls);
 
@@ -2112,7 +2112,7 @@ test "service Class B beacon configuration and downlink" {
     try testing.expectEqual(H.router, failed.router);
     try testing.expectEqual(@as(i64, 74), failed.diid);
     try testing.expect(failed.outcome == .failed);
-    const failed_attempt: Store.DownlinkTx.GatewayAttempt = .{ .tenant = tenant, .downlink_id = 74 };
+    const failed_attempt: Store.DownlinkTx.GatewayAttempt = .{ .tenant = tenant, .downlink_id = 74, .dev_eui = .{ .bits = 1 } };
     StationTxOutcome.complete(.{ .rejected = .{ .unknown = "STATION_FAILED" } }, failed_attempt, .{ .bits = H.router }, .{ .context = &reservation_probe, .call = ReservationProbe.release });
     try testing.expectEqual(@as(usize, 1), reservation_probe.calls);
     try testing.expect(reservation_probe.gateway.?.eql(.{ .bits = H.router }));

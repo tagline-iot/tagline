@@ -5,7 +5,6 @@ const Allocator = std.mem.Allocator;
 const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const Pipeline = @import("uplink_pipeline.zig");
-const ClassC = @import("class_c.zig");
 const GatewayCore = @import("lorawan").gateway_core;
 const Codec = @import("lorawan").codec;
 
@@ -26,12 +25,12 @@ pub const Completion = struct {
     call: *const fn (*anyopaque, Outcome) void,
 };
 
-/// Borrowed join aggregates and Class C work remain valid for the duration
-/// of the callback. Consumers that retain them must copy the payload and receptions.
+/// Accepted uplinks and join aggregates are borrowed: they remain valid for
+/// the duration of the callback. Consumers that retain them must copy the
+/// payload and receptions.
 pub const Outcome = union(enum) {
     processed: Pipeline.Outcome,
     join_requested: struct { logical: Domain.Dedup.LogicalUplink, correlation_id: Domain.CorrelationId },
-    class_c_discovered: struct { accepted: Pipeline.Accepted, work: ?ClassC.Work },
     queue_rejected: Store.Service.Rejected,
     worker_failed: anyerror,
 };
@@ -67,56 +66,8 @@ const Submitted = struct {
     }
 
     fn done(self: *Submitted, outcome: WorkerOp.Outcome) void {
-        if (outcome) |processed| {
-            // The discovery takes over the submission and ends it.
-            if (processed == .accepted) {
-                if (self.discoverClassC(processed.accepted)) return;
-            } else self.completion.call(self.completion.context, .{ .processed = processed });
-        } else |err| self.completion.call(self.completion.context, .{ .worker_failed = err });
+        self.completion.call(self.completion.context, if (outcome) |processed| .{ .processed = processed } else |err| .{ .worker_failed = err });
         self.destroy();
-    }
-
-    const DiscoveryOp = Store.Service.Op(*Discovery, ?ClassC.Work);
-    const Discovery = struct {
-        submitted: *Submitted,
-        accepted: Pipeline.Accepted,
-        arena: std.heap.ArenaAllocator,
-        operation: DiscoveryOp = undefined,
-
-        fn run(self: *Discovery, db: *Store.T) anyerror!?ClassC.Work {
-            return ClassC.queued(self.arena.allocator(), db, self.accepted.candidate.tenant_id, self.accepted.candidate.dev_eui, self.accepted.candidate.activation_id, self.submitted.now_ms);
-        }
-
-        fn done(self: *Discovery, outcome: DiscoveryOp.Outcome) void {
-            const completion = self.submitted.completion;
-            completion.call(completion.context, if (outcome) |work|
-                .{ .class_c_discovered = .{ .accepted = self.accepted, .work = work } }
-            else |err|
-                .{ .worker_failed = err });
-            self.cleanup();
-        }
-
-        fn cleanup(self: *Discovery) void {
-            const submitted = self.submitted;
-            self.arena.deinit();
-            submitted.gpa.destroy(self);
-            submitted.destroy();
-        }
-    };
-
-    fn discoverClassC(self: *Submitted, accepted: Pipeline.Accepted) bool {
-        const discovery = self.gpa.create(Discovery) catch {
-            self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
-            return false;
-        };
-        discovery.* = .{ .submitted = self, .accepted = accepted, .arena = std.heap.ArenaAllocator.init(self.gpa) };
-        discovery.operation = .{ .context = discovery, .operation = Discovery.run, .done = Discovery.done };
-        discovery.operation.read(self.store) catch |err| {
-            self.gpa.destroy(discovery);
-            self.completion.call(self.completion.context, .{ .queue_rejected = err });
-            return false;
-        };
-        return true;
     }
 
     fn destroy(self: *Submitted) void {

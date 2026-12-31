@@ -24,6 +24,8 @@ pub const Callbacks = struct {
     observe_uplink: ?*const fn (*anyopaque, GatewayCore.Uplink, received_mono_ns: i64) void = null,
     /// Every packet accepted from a gateway, keepalives included.
     observe_packet: ?*const fn (*anyopaque, Session.Observed) void = null,
+    /// The answer to a downlink was stored: the device can get its next one.
+    attempt_ended: ?*const fn (*anyopaque, Domain.TenantId, Domain.Eui64) void = null,
     /// A gateway's answer to a downlink this bridge sent.
     observe_transmit: ?*const fn (*anyopaque, gateway: u64, accepted: bool) void = null,
 };
@@ -307,7 +309,8 @@ pub const Bridge = struct {
         unknown_code: ?[]u8,
         operation: AckOperation = undefined,
     };
-    const AckOperation = Store.Service.Op(*AckRequest, bool);
+    /// The device whose attempt ended, or null when the answer changed nothing.
+    const AckOperation = Store.Service.Op(*AckRequest, ?Domain.Eui64);
 
     fn recordOutcome(self: *Bridge, tenant: Domain.TenantId, attempt_id: i64, outcome: Domain.Attempt.Outcome, now_ns: i64) void {
         const request = self.gpa.create(AckRequest) catch {
@@ -350,17 +353,20 @@ pub const Bridge = struct {
         };
     }
 
-    fn runAck(request: *AckRequest, db: *Store.T) anyerror!bool {
+    fn runAck(request: *AckRequest, db: *Store.T) anyerror!?Domain.Eui64 {
         var arena_state = std.heap.ArenaAllocator.init(request.gpa);
         defer arena_state.deinit();
-        return Store.DownlinkTx.recordOutcome(db, arena_state.allocator(), request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome);
+        if (!try Store.DownlinkTx.recordOutcome(db, arena_state.allocator(), request.tenant, request.attempt_id, request.now_ms, request.now_mono_ms, request.outcome)) return null;
+        return try Store.DownlinkTx.attemptDevice(db, request.tenant, request.attempt_id);
     }
 
     fn doneAck(request: *AckRequest, result: AckOperation.Outcome) void {
         const self = request.bridge;
         self.pending_tx_acks -= 1;
-        const applied = result catch false;
-        if (applied) self.counters.tx_acks_applied += 1 else self.counters.tx_acks_ignored += 1;
+        if (result catch null) |dev_eui| {
+            self.counters.tx_acks_applied += 1;
+            if (self.callbacks.attempt_ended) |ended| ended(self.callbacks.context, request.tenant, dev_eui);
+        } else self.counters.tx_acks_ignored += 1;
         destroyAck(request);
     }
 

@@ -65,6 +65,13 @@ pub const Schedule = struct {
         if (self.gateways.getPtr(gateway)) |reservations| reservations.release(tag);
     }
 
+    /// The first time at or after `not_before` when the gateway is free for
+    /// `duration`, in microseconds.
+    pub fn earliestFit(self: *Schedule, gateway: Domain.Eui64, not_before: i64, duration: i64) ?i64 {
+        const reservations = self.gateways.getPtr(gateway) orelse return not_before;
+        return reservations.earliestFit(not_before, duration);
+    }
+
     /// Puts back a reservation of an attempt stored before a restart. One
     /// that conflicts with those already there is left out with a warning:
     /// it must not keep the server from starting.
@@ -149,6 +156,20 @@ test "a gateway's airtime is held until it is released or ends" {
     // The same downlink can reserve again once its interval has ended.
     t.mock.set(2_000 * std.time.ns_per_us);
     try testing.expectEqual(Decision.reserved, try t.schedule.reserve(one, t.at(4_000, 5_000, 5)));
+}
+
+test "the first free time of a gateway comes after what it holds" {
+    var t: TestSchedule = undefined;
+    try t.init();
+    defer t.schedule.deinit();
+    const gateway: Domain.Eui64 = .{ .bits = 1 };
+    try testing.expectEqual(1_000, t.schedule.earliestFit(gateway, 1_000, 500));
+
+    _ = try t.schedule.reserve(gateway, t.at(1_200, 2_000, 1));
+    _ = try t.schedule.reserve(gateway, t.at(2_300, 3_000, 2));
+    try testing.expectEqual(1_000, t.schedule.earliestFit(gateway, 1_000, 200));
+    try testing.expectEqual(2_000, t.schedule.earliestFit(gateway, 1_000, 300));
+    try testing.expectEqual(3_000, t.schedule.earliestFit(gateway, 1_000, 500));
 }
 
 test "any number of gateways hold airtime, and idle ones are forgotten" {

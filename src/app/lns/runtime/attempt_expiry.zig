@@ -8,9 +8,14 @@ const ClassB = @import("class_b.zig");
 const TxSchedule = @import("tx_schedule.zig");
 
 const interval_ns = 100 * std.time.ns_per_ms;
-const ExpiredSchedule = struct { tenant: Domain.TenantId, gateway: Domain.Eui64, queue_id: i64 };
+const ExpiredSchedule = struct { tenant: Domain.TenantId, dev_eui: Domain.Eui64, gateway: Domain.Eui64, queue_id: i64 };
 
 const Operation = Store.Service.Op(*Sweep, []const ExpiredSchedule);
+
+pub const Ended = struct {
+    context: *anyopaque,
+    call: *const fn (*anyopaque, Domain.TenantId, Domain.Eui64) void,
+};
 
 /// Call `poll` from the runtime's periodic coordinator tick. Store work runs
 /// on its worker; matching schedule reservations are released on completion.
@@ -18,6 +23,8 @@ pub const Sweep = struct {
     gpa: Allocator = undefined,
     service: *Store.Service.Service = undefined,
     schedule: *TxSchedule.Schedule = undefined,
+    /// Told about each device whose attempt has ended.
+    ended: ?Ended = null,
     initialized: bool = false,
     last_poll_ns: i64 = 0,
     /// A sweep is running: `op`, `arena` and the two times belong to its job.
@@ -64,14 +71,17 @@ pub const Sweep = struct {
             const tenant = try Domain.TenantId.ofString(tenants.columnText(0));
             const due = try ClassB.expiring(self.arena.allocator(), db, tenant, self.now_ms, self.now_mono_ms);
             const transitions = try Store.DownlinkTx.expireDue(db, self.arena.allocator(), tenant, self.now_ms, self.now_mono_ms);
-            if (transitions > 0) for (due) |item| try expired.append(self.arena.allocator(), .{ .tenant = tenant, .gateway = item.gateway, .queue_id = item.queue_id });
+            if (transitions > 0) for (due) |item| try expired.append(self.arena.allocator(), .{ .tenant = tenant, .dev_eui = item.dev_eui, .gateway = item.gateway, .queue_id = item.queue_id });
         }
         return try expired.toOwnedSlice(self.arena.allocator());
     }
 
     fn done(self: *Sweep, outcome: Operation.Outcome) void {
         if (outcome) |expired| {
-            for (expired) |item| self.schedule.release(item.gateway, .{ .tenant = item.tenant, .attempt = item.queue_id });
+            for (expired) |item| {
+                self.schedule.release(item.gateway, .{ .tenant = item.tenant, .attempt = item.queue_id });
+                if (self.ended) |ended| ended.call(ended.context, item.tenant, item.dev_eui);
+            }
         } else |err| std.log.err("downlink attempt expiry sweep failed: {s}", .{@errorName(err)});
         self.finish();
     }

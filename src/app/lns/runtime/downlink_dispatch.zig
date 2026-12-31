@@ -8,9 +8,12 @@ const Domain = @import("../domain.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const DataRate = @import("lorawan").gateway_core.DataRate;
+const Clock = @import("async").Clock;
+const Bridge = @import("../gateway_bridge.zig").Bridge;
+const Station = @import("../station_server/service.zig");
 
-/// Called on the loop when a started dispatch has ended. A dispatcher whose
-/// `start` returned false never calls it, and `start` itself never does.
+/// Called on the loop when a started Class A dispatch has ended. A dispatcher
+/// whose `start` returned false never calls it, and `start` itself never does.
 pub const Completion = struct {
     context: *anyopaque,
     call: *const fn (*anyopaque) void,
@@ -18,6 +21,70 @@ pub const Completion = struct {
     pub fn run(self: Completion) void {
         self.call(self.context);
     }
+};
+
+/// What the Class B and C dispatchers send with.
+pub const Link = struct {
+    gpa: Allocator,
+    store: *Store.Service.Service,
+    clock: Clock,
+    wall_now: *const fn () f64,
+    schedule: *TxSchedule.Schedule,
+    bridge: ?*Bridge,
+    station: ?*Station,
+
+    pub fn nowNs(self: *const Link) i64 {
+        return @intCast(self.clock.now());
+    }
+
+    pub fn nowMs(self: *const Link) i64 {
+        return @divTrunc(self.nowNs(), std.time.ns_per_ms);
+    }
+
+    /// Unix milliseconds.
+    pub fn wallMs(self: *const Link) i64 {
+        return @intFromFloat(self.wall_now() * 1000.0);
+    }
+
+    pub fn reachesUdp(self: *const Link, gateway: Domain.Eui64) bool {
+        const bridge = self.bridge orelse return false;
+        return bridge.hasGatewayPath(self.nowNs(), gateway.bits);
+    }
+
+    /// Whether the gateway is connected, over either protocol.
+    pub fn reaches(self: *const Link, gateway: Domain.Eui64) bool {
+        if (self.station) |station| if (station.sender(gateway.bits) != null) return true;
+        return self.reachesUdp(gateway);
+    }
+
+    /// Look at the queue again in a second.
+    pub fn soon(self: *const Link) Next {
+        return .{ .at_ns = self.nowNs() +| std.time.ns_per_s };
+    }
+
+    /// What to do after an attempt could not be stored.
+    pub fn after(self: *const Link, err: anyerror) Next {
+        return switch (err) {
+            // Trying again would end the same way.
+            error.InvalidFrame, error.CounterExhausted => .wait,
+            else => self.soon(),
+        };
+    }
+};
+
+/// What a device needs after a Class B or C dispatch.
+pub const Next = union(enum) {
+    /// Nothing until something changes: a downlink is queued or ends, or a
+    /// gateway connects.
+    wait,
+    /// Look at its queue again at this monotonic time.
+    at_ns: i64,
+};
+
+/// Called once on the loop when a Class B or C dispatch that began has ended.
+pub const Report = struct {
+    context: *anyopaque,
+    call: *const fn (*anyopaque, Next) void,
 };
 
 /// The airtime one dispatch holds on a gateway, at most one interval.

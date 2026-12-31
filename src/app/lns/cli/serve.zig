@@ -17,9 +17,9 @@ const CliConfig = @import("config.zig");
 const Station = @import("../station_server.zig");
 const StationListener = @import("../listeners/station_listener.zig");
 const LnsRuntime = @import("../runtime.zig");
-const ClassCDispatch = @import("../runtime/class_c_dispatch.zig");
+const ClassC = @import("../runtime/class_c.zig");
+const DownlinkPasses = @import("../runtime/downlink_passes.zig");
 const ClassADispatch = @import("../runtime/class_a_dispatch.zig");
-const ClassBDispatch = @import("../runtime/class_b_dispatch.zig");
 const JoinDispatch = @import("../runtime/join_dispatch.zig");
 const StationTxOutcome = @import("../runtime/station_tx_outcome.zig");
 const TxSchedule = @import("../runtime/tx_schedule.zig");
@@ -72,6 +72,7 @@ const Domain = @import("../domain.zig");
 const GatewayTenant = struct { gateway: Domain.Eui64, tenant: Domain.TenantId };
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
+const Notifier = @import("../rpc/notifier.zig");
 
 const SecureRandom = struct {
     pub fn bytes(_: SecureRandom, arena: std.mem.Allocator, n: usize) std.mem.Allocator.Error![]const u8 {
@@ -128,7 +129,10 @@ const Serve = struct {
     rpc_servers_ready: bool = false,
     metrics_listener: MetricsListener = undefined,
     metrics_listener_ready: bool = false,
+    /// Class A downlinks being sent.
     downlinks_pending: usize = 0,
+    /// Class B and C downlinks. Null without a gateway listener.
+    passes: ?DownlinkPasses.Passes = null,
     gps_anchor: ?ClassB.Anchor = null,
     gps_anchor_sampled_mono_ns: i64 = 0,
     gps_anchor_skew_warned: bool = false,
@@ -313,7 +317,7 @@ const Serve = struct {
         const owner_dependencies = self.dependencies.serviceDependenciesWithJoin(
             &self.system_config.?,
             &self.join_runtime,
-            .ignore,
+            .{ .context = self, .sink = onNotification },
         );
         self.owner.init(owner_dependencies, wire.default_limits);
         self.owner_ready = true;
@@ -412,9 +416,46 @@ const Serve = struct {
         if (self.config.udp != null or self.station_loaded != null) {
             self.station_joins = .{ .gpa = self.gpa, .store = self.lns.?.storeService(), .client = self.join_runtime.client, .station = self.lns.?.stationService(), .gateway = self.lns.?.gateway, .clock = clock, .schedule = &self.tx_schedule, .guard_us = self.config.class_b_guard_ms * std.time.us_per_ms };
             self.station_joins.?.recover();
+            self.startPasses() catch return error.ClassBConfiguration;
         }
         self.notifier.notifyStatus(&.{SdDaemon.ready}, "active");
         self.ready_notified = true;
+    }
+
+    fn startPasses(self: *Serve) ClassB.ConfigError!void {
+        const config = self.config;
+        const lns = self.lns.?;
+        const us_per_ms = std.time.us_per_ms;
+        const guard_us = config.class_b_guard_ms *| us_per_ms;
+        self.passes = .{
+            .link = .{ .gpa = self.gpa, .store = lns.storeService(), .clock = self.uv_runtime.clock(), .wall_now = stationWallNow, .schedule = &self.tx_schedule, .bridge = lns.gateway, .station = lns.stationService() },
+            .class_b = try ClassB.config(config.class_b_min_lead_ms *| us_per_ms, config.class_b_handoff_lead_ms *| us_per_ms, guard_us, 2),
+            .class_c = ClassC.config(ClassC.default_immediate_slack_us, ClassC.default_rx1_hold_us, 100_000) catch unreachable,
+            .gps = .{ .context = self, .call = gpsNow },
+        };
+        self.passes.?.recover();
+    }
+
+    fn gpsNow(context: *anyopaque) ?ClassB.Anchor {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        return self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now()));
+    }
+
+    fn onNotification(context: ?*anyopaque, event: Notifier.Event) anyerror!void {
+        const self: *Serve = @ptrCast(@alignCast(context.?));
+        switch (event) {
+            .downlink_queued => |queued| self.wakeDevice(queued.tenant, queued.device),
+            .configuration_changed, .application_events_committed => {},
+        }
+    }
+
+    fn onAttemptEnded(context: *anyopaque, tenant: Domain.TenantId, dev_eui: Domain.Eui64) void {
+        const self: *Serve = @ptrCast(@alignCast(context));
+        self.wakeDevice(tenant, dev_eui);
+    }
+
+    fn wakeDevice(self: *Serve, tenant: Domain.TenantId, dev_eui: Domain.Eui64) void {
+        if (self.passes) |*passes| passes.wake(.{ .tenant = tenant, .dev_eui = dev_eui });
     }
 
     /// Whether the join service accepts a connection on `path`.
@@ -471,6 +512,7 @@ const Serve = struct {
         self.tx_schedule_initialized = true;
         try self.restoreReservations();
         self.attempt_expiry.init(self.gpa, self.lns.?.storeService(), &self.tx_schedule);
+        self.attempt_expiry.ended = .{ .context = self, .call = onAttemptEnded };
     }
 
     fn restoreReservations(self: *Serve) anyerror!void {
@@ -509,7 +551,7 @@ const Serve = struct {
     fn attachUdp(self: *Serve) !void {
         const udp_config = self.config.udp orelse return;
         const listener_config = GwmpUdp.default_config;
-        const callbacks: GatewayBridge.Callbacks = .{ .context = self, .observe_uplink = observeUplink, .observe_packet = observePacket, .observe_transmit = observeTransmit, .transmit_ready = onGatewayTransmitReady };
+        const callbacks: GatewayBridge.Callbacks = .{ .context = self, .observe_uplink = observeUplink, .observe_packet = observePacket, .observe_transmit = observeTransmit, .attempt_ended = onAttemptEnded, .transmit_ready = onGatewayTransmitReady };
         switch (udp_config) {
             .bind => |endpoint| try self.lns.?.attachUdpEndpoint(listener_config, endpoint, callbacks),
             .fd => |name| {
@@ -535,6 +577,7 @@ const Serve = struct {
         self.stdin.stop();
         if (self.rpc_servers_ready) self.rpc_servers.stop();
         if (self.station_joins) |*joins| joins.stopping = true;
+        if (self.passes) |*passes| passes.stop();
         if (self.lns) |lns| lns.stop();
         self.gateway_activity.flush();
     }
@@ -559,6 +602,7 @@ const Serve = struct {
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
         const attempts_pending = self.tx_schedule_initialized and self.attempt_expiry.pending;
         if (self.station_joins) |*joins| if (joins.pending != 0) return;
+        if (self.passes) |*passes| if (!passes.drained()) return;
         if (!rpc_drained or !lns_drained or self.downlinks_pending != 0 or attempts_pending or self.event_retention.pending or self.gateway_activity.pending) return;
         if (self.join_ready) {
             self.join_runtime.deinit();
@@ -572,6 +616,8 @@ const Serve = struct {
         self.released = true;
         if (self.rpc_servers_ready) self.rpc_servers.deinit();
         if (self.metrics_listener_ready) self.metrics_listener.close();
+        if (self.passes) |*passes| passes.deinit();
+        self.passes = null;
         if (self.system_config) |*system_config| system_config.deinit();
         if (self.dependencies_ready) self.dependencies.deinit();
         if (self.join_ready) self.join_runtime.deinit();
@@ -630,34 +676,17 @@ const Serve = struct {
             }
             return;
         }
-        if (outcome != .class_c_discovered) return;
-        const discovered = outcome.class_c_discovered;
-        if (discovered.accepted.profile_class == .b) {
-            const gateway_runtime = self.lns orelse return;
-            const bridge = gateway_runtime.gateway orelse return;
-            if (!self.tx_schedule_initialized) return;
-            const anchor = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now())) orelse discovered.accepted.gps_anchor orelse return;
-            const min_lead_us = std.math.mul(i64, self.config.class_b_min_lead_ms, std.time.us_per_ms) catch return;
-            const handoff_lead_us = std.math.mul(i64, self.config.class_b_handoff_lead_ms, std.time.us_per_ms) catch return;
-            const guard_us = std.math.mul(i64, self.config.class_b_guard_ms, std.time.us_per_ms) catch return;
-            const cfg = ClassB.config(min_lead_us, handoff_lead_us, guard_us, 2) catch return;
-            if (ClassBDispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, discovered.accepted.candidate, discovered.accepted.receptions, anchor, cfg, time.milliTimestamp())) self.downlinks_pending += 1;
+        if (outcome != .processed or outcome.processed != .accepted) return;
+        const accepted = outcome.processed.accepted;
+        const candidate = accepted.candidate;
+        if (accepted.profile_class != .a) {
+            if (self.passes) |*passes| passes.heard(.{ .tenant = candidate.tenant_id, .dev_eui = candidate.dev_eui }, accepted.best_reception.received_mono_ns);
             return;
         }
-        if (discovered.accepted.profile_class == .a) {
-            const gateway_runtime = self.lns orelse return;
-            const bridge = gateway_runtime.gateway;
-            if (!self.tx_schedule_initialized) return;
-            const anchor = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now())) orelse discovered.accepted.gps_anchor;
-            if (ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.downlinks_pending += 1;
-            return;
-        }
-        const work = discovered.work orelse return;
-        if (work.gateways.len == 0) return;
-        const gateway = self.lns orelse return;
-        const bridge = gateway.gateway orelse return;
+        const lns = self.lns orelse return;
         if (!self.tx_schedule_initialized) return;
-        if (ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.downlinks_pending += 1;
+        const anchor = gpsNow(self) orelse accepted.gps_anchor;
+        if (ClassADispatch.start(self.gpa, lns.storeService(), lns.gateway, lns.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, candidate, accepted.receptions, accepted.decrypted, anchor, accepted.persisted.uplink_id, time.milliTimestamp())) self.downlinks_pending += 1;
     }
 
     fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!?Store.DownlinkTx.GatewayAttempt {
@@ -668,6 +697,7 @@ const Serve = struct {
         const serve = request.serve;
         if (outcome) |recorded| {
             StationTxOutcome.complete(request.outcome, recorded, request.gateway, .{ .context = serve, .call = releaseStationReservation });
+            if (recorded) |attempt| serve.wakeDevice(attempt.tenant, attempt.dev_eui);
         } else |_| {}
         const complete = request.complete;
         request.arena.deinit();
@@ -750,6 +780,7 @@ const Serve = struct {
     fn onGatewayTransmitReady(context: *anyopaque, gateway: u64) void {
         const self: *Serve = @ptrCast(@alignCast(context));
         if (self.station_joins) |*joins| joins.recoverGateway(gateway);
+        if (self.passes) |*passes| passes.gatewayReady(.{ .bits = gateway });
     }
     fn noStationOutcome(_: *anyopaque, _: u64, _: i64, _: Station.Outcome) void {}
     fn noStationClose(_: *anyopaque, _: ?u64, _: Station.Termination) void {}

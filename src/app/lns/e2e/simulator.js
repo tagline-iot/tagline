@@ -4,6 +4,7 @@
 import { Database } from "bun:sqlite";
 import { createCipheriv } from "node:crypto";
 import { chmodSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -85,6 +86,17 @@ const decode = (phy) => {
     };
 };
 
+/** A Thrift binary struct of `[id, type, bytes]` fields. */
+const struct = (...fields) =>
+    Buffer.concat([...fields.map(([id, type, bytes]) => Buffer.concat([Buffer.from([type, id >> 8, id & 255]), bytes])), Buffer.alloc(1)]);
+const int32 = (value) => {
+    const out = Buffer.alloc(4);
+    out.writeInt32BE(value);
+    return out;
+};
+const text = (value) => Buffer.concat([int32(Buffer.byteLength(value)), Buffer.from(value)]);
+const [BOOL, I32, STRING, STRUCT] = [2, 8, 11, 12];
+
 /** Asks until `probe` gives a value, for at most `timeout` ms. */
 export const until = async (what, probe, timeout = 5_000) => {
     const deadline = Date.now() + timeout;
@@ -105,8 +117,13 @@ export class Simulator {
     /** Gateways whose PULL_DATA the server has acknowledged. */
     reached = new Set();
     token = 0;
+    boots = 0;
 
-    /** `devices` maps the name of each device to its class. */
+    /**
+     * `devices` maps the name of each device to its class, or to
+     * `{ class, periodicity }`: a Class B device has a ping slot about every
+     * 2^periodicity seconds (0, the default, up to 7).
+     */
     static async start(devices) {
         const simulator = new Simulator();
         simulator.directory = mkdtempSync(join(tmpdir(), "tagline-lns-"));
@@ -134,19 +151,18 @@ export class Simulator {
         for (const gateway of [NEAR, FAR, UNREACHABLE]) {
             this.db.prepare("INSERT INTO gateways(gateway_eui,tenant_id,name,class_b_downlink,beacon_enabled) VALUES(?1,'sim',?1,1,1)").run(gateway);
         }
-        for (const deviceClass of new Set(Object.values(devices))) {
-            this.db
-                .prepare("INSERT INTO device_profiles(id,tenant_id,group_id,application_id,name,device_class,published_at,ping_slot_periodicity) VALUES(lower(?1),'sim','group','app',?1,?1,CURRENT_TIMESTAMP,?2)")
-                .run(deviceClass, deviceClass === "B" ? 0 : null);
-        }
         this.devices = {};
-        Object.entries(devices).forEach(([name, deviceClass], index) => {
+        Object.entries(devices).forEach(([name, options], index) => {
             const id = index + 1;
+            const { class: deviceClass, periodicity = 0 } = typeof options === "string" ? { class: options } : options;
             const device = { eui: `00000000000000a${id}`, address: 0x26010000 + id, counter: 0, class: deviceClass };
             this.devices[name] = device;
             this.db
-                .prepare("INSERT INTO devices(dev_eui,tenant_id,join_eui,device_profile_id,name,join_credential_ref) VALUES(?,'sim','0000000000000001',lower(?),?,'sim')")
-                .run(device.eui, deviceClass, name);
+                .prepare("INSERT INTO device_profiles(id,tenant_id,group_id,application_id,name,device_class,published_at,ping_slot_periodicity) VALUES(?1,'sim','group','app',?1,?2,CURRENT_TIMESTAMP,?3)")
+                .run(name, deviceClass, deviceClass === "B" ? periodicity : null);
+            this.db
+                .prepare("INSERT INTO devices(dev_eui,tenant_id,join_eui,device_profile_id,name,join_credential_ref) VALUES(?1,'sim','0000000000000001',?2,?2,'sim')")
+                .run(device.eui, name);
             this.db
                 .prepare("INSERT INTO device_sessions(tenant_id,activation_id,dev_eui,dev_addr,network_session_key,application_session_key) VALUES('sim',?,?,?,?,?)")
                 .run(id, device.eui, device.address, NETWORK_KEY, APPLICATION_KEY);
@@ -160,7 +176,9 @@ export class Simulator {
         const probe = await Bun.udpSocket({ hostname: "127.0.0.1" });
         const port = probe.port;
         probe.close();
-        const log = openSync(join(this.directory, "output.log"), "a");
+        this.boots += 1;
+        this.reached.clear();
+        const log = openSync(join(this.directory, `output-${this.boots}.log`), "w");
         this.process = Bun.spawn(
             [BIN, "lns", "serve", "--dev", "--db", "lns.sqlite3", "--join=in-process", "--join-db", "join.sqlite3", "--rpc-unix", "rpc.sock", "--udp-listen", `127.0.0.1:${port}`],
             { cwd: this.directory, stdout: log, stderr: log },
@@ -178,9 +196,11 @@ export class Simulator {
         const pull = () => {
             this.send(NEAR, PULL_DATA);
             this.send(FAR, PULL_DATA);
+            if (this.reconnected) this.send(UNREACHABLE, PULL_DATA);
         };
+        this.pull = pull;
         pull();
-        await until("the server to answer its gateways", () => this.reached.size === 2);
+        await until("the server to answer its gateways", () => this.reached.size >= 2);
         this.pulls = setInterval(pull, 5_000);
     }
 
@@ -229,6 +249,41 @@ export class Simulator {
             .run(this.devices[name].eui, crypto.randomUUID(), Buffer.from(text), now, now + 300_000);
     }
 
+    /** Queues a downlink as an application does, through the API. */
+    async enqueue(name, payload) {
+        const key = readFileSync(join(this.directory, "operator.key"), "utf8").trim();
+        const context = struct([1, STRING, text(key)], [4, STRING, text("sim")]);
+        const downlink = struct(
+            [1, STRING, text(this.devices[name].eui)],
+            [2, STRING, text(crypto.randomUUID())],
+            [3, I32, int32(7)],
+            [4, BOOL, Buffer.from([0])],
+            [5, STRING, text(payload)],
+            [6, I32, int32(1)],
+        );
+        const call = Buffer.concat([int32(0x80010001 | 0), text("DownlinkService:enqueueDownlink"), int32(1), struct([1, STRUCT, context], [2, STRUCT, downlink])]);
+        const socket = connect(join(this.directory, "rpc.sock"));
+        try {
+            socket.write(Buffer.concat([int32(call.length), call]));
+            let reply = Buffer.alloc(0);
+            for await (const chunk of socket) {
+                reply = Buffer.concat([reply, chunk]);
+                if (reply.length >= 4 && reply.length >= 4 + reply.readInt32BE(0)) break;
+            }
+            // The result has one field: 0 is the downlink, others are errors.
+            const field = 4 + 4 + 4 + "enqueueDownlink".length + 4;
+            if (reply[7] !== 2 || reply[field] !== STRUCT || reply.readInt16BE(field + 1) !== 0) throw new Error(`enqueueDownlink failed: ${reply.toString("latin1")}`);
+        } finally {
+            socket.destroy();
+        }
+    }
+
+    /** From now on the third gateway can be reached too. */
+    reconnect() {
+        this.reconnected = true;
+        this.pull();
+    }
+
     attempt(device) {
         return this.db
             .query("SELECT q.status AS queue, a.status, a.tx_ack_code AS code, a.gateway_eui AS gateway FROM downlink_queue q LEFT JOIN downlink_attempts a ON a.downlink_id=q.id WHERE q.dev_eui=? ORDER BY q.id DESC, a.id DESC LIMIT 1")
@@ -253,11 +308,11 @@ export class Simulator {
     }
 
     log() {
-        return readFileSync(join(this.directory, "output.log"), "utf8");
+        return readFileSync(join(this.directory, `output-${this.boots}.log`), "utf8");
     }
 
-    /** Stops the server; gives its exit code and what it logged about leaks. */
-    async stop() {
+    /** Stops the server but keeps its data; `boot` starts it again. */
+    async halt() {
         clearInterval(this.pulls);
         let code = null;
         if (this.process) {
@@ -268,8 +323,16 @@ export class Simulator {
         }
         const leaks = this.process ? this.log().split("\n").filter((line) => /leak|panic/i.test(line)) : [];
         for (const socket of Object.values(this.sockets)) socket.close();
+        this.sockets = {};
+        this.process = null;
+        return { code, leaks };
+    }
+
+    /** Stops the server; gives its exit code and what it logged about leaks. */
+    async stop() {
+        const stopped = await this.halt();
         this.db?.close();
         if (!process.env.LNS_KEEP) rmSync(this.directory, { recursive: true, force: true });
-        return { code, leaks };
+        return stopped;
     }
 }
