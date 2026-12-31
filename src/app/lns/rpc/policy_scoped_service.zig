@@ -91,51 +91,40 @@ pub fn PolicyScoped(comptime spec: Spec) type {
         };
 
         /// Reply to the generated `list` method; the other operations match.
-        pub fn list(service: *Service, reply: anytype, context: ?*const Common.RequestContext, page: ?*const Common.PageRequest) void {
-            const state = start(service, reply, context, .list) orelse return;
-            state.page = state.copyPage(page) catch return state.immediateFail(error.OutOfMemory);
+        /// The arguments that name the resource are called after it.
+        pub fn list(service: *Service, reply: anytype, args: anytype) void {
+            const state, const own = call_support.accept(CallState, service, reply, .list, args) orelse return;
+            state.page = own.page;
             state.begin();
         }
 
-        pub fn get(service: *Service, reply: anytype, context: ?*const Common.RequestContext, id: ?[]const u8) void {
-            const state = start(service, reply, context, .get) orelse return;
-            state.raw_id = state.dupeOptional(id) catch return state.immediateFail(error.OutOfMemory);
+        pub fn get(service: *Service, reply: anytype, args: anytype) void {
+            const state, const own = call_support.accept(CallState, service, reply, .get, args) orelse return;
+            state.raw_id = @field(own, id_arg);
             state.begin();
         }
 
-        pub fn create(service: *Service, reply: anytype, context: ?*const Common.RequestContext, value: ?*const spec.WriteInput) void {
-            const state = start(service, reply, context, .create) orelse return;
-            state.copyWrite(value) catch return state.immediateFail(error.OutOfMemory);
+        pub fn create(service: *Service, reply: anytype, args: anytype) void {
+            const state, const own = call_support.accept(CallState, service, reply, .create, args) orelse return;
+            state.write_value = @field(own, spec.resource);
             state.begin();
         }
 
-        pub fn update(service: *Service, reply: anytype, context: ?*const Common.RequestContext, id: ?[]const u8, expected_revision: ?i64, value: ?*const spec.WriteInput) void {
-            const state = start(service, reply, context, .update) orelse return;
-            state.raw_id = state.dupeOptional(id) catch return state.immediateFail(error.OutOfMemory);
-            state.expected_revision = expected_revision;
-            state.copyWrite(value) catch return state.immediateFail(error.OutOfMemory);
+        pub fn update(service: *Service, reply: anytype, args: anytype) void {
+            const state, const own = call_support.accept(CallState, service, reply, .update, args) orelse return;
+            state.raw_id = @field(own, id_arg);
+            state.expected_revision = own.expected_revision;
+            state.write_value = @field(own, spec.resource);
             state.begin();
         }
 
-        pub fn delete(service: *Service, reply: anytype, context: ?*const Common.RequestContext, id: ?[]const u8) void {
-            const state = start(service, reply, context, .delete) orelse return;
-            state.raw_id = state.dupeOptional(id) catch return state.immediateFail(error.OutOfMemory);
+        pub fn delete(service: *Service, reply: anytype, args: anytype) void {
+            const state, const own = call_support.accept(CallState, service, reply, .delete, args) orelse return;
+            state.raw_id = @field(own, id_arg);
             state.begin();
         }
 
-        /// Allocate the call and copy its context; null when it already failed.
-        fn start(service: *Service, reply: anytype, context: ?*const Common.RequestContext, method: Method) ?*CallState(@TypeOf(reply.responder.call.*)) {
-            const State = CallState(@TypeOf(reply.responder.call.*));
-            const state = call_support.allocate(State, service, reply.responder, method) catch |err| {
-                reply.fail(err);
-                return null;
-            };
-            state.copyRequest(context) catch {
-                state.immediateFail(error.OutOfMemory);
-                return null;
-            };
-            return state;
-        }
+        const id_arg = spec.resource ++ "_id";
 
         fn CallState(comptime Call: type) type {
             return struct {
@@ -152,11 +141,11 @@ pub fn PolicyScoped(comptime spec: Spec) type {
                 operation: Operation = undefined,
                 storage: StoreOperation = undefined,
                 request_context: ?*const Common.RequestContext = null,
-                page: ?Common.PageRequest = null,
+                page: ?*const Common.PageRequest = null,
                 raw_id: ?[]const u8 = null,
                 id: ?domain.ResourceId = null,
                 expected_revision: ?i64 = null,
-                write_value: ?spec.WriteInput = null,
+                write_value: ?*const spec.WriteInput = null,
                 auth_pending: bool = true,
                 store_pending: bool = false,
                 completed: bool = false,
@@ -166,40 +155,22 @@ pub fn PolicyScoped(comptime spec: Spec) type {
                 management_context: ?Store.Management.Context = null,
 
                 const arena = Support.arena;
-                const dupeOptional = Support.dupeOptional;
-                const copyPage = Support.copyPage;
-                const copyRequest = Support.copyRequest;
-                const authRetired = Support.authRetired;
                 const startStore = Support.startManagementStore;
                 const finishApi = Support.finishApi;
-                const requestDone = Support.requestDone;
                 const sendOk = Support.sendOk;
-                const immediateFail = Support.immediateFail;
                 pub const storageDone = Support.finishStore;
 
-                fn copyWrite(self: *Self, value: ?*const spec.WriteInput) Allocator.Error!void {
-                    const source = value orelse return;
-                    self.write_value = .{
-                        .network_policy_id = try self.arena().dupe(u8, source.network_policy_id),
-                        .name = try self.arena().dupe(u8, source.name),
-                        .description = try self.dupeOptional(source.description),
-                        .enabled = source.enabled,
-                    };
-                }
-
                 fn begin(self: *Self) void {
-                    self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get) spec.read_scope else spec.write_scope, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+                    Support.begin(self, .tenant_scoped, if (self.method == .list or self.method == .get) spec.read_scope else spec.write_scope, null);
                 }
 
-                fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-                    raw.handler_done = done;
-                    raw.authorized = authorized;
-                    switch (raw.method) {
-                        .list => raw.list(),
-                        .get => raw.get(),
-                        .create => raw.create(),
-                        .update => raw.update(),
-                        .delete => raw.delete(),
+                pub fn run(self: *Self) Allocator.Error!void {
+                    switch (self.method) {
+                        .list => self.list(),
+                        .get => self.get(),
+                        .create => try self.create(),
+                        .update => try self.update(),
+                        .delete => self.delete(),
                     }
                 }
 
@@ -217,20 +188,20 @@ pub fn PolicyScoped(comptime spec: Spec) type {
                     self.id = parsed.ok;
                     self.startStore(.read);
                 }
-                fn create(self: *Self) void {
-                    self.write = switch (validateWrite(self.arena(), if (self.write_value) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+                fn create(self: *Self) Allocator.Error!void {
+                    self.write = switch (try validateWrite(self.arena(), self.write_value)) {
                         .ok => |value| value,
                         .err => |err| return self.finishApi(err),
                     };
                     self.startStore(.write);
                 }
-                fn update(self: *Self) void {
+                fn update(self: *Self) Allocator.Error!void {
                     const parsed = self.parseId();
                     if (parsed == .err) return self.finishApi(parsed.err);
                     self.id = parsed.ok;
                     const revision = Validate.revision("expected_revision", self.expected_revision orelse return self.finishApi(ApiError.invalidArg("expected_revision", "missing")));
                     if (revision == .err) return self.finishApi(revision.err);
-                    self.write = switch (validateWrite(self.arena(), if (self.write_value) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+                    self.write = switch (try validateWrite(self.arena(), self.write_value)) {
                         .ok => |value| value,
                         .err => |err| return self.finishApi(err),
                     };

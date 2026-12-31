@@ -7,6 +7,7 @@ const Authenticator = @import("authenticator.zig").Authenticator;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
+const RequestContext = @import("request_context.zig");
 const SystemModule = @import("system.zig");
 const System = SystemModule.System;
 const Thrift = @import("thrift").wire;
@@ -139,16 +140,12 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn getServerInfo(self: *Handler, reply: anytype, args: System.SystemService.getServerInfo_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .info) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
+        const state, _ = call_support.accept(CallState, self.service, reply, .info, args) orelse return;
         state.begin();
     }
 
     pub fn status(self: *Handler, reply: anytype, args: System.SystemService.status_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .status) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
+        const state, _ = call_support.accept(CallState, self.service, reply, .status, args) orelse return;
         state.begin();
     }
 };
@@ -177,39 +174,24 @@ fn CallState(comptime Call: type) type {
         request_context: ?*const Common.RequestContext = null,
         auth_pending: bool = true,
         completed: bool = false,
+        handler_done: ?Operation.HandlerDone = null,
+        authorized: ?RequestContext.Authorized = null,
 
         const arena = Support.arena;
-        const copyRequest = Support.copyRequest;
-        const authRetired = Support.authRetired;
-        const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
 
         fn begin(self: *Self) void {
-            self.operation.start(
-                self.service.request_env,
-                self,
-                self.arena(),
-                .global,
-                if (self.method == .status) .operator else null,
-                Request.connectionLimiter(self.responder.call.connection_context),
-                null,
-                self.request_context,
-                .{ .context = self, .call = authRetired },
-                runAfterAuth,
-                requestDone,
-            ) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .global, if (self.method == .status) .operator else null, null);
         }
 
-        fn runAfterAuth(raw: *Self, _: @import("request_context.zig").Authorized, done: Operation.HandlerDone) void {
-            const response = switch (raw.method) {
-                .info => raw.info(),
-                .status => raw.statusResponse(),
-            } catch |err| return done(&raw.operation, err);
-            done(&raw.operation, .{ .ok = response });
+        pub fn run(self: *Self) Allocator.Error!void {
+            Support.finishOk(self, switch (self.method) {
+                .info => self.info(),
+                .status => try self.statusResponse(),
+            });
         }
 
-        fn info(self: *Self) Allocator.Error!Response {
+        fn info(self: *Self) Response {
             return .{ .info = .{
                 .api_version = api_version,
                 .feature_flags = self.service.config.feature_flags,

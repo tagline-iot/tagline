@@ -27,23 +27,23 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listDeviceGroups(self: *Handler, reply: anytype, args: Rpc.listDeviceGroups_args) void {
-        Calls.list(self.service, reply, args.ctx, args.page);
+        Calls.list(self.service, reply, args);
     }
 
     pub fn getDeviceGroup(self: *Handler, reply: anytype, args: Rpc.getDeviceGroup_args) void {
-        Calls.get(self.service, reply, args.ctx, args.device_group_id);
+        Calls.get(self.service, reply, args);
     }
 
     pub fn createDeviceGroup(self: *Handler, reply: anytype, args: Rpc.createDeviceGroup_args) void {
-        Calls.create(self.service, reply, args.ctx, args.device_group);
+        Calls.create(self.service, reply, args);
     }
 
     pub fn updateDeviceGroup(self: *Handler, reply: anytype, args: Rpc.updateDeviceGroup_args) void {
-        Calls.update(self.service, reply, args.ctx, args.device_group_id, args.expected_revision, args.device_group);
+        Calls.update(self.service, reply, args);
     }
 
     pub fn deleteDeviceGroup(self: *Handler, reply: anytype, args: Rpc.deleteDeviceGroup_args) void {
-        Calls.delete(self.service, reply, args.ctx, args.device_group_id);
+        Calls.delete(self.service, reply, args);
     }
 };
 

@@ -165,20 +165,16 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn poll(self: *Handler, reply: anytype, args: Traffic.EventService.poll_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .poll) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.after_cursor_input = state.dupeOptional(args.after_cursor) catch return state.immediateFail(error.OutOfMemory);
-        state.max_events_input = args.max_events;
-        state.wait_ms_input = args.wait_ms;
+        const state, const own = call_support.accept(CallState, self.service, reply, .poll, args) orelse return;
+        state.after_cursor_input = own.after_cursor;
+        state.max_events_input = own.max_events;
+        state.wait_ms_input = own.wait_ms;
         state.begin();
     }
 
     pub fn listEvents(self: *Handler, reply: anytype, args: Traffic.EventService.listEvents_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list_audit) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list_audit, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
 };
@@ -211,7 +207,7 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
+        page: ?*const Common.PageRequest = null,
         after_cursor_input: ?[]const u8 = null,
         max_events_input: ?i32 = null,
         wait_ms_input: ?i32 = null,
@@ -233,11 +229,7 @@ fn CallState(comptime Call: type) type {
         authorized: ?RequestContext.Authorized = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
         const isActive = Support.isActive;
-        const authRetired = Support.authRetired;
         const startStore = Support.startStore;
         const finishApi = Support.finishApi;
         const finishOk = Support.finishOk;
@@ -247,23 +239,21 @@ fn CallState(comptime Call: type) type {
         const hold = Support.hold;
         const release = Support.release;
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, .events_read, Request.connectionLimiter(self.responder.call.connection_context), if (self.method == .poll) 40 else null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, .events_read, if (self.method == .poll) 40 else null);
         }
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            switch (raw.method) {
-                .poll => raw.startPoll(),
-                .list_audit => raw.startAuditList(),
+        pub fn run(self: *Self) Allocator.Error!void {
+            switch (self.method) {
+                .poll => try self.startPoll(),
+                .list_audit => try self.startAuditList(),
             }
         }
-        fn startPoll(self: *Self) void {
+        fn startPoll(self: *Self) Allocator.Error!void {
             self.after_cursor = self.after_cursor_input orelse return self.finishApi(ApiError.invalidArg("after_cursor", "missing"));
             if (self.after_cursor.len > 512) return self.finishApi(ApiError.invalidArg("after_cursor", "malformed"));
             if (self.after_cursor.len == 0) {
                 self.after_sequence = 0;
             } else {
-                const decoded = self.service.cursors.decode(self.arena(), poll_stream, self.authorized.?.tenant.toString(), "after_cursor", self.after_cursor) catch return self.immediateFail(error.OutOfMemory);
+                const decoded = try self.service.cursors.decode(self.arena(), poll_stream, self.authorized.?.tenant.toString(), "after_cursor", self.after_cursor);
                 if (decoded == .err) return self.finishApi(decoded.err);
                 self.after_sequence = std.fmt.parseInt(i64, decoded.ok, 10) catch return self.finishApi(ApiError.invalidArg("after_cursor", "malformed"));
                 if (self.after_sequence <= 0) return self.finishApi(ApiError.invalidArg("after_cursor", "malformed"));
@@ -275,8 +265,8 @@ fn CallState(comptime Call: type) type {
             if (self.wait_ms < 0 or self.wait_ms > 30_000) return self.finishApi(ApiError.invalidArg("wait_ms", "out_of_range"));
             self.startStore(.read);
         }
-        fn startAuditList(self: *Self) void {
-            const page = self.service.cursors.page(self.arena(), audit_stream, self.authorized.?.tenant.toString(), if (self.page) |p| p else null) catch return self.immediateFail(error.OutOfMemory);
+        fn startAuditList(self: *Self) Allocator.Error!void {
+            const page = try self.service.cursors.page(self.arena(), audit_stream, self.authorized.?.tenant.toString(), self.page);
             if (page == .err) return self.finishApi(page.err);
             self.startStore(.read);
         }
@@ -303,7 +293,7 @@ fn CallState(comptime Call: type) type {
             return .{ .ok = .{ .ok = .{ .batch = .{ .events = events[0..count], .next_cursor = next, .truncated = truncated } } } };
         }
         fn readAuditList(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
-            const page = self.service.cursors.page(self.arena(), audit_stream, self.authorized.?.tenant.toString(), if (self.page) |p| p else null) catch return error.OutOfMemory;
+            const page = self.service.cursors.page(self.arena(), audit_stream, self.authorized.?.tenant.toString(), self.page) catch return error.OutOfMemory;
             if (page == .err) return .{ .ok = .{ .err = page.err } };
             const position = page.ok.position;
             const args = [_]Db.Data{ Db.text(self.authorized.?.tenant.toString()), if (position) |p| Db.text(p.time) else .null, if (position) |p| Db.text(p.time) else .null, if (position) |p| Db.text(p.id) else .null, Db.int(@intCast(page.ok.limit + 1)) };
@@ -376,7 +366,7 @@ fn CallState(comptime Call: type) type {
         pub fn mapStoreError(err: Store.Management.Error) ApiError {
             return ApiErrors.ofManagement(.{ .resource = "event", .id = "", .field = "" }, err);
         }
-        fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
+        pub fn requestDone(self: *Self, outcome: Request.Outcome(Response, Declared)) void {
             if (self.completed) return;
             self.completed = true;
             self.cleanupWait();
@@ -388,16 +378,6 @@ fn CallState(comptime Call: type) type {
                 .poll => self.sendOk(.poll, value.batch),
                 .list_audit => self.sendOk(.list_audit, value.audit_page),
             }
-        }
-        fn immediateFail(self: *Self, err: anyerror) void {
-            if (self.handler_done) |_| return Support.immediateFail(self, err);
-            self.auth_pending = false;
-            if (!self.completed) {
-                self.completed = true;
-                if (self.isActive()) self.responder.fail(err);
-            }
-            self.cleanupWait();
-            self.maybeDestroy();
         }
 
         const EventRow = struct { high_water: i64, sequence: ?i64, event: ?Traffic.Event };

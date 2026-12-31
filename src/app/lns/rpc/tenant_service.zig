@@ -58,53 +58,34 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listTenants(self: *Handler, reply: anytype, args: Tenancy.TenantService.listTenants_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
 
     pub fn getTenant(self: *Handler, reply: anytype, args: Tenancy.TenantService.getTenant_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.tenant_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_id = own.tenant_id;
         state.begin();
     }
 
     pub fn updateTenant(self: *Handler, reply: anytype, args: Tenancy.TenantService.updateTenant_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .update) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.tenant_id) catch return state.immediateFail(error.OutOfMemory);
-        state.expected_revision = args.expected_revision;
-        if (args.tenant) |value| state.update_value = .{
-            .name = state.arena().dupe(u8, value.name) catch return state.immediateFail(error.OutOfMemory),
-            .enabled = value.enabled,
-        };
+        const state, const own = call_support.accept(CallState, self.service, reply, .update, args) orelse return;
+        state.raw_id = own.tenant_id;
+        state.expected_revision = own.expected_revision;
+        state.update_value = own.tenant;
         state.begin();
     }
 
     pub fn deleteTenant(self: *Handler, reply: anytype, args: Tenancy.TenantService.deleteTenant_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.tenant_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .delete, args) orelse return;
+        state.raw_id = own.tenant_id;
         state.begin();
     }
 
     pub fn bootstrap(self: *Handler, reply: anytype, args: Tenancy.TenantService.bootstrap_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .bootstrap) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.request) |value| state.bootstrap_value = .{
-            .id = state.arena().dupe(u8, value.id) catch return state.immediateFail(error.OutOfMemory),
-            .name = state.arena().dupe(u8, value.name) catch return state.immediateFail(error.OutOfMemory),
-            .gateway_eui = state.arena().dupe(u8, value.gateway_eui) catch return state.immediateFail(error.OutOfMemory),
-            .gateway_name = state.arena().dupe(u8, value.gateway_name) catch return state.immediateFail(error.OutOfMemory),
-            .net_id = state.arena().dupe(u8, value.net_id) catch return state.immediateFail(error.OutOfMemory),
-        };
+        const state, const own = call_support.accept(CallState, self.service, reply, .bootstrap, args) orelse return;
+        state.bootstrap_value = own.request;
         state.begin();
     }
 };
@@ -124,11 +105,11 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
+        page: ?*const Common.PageRequest = null,
         raw_id: ?[]const u8 = null,
         expected_revision: ?i64 = null,
-        update_value: ?Tenancy.TenantUpdate = null,
-        bootstrap_value: ?Tenancy.TenantBootstrap = null,
+        update_value: ?*const Tenancy.TenantUpdate = null,
+        bootstrap_value: ?*const Tenancy.TenantBootstrap = null,
         auth_pending: bool = true,
         store_pending: bool = false,
         completed: bool = false,
@@ -137,46 +118,26 @@ fn CallState(comptime Call: type) type {
         management_context: ?Store.Management.Context = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
-        const authRetired = Support.authRetired;
         const startStore = Support.startManagementStore;
         const finishApi = Support.finishApi;
-        const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
         pub const storageDone = Support.finishStore;
 
         fn begin(self: *Self) void {
-            self.operation.start(
-                self.service.request_env,
-                self,
-                self.arena(),
-                .global,
-                switch (self.method) {
-                    .list, .get => .tenants_read,
-                    .update => .tenants_write,
-                    .delete, .bootstrap => .operator,
-                },
-                Request.connectionLimiter(self.responder.call.connection_context),
-                null,
-                self.request_context,
-                .{ .context = self, .call = authRetired },
-                runAfterAuth,
-                requestDone,
-            ) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .global, switch (self.method) {
+                .list, .get => .tenants_read,
+                .update => .tenants_write,
+                .delete, .bootstrap => .operator,
+            }, null);
         }
 
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            switch (raw.method) {
-                .list => raw.list(),
-                .get => raw.get(),
-                .update => raw.update(),
-                .delete => raw.delete(),
-                .bootstrap => raw.bootstrap(),
+        pub fn run(self: *Self) Allocator.Error!void {
+            switch (self.method) {
+                .list => self.list(),
+                .get => self.get(),
+                .update => self.update(),
+                .delete => self.delete(),
+                .bootstrap => self.bootstrap(),
             }
         }
 

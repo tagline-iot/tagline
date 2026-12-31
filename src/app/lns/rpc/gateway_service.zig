@@ -118,45 +118,35 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listGateways(self: *Handler, reply: anytype, args: Network.GatewayService.listGateways_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
 
     pub fn getGateway(self: *Handler, reply: anytype, args: Network.GatewayService.getGateway_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.gateway_eui) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_id = own.gateway_eui;
         state.begin();
     }
 
     pub fn createGateway(self: *Handler, reply: anytype, args: Network.GatewayService.createGateway_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.gateway) |value| state.write_value = copyInputWrite(state.arena(), value) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = if (args.gateway) |value| state.arena().dupe(u8, value.gateway_eui) catch return state.immediateFail(error.OutOfMemory) else null;
+        const state, const own = call_support.accept(CallState, self.service, reply, .create, args) orelse return;
+        if (own.gateway) |gateway| state.write_value = inputWrite(gateway);
+        state.raw_id = if (own.gateway) |gateway| gateway.gateway_eui else null;
         state.begin();
     }
 
     pub fn updateGateway(self: *Handler, reply: anytype, args: Network.GatewayService.updateGateway_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .update) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.gateway_eui) catch return state.immediateFail(error.OutOfMemory);
-        state.expected_revision = args.expected_revision;
-        if (args.gateway) |value| state.write_value = copyInputWrite(state.arena(), value) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .update, args) orelse return;
+        state.raw_id = own.gateway_eui;
+        state.expected_revision = own.expected_revision;
+        if (own.gateway) |gateway| state.write_value = inputWrite(gateway);
         state.begin();
     }
 
     pub fn deleteGateway(self: *Handler, reply: anytype, args: Network.GatewayService.deleteGateway_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.gateway_eui) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .delete, args) orelse return;
+        state.raw_id = own.gateway_eui;
         state.begin();
     }
 };
@@ -176,7 +166,7 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
+        page: ?*const Common.PageRequest = null,
         raw_id: ?[]const u8 = null,
         id: ?domain.Eui64 = null,
         expected_revision: ?i64 = null,
@@ -196,34 +186,27 @@ fn CallState(comptime Call: type) type {
         management_context: ?Store.Management.Context = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
         const isActive = Support.isActive;
-        const authRetired = Support.authRetired;
         const queueStore = Support.queueStore;
         const startStore = Support.startManagementStore;
         const finishStore = Support.finishStore;
         const finishApi = Support.finishApi;
         const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
         const hold = Support.hold;
         const release = Support.release;
 
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get) .gateways_read else .gateways_write, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, if (self.method == .list or self.method == .get) .gateways_read else .gateways_write, null);
         }
 
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            switch (raw.method) {
-                .list => raw.list(),
-                .get => raw.get(),
-                .create => raw.create(),
-                .update => raw.update(),
-                .delete => raw.delete(),
+        pub fn run(self: *Self) Allocator.Error!void {
+            switch (self.method) {
+                .list => self.list(),
+                .get => self.get(),
+                .create => try self.create(),
+                .update => try self.update(),
+                .delete => self.delete(),
             }
         }
 
@@ -241,23 +224,23 @@ fn CallState(comptime Call: type) type {
             self.id = parsed.ok;
             self.startStore(.read);
         }
-        fn create(self: *Self) void {
+        fn create(self: *Self) Allocator.Error!void {
             const parsed = self.parseId();
             if (parsed == .err) return self.finishApi(parsed.err);
             self.id = parsed.ok;
-            self.write = switch (validateWrite(self.arena(), if (self.write_value) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+            self.write = switch (try validateWrite(self.arena(), if (self.write_value) |*v| v else null)) {
                 .ok => |value| value,
                 .err => |err| return self.finishApi(err),
             };
             self.startStore(.write);
         }
-        fn update(self: *Self) void {
+        fn update(self: *Self) Allocator.Error!void {
             const parsed = self.parseId();
             if (parsed == .err) return self.finishApi(parsed.err);
             self.id = parsed.ok;
             const revision = Validate.revision("expected_revision", self.expected_revision orelse return self.finishApi(ApiError.invalidArg("expected_revision", "missing")));
             if (revision == .err) return self.finishApi(revision.err);
-            self.write = switch (validateWrite(self.arena(), if (self.write_value) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+            self.write = switch (try validateWrite(self.arena(), if (self.write_value) |*v| v else null)) {
                 .ok => |value| value,
                 .err => |err| return self.finishApi(err),
             };
@@ -520,21 +503,11 @@ fn toGateway(db: *Store.T, arena: Allocator, row: Store.Management.Gateways.Row)
     } };
 }
 
-fn copyInputWrite(arena: Allocator, value: anytype) Allocator.Error!InputWrite {
-    return .{
-        .area_id = if (value.area_id) |v| try arena.dupe(u8, v) else null,
-        .name = try arena.dupe(u8, value.name),
-        .description = if (value.description) |v| try arena.dupe(u8, v) else null,
-        .transport = value.transport,
-        .tx_rf_chain = value.tx_rf_chain,
-        .antenna_gain_db = value.antenna_gain_db,
-        .latitude = value.latitude,
-        .longitude = value.longitude,
-        .altitude_m = value.altitude_m,
-        .enabled = value.enabled,
-        .beacon_enabled = value.beacon_enabled,
-        .class_b_downlink = value.class_b_downlink,
-    };
+/// The fields that creating and updating a gateway share.
+fn inputWrite(value: anytype) InputWrite {
+    var input: InputWrite = undefined;
+    inline for (@typeInfo(InputWrite).@"struct".field_names) |name| @field(input, name) = @field(value, name);
+    return input;
 }
 
 fn joinError(arena: Allocator, err: JoinClient.CommissioningError) ApiError {

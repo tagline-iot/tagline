@@ -243,7 +243,7 @@ pub fn gatewayTransport(field: []const u8, value: Common.GatewayTransport) Resul
 
 /// Missing page fields use the documented defaults. Cursor bytes borrow the
 /// request and are bounded before storage queries use them.
-pub fn page(request: ?Common.PageRequest) Result(Page, ApiError) {
+pub fn page(request: ?*const Common.PageRequest) Result(Page, ApiError) {
     const limit: usize = if (request) |p| if (p.limit) |v| blk: {
         if (v < 1 or v > 100) return .{ .err = invalid("page.limit", "out_of_range") };
         break :blk @intCast(v);

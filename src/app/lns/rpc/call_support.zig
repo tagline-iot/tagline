@@ -1,5 +1,5 @@
-//! The lifecycle every management RPC call shares: owning the request copy,
-//! running one storage job, finishing the request once, replying, and freeing
+//! The lifecycle every management RPC call shares: owning a copy of the
+//! arguments, authenticating, running one storage job, finishing the request once, replying, and freeing
 //! the call state when nothing can call back into it.
 //!
 //! A service's `CallState` keeps its own fields and steps, and aliases the
@@ -12,17 +12,64 @@ const Store = @import("../store.zig");
 const ApiError = @import("api_error.zig").ApiError;
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
+const RequestContext = @import("request_context.zig");
+const Scope = @import("scope.zig").Scope;
 const StoreCallModule = @import("store_call.zig");
 const StoreCall = StoreCallModule.StoreCall;
 const Result = @import("compat").Result;
 
-/// Create the state of a call. It keeps the call until `maybeDestroy`.
-pub fn allocate(comptime State: type, service: anytype, responder: anytype, method: anytype) Allocator.Error!*State {
+/// Create the state of a call, with a copy of its arguments that lives as
+/// long as the state: the transport drops the originals once it has replied,
+/// also when the request times out while a storage job still runs. Null when
+/// the call has failed for want of memory. `CallState` maps the transport's
+/// call type to the state type.
+pub fn accept(comptime CallState: anytype, service: anytype, reply: anytype, method: anytype, args: anytype) ?struct { *CallState(@TypeOf(reply.responder.call.*)), @TypeOf(args) } {
+    return create(CallState(@TypeOf(reply.responder.call.*)), service, reply.responder, method, args) catch |err| {
+        reply.fail(err);
+        return null;
+    };
+}
+
+fn create(comptime State: type, service: anytype, responder: anytype, method: anytype, args: anytype) Allocator.Error!struct { *State, @TypeOf(args) } {
     const state = try service.allocator.create(State);
-    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = std.heap.ArenaAllocator.init(service.allocator) };
+    errdefer service.allocator.destroy(state);
+    state.* = .{ .service = service, .responder = responder, .method = method, .arena_state = .init(service.allocator) };
+    errdefer state.arena_state.deinit();
+    const own = try clone(state.arena_state.allocator(), args);
+    state.request_context = own.ctx;
     // Authentication and storage call back after the peer may have gone.
     responder.call.retain();
-    return state;
+    return .{ state, own };
+}
+
+/// A copy of a decoded Thrift value and of all it points to.
+fn clone(arena: Allocator, value: anytype) Allocator.Error!@TypeOf(value) {
+    const T = @TypeOf(value);
+    switch (@typeInfo(T)) {
+        .optional => return if (value) |present| try clone(arena, present) else null,
+        .pointer => |pointer| switch (pointer.size) {
+            .one => {
+                const copy = try arena.create(pointer.child);
+                copy.* = try clone(arena, value.*);
+                return copy;
+            },
+            .slice => {
+                const copy = try arena.alloc(pointer.child, value.len);
+                for (value, copy) |item, *out| out.* = try clone(arena, item);
+                return copy;
+            },
+            else => comptime unreachable,
+        },
+        .@"struct" => |info| {
+            var copy = value;
+            inline for (info.field_names) |name| @field(copy, name) = try clone(arena, @field(value, name));
+            return copy;
+        },
+        .@"union" => switch (value) {
+            inline else => |payload, tag| return @unionInit(T, @tagName(tag), try clone(arena, payload)),
+        },
+        else => return value,
+    }
 }
 
 pub const Spec = struct {
@@ -37,8 +84,10 @@ pub const Spec = struct {
 };
 
 /// `rpc_names` maps each `method` tag to its Thrift method, e.g.
-/// `.{ .list = "listAreas" }`. `Self` must declare `pub fn sendResponse` and,
-/// to use `startStore`, `pub` `storageRun`, `mapStoreError` and `storageDone`.
+/// `.{ .list = "listAreas" }`. `Self` must declare `pub fn sendResponse`,
+/// `pub fn run` (what the call does once its caller is authorized) and, to
+/// use `startStore`, `pub` `storageRun`, `mapStoreError` and `storageDone`.
+/// Its own `pub fn requestDone` replaces the one here.
 pub fn Lifecycle(comptime Self: type, comptime spec: Spec, comptime rpc_names: anytype) type {
     return struct {
         const Operation = Request.Operation(*Self, spec.Response, spec.Declared);
@@ -53,27 +102,19 @@ pub fn Lifecycle(comptime Self: type, comptime spec: Spec, comptime rpc_names: a
             return self.arena_state.allocator();
         }
 
-        pub fn dupeOptional(self: *Self, text: ?[]const u8) Allocator.Error!?[]const u8 {
-            return if (text) |value| try arena(self).dupe(u8, value) else null;
+        /// Authenticate the caller and run `Self.run` if it holds `required`.
+        /// Null for `deadline_seconds` means the server's default.
+        pub fn begin(self: *Self, scoping: RequestContext.Scoping, required: ?Scope, deadline_seconds: ?f64) void {
+            const limiter = Request.connectionLimiter(self.responder.call.connection_context);
+            const done = if (@hasDecl(Self, "requestDone")) Self.requestDone else requestDone;
+            self.operation.start(self.service.request_env, self, arena(self), scoping, required, limiter, deadline_seconds, self.request_context, .{ .context = self, .call = authRetired }, runAuthorized, done) catch |err| immediateFail(self, err);
         }
 
-        pub fn copyPage(self: *Self, page: ?*const Common.PageRequest) Allocator.Error!?Common.PageRequest {
-            const source = page orelse return null;
-            return .{ .limit = source.limit, .cursor = try dupeOptional(self, source.cursor) };
-        }
-
-        pub fn copyRequest(self: *Self, context: ?*const Common.RequestContext) Allocator.Error!void {
-            const source = context orelse return;
-            const copy = try arena(self).create(Common.RequestContext);
-            copy.* = .{
-                .api_key = try arena(self).dupe(u8, source.api_key),
-                .request_id = try dupeOptional(self, source.request_id),
-                .idempotency_key = try dupeOptional(self, source.idempotency_key),
-                .acting_tenant_id = try dupeOptional(self, source.acting_tenant_id),
-                .traceparent = try dupeOptional(self, source.traceparent),
-                .tracestate = try dupeOptional(self, source.tracestate),
-            };
-            self.request_context = copy;
+        fn runAuthorized(self: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
+            self.handler_done = done;
+            self.authorized = authorized;
+            // Once `run` has returned without an error, `self` may be gone.
+            Self.run(self) catch |err| immediateFail(self, err);
         }
 
         pub fn isActive(self: *Self) bool {
@@ -171,10 +212,10 @@ pub fn Lifecycle(comptime Self: type, comptime spec: Spec, comptime rpc_names: a
         /// the request must finish instead: that stops its deadline timer, and
         /// the authentication still to retire keeps the state alive.
         pub fn immediateFail(self: *Self, err: anyerror) void {
-            if (@hasField(Self, "handler_done")) if (self.handler_done) |done| {
+            if (self.handler_done) |done| {
                 if (!self.operation.finished) done(&self.operation, err);
                 return;
-            };
+            }
             self.auth_pending = false;
             if (!self.completed) {
                 self.completed = true;
@@ -219,71 +260,82 @@ fn translate(comptime Exc: type, failure: anytype) ?Exc {
     };
 }
 
-test "finishing the storage job frees the call state exactly once" {
-    const testing = std.testing;
-    const Fake = struct {
-        const Response = union(enum) { value: u8 };
-        const Declared = union(enum) { unavailable: u8 };
-        const Reply = struct {
-            responder: Responder,
-            fn ok(_: *Reply, _: u8) void {}
-            fn declared(_: *Reply, _: Rpc.run_exception) void {}
-        };
-        const Rpc = struct {
-            const run_exception = union(enum) { unavailable: u8 };
-        };
-        const Dispatcher = struct {
-            const run_reply = Reply;
-        };
-        const Call = struct {
-            generation: u32 = 1,
-            cancel: struct { canceled: bool = false } = .{},
-            done: bool = false,
-            retained: usize = 0,
-            fn retain(self: *@This()) void {
-                self.retained += 1;
-            }
-            fn release(self: *@This()) void {
-                self.retained -= 1;
-            }
-        };
-        const Responder = struct {
-            call: *Call,
-            generation: u32 = 1,
-            fn internalError(_: Responder, _: []const u8) void {}
-            fn fail(_: Responder, _: anyerror) void {}
-        };
-        const Service = struct { allocator: Allocator, tracker: *testing.FailingAllocator, freed_early: bool = false };
-        const State = struct {
-            const Support = Lifecycle(State, .{ .Response = Response, .Declared = Declared, .Rpc = Rpc, .Dispatcher = Dispatcher }, .{ .run = "run" });
-            const Operation = Request.Operation(*State, Response, Declared);
+const testing = std.testing;
 
-            service: *Service,
-            responder: Responder,
-            method: enum { run },
-            arena_state: std.heap.ArenaAllocator,
-            operation: Operation = undefined,
-            handler_done: ?Operation.HandlerDone = handlerDone,
-            auth_pending: bool = false,
-            store_pending: bool = true,
-            completed: bool = false,
-
-            pub fn sendResponse(self: *State, value: Response) void {
-                Support.sendOk(self, .run, value.value);
-            }
-
-            /// What `Request.Operation` does with a handler's result.
-            fn handlerDone(operation: *Operation, result: anyerror!Result(Response, ApiError)) void {
-                const self: *State = @fieldParentPtr("operation", operation);
-                const service = self.service;
-                operation.finished = true;
-                Support.requestDone(self, if (result) |outcome| .{ .ok = outcome.ok } else |_| .{ .failed = "id" });
-                // `finishStore` still uses the state after this returns. (A
-                // late read of freed memory goes unnoticed in Debug builds.)
-                service.freed_early = service.tracker.deallocations != 0;
-            }
-        };
+const Fake = struct {
+    const Response = union(enum) { value: u8 };
+    const Declared = union(enum) { unavailable: u8 };
+    const Reply = struct {
+        responder: Responder,
+        failed: ?*?anyerror = null,
+        fn ok(_: *Reply, _: u8) void {}
+        fn declared(_: *Reply, _: Rpc.run_exception) void {}
+        fn fail(self: Reply, err: anyerror) void {
+            self.failed.?.* = err;
+        }
     };
+    const Args = struct { ctx: ?*const Common.RequestContext = null };
+    const Rpc = struct {
+        const run_exception = union(enum) { unavailable: u8 };
+    };
+    const Dispatcher = struct {
+        const run_reply = Reply;
+    };
+    const Call = struct {
+        generation: u32 = 1,
+        cancel: struct { canceled: bool = false } = .{},
+        done: bool = false,
+        retained: usize = 0,
+        fn retain(self: *@This()) void {
+            self.retained += 1;
+        }
+        fn release(self: *@This()) void {
+            self.retained -= 1;
+        }
+    };
+    const Responder = struct {
+        call: *Call,
+        generation: u32 = 1,
+        fn internalError(_: Responder, _: []const u8) void {}
+        fn fail(_: Responder, _: anyerror) void {}
+    };
+    const Service = struct { allocator: Allocator, tracker: *testing.FailingAllocator, freed_early: bool = false };
+    fn CallState(_: type) type {
+        return State;
+    }
+    const State = struct {
+        const Support = Lifecycle(State, .{ .Response = Response, .Declared = Declared, .Rpc = Rpc, .Dispatcher = Dispatcher }, .{ .run = "run" });
+        const Operation = Request.Operation(*State, Response, Declared);
+
+        service: *Service,
+        responder: Responder,
+        method: enum { run },
+        arena_state: std.heap.ArenaAllocator,
+        operation: Operation = undefined,
+        request_context: ?*const Common.RequestContext = null,
+        handler_done: ?Operation.HandlerDone = handlerDone,
+        auth_pending: bool = false,
+        store_pending: bool = true,
+        completed: bool = false,
+
+        pub fn sendResponse(self: *State, value: Response) void {
+            Support.sendOk(self, .run, value.value);
+        }
+
+        /// What `Request.Operation` does with a handler's result.
+        fn handlerDone(operation: *Operation, result: anyerror!Result(Response, ApiError)) void {
+            const self: *State = @fieldParentPtr("operation", operation);
+            const service = self.service;
+            operation.finished = true;
+            Support.requestDone(self, if (result) |outcome| .{ .ok = outcome.ok } else |_| .{ .failed = "id" });
+            // `finishStore` still uses the state after this returns. (A
+            // late read of freed memory goes unnoticed in Debug builds.)
+            service.freed_early = service.tracker.deallocations != 0;
+        }
+    };
+};
+
+test "finishing the storage job frees the call state exactly once" {
     var call: Fake.Call = .{};
     const results = [_]anyerror!Result(Result(Fake.Response, ApiError), ApiError){
         .{ .ok = .{ .ok = .{ .value = 1 } } },
@@ -292,11 +344,51 @@ test "finishing the storage job frees the call state exactly once" {
     for (results) |result| {
         var tracker: testing.FailingAllocator = .init(testing.allocator, .{});
         var service: Fake.Service = .{ .allocator = tracker.allocator(), .tracker = &tracker };
-        const state = try allocate(Fake.State, &service, Fake.Responder{ .call = &call }, .run);
+        const state, _ = accept(Fake.CallState, &service, Fake.Reply{ .responder = .{ .call = &call } }, .run, Fake.Args{}) orelse return error.OutOfMemory;
         state.operation.finished = false;
         _ = try Fake.State.Support.arena(state).dupe(u8, "request");
         Fake.State.Support.finishStore(state, result);
         try testing.expect(!service.freed_early);
+        try testing.expectEqual(0, call.retained);
+        try testing.expectEqual(tracker.allocations, tracker.deallocations);
+    }
+}
+
+test "a call keeps its own copy of the arguments" {
+    const Payload = union(enum) { text: []const u8, number: i64 };
+    const Args = struct { ctx: ?*const Common.RequestContext, names: []const []const u8, payload: ?*const Payload, empty: ?[]const u8 };
+    var call: Fake.Call = .{};
+    var tracker: testing.FailingAllocator = .init(testing.allocator, .{});
+    var service: Fake.Service = .{ .allocator = tracker.allocator(), .tracker = &tracker };
+    var api_key = "secret".*;
+    var name = "first".*;
+    var text = "hello".*;
+    const args: Args = .{ .ctx = &.{ .api_key = &api_key }, .names = &.{&name}, .payload = &.{ .text = &text }, .empty = null };
+    const state, const own = accept(Fake.CallState, &service, Fake.Reply{ .responder = .{ .call = &call } }, .run, args) orelse return error.OutOfMemory;
+    // The transport reuses its memory.
+    @memset(&api_key, 0);
+    @memset(&name, 0);
+    @memset(&text, 0);
+    try testing.expectEqualStrings("secret", state.request_context.?.api_key);
+    try testing.expectEqualStrings("first", own.names[0]);
+    try testing.expectEqualStrings("hello", own.payload.?.text);
+    try testing.expectEqual(null, own.empty);
+    try testing.expectEqual(1, call.retained);
+    state.operation.finished = false;
+    Fake.State.Support.finishStore(state, error.StorageFailed);
+    try testing.expectEqual(0, call.retained);
+}
+
+test "a call that cannot be accepted fails and leaves nothing behind" {
+    const args: Fake.Args = .{ .ctx = &.{ .api_key = "secret" } };
+    for (0..2) |fail_index| {
+        var call: Fake.Call = .{};
+        var failed: ?anyerror = null;
+        var tracker: testing.FailingAllocator = .init(testing.allocator, .{ .fail_index = fail_index });
+        var service: Fake.Service = .{ .allocator = tracker.allocator(), .tracker = &tracker };
+        const accepted = accept(Fake.CallState, &service, Fake.Reply{ .responder = .{ .call = &call }, .failed = &failed }, .run, args);
+        try testing.expect(accepted == null);
+        try testing.expectEqual(error.OutOfMemory, failed.?);
         try testing.expectEqual(0, call.retained);
         try testing.expectEqual(tracker.allocations, tracker.deallocations);
     }

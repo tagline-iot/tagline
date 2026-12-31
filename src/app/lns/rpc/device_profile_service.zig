@@ -108,48 +108,26 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listDeviceProfiles(self: *Handler, reply: anytype, args: Devices.DeviceProfileService.listDeviceProfiles_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
 
     pub fn getDeviceProfile(self: *Handler, reply: anytype, args: Devices.DeviceProfileService.getDeviceProfile_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.device_profile_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_id = own.device_profile_id;
         state.begin();
     }
 
     pub fn createDeviceProfile(self: *Handler, reply: anytype, args: Devices.DeviceProfileService.createDeviceProfile_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.device_profile) |value| state.create_value = .{
-            .device_group_id = state.arena().dupe(u8, value.device_group_id) catch return state.immediateFail(error.OutOfMemory),
-            .application_id = state.arena().dupe(u8, value.application_id) catch return state.immediateFail(error.OutOfMemory),
-            .name = state.arena().dupe(u8, value.name) catch return state.immediateFail(error.OutOfMemory),
-            .profile_revision = value.profile_revision,
-            .lorawan_version = value.lorawan_version,
-            .region = value.region,
-            .device_class = value.device_class,
-            .activation_mode = value.activation_mode,
-            .adr_enabled = value.adr_enabled,
-            .max_data_rate = value.max_data_rate,
-            .rx1_delay = value.rx1_delay,
-            .ping_slot_periodicity = value.ping_slot_periodicity,
-            .class_b_timeout_s = value.class_b_timeout_s,
-        };
+        const state, const own = call_support.accept(CallState, self.service, reply, .create, args) orelse return;
+        state.create_value = own.device_profile;
         state.begin();
     }
 
     pub fn deleteDeviceProfile(self: *Handler, reply: anytype, args: Devices.DeviceProfileService.deleteDeviceProfile_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.device_profile_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .delete, args) orelse return;
+        state.raw_id = own.device_profile_id;
         state.begin();
     }
 };
@@ -169,10 +147,10 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
+        page: ?*const Common.PageRequest = null,
         raw_id: ?[]const u8 = null,
         id: ?domain.ResourceId = null,
-        create_value: ?Devices.DeviceProfileCreate = null,
+        create_value: ?*const Devices.DeviceProfileCreate = null,
         auth_pending: bool = true,
         store_pending: bool = false,
         completed: bool = false,
@@ -182,28 +160,20 @@ fn CallState(comptime Call: type) type {
         management_context: ?Store.Management.Context = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
-        const authRetired = Support.authRetired;
         const startStore = Support.startManagementStore;
         const finishApi = Support.finishApi;
-        const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
         pub const storageDone = Support.finishStore;
 
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get) .profiles_read else .profiles_write, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, if (self.method == .list or self.method == .get) .profiles_read else .profiles_write, null);
         }
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            switch (raw.method) {
-                .list => raw.list(),
-                .get => raw.get(),
-                .create => raw.create(),
-                .delete => raw.delete(),
+        pub fn run(self: *Self) Allocator.Error!void {
+            switch (self.method) {
+                .list => self.list(),
+                .get => self.get(),
+                .create => try self.create(),
+                .delete => self.delete(),
             }
         }
         fn parseId(self: *Self) Result(domain.ResourceId, ApiError) {
@@ -217,12 +187,11 @@ fn CallState(comptime Call: type) type {
         fn get(self: *Self) void {
             const id = self.parseId();
             if (id == .err) return self.finishApi(id.err);
-            self.raw_id = self.arena().dupe(u8, self.raw_id.?) catch return self.immediateFail(error.OutOfMemory);
             self.id = id.ok;
             self.startStore(.read);
         }
-        fn create(self: *Self) void {
-            self.write = switch (validateCreate(self.arena(), if (self.create_value) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+        fn create(self: *Self) Allocator.Error!void {
+            self.write = switch (try validateCreate(self.arena(), self.create_value)) {
                 .ok => |value| value,
                 .err => |err| return self.finishApi(err),
             };

@@ -87,7 +87,7 @@ pub const Read = struct {
         return result;
     }
 
-    pub fn page(db: *Db, arena: Allocator, cursors: *const Cursor, tenant_id: domain.TenantId, request: ?@import("common.zig").Common.PageRequest) anyerror!Result(Cursor.Finished(Traffic.Uplink), ApiError) {
+    pub fn page(db: *Db, arena: Allocator, cursors: *const Cursor, tenant_id: domain.TenantId, request: ?*const Common.PageRequest) anyerror!Result(Cursor.Finished(Traffic.Uplink), ApiError) {
         const tenant = tenant_id.toString();
         const parsed = try cursors.page(arena, stream, tenant, request);
         if (parsed == .err) return .{ .err = parsed.err };
@@ -138,17 +138,13 @@ pub const Service = struct {
 pub const Handler = struct {
     service: *Service,
     pub fn listUplinks(self: *Handler, reply: anytype, args: Traffic.UplinkService.listUplinks_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
     pub fn getUplink(self: *Handler, reply: anytype, args: Traffic.UplinkService.getUplink_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.uplink_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_id = own.uplink_id;
         state.begin();
     }
 };
@@ -167,7 +163,7 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
+        page: ?*const Common.PageRequest = null,
         raw_id: ?[]const u8 = null,
         id: ?i64 = null,
         authorized: ?RequestContext.Authorized = null,
@@ -177,34 +173,26 @@ fn CallState(comptime Call: type) type {
         completed: bool = false,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
-        const authRetired = Support.authRetired;
         const startStore = Support.startStore;
         const finishStore = Support.finishStore;
         const finishApi = Support.finishApi;
-        const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, .uplinks_read, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, .uplinks_read, null);
         }
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            if (raw.method == .list) {
-                const parsed = raw.service.cursors.page(raw.arena(), stream, authorized.tenant.toString(), raw.page) catch return raw.immediateFail(error.OutOfMemory);
-                if (parsed == .err) return raw.finishApi(parsed.err);
+        pub fn run(self: *Self) Allocator.Error!void {
+            if (self.method == .list) {
+                const parsed = try self.service.cursors.page(self.arena(), stream, self.authorized.?.tenant.toString(), self.page);
+                if (parsed == .err) return self.finishApi(parsed.err);
             } else {
-                const value = raw.raw_id orelse return raw.finishApi(ApiError.invalidArg("uplink_id", "missing"));
-                if (value.len == 0) return raw.finishApi(ApiError.invalidArg("uplink_id", "malformed"));
-                for (value) |c| if (c < '0' or c > '9') return raw.finishApi(ApiError.invalidArg("uplink_id", "malformed"));
-                const parsed_id = std.fmt.parseInt(i64, value, 10) catch return raw.finishApi(ApiError.invalidArg("uplink_id", "malformed"));
-                if (parsed_id <= 0 or !std.mem.eql(u8, value, std.fmt.allocPrint(raw.arena(), "{d}", .{parsed_id}) catch return raw.immediateFail(error.OutOfMemory))) return raw.finishApi(.{ .not_found = .{ .resource = "uplink", .id = value } });
-                raw.id = parsed_id;
+                const value = self.raw_id orelse return self.finishApi(ApiError.invalidArg("uplink_id", "missing"));
+                if (value.len == 0) return self.finishApi(ApiError.invalidArg("uplink_id", "malformed"));
+                for (value) |c| if (c < '0' or c > '9') return self.finishApi(ApiError.invalidArg("uplink_id", "malformed"));
+                const parsed_id = std.fmt.parseInt(i64, value, 10) catch return self.finishApi(ApiError.invalidArg("uplink_id", "malformed"));
+                if (parsed_id <= 0 or !std.mem.eql(u8, value, try std.fmt.allocPrint(self.arena(), "{d}", .{parsed_id}))) return self.finishApi(.{ .not_found = .{ .resource = "uplink", .id = value } });
+                self.id = parsed_id;
             }
-            raw.startStore(.read);
+            self.startStore(.read);
         }
         pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             if (self.method == .get) {

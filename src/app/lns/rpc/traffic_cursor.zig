@@ -74,7 +74,7 @@ pub const TrafficCursor = struct {
         arena: Allocator,
         stream: []const u8,
         tenant: []const u8,
-        args: ?Common.PageRequest,
+        args: ?*const Common.PageRequest,
     ) Allocator.Error!Result(Page, ApiError) {
         const validated = Validate.page(args);
         const request = switch (validated) {

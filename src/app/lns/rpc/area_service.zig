@@ -27,23 +27,23 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listAreas(self: *Handler, reply: anytype, args: Rpc.listAreas_args) void {
-        Calls.list(self.service, reply, args.ctx, args.page);
+        Calls.list(self.service, reply, args);
     }
 
     pub fn getArea(self: *Handler, reply: anytype, args: Rpc.getArea_args) void {
-        Calls.get(self.service, reply, args.ctx, args.area_id);
+        Calls.get(self.service, reply, args);
     }
 
     pub fn createArea(self: *Handler, reply: anytype, args: Rpc.createArea_args) void {
-        Calls.create(self.service, reply, args.ctx, args.area);
+        Calls.create(self.service, reply, args);
     }
 
     pub fn updateArea(self: *Handler, reply: anytype, args: Rpc.updateArea_args) void {
-        Calls.update(self.service, reply, args.ctx, args.area_id, args.expected_revision, args.area);
+        Calls.update(self.service, reply, args);
     }
 
     pub fn deleteArea(self: *Handler, reply: anytype, args: Rpc.deleteArea_args) void {
-        Calls.delete(self.service, reply, args.ctx, args.area_id);
+        Calls.delete(self.service, reply, args);
     }
 };
 

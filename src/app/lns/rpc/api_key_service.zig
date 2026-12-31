@@ -155,43 +155,26 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listApiKeys(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.listApiKeys_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
 
     pub fn getApiKey(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.getApiKey_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.key_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_id = own.key_id;
         state.begin();
     }
 
     pub fn createApiKey(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.createApiKey_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.key) |key| {
-            const scopes = state.arena().alloc([]const u8, key.scopes.len) catch return state.immediateFail(error.OutOfMemory);
-            for (key.scopes, scopes) |scope, *copy| copy.* = state.arena().dupe(u8, scope) catch return state.immediateFail(error.OutOfMemory);
-            state.create_key = .{
-                .name = state.arena().dupe(u8, key.name) catch return state.immediateFail(error.OutOfMemory),
-                .user_id = if (key.user_id) |id| state.arena().dupe(u8, id) catch return state.immediateFail(error.OutOfMemory) else null,
-                .scopes = scopes,
-                .expires_at = key.expires_at,
-            };
-        }
+        const state, const own = call_support.accept(CallState, self.service, reply, .create, args) orelse return;
+        state.create_key = own.key;
         state.begin();
     }
 
     pub fn revokeApiKey(self: *Handler, reply: anytype, args: Tenancy.ApiKeyService.revokeApiKey_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .revoke) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.key_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .revoke, args) orelse return;
+        state.raw_id = own.key_id;
         state.begin();
     }
 };
@@ -213,8 +196,8 @@ fn CallState(comptime Call: type) type {
         storage: StoreOperation = undefined,
         verifier: Verifier = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
-        create_key: ?Tenancy.ApiKeyCreate = null,
+        page: ?*const Common.PageRequest = null,
+        create_key: ?*const Tenancy.ApiKeyCreate = null,
         raw_id: ?[]const u8 = null,
         id: ?domain.ResourceId = null,
         auth_pending: bool = true,
@@ -229,45 +212,25 @@ fn CallState(comptime Call: type) type {
         secret_hash: ?[]const u8 = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
-        const authRetired = Support.authRetired;
         const startStore = Support.startStore;
         const finishStore = Support.finishStore;
         const finishApi = Support.finishApi;
-        const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
         const maybeDestroy = Support.maybeDestroy;
 
         fn begin(self: *Self) void {
-            self.operation.start(
-                self.service.request_env,
-                self,
-                self.arena(),
-                .tenant_scoped,
-                switch (self.method) {
-                    .list, .get => .keys_read,
-                    .create, .revoke => .keys_write,
-                },
-                Request.connectionLimiter(self.responder.call.connection_context),
-                null,
-                self.request_context,
-                .{ .context = self, .call = authRetired },
-                runAfterAuth,
-                requestDone,
-            ) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, switch (self.method) {
+                .list, .get => .keys_read,
+                .create, .revoke => .keys_write,
+            }, null);
         }
 
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            switch (raw.method) {
-                .list => raw.list(),
-                .get => raw.get(),
-                .create => raw.create(),
-                .revoke => raw.revoke(),
+        pub fn run(self: *Self) Allocator.Error!void {
+            switch (self.method) {
+                .list => self.list(),
+                .get => self.get(),
+                .create => try self.create(),
+                .revoke => self.revoke(),
             }
         }
 
@@ -289,10 +252,10 @@ fn CallState(comptime Call: type) type {
             self.startStore(.read);
         }
 
-        fn create(self: *Self) void {
+        fn create(self: *Self) Allocator.Error!void {
             if (self.request_context.?.idempotency_key != null) return self.finishApi(ApiError.invalidArg("ctx.idempotency_key", "not_supported"));
             const now_ms = self.service.services.clock.now();
-            const validated = validateCreate(self.arena(), now_ms, if (self.create_key) |*k| k else null) catch return self.immediateFail(error.OutOfMemory);
+            const validated = try validateCreate(self.arena(), now_ms, self.create_key);
             const create_request = switch (validated) {
                 .ok => |v| v,
                 .err => |err| return self.finishApi(err),
@@ -306,8 +269,8 @@ fn CallState(comptime Call: type) type {
             var raw_secret: [ApiKeyModule.secret_bytes]u8 = undefined;
             self.service.services.random.fill(self.service.services.random.context, &raw_secret);
             const secret_hex = std.fmt.bytesToHex(raw_secret, .lower);
-            const key_prefix = ApiKeyModule.keyPrefix(self.arena(), id) catch return self.immediateFail(error.OutOfMemory);
-            const token_text = std.mem.concat(self.arena(), u8, &.{ key_prefix, "_", &secret_hex }) catch return self.immediateFail(error.OutOfMemory);
+            const key_prefix = try ApiKeyModule.keyPrefix(self.arena(), id);
+            const token_text = try std.mem.concat(self.arena(), u8, &.{ key_prefix, "_", &secret_hex });
             self.token = .{ .id = id, .token = token_text };
             self.verifier_pending = true;
             self.verifier.start(self.service.services, self.arena(), .api_key, self.token.?.token, self, verifierDone);

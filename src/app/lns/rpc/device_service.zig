@@ -117,61 +117,35 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn listDevices(self: *Handler, reply: anytype, args: Devices.DeviceService.listDevices_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
     pub fn getDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.getDevice_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_eui = own.dev_eui;
         state.begin();
     }
     pub fn createDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.createDevice_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .create) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.device) |d| state.create_input = .{
-            .dev_eui = state.arena().dupe(u8, d.dev_eui) catch return state.immediateFail(error.OutOfMemory),
-            .join_eui = state.arena().dupe(u8, d.join_eui) catch return state.immediateFail(error.OutOfMemory),
-            .device_profile_id = state.arena().dupe(u8, d.device_profile_id) catch return state.immediateFail(error.OutOfMemory),
-            .name = state.arena().dupe(u8, d.name) catch return state.immediateFail(error.OutOfMemory),
-            .description = if (d.description) |v| state.arena().dupe(u8, v) catch return state.immediateFail(error.OutOfMemory) else null,
-            .app_key = state.arena().dupe(u8, d.app_key) catch return state.immediateFail(error.OutOfMemory),
-            .enabled = d.enabled,
-        };
+        const state, const own = call_support.accept(CallState, self.service, reply, .create, args) orelse return;
+        state.create_input = own.device;
         state.begin();
     }
     pub fn updateDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.updateDevice_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .update) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
-        state.expected_revision = args.expected_revision;
-        if (args.device) |d| state.update_input = .{
-            .join_eui = state.arena().dupe(u8, d.join_eui) catch return state.immediateFail(error.OutOfMemory),
-            .device_profile_id = state.arena().dupe(u8, d.device_profile_id) catch return state.immediateFail(error.OutOfMemory),
-            .name = state.arena().dupe(u8, d.name) catch return state.immediateFail(error.OutOfMemory),
-            .description = if (d.description) |v| state.arena().dupe(u8, v) catch return state.immediateFail(error.OutOfMemory) else null,
-            .enabled = d.enabled,
-        };
+        const state, const own = call_support.accept(CallState, self.service, reply, .update, args) orelse return;
+        state.raw_eui = own.dev_eui;
+        state.expected_revision = own.expected_revision;
+        state.update_input = own.device;
         state.begin();
     }
     pub fn deleteDevice(self: *Handler, reply: anytype, args: Devices.DeviceService.deleteDevice_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .delete) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .delete, args) orelse return;
+        state.raw_eui = own.dev_eui;
         state.begin();
     }
     pub fn getDeviceSession(self: *Handler, reply: anytype, args: Devices.DeviceService.getDeviceSession_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .session) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_eui = state.dupeOptional(args.dev_eui) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .session, args) orelse return;
+        state.raw_eui = own.dev_eui;
         state.begin();
     }
 };
@@ -191,12 +165,12 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
+        page: ?*const Common.PageRequest = null,
         raw_eui: ?[]const u8 = null,
         dev_eui: ?domain.Eui64 = null,
         expected_revision: ?i64 = null,
-        create_input: ?Devices.DeviceCreate = null,
-        update_input: ?Devices.DeviceUpdate = null,
+        create_input: ?*const Devices.DeviceCreate = null,
+        update_input: ?*const Devices.DeviceUpdate = null,
         create: ?Create = null,
         update: ?Update = null,
         old_row: ?Store.Management.Devices.Row = null,
@@ -213,9 +187,6 @@ fn CallState(comptime Call: type) type {
         management_context: ?Store.Management.Context = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
         const authRetired = Support.authRetired;
         const finishApi = Support.finishApi;
         const finishOk = Support.finishOk;
@@ -225,18 +196,16 @@ fn CallState(comptime Call: type) type {
         const hold = Support.hold;
         const release = Support.release;
         fn begin(self: *Self) void {
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (self.method == .list or self.method == .get or self.method == .session) .devices_read else .devices_write, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, if (self.method == .list or self.method == .get or self.method == .session) .devices_read else .devices_write, null);
         }
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            switch (raw.method) {
-                .list => raw.list(),
-                .get => raw.get(),
-                .create => raw.createStart(),
-                .update => raw.updateStart(),
-                .delete => raw.deleteStart(),
-                .session => raw.sessionStart(),
+        pub fn run(self: *Self) Allocator.Error!void {
+            switch (self.method) {
+                .list => self.list(),
+                .get => self.get(),
+                .create => try self.createStart(),
+                .update => try self.updateStart(),
+                .delete => self.deleteStart(),
+                .session => self.sessionStart(),
             }
         }
         fn parseEui(self: *Self) Result(domain.Eui64, ApiError) {
@@ -254,8 +223,8 @@ fn CallState(comptime Call: type) type {
             self.dev_eui = parsed.ok;
             self.startStore(.read, .normal);
         }
-        fn createStart(self: *Self) void {
-            self.create = switch (validateCreate(self.arena(), if (self.create_input) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+        fn createStart(self: *Self) Allocator.Error!void {
+            self.create = switch (try validateCreate(self.arena(), self.create_input)) {
                 .ok => |v| v,
                 .err => |err| return self.finishApi(err),
             };
@@ -263,13 +232,13 @@ fn CallState(comptime Call: type) type {
             self.management_context = StoreCallModule.managementContext(&self.authorized.?, self.service.services.clock.now(), self.service.services.random);
             self.startStore(.read, .create_profile_check);
         }
-        fn updateStart(self: *Self) void {
+        fn updateStart(self: *Self) Allocator.Error!void {
             const parsed = self.parseEui();
             if (parsed == .err) return self.finishApi(parsed.err);
             self.dev_eui = parsed.ok;
             const revision = Validate.revision("expected_revision", self.expected_revision orelse return self.finishApi(ApiError.invalidArg("expected_revision", "missing")));
             if (revision == .err) return self.finishApi(revision.err);
-            self.update = switch (validateUpdate(self.arena(), if (self.update_input) |*v| v else null) catch return self.immediateFail(error.OutOfMemory)) {
+            self.update = switch (try validateUpdate(self.arena(), self.update_input)) {
                 .ok => |v| v,
                 .err => |err| return self.finishApi(err),
             };

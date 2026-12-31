@@ -144,50 +144,31 @@ pub const Handler = struct {
     service: *Service,
 
     pub fn enqueueDownlink(self: *Handler, reply: anytype, args: Traffic.DownlinkService.enqueueDownlink_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .enqueue) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        if (args.downlink) |input| state.enqueue_input = .{
-            .dev_eui = state.arena().dupe(u8, input.dev_eui) catch return state.immediateFail(error.OutOfMemory),
-            .correlation_id = state.arena().dupe(u8, input.correlation_id) catch return state.immediateFail(error.OutOfMemory),
-            .fport = input.fport,
-            .confirmed = input.confirmed,
-            .payload = state.arena().dupe(u8, input.payload) catch return state.immediateFail(error.OutOfMemory),
-            .priority = input.priority,
-            .expires_at = input.expires_at,
-        };
+        const state, const own = call_support.accept(CallState, self.service, reply, .enqueue, args) orelse return;
+        state.enqueue_input = own.downlink;
         state.begin();
     }
 
     pub fn listDownlinks(self: *Handler, reply: anytype, args: Traffic.DownlinkService.listDownlinks_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .list) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.page = state.copyPage(args.page) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .list, args) orelse return;
+        state.page = own.page;
         state.begin();
     }
 
     pub fn getDownlink(self: *Handler, reply: anytype, args: Traffic.DownlinkService.getDownlink_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .get) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.downlink_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .get, args) orelse return;
+        state.raw_id = own.downlink_id;
         state.begin();
     }
 
     pub fn cancelDownlink(self: *Handler, reply: anytype, args: Traffic.DownlinkService.cancelDownlink_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .cancel) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        state.raw_id = state.dupeOptional(args.downlink_id) catch return state.immediateFail(error.OutOfMemory);
+        const state, const own = call_support.accept(CallState, self.service, reply, .cancel, args) orelse return;
+        state.raw_id = own.downlink_id;
         state.begin();
     }
 
     pub fn enqueueTypedDownlink(self: *Handler, reply: anytype, args: Traffic.DownlinkService.enqueueTypedDownlink_args) void {
-        const Call = @TypeOf(reply.responder.call.*);
-        const state = call_support.allocate(CallState(Call), self.service, reply.responder, .enqueue_typed) catch |err| return reply.fail(err);
-        state.copyRequest(args.ctx) catch return state.immediateFail(error.OutOfMemory);
-        _ = args.downlink;
+        const state, _ = call_support.accept(CallState, self.service, reply, .enqueue_typed, args) orelse return;
         state.begin();
     }
 };
@@ -207,8 +188,8 @@ fn CallState(comptime Call: type) type {
         operation: Operation = undefined,
         storage: StoreOperation = undefined,
         request_context: ?*const Common.RequestContext = null,
-        page: ?Common.PageRequest = null,
-        enqueue_input: ?Traffic.DownlinkEnqueue = null,
+        page: ?*const Common.PageRequest = null,
+        enqueue_input: ?*const Traffic.DownlinkEnqueue = null,
         raw_id: ?[]const u8 = null,
         id: ?i64 = null,
         auth_pending: bool = true,
@@ -219,41 +200,37 @@ fn CallState(comptime Call: type) type {
         management_context: ?Store.Management.Context = null,
 
         const arena = Support.arena;
-        const dupeOptional = Support.dupeOptional;
-        const copyPage = Support.copyPage;
-        const copyRequest = Support.copyRequest;
-        const authRetired = Support.authRetired;
         const startStore = Support.startStore;
         const finishStore = Support.finishStore;
         const finishApi = Support.finishApi;
-        const requestDone = Support.requestDone;
         const sendOk = Support.sendOk;
-        const immediateFail = Support.immediateFail;
         fn begin(self: *Self) void {
             const write = self.method == .enqueue or self.method == .cancel or self.method == .enqueue_typed;
-            self.operation.start(self.service.request_env, self, self.arena(), .tenant_scoped, if (write) .downlinks_write else .downlinks_read, Request.connectionLimiter(self.responder.call.connection_context), null, self.request_context, .{ .context = self, .call = authRetired }, runAfterAuth, requestDone) catch self.immediateFail(error.InvalidArgument);
+            Support.begin(self, .tenant_scoped, if (write) .downlinks_write else .downlinks_read, null);
         }
-        fn runAfterAuth(raw: *Self, authorized: RequestContext.Authorized, done: Operation.HandlerDone) void {
-            raw.handler_done = done;
-            raw.authorized = authorized;
-            if (raw.method == .enqueue_typed) return raw.finishApi(ApiError.invalidArg("downlink", "unsupported_feature"));
-            if (raw.method == .enqueue) {
-                const valid = validateEnqueue(raw.arena(), if (raw.enqueue_input) |*v| v else null) catch return raw.immediateFail(error.OutOfMemory);
-                if (valid == .err) return raw.finishApi(valid.err);
-                raw.startStore(.write);
-                return;
+        pub fn run(self: *Self) Allocator.Error!void {
+            const authorized = &self.authorized.?;
+            switch (self.method) {
+                .enqueue_typed => return self.finishApi(ApiError.invalidArg("downlink", "unsupported_feature")),
+                .enqueue => {
+                    const valid = try validateEnqueue(self.arena(), self.enqueue_input);
+                    if (valid == .err) return self.finishApi(valid.err);
+                    self.startStore(.write);
+                },
+                .list => {
+                    const page = try self.service.cursors.page(self.arena(), "downlinks", authorized.tenant.toString(), self.page);
+                    if (page == .err) return self.finishApi(page.err);
+                    self.startStore(.read);
+                },
+                .get, .cancel => {
+                    const parsed = self.parseId();
+                    if (parsed == .err) return self.finishApi(parsed.err);
+                    self.id = parsed.ok;
+                    if (self.method == .get) return self.startStore(.read);
+                    self.management_context = StoreCallModule.managementContext(authorized, self.service.services.clock.now(), self.service.services.random);
+                    self.startStore(.write);
+                },
             }
-            if (raw.method == .list) {
-                const page = raw.service.cursors.page(raw.arena(), "downlinks", authorized.tenant.toString(), raw.page) catch return raw.immediateFail(error.OutOfMemory);
-                if (page == .err) return raw.finishApi(page.err);
-                raw.startStore(.read);
-                return;
-            }
-            const parsed = raw.parseId();
-            if (parsed == .err) return raw.finishApi(parsed.err);
-            raw.id = parsed.ok;
-            if (raw.method == .cancel) raw.management_context = StoreCallModule.managementContext(&authorized, raw.service.services.clock.now(), raw.service.services.random);
-            raw.startStore(if (raw.method == .cancel) .write else .read);
         }
         fn parseId(self: *Self) Result(i64, ApiError) {
             const value = self.raw_id orelse return .{ .err = ApiError.invalidArg("downlink_id", "missing") };
@@ -275,7 +252,7 @@ fn CallState(comptime Call: type) type {
         }
         fn writeEnqueue(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             const input = self.enqueue_input.?;
-            const valid = validateEnqueue(self.arena(), &input) catch return error.OutOfMemory;
+            const valid = try validateEnqueue(self.arena(), self.enqueue_input);
             if (valid == .err) return .{ .ok = .{ .err = valid.err } };
             const value = valid.ok;
             const tenant = self.authorized.?.tenant;
@@ -320,7 +297,7 @@ fn CallState(comptime Call: type) type {
             self.service.notifier.notify(.{ .downlink_queued = .{ .tenant = tenant, .downlink_id = item.id, .device = value.dev_eui } });
             return .{ .ok = .{ .ok = .{ .downlink = item } } };
         }
-        fn fingerprint(self: *Self, input: Traffic.DownlinkEnqueue, value: Input) Allocator.Error![32]u8 {
+        fn fingerprint(self: *Self, input: *const Traffic.DownlinkEnqueue, value: Input) Allocator.Error![32]u8 {
             const payload64 = try self.arena().alloc(u8, std.base64.standard.Encoder.calcSize(value.payload.len));
             const encoded = std.base64.standard.Encoder.encode(payload64, value.payload);
             const expires: ?[]const u8 = if (value.expires_at_ms) |ms| try std.fmt.allocPrint(self.arena(), "{d}", .{ms}) else null;
@@ -438,7 +415,7 @@ fn CallState(comptime Call: type) type {
             try db.run("INSERT INTO application_events (tenant_id, sequence, application_id, correlation_id, event_type, payload_json, created_at) SELECT tenant_id, last_sequence, ?, ?, 'application.downlink', ?, strftime('%Y-%m-%d %H:%M:%f', ? / 1000.0, 'unixepoch') FROM application_event_sequences WHERE tenant_id = ?", &.{ Db.text(app), Db.int(correlation_id), Db.text(payload), Db.int(now), Db.text(tenant) });
         }
 
-        fn queuedDownlink(self: *Self, input: Traffic.DownlinkEnqueue, receipt: Store.Management.Downlinks.Enqueued) anyerror!Traffic.Downlink {
+        fn queuedDownlink(self: *Self, input: *const Traffic.DownlinkEnqueue, receipt: Store.Management.Downlinks.Enqueued) anyerror!Traffic.Downlink {
             const id_text = try std.fmt.allocPrint(self.arena(), "{d}", .{receipt.id});
             const activation = try std.fmt.allocPrint(self.arena(), "{d}", .{receipt.activation_id.toInt64()});
             return .{ .id = id_text, .tenant_id = self.authorized.?.tenant.toString(), .dev_eui = input.dev_eui, .activation_id = activation, .correlation_id = input.correlation_id, .fport = input.fport, .confirmed = false, .payload = input.payload, .priority = input.priority, .status = .QUEUED, .frame_counter = null, .ack_required = false, .expires_at = input.expires_at, .attempts = &.{}, .created_at = receipt.created_at_ms, .updated_at = receipt.created_at_ms, .payload_schema = null };
