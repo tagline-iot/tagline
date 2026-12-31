@@ -101,10 +101,11 @@ test("partners of a pact defend each other, and their fleets fight together", as
     assert.equal(after.battle, null);
     assert.equal(after.units.cruiser, battle.state.defender.units.cruiser);
     assert.equal((await planetOf(eve)).units.cruiser ?? 0, 0, "guests stay guests");
-    const shown = await eve.get(
-        `/p/${eve.planet}/reports/${report.data.details.battleId}-defender`,
-    );
-    assert.match(shown.text, /Defended by/);
+    // Another step of the workflow writes hers, at the same time.
+    const path = `/p/${eve.planet}/reports/${report.data.details.battleId}-defender`;
+    await until(async () => /Defended by/.test((await eve.get(path)).text), {
+        what: "the report of the host",
+    });
 
     // The end of the pact sends the guard home.
     await negotiate(eve, "endPact", { who: "Fay" });

@@ -8,6 +8,7 @@ import { tell } from "./live.js";
 import { chart } from "./map.js";
 import { join, without } from "./missions.js";
 import { playerNow, updatePlayer } from "./players.js";
+import { noteGate } from "./rounds.js";
 import { MISSIONS, PIRATES, PLAYERS, read } from "./store.js";
 
 /**
@@ -68,5 +69,6 @@ export function handOver(tx, { mission, planet, survivors, now }) {
         garrison: null,
     };
     chart(tx, id, taken);
+    noteGate(tx, id, taken, now);
     return taken;
 }

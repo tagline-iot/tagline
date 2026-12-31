@@ -209,6 +209,21 @@ const BUILDINGS = {
         for (const x of [5, 11, 17]) c.rect(x, 16, 2, 2, GLOW);
         c.rect(12, 2, 1, 4, "#e8eef8");
     },
+    star_gate: (c) => {
+        c.disc(12, 11, 9.5, STEEL);
+        c.disc(12, 11, 7, "#241a52");
+        c.disc(12, 11, 4.5, "#5a48c8");
+        c.disc(12, 11, 2, "#cfe8ff");
+        for (const [x, y] of [
+            [11, 1],
+            [2, 10],
+            [20, 10],
+            [4, 4],
+            [18, 4],
+        ])
+            c.rect(x, y, 2, 2, GLOW);
+        c.rect(4, 18, 16, 3, DARK);
+    },
     nano_factory: (c) => {
         c.block(4, 5, 16, 15, "#3a3f5c");
         for (let y = 7; y < 19; y += 3)

@@ -7,6 +7,7 @@ import { playerChannel } from "../world/live.js";
 import { Unread } from "./chat.js";
 import { IdentityFields } from "./commander.js";
 import { Face } from "./parts.js";
+import { Banner, OpeningNote } from "./round.js";
 
 export const PAGES = {
     overview: "Overview",
@@ -71,7 +72,7 @@ const Planets = (req, view) =>
 
 /** What #main holds; every page answer to htmx is this. */
 export const Main = (req, view, body, { notice, error } = {}) =>
-    html`${Menu(req, view)} ${Planets(req, view)} ${view.hud}
+    html`${Menu(req, view)} ${Planets(req, view)} ${view.hud} ${Banner(req, view)}
     ${notice && html`<p class="notice" role="status">${notice}</p>`}
     ${error && html`<p class="notice error" role="alert">${error}</p>`}
     ${
@@ -118,7 +119,7 @@ export const Shell = (req, view, main) => {
     );
 };
 
-export const SignIn = (req, { name = "", error, mode = "login", race, character } = {}) =>
+export const SignIn = (req, { name = "", error, mode = "login", race, character, round } = {}) =>
     document(
         req,
         mode === "login" ? "Sign in" : "New commander",
@@ -127,6 +128,7 @@ export const SignIn = (req, { name = "", error, mode = "login", race, character 
             <form class="panel ${mode}" method="post" action="${req.url(`/${mode}`)}">
                 ${csrfField(req)}
                 <h2>${mode === "login" ? "Sign in" : "New commander"}</h2>
+                ${round && OpeningNote(round, Date.now())}
                 ${error && html`<p class="notice error" role="alert">${error}</p>`}
                 <label
                     >Commander
@@ -148,6 +150,28 @@ export const SignIn = (req, { name = "", error, mode = "login", race, character 
                         ? html`<a href="${req.url("/register")}">I am new here</a>`
                         : html`<a href="${req.url("/login")}">I have a planet</a>`
                 }
+            </form>
+        </main>`,
+    );
+
+/** For an account without a commander in this round. */
+export const JoinRound = (req, { round, error, race, character }) =>
+    document(
+        req,
+        `Round ${round.number}`,
+        html`<main class="gate">
+            <h1 class="logo">STAR SETTLERS</h1>
+            <form class="panel register" method="post" action="${req.url("/join")}">
+                ${csrfField(req)}
+                <h2>Round ${round.number}</h2>
+                ${error && html`<p class="notice error" role="alert">${error}</p>`}
+                ${OpeningNote(round, Date.now())}
+                <p>
+                    A new round, a new universe. Your name and password are the same; choose who you
+                    are this time.
+                </p>
+                ${IdentityFields(req, { race, character })}
+                <button class="main">Settle a planet</button>
             </form>
         </main>`,
     );

@@ -1,12 +1,15 @@
 // Cron worker, every minute: counts every player's points and writes the
 // ranking as one document, so that the page reads one document however many
-// players there are.
-import { db } from "tagline:data";
+// players there are. After the end of a round it counts once more, for the
+// hall of fame, and then leaves the ranking as it is.
+import { db, transaction } from "tagline:data";
 import { publish } from "tagline:events";
 import { faceOf } from "../rules/people.js";
+import { phaseOf } from "../rules/rounds.js";
 import { score } from "../rules/score.js";
 import { WORLD_CHANNEL } from "../world/live.js";
-import { MISSIONS, PIRATES, PLANETS, PLAYERS, RANKINGS } from "../world/store.js";
+import { isRecorded, recordRound, roundOf } from "../world/rounds.js";
+import { ALLIANCES, MISSIONS, PIRATES, PLANETS, PLAYERS, RANKINGS } from "../world/store.js";
 
 const TOP = 100;
 
@@ -20,6 +23,11 @@ async function* every(collection) {
 }
 
 export async function handler() {
+    const now = Date.now();
+    const round = transaction(roundOf);
+    const phase = phaseOf(round, now);
+    if (phase === "preparing") return null;
+    if (phase === "over" && transaction((tx) => isRecorded(tx, round))) return null;
     const owned = new Map();
     const of = (id) => {
         if (!owned.has(id)) owned.set(id, { planets: [], flying: [] });
@@ -45,7 +53,12 @@ export async function handler() {
         // Places gained since the last ranking; null for a new player.
         moved: places.has(player.id) ? places.get(player.id) - index : null,
     }));
-    await db.set(RANKINGS, "current", { at: Date.now(), count: players.length, players: ranked });
+    await db.set(RANKINGS, "current", { at: now, count: players.length, players: ranked });
+    if (phase === "over") {
+        const tag = round.winner.alliance;
+        const alliance = tag ? (await db.get(ALLIANCES, tag))?.data : null;
+        transaction((tx) => recordRound(tx, { round, players, alliance, now }));
+    }
     publish(`stream:${WORLD_CHANNEL}`, "ranking", "");
     return { players: players.length };
 }

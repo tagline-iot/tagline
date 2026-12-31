@@ -37,6 +37,7 @@ const RICH = {
 export async function rich(name, units = {}) {
     const commander = await Commander.register(world.server, name);
     await world.server.patch("game_planets", commander.planet, { ...RICH, units });
+    await world.server.patch("game_players", commander.id, { protectedUntil: 0 });
     await commander.listen();
     return commander;
 }

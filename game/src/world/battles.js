@@ -92,6 +92,8 @@ export function openBattle(tx, { missionId, mission, current }) {
 /** Fights the round after `round`; `narrate` turns its report into HTML for both players. */
 export function fightNext(tx, { missionId, round, universe, now, narrate }) {
     const battle = read(tx, BATTLES, missionId);
+    // A new round of the game has begun, and this world is gone.
+    if (!battle) return { round, over: true, nextRoundAt: 0 };
     if (battle.state.round > round || isOver(battle.state)) return standing(battle, now, universe);
     const fought = fightRound(battle.state, randomFrom(`${missionId}:${round + 1}`));
     const next = {
@@ -122,6 +124,7 @@ const lossOf = (before, after) =>
 export function settleBattle(tx, { missionId, universe, now }) {
     const battle = read(tx, BATTLES, missionId);
     const mission = read(tx, MISSIONS, missionId);
+    if (!battle || (!mission && !battle.result)) return { missionId, returnsAt: null };
     if (battle.result) return { missionId, returnsAt: mission?.returnsAt ?? null };
 
     const { attacker, defender } = battle.state;
@@ -205,6 +208,7 @@ function dismiss(tx, { missionId, battle, result, guest, units, now }) {
 /** The report of a battle for one side of it. */
 export function reportBattle(tx, { missionId, side: who }) {
     const battle = read(tx, BATTLES, missionId);
+    if (!battle?.result) return;
     const { result, place, attackerName } = battle;
     const won = result.winner === who;
     const outcome = result.winner === "draw" ? "a draw" : won ? "victory" : "defeat";

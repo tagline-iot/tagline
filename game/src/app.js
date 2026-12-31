@@ -17,7 +17,7 @@ import { secrets } from "tagline:secrets";
 import { flightTime, fuelFor, parseCoordinate } from "./rules/fleet.js";
 import { SHIPS } from "./rules/objects.js";
 import { RESOURCES } from "./rules/resources.js";
-import { Main, PAGES, Shell, SignIn } from "./views/layout.js";
+import { JoinRound, Main, PAGES, Shell, SignIn } from "./views/layout.js";
 import * as chartViews from "./views/chart.js";
 import * as chatViews from "./views/chat.js";
 import { CommanderPage } from "./views/commander.js";
@@ -34,6 +34,7 @@ import {
     loadConversations,
     loadDiplomacy,
     loadFlights,
+    loadHistory,
     loadLog,
     loadMap,
     loadMissions,
@@ -53,9 +54,10 @@ import { negotiate } from "./world/diplomacy.js";
 import { deal } from "./world/market.js";
 import { recallFleet, sendFleet } from "./world/missions.js";
 import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
-import { chooseIdentity, orderResearch, playerNow, register } from "./world/players.js";
+import { chooseIdentity, orderResearch, join, playerNow, register } from "./world/players.js";
 import { whoIsThere } from "./world/presence.js";
-import { Refusal, universeOf } from "./world/store.js";
+import { mustRun, roundOf } from "./world/rounds.js";
+import { PLAYERS, read, Refusal, universeOf } from "./world/store.js";
 
 const app = new Router();
 app.use(htmx(), csrf({ secret: () => secrets.require("game-csrf") }), versioned, session);
@@ -72,7 +74,7 @@ app.post("/login", async (req, res) => {
     return res.redirect(303, req.url("/"));
 });
 
-app.get("/register", (req) => SignIn(req, { mode: "register" }));
+app.get("/register", (req) => SignIn(req, { mode: "register", round: transaction(roundOf) }));
 
 app.post("/register", async (req, res) => {
     const { name, password, race, character } = req.body ?? {};
@@ -105,6 +107,38 @@ app.post("/logout", (req, res) => {
 });
 
 app.use(signedIn);
+
+// An account outlives the round; whoever has none of its planets joins first.
+const isIn = (id) => transaction((tx) => read(tx, PLAYERS, id)) !== null;
+
+app.get("/join", (req, res) =>
+    isIn(req.playerId)
+        ? res.redirect(req.url("/"))
+        : JoinRound(req, { round: transaction(roundOf) }),
+);
+
+app.post("/join", (req, res) => {
+    const { race, character } = req.body ?? {};
+    try {
+        transaction((tx) => {
+            const id = req.playerId;
+            join(tx, { id, race, character, universe: universeOf(tx), now: Date.now() });
+        });
+    } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        const round = transaction(roundOf);
+        res.status(422);
+        return JoinRound(req, { round, race, character, error: error.message });
+    }
+    return res.redirect(303, req.url("/"));
+});
+
+app.use((req, res, next) => {
+    if (isIn(req.playerId)) return next();
+    if (!req.htmx.request) return res.redirect(303, req.url("/join"));
+    res.hx.redirect(req.url("/join"));
+    return "";
+});
 
 app.get("/", (req, res) => {
     const { player } = loadView(req.playerId);
@@ -158,7 +192,11 @@ const CONTENT = {
 };
 
 async function loadPoints() {
-    return { ranking: await loadRanking(), ...(await whoIsThere()) };
+    return {
+        ranking: await loadRanking(),
+        history: await loadHistory(),
+        ...(await whoIsThere()),
+    };
 }
 
 async function loadChat(view) {
@@ -259,9 +297,10 @@ app.get("/p/:planet/:page", (req, res) => {
 
 // --- Orders --------------------------------------------------------------------
 
-/** Who orders, where and when. */
-function orderOf(tx, req) {
+/** Who orders, where and when. `always`: also before the round opens and after its end. */
+function orderOf(tx, req, { always = false } = {}) {
     const now = Date.now();
+    if (!always) mustRun(tx, now);
     const player = playerNow(tx, req.playerId, now);
     if (!player) throw new HttpError(401, "sign in again");
     return { planetId: req.params.planet, player, universe: universeOf(tx), now };
@@ -272,11 +311,11 @@ function orderOf(tx, req) {
  * and may return a message; a Refusal it throws undoes everything and is
  * shown as the error.
  */
-function order(path, page, give) {
+function order(path, page, give, options) {
     app.post(`/p/:planet/${path}`, async (req, res) => {
         const back = typeof page === "function" ? page(req) : page;
         try {
-            const notice = transaction((tx) => give(tx, orderOf(tx, req), req));
+            const notice = transaction((tx) => give(tx, orderOf(tx, req, options), req));
             return await showPage(req, res, back, { notice });
         } catch (error) {
             if (!(error instanceof Refusal)) throw error;
@@ -297,7 +336,9 @@ order("research", "research", (tx, to, req) => orderResearch(tx, { ...to, tech: 
 app.post("/p/:planet/identity", async (req, res) => {
     const { race, character } = req.body ?? {};
     try {
-        transaction((tx) => chooseIdentity(tx, { ...orderOf(tx, req), race, character }));
+        transaction((tx) =>
+            chooseIdentity(tx, { ...orderOf(tx, req, { always: true }), race, character }),
+        );
     } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         res.status(422);
@@ -306,7 +347,9 @@ app.post("/p/:planet/identity", async (req, res) => {
     return res.redirect(303, req.url(`/p/${req.params.planet}/commander`));
 });
 
-order("rename", "overview", (tx, to, req) => renamePlanet(tx, { ...to, name: req.body?.name }));
+order("rename", "overview", (tx, to, req) => renamePlanet(tx, { ...to, name: req.body?.name }), {
+    always: true,
+});
 
 order(
     "yard",
@@ -316,15 +359,19 @@ order(
 );
 
 // `what` names the step: world/diplomacy.js and world/market.js have the lists.
-order("diplomacy", "diplomacy", (tx, to, { body }) =>
-    negotiate(tx, {
-        what: body?.what,
-        who: body?.who,
-        tag: body?.tag,
-        name: body?.name,
-        alliance: body?.alliance,
-        ...to,
-    }),
+order(
+    "diplomacy",
+    "diplomacy",
+    (tx, to, { body }) =>
+        negotiate(tx, {
+            what: body?.what,
+            who: body?.who,
+            tag: body?.tag,
+            name: body?.name,
+            alliance: body?.alliance,
+            ...to,
+        }),
+    { always: true },
 );
 order("market", "market", (tx, to, { body }) =>
     deal(tx, {
@@ -344,9 +391,10 @@ order("recall", "fleet", (tx, to, req) => {
 });
 
 function launch(tx, to, req) {
-    const { mission } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
+    const { mission, exposed } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
     raiseAlarm(tx, mission, to.now);
-    return `The fleet is on its way to ${mission.toName}.`;
+    const sent = `The fleet is on its way to ${mission.toName}.`;
+    return exposed ? `${sent} Your protection has ended.` : sent;
 }
 
 order("fleet", "fleet", launch);

@@ -12,6 +12,7 @@ import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
 import { isPact } from "../rules/friends.js";
+import { isProtected } from "../rules/protection.js";
 import { fleetSlots, isHostile, MISSION_NAMES, MISSION_TYPES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Flights, Planets, Toolbar } from "./chart.js";
@@ -30,6 +31,7 @@ import {
     Sprite,
     Units,
 } from "./parts.js";
+import { RoundPanel } from "./round.js";
 import { Status, World } from "./status.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
@@ -151,6 +153,12 @@ function FleetForm(req, view, path, target) {
                 swap: "innerHTML",
             })}
         ></div>
+        ${
+            isProtected(view.player, view.now) &&
+            html`<p class="quiet">
+                Attacking another commander ends your protection. Pirates do not count.
+            </p>`
+        }
         <button class="main">Launch</button>
     </form>`;
 }
@@ -191,7 +199,7 @@ const isFriend = ({ player, tags }, id) =>
 function Missions(req, view, { coordinate, planet, debris }) {
     const mine = planet?.ownerId === view.player.id;
     const friend = planet && !mine && isFriend(view, planet.ownerId);
-    const other = planet && !mine && !friend;
+    const other = planet && !mine && !friend && !isProtected(planet, view.now);
     // Opens in the window over this page; without a script, the fleet page.
     const send = (type) => {
         const query = `type=${type}&to=${showCoordinate(coordinate)}`;
@@ -207,15 +215,25 @@ function Missions(req, view, { coordinate, planet, debris }) {
     ${planet && send("transport")} ${debris && send("recycle")}`;
 }
 
-const Owner = (req, view, { ownerId, ownerName, ownerFace }) =>
-    html`${Face(req, ownerFace)}
+const Owner = (req, view, planet) => {
+    const { ownerId, ownerName, ownerFace, protectedUntil } = planet;
+    return html`${Face(req, ownerFace)}
     ${
         ownerId === PIRATES || ownerId === view.player.id
             ? ownerName
             : html`${Status(view, ownerId)}
               ${PageLink(at(req, view, `chat?with=${ownerId}`), ownerName)}`
     }
-    ${ownerId === PIRATES && html`<small class="quiet">pirate</small>`}`;
+    ${ownerId === PIRATES && html`<small class="quiet">pirate</small>`}
+    ${
+        isProtected(planet, view.now) &&
+        html`<small
+            class="shield"
+            title="New here: no attacks for ${duration(protectedUntil - view.now)}"
+            >protected</small
+        >`
+    }`;
+};
 
 const galaxyUrl = (req, view, kind, { galaxy, system }) =>
     at(req, view, `galaxy?view=${kind}&galaxy=${galaxy}&system=${system}`);
@@ -465,7 +483,8 @@ export function RankingPanel(req, view) {
         return Live(
             at(req, view, "parts/ranking"),
             ["ranking"],
-            Panel("Ranking", html`<p class="quiet">The first ranking is made within a minute.</p>`),
+            html`${RoundPanel(req, view)}
+            ${Panel("Ranking", html`<p class="quiet">The first ranking is made within a minute.</p>`)}`,
             { spreadMs: 3000 },
         );
     const rows = ranking.players.map(
@@ -484,7 +503,8 @@ export function RankingPanel(req, view) {
     return Live(
         at(req, view, "parts/ranking"),
         ["ranking"],
-        Panel(
+        html`${RoundPanel(req, view)}
+        ${Panel(
             "Ranking",
             html`<table>
                 <thead>
@@ -504,7 +524,7 @@ export function RankingPanel(req, view) {
                 </tbody>
             </table>`,
             html` <small>${ranking.count} commanders, ${Ago(ranking.at, now)}</small>`,
-        ),
+        )}`,
         { spreadMs: 3000 },
     );
 }

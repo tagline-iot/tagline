@@ -16,6 +16,7 @@
 //   game_alliances/<tag>         members, and who wants to be one (diplomacy.js)
 //   game_offers/<uuid>           what is on the market
 //   game_rankings/current        the leaderboard, written by its cron job
+//   game_rounds/current          the round, and /<number> those before (rounds.js)
 //
 // Everything that changes the world runs in a transaction, and takes the
 // transaction object `tx` first.
@@ -35,6 +36,7 @@ export const BOTS = "game_bots";
 export const ALLIANCES = "game_alliances";
 export const OFFERS = "game_offers";
 export const RANKINGS = "game_rankings";
+export const ROUNDS = "game_rounds";
 
 /** The owner of planets that no player holds. */
 export const PIRATES = "pirates";
@@ -46,6 +48,10 @@ const DEFAULTS = {
     // Pause between the rounds of a battle.
     roundMs: 2000,
     startResources: { metal: 500, crystal: 500, deuterium: 0 },
+    // Of a new commander, at speed 1 (rules/protection.js).
+    protectionHours: 72,
+    // How many levels of a star gate win the round.
+    gateLevels: 10,
     debrisHours: 72,
     reportDays: 7,
     // Multiplies the pauses of computer players; tests make them short.

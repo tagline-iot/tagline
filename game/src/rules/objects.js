@@ -90,6 +90,15 @@ export const OBJECTS = {
         factor: 2,
         requires: { computer_technology: 10, robot_factory: 10 },
     },
+    // This game's own: who finishes it wins the round (rules/rounds.js).
+    star_gate: {
+        kind: "building",
+        title: "Star gate",
+        price: { metal: 50000, crystal: 50000, deuterium: 25000 },
+        factor: 1.6,
+        roundTo: 100,
+        requires: { robot_factory: 5, energy_technology: 5, astrophysics: 3 },
+    },
     energy_technology: {
         kind: "research",
         title: "Energy technology",

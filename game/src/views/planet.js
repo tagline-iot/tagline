@@ -8,6 +8,7 @@ import { BUILDINGS, DEFENSES, objectOf, RESEARCH, SHIPS } from "../rules/objects
 import { boost } from "../rules/people.js";
 import { usedFields, yardFinish } from "../rules/planet.js";
 import { covers, RESOURCES } from "../rules/resources.js";
+import { GATE, gateProblem, phaseOf } from "../rules/rounds.js";
 import { Identity } from "./commander.js";
 import {
     Action,
@@ -33,6 +34,7 @@ export function Hud(req, view) {
         player.traits,
     );
     const limits = storage(planet);
+    const waiting = phaseOf(view.round, view.now) === "early";
     return Live(
         at(req, view, "parts/hud"),
         ["planet"],
@@ -46,7 +48,7 @@ export function Hud(req, view) {
                         <dt>${name}</dt>
                         <dd
                             data-amount="${planet.resources[name].toFixed(2)}"
-                            data-rate="${perHour[name]}"
+                            data-rate="${waiting ? 0 : perHour[name]}"
                             data-limit="${limits[name]}"
                         >
                             ${number(planet.resources[name])}
@@ -193,6 +195,8 @@ export function Buildings(req, view) {
         const next = level + queued + 1;
         const needs = missing(id, planet.buildings, player.research);
         if (needs.length > 0) return Card(req, id, { level, body: Needs(needs) });
+        const no = id === GATE && gateProblem(planet, next, universe);
+        if (no) return Card(req, id, { level, body: html`<p class="quiet">${no}</p>` });
         const cost = costOf(id, next);
         const change =
             energyOf(id, next, player.research) - energyOf(id, next - 1, player.research);

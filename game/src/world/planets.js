@@ -8,10 +8,12 @@ import { objectOf } from "../rules/objects.js";
 import { CAPTAINS } from "../rules/people.js";
 import { advance, dueAt, QUEUE_LIMIT, startNext, usedFields, yardFinish } from "../rules/planet.js";
 import { add, covers, scale, subtract } from "../rules/resources.js";
+import { GATE, gateProblem } from "../rules/rounds.js";
 import { playerNow } from "./players.js";
 import { tell } from "./live.js";
 import { chart } from "./map.js";
 import { report } from "./reports.js";
+import { noteGate } from "./rounds.js";
 import { PLANETS, read, refuse } from "./store.js";
 
 // Units one planet may hold with those on order: a battle fits its limits.
@@ -34,6 +36,8 @@ export function savePlanet(tx, id, planet, events = []) {
     tx.db.set(PLANETS, id, { ...planet, dueAt: dueAt(planet) });
     const { ownerId, name } = planet;
     for (const event of events) {
+        if (event.kind === "building" && event.building === GATE)
+            noteGate(tx, id, planet, event.at);
         if (event.kind !== "unaffordable") continue;
         const { title } = objectOf(event.building);
         report(tx, `${id}-${event.building}-${event.level}-${event.at}`, ownerId, {
@@ -78,6 +82,8 @@ export function orderBuilding(tx, { planetId, player, building, universe, now })
     if (missing(building, planet.buildings, player.research).length > 0)
         refuse(`${objectOf(building).title} is not available yet.`);
     const level = levelAfterQueue(planet, building) + 1;
+    const no = building === GATE && gateProblem(planet, level, universe);
+    if (no) refuse(no);
     const idle = planet.queue.length === 0;
     if (idle && !covers(planet.resources, costOf(building, level)))
         refuse(`Not enough resources for ${objectOf(building).title} level ${level}.`);

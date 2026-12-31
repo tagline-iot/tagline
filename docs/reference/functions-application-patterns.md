@@ -203,6 +203,23 @@ come up when a device moves to another tenant or user:
   [app.js](../../game/src/app.js)). The event that makes them ask goes out in
   the transaction that writes the report, so the report is there.
 
+### Start over
+
+A new round of the game clears the world and keeps the accounts
+([tasks/round.js](../../game/src/tasks/round.js)). Clearing the test data of a
+tenant is the same work, and more than one transaction can hold:
+
+- **Close the door first.** One transaction marks the round as "preparing".
+  Every order reads the mark in its own transaction and is refused.
+- **Delete in batches.** Each call deletes up to 500 documents, 100 to a
+  transaction, and answers whether it is done; the deployment calls until it is.
+  A call that is lost costs nothing: the next one goes on, because the mark is
+  still there.
+- **Workflow runs need no cancelling.** Their next step finds its document gone
+  and ends. Every task therefore has an answer for a missing document.
+- **Ask twice.** While nobody has won, the function refuses without
+  `--abandon`.
+
 ## State that depends on time
 
 The game never updates a store every second. A document holds a state and

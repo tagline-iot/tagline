@@ -39,9 +39,43 @@ private window, find the first one under Galaxy, and attack.
 | `--speed` | 100 | How much faster than real time the universe runs |
 | `--pirates` | 20 | Systems with a planet of pirates |
 | `--bots` | 6 in a new universe, then unchanged | Computer players, 0 to 12 |
+| `--opens` | at once | When a new universe opens, as `date -d` reads it: `"2027-01-15 18:00"` or `"+2 days"` |
+| `--new-round` | | Begin the next round. **Deletes the world**; see below |
 | `--round-ms` | 2000 | Pause between the rounds of a battle; set together with `--speed` |
 
 Running it again deploys what changed and keeps the world.
+
+## Rounds
+
+The game is played in rounds, as in Travian. It does not wait for a number of
+players: it opens at a set time, and people may join until the end.
+
+1. **Before the opening** (`--opens`) commanders sign up, choose a planet name,
+   chat and found alliances. Nothing is produced and no other order is taken.
+   A line on every page counts down.
+2. **Beginner's protection** keeps a new commander from being attacked,
+   conquered or spied on for 72 hours, divided by the speed of the universe,
+   but at least 15 minutes. It begins with the round or on joining, and ends at
+   once when they attack another commander. Pirates do not count.
+3. **The goal** is a *star gate*, a building with 10 levels. It needs robot
+   factory 5, energy technology 5 and astrophysics 3, and stands on colonies
+   only. A colony can be conquered, and its gate comes with it. Every page
+   shows the furthest gate, and the Ranking page all of them.
+4. **The end** comes with the last level. The commander who finished it has won,
+   with their alliance. No more orders are taken, and within a minute the round
+   is in the hall of fame on the Ranking page.
+5. **The next round** begins when you say so:
+
+   ```sh
+   make tagline-game-deploy TAGLINE_GAME_DEPLOY_ARGS='--new-round --opens "+1 day"'
+   ```
+
+   This deletes planets, fleets, alliances and messages. Accounts, settings and
+   the hall of fame stay; whoever signs in chooses a race and gets a new
+   planet. While nobody has won it refuses, unless you add `--abandon`.
+
+Hours of protection (`protectionHours`) and levels of the gate (`gateLevels`)
+can be set in the document `game_settings/universe`.
 
 ## The map
 
@@ -146,7 +180,7 @@ would show, so they send probes before they attack.
 - Write to one and it answers. It may agree to a truce of two hours if you ask
   for peace, and it says that it is a computer player when asked.
 - Attack one and it remembers you for an hour.
-- They leave you alone while you are offline or a beginner (fewer than 30
+- They leave you alone while you are protected, offline or a beginner (fewer than 30
   points, or fewer than 30% of theirs), and for 15 minutes after any of them
   has raided you. If you attacked first, only being offline or a beginner
   protects you, and the pause is 5 minutes.
@@ -154,7 +188,7 @@ would show, so they send probes before they attack.
   character. With a pact, they send half of their fighters when you are
   attacked, if these can be there in time.
 - They take fair offers on the market and make some of their own.
-- They do not conquer planets or found alliances.
+- They do not conquer planets, found alliances or build star gates.
 
 `--bots 0` sends them all to sleep. Their planets stay, and a later `--bots`
 wakes them.
@@ -170,7 +204,7 @@ wakes them.
 ## Layout
 
 ```text
-src/rules/     prices, times, production, combat, loyalty, races: pure functions
+src/rules/     prices, times, production, combat, loyalty, races, rounds: pure functions
 src/world/     what may happen, and the documents it changes
 src/views/     HTML
 src/web/       sessions, and loading what pages show

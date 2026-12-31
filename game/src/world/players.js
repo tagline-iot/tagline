@@ -5,6 +5,7 @@ import { costOf, missing, researchTime } from "../rules/build.js";
 import { GALAXIES, planetId, SYSTEMS } from "../rules/fleet.js";
 import { survey } from "../rules/galaxy.js";
 import { objectOf } from "../rules/objects.js";
+import { protectionMs } from "../rules/protection.js";
 import { CHARACTERS, faceOf, RACES, traitsOf } from "../rules/people.js";
 import { covers, subtract } from "../rules/resources.js";
 import { randomFrom } from "../rules/random.js";
@@ -12,6 +13,7 @@ import { tell } from "./live.js";
 import { chart } from "./map.js";
 import { ownPlanet, planetNow, savePlanet } from "./planets.js";
 import { report } from "./reports.js";
+import { roundOf } from "./rounds.js";
 import { ACCOUNTS, PIRATES, PLANETS, PLAYERS, read, refuse, SETTINGS } from "./store.js";
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{2,19}$/;
@@ -114,7 +116,21 @@ export function register(tx, { name, hash, race, character, universe, now }) {
         refuse("That name is taken.");
     checkIdentity(race, character);
     const player = { id, name: String(name).trim(), race, character };
-    tx.db.create(ACCOUNTS, id, { hash });
+    tx.db.create(ACCOUNTS, id, { hash, name: player.name });
+    return settle(tx, player, { universe, now });
+}
+
+/** Someone with an account from an earlier round takes part in this one. */
+export function join(tx, { id, race, character, universe, now }) {
+    const account = read(tx, ACCOUNTS, id);
+    if (!account || read(tx, PLAYERS, id)) refuse("You are in this round already.");
+    checkIdentity(race, character);
+    return settle(tx, { id, name: account.name ?? id, race, character }, { universe, now });
+}
+
+function settle(tx, player, { universe, now }) {
+    if (roundOf(tx).preparing) refuse("The next round is being prepared. Try again in a minute.");
+    const { id } = player;
     const home = createPlayer(tx, player, { universe, now });
     report(tx, `${id}-welcome`, id, {
         kind: "welcome",
@@ -128,6 +144,8 @@ export function register(tx, { name, hash, race, character, universe, now }) {
 /** The player and the home planet; returns the planet's id. */
 export function createPlayer(tx, player, { universe, now, bot = false }) {
     const { id, name, race, character } = player;
+    // Before the round opens nothing is produced and no time runs out.
+    const since = Math.max(now, roundOf(tx).opensAt);
     const home = foundPlanet(
         tx,
         findHome(tx),
@@ -136,7 +154,7 @@ export function createPlayer(tx, player, { universe, now, bot = false }) {
             name: "Homeworld",
             home: true,
             resources: universe.startResources,
-            now,
+            now: since,
         },
     );
     tx.db.create(PLAYERS, id, {
@@ -150,7 +168,8 @@ export function createPlayer(tx, player, { universe, now, bot = false }) {
         fleets: 0,
         dueAt: 0,
         createdAt: now,
-        ...(bot && { bot }),
+        // Computer players need none.
+        ...(bot ? { bot } : { protectedUntil: since + protectionMs(universe) }),
     });
     chart(tx, home, read(tx, PLANETS, home));
     return home;

@@ -3,8 +3,9 @@
 import { html, raw } from "tagline:html";
 import { csrfField } from "tagline:htmx";
 import { captainFace, CAPTAINS, CHARACTERS, faceTitle, RACES, TRAITS } from "../rules/people.js";
+import { isProtected } from "../rules/protection.js";
 import { PageLink } from "./layout.js";
-import { Face, Panel } from "./parts.js";
+import { Countdown, Face, Panel } from "./parts.js";
 
 const signed = (amount) => `${amount > 0 ? "+" : "−"}${Math.abs(amount)}`;
 
@@ -94,6 +95,15 @@ export const Identity = (req, view) => {
                     ${alliance ? html`[${alliance.tag}] ${alliance.name}` : "none"}
                     ${link("diplomacy", "diplomacy")}
                 </dd>
+                ${
+                    isProtected(player, view.now) &&
+                    html`<dt>Protected</dt>
+                        <dd
+                            title="Nobody can attack you, unless you attack another commander first"
+                        >
+                            for ${Countdown(player.protectedUntil, view.now)}
+                        </dd>`
+                }
             </dl>
         </div>`,
     );

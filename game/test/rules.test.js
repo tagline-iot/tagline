@@ -40,7 +40,7 @@ const planet = (over = {}) => ({
 });
 
 test("the tables hold together", () => {
-    assert.equal(BUILDINGS.length + RESEARCH.length + SHIPS.length + DEFENSES.length, 47);
+    assert.equal(BUILDINGS.length + RESEARCH.length + SHIPS.length + DEFENSES.length, 48);
     for (const object of Object.values(OBJECTS)) {
         for (const id of [...Object.keys(object.requires), ...Object.keys(object.rapidfire ?? {})])
             assert.ok(objectOf(id), id);

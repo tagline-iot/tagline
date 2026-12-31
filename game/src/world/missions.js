@@ -29,6 +29,7 @@ import { areAllies } from "../rules/friends.js";
 import { planetLimit } from "../rules/galaxy.js";
 import { loyaltyAt } from "../rules/loyalty.js";
 import { objectOf, SHIPS } from "../rules/objects.js";
+import { isProtected } from "../rules/protection.js";
 import { add, covers, fill, resources, subtract, total } from "../rules/resources.js";
 import { openBattle } from "./battles.js";
 import { tell } from "./live.js";
@@ -90,11 +91,13 @@ function nextStop({ status, arrivesAt, returnsAt }) {
 }
 
 /** The refusal a mission would meet at its target, or null. */
-function objection(tx, { type, player, units, target, planet }) {
+function objection(tx, { type, player, units, target, planet, now }) {
     const mine = planet?.ownerId === player.id;
     const owner = planet && { ...read(tx, PLAYERS, planet.ownerId), id: planet.ownerId };
     const ally = !mine && owner && areAllies(player, owner);
     if (ally && HOSTILE.has(type)) return `${owner.name} is your ally.`;
+    if (!mine && HOSTILE.has(type) && isProtected(owner, now))
+        return `${owner.name} is new here and still protected.`;
     switch (type) {
         case "attack":
             if (!planet) return "There is nothing to attack at that place.";
@@ -136,7 +139,7 @@ function objection(tx, { type, player, units, target, planet }) {
     }
 }
 
-/** Sends a fleet; returns the mission's id. */
+/** Sends a fleet: `{ missionId, mission, exposed }`, exposed if it cost the sender the protection. */
 export function sendFleet(tx, order) {
     const { planetId: from, player, type, to, percent, universe, now } = order;
     if (!Object.hasOwn(MISSION_TYPES, type)) refuse("There is no such mission.");
@@ -162,7 +165,7 @@ export function sendFleet(tx, order) {
         refuse("Every fleet slot is in use; research computer technology for more.");
 
     const destination = planetNow(tx, id, universe, now)?.planet ?? null;
-    const no = objection(tx, { type, player, units, target, planet: destination });
+    const no = objection(tx, { type, player, units, target, planet: destination, now });
     if (no) refuse(no);
 
     const cargo = { ...resources(), ...order.cargo };
@@ -214,10 +217,18 @@ export function sendFleet(tx, order) {
         },
         events,
     );
-    updatePlayer(tx, player.id, { fleets: player.fleets + 1 });
+    // Who attacks other commanders is no beginner any more.
+    const exposed =
+        ["attack", "conquer"].includes(type) &&
+        destination.ownerId !== PIRATES &&
+        isProtected(player, now);
+    updatePlayer(tx, player.id, {
+        fleets: player.fleets + 1,
+        ...(exposed && { protectedUntil: 0 }),
+    });
     saveMission(tx, missionId, mission);
     start("game-mission", { missionId, arrivesAt: mission.arrivesAt }, { runId: run });
-    return { missionId, mission };
+    return { missionId, mission, exposed };
 }
 
 function flyHome(tx, missionId, mission, returnsAt) {
@@ -368,6 +379,14 @@ function attack(arrival) {
         tellBoth(
             arrival,
             `${owner.name} is an ally now; the fleet of ${mission.ownerName} turns back`,
+        );
+        return turnBack(tx, missionId, mission, at);
+    }
+    // A beginner took it from pirates while the fleet was on its way.
+    if (isProtected(owner, at)) {
+        tellBoth(
+            arrival,
+            `${owner.name} is protected; the fleet of ${mission.ownerName} turns back`,
         );
         return turnBack(tx, missionId, mission, at);
     }

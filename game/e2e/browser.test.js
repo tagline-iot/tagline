@@ -25,6 +25,7 @@ async function signUp(name) {
     await tab.click("form button");
     await until(() => tab.text("#menu").catch(() => null), { what: "the first page" });
     tab.planet = await tab.run("return location.pathname.match(/\\/p\\/([\\d-]+)/)[1]");
+    await world.server.patch("game_players", name.toLowerCase(), { protectedUntil: 0 });
     return tab;
 }
 /** Waits until htmx has nothing in hand: until then new content does not react yet. */
@@ -275,6 +276,17 @@ inBrowser("two commanders chat, and see each other come and go", async () => {
     await ben.close();
     await until(async () => (await mark("ben")) === "offline", { what: "Ben to be offline" });
     await ann.close();
+});
+
+inBrowser("the page opens by itself with the round", async () => {
+    const tab = await signUp("Early");
+    await world.server.patch("game_rounds", "current", { opensAt: Date.now() + 4000 });
+    await tab.open(`${tab.base}/p/${tab.planet}/buildings`);
+    await shows(tab, "#main", "opens in");
+    await until(async () => !(await tab.text("#main")).includes("opens in"), {
+        what: "the round to open",
+    });
+    await shows(tab, "#main", "Metal mine");
 });
 
 inBrowser("no script failed, and no function", async () => {

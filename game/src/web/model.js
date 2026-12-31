@@ -15,6 +15,7 @@ import { MAP_IDS } from "../world/map.js";
 import { planetNow } from "../world/planets.js";
 import { playerNow } from "../world/players.js";
 import { whoIsThere } from "../world/presence.js";
+import { roundOf } from "../world/rounds.js";
 import {
     ALLIANCES,
     BATTLES,
@@ -30,6 +31,7 @@ import {
     RANKINGS,
     read,
     REPORTS,
+    ROUNDS,
     universeOf,
 } from "../world/store.js";
 import { everyPosition } from "../views/space.js";
@@ -51,7 +53,8 @@ export function loadView(playerId, id) {
         const current = player && planetNow(tx, wanted, universe, now);
         if (current?.planet.ownerId !== playerId) throw new NoSuchPlanet();
         const unread = unreadOf(tx, playerId);
-        return { id: wanted, now, universe, player, planet: current.planet, unread };
+        const round = roundOf(tx);
+        return { id: wanted, now, universe, round, player, planet: current.planet, unread };
     });
 }
 
@@ -87,11 +90,19 @@ async function loadPlaces(coordinates) {
         db.getMany(PLANETS, ids),
         db.getMany(DEBRIS, ids),
     ]);
-    return coordinates.map((coordinate, index) => ({
-        coordinate,
-        planet: planets[index]?.data ?? null,
-        debris: fields[index]?.data ?? null,
-    }));
+    const owners = [...new Set(planets.flatMap((found) => found?.data.ownerId ?? []))];
+    const players = await db.getMany(PLAYERS, owners);
+    const until = new Map(
+        owners.map((id, index) => [id, players[index]?.data.protectedUntil ?? 0]),
+    );
+    return coordinates.map((coordinate, index) => {
+        const planet = planets[index]?.data ?? null;
+        return {
+            coordinate,
+            planet: planet && { ...planet, protectedUntil: until.get(planet.ownerId) },
+            debris: fields[index]?.data ?? null,
+        };
+    });
 }
 
 export async function loadPlace({ query }) {
@@ -184,3 +195,12 @@ export async function loadCommanders() {
 }
 
 export const loadRanking = async () => (await db.get(RANKINGS, "current"))?.data ?? null;
+
+/** The rounds that are over, the latest first. */
+export async function loadHistory() {
+    const { docs } = await db.query(ROUNDS, { limit: 100 });
+    return docs
+        .filter(({ data }) => "commanders" in data)
+        .map(({ data }) => data)
+        .sort((a, b) => b.number - a.number);
+}

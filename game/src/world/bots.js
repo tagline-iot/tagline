@@ -27,6 +27,7 @@ import {
 import { isPact } from "../rules/friends.js";
 import { distance, parseCoordinate, planetId, POSITIONS, showCoordinate } from "../rules/fleet.js";
 import { planetLimit } from "../rules/galaxy.js";
+import { isProtected } from "../rules/protection.js";
 import { between, randomFrom } from "../rules/random.js";
 import { Message, MessageToast } from "../views/chat.js";
 import { StatusMark } from "../views/status.js";
@@ -264,11 +265,15 @@ async function sendOut(turn) {
         onlinePeople(),
     ];
     const map = Object.assign({}, ...blocks.map((block) => block?.data.planets));
-    const { planet, all, allies } = transaction((tx) => {
+    const { planet, all, allies, sheltered } = transaction((tx) => {
         return {
             planet: planetNow(tx, from, universe, now).planet,
             all: everyone(tx),
             allies: new Set(alliesOf(tx, player)),
+            // The others are away, and left alone for that.
+            sheltered: new Set(
+                [...people].filter((one) => isProtected(read(tx, PLAYERS, one), now)),
+            ),
         };
     });
     if (planet.battle) return null;
@@ -305,6 +310,7 @@ async function sendOut(turn) {
             fairGame({
                 own: ownerId === id,
                 ally: allies.has(ownerId),
+                sheltered: sheltered.has(ownerId),
                 pirate: ownerId === PIRATES,
                 isBot: all.ids.includes(ownerId),
                 online: people.has(ownerId),

@@ -91,4 +91,39 @@ test("pirates have captains, who fight in their own way", async () => {
     eve.close();
 });
 
+test("a newcomer is protected, until they attack another commander", async () => {
+    const [pat, quin] = [await rich("Pat", { cruiser: 50 }), await rich("Quin", { cruiser: 50 })];
+    const day = Date.now() + 86_400_000;
+    await world.server.patch("game_players", pat.id, { protectedUntil: day });
+
+    const [galaxy, system] = pat.planet.split("-");
+    const place = `/p/${quin.planet}/parts/place?at=${pat.planet}`;
+    assert.match((await quin.get(place)).text, />protected</);
+    assert.doesNotMatch((await quin.get(place)).text, />attack</);
+    assert.match((await pat.get(`/p/${pat.planet}/overview`)).text, /<dt>Protected<\/dt>/);
+    const table = `/p/${quin.planet}/galaxy?view=table&galaxy=${galaxy}&system=${system}`;
+    assert.match((await quin.get(table)).text, />protected</);
+    const attack = fleet("attack", pat.planet, { cruiser: 10 });
+    const no = await quin.order("fleet", attack);
+    assert.equal(no.status, 422);
+    assert.match(quin.error(no), /still protected/);
+
+    // Pirates are fair game.
+    const planets = await world.server.all("game_planets");
+    const { id: hideout } = planets.find(({ data }) => data.ownerId === "pirates");
+    await world.server.patch("game_players", pat.id, { research: { computer_technology: 5 } });
+    await pat.mustOrder("fleet", fleet("attack", hideout, { cruiser: 10 }));
+    assert.equal((await playerOf(pat)).protectedUntil, day);
+    const sent = await pat.mustOrder("fleet", fleet("attack", quin.planet, { cruiser: 10 }));
+    assert.match(sent.text, /Your protection has ended/);
+    assert.equal((await playerOf(pat)).protectedUntil, 0);
+    await quin.mustOrder("fleet", attack);
+    for (const one of [pat, quin]) one.close();
+});
+
+test("signing up starts the protection", async () => {
+    const rob = await Commander.register(world.server, "Rob");
+    assert.ok((await playerOf(rob)).protectedUntil > Date.now() + 10 * 60_000);
+});
+
 test("nothing failed on the way", async () => assert.deepEqual(await failures(), []));

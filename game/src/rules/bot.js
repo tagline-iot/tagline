@@ -262,8 +262,9 @@ const WEAKER = 0.3;
  * while they are away, as beginners, or when a bot has just raided them.
  */
 export function fairGame(target) {
-    const { own, ally, pirate, isBot, online, points, raidedAt, truceUntil, grudge, now } = target;
-    if (own || ally) return false;
+    const { own, ally, sheltered, pirate, isBot, online } = target;
+    const { points, raidedAt, truceUntil, grudge, now } = target;
+    if (own || ally || sheltered) return false;
     if (pirate) return true;
     if (truceUntil > now) return false;
     if (isBot) return true;

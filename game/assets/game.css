@@ -747,3 +747,8 @@ header .face {
 .people h3 {
     margin: 12px 0 4px;
 }
+
+/* A commander nobody may attack yet. */
+.shield {
+    color: var(--crystal);
+}
