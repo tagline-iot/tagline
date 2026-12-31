@@ -31,6 +31,7 @@ test {
     _ = @import("app/lns/join_main/main.zig");
     _ = @import("app/lns/join/test/client_test.zig");
     _ = @import("app/lns/rpc/call_support.zig");
+    _ = @import("app/lns/rpc/runtime_dependencies.zig");
     _ = @import("app/lns/rpc/device_service.zig");
     _ = @import("app/lns/rpc/event_service.zig");
     _ = @import("app/lns/rpc/gateway_service.zig");

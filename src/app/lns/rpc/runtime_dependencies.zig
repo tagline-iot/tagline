@@ -45,7 +45,7 @@ pub const Runtime = struct {
     clock: AsyncCore.Clock,
     store: *Store.Service.Service,
     join_runtime: ?*JoinRuntime = null,
-    request_id: [32]u8 = undefined,
+    request_id: [20]u8 = undefined,
     cursor_key: [32]u8 = undefined,
     derivation_pool: Derivation.Pool,
     authenticator: Auth,
@@ -212,7 +212,20 @@ pub const Runtime = struct {
 
     fn generateRequestId(context: *anyopaque) []const u8 {
         const self: *Runtime = @ptrCast(@alignCast(context));
-        os.randomBytes(&self.request_id);
+        self.request_id = newRequestId();
         return &self.request_id;
     }
+
+    /// Printable, because the ID is stored with the audit record of a write.
+    fn newRequestId() [20]u8 {
+        var random: [8]u8 = undefined;
+        os.randomBytes(&random);
+        return "lns-".* ++ std.fmt.bytesToHex(random, .lower);
+    }
 };
+
+test "a request without an ID gets a printable one of its own" {
+    const first = Runtime.newRequestId();
+    for (first) |byte| try std.testing.expect(std.ascii.isPrint(byte));
+    try std.testing.expect(!std.mem.eql(u8, &first, &Runtime.newRequestId()));
+}
