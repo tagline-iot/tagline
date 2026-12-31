@@ -50,7 +50,7 @@ const Submitted = struct {
     completion: Completion,
     now_ms: i64,
     store: *Store.Service.Service,
-    operation: *WorkerOp,
+    operation: WorkerOp = undefined,
     owned_payload: []u8,
 
     fn run(self: *Submitted, db: *Store.T) Allocator.Error!Pipeline.Outcome {
@@ -79,7 +79,7 @@ const Submitted = struct {
         submitted: *Submitted,
         accepted: Pipeline.Accepted,
         arena: std.heap.ArenaAllocator,
-        operation: *DiscoveryOp,
+        operation: DiscoveryOp = undefined,
 
         fn run(self: *Discovery, db: *Store.T) anyerror!?ClassC.Work {
             return ClassC.queued(self.arena.allocator(), db, self.accepted.candidate.tenant_id, self.accepted.candidate.dev_eui, self.accepted.candidate.activation_id, self.submitted.now_ms);
@@ -97,7 +97,6 @@ const Submitted = struct {
         fn cleanup(self: *Discovery) void {
             const submitted = self.submitted;
             self.arena.deinit();
-            submitted.gpa.destroy(self.operation);
             submitted.gpa.destroy(self);
             submitted.destroy();
         }
@@ -108,15 +107,9 @@ const Submitted = struct {
             self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
             return false;
         };
-        const operation = self.gpa.create(DiscoveryOp) catch {
-            self.gpa.destroy(discovery);
-            self.completion.call(self.completion.context, .{ .worker_failed = error.OutOfMemory });
-            return false;
-        };
-        discovery.* = .{ .submitted = self, .accepted = accepted, .arena = std.heap.ArenaAllocator.init(self.gpa), .operation = operation };
-        operation.* = .{ .context = discovery, .operation = Discovery.run, .done = Discovery.done };
-        operation.read(self.store) catch |err| {
-            self.gpa.destroy(operation);
+        discovery.* = .{ .submitted = self, .accepted = accepted, .arena = std.heap.ArenaAllocator.init(self.gpa) };
+        discovery.operation = .{ .context = discovery, .operation = Discovery.run, .done = Discovery.done };
+        discovery.operation.read(self.store) catch |err| {
             self.gpa.destroy(discovery);
             self.completion.call(self.completion.context, .{ .queue_rejected = err });
             return false;
@@ -128,7 +121,6 @@ const Submitted = struct {
         const gpa = self.gpa;
         self.arena.deinit();
         gpa.free(self.owned_payload);
-        gpa.destroy(self.operation);
         gpa.destroy(self);
     }
 };
@@ -285,22 +277,17 @@ pub const Ingress = struct {
             },
             .ack_expires_at_ms = metadata.ack_expires_at_ms,
         };
-        const operation = self.gpa.create(WorkerOp) catch {
-            completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
-            return;
-        };
         const submitted = self.gpa.create(Submitted) catch {
-            self.gpa.destroy(operation);
             completion.call(completion.context, .{ .worker_failed = error.OutOfMemory });
             return;
         };
-        submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .now_ms = metadata.now_ms, .store = self.store, .operation = operation, .owned_payload = owned_aggregate.phy_payload };
+        submitted.* = .{ .gpa = self.gpa, .arena = arena, .request = request, .completion = completion, .now_ms = metadata.now_ms, .store = self.store, .owned_payload = owned_aggregate.phy_payload };
         // The allocator context must point to the arena in the heap-owned job.
         submitted.request.arena = submitted.arena.allocator();
-        operation.* = .{ .context = submitted, .operation = Submitted.run, .done = Submitted.done };
+        submitted.operation = .{ .context = submitted, .operation = Submitted.run, .done = Submitted.done };
         transferred = true;
         payload_transferred = true;
-        operation.write(self.store, .normal) catch |err| {
+        submitted.operation.write(self.store, .normal) catch |err| {
             completion.call(completion.context, .{ .queue_rejected = err });
             submitted.destroy();
         };

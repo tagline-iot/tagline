@@ -80,7 +80,7 @@ const SecureRandom = struct {
 const Serve = struct {
     const StationOutcomeRequest = struct {
         serve: *Serve,
-        op: *StationOutcomeOp,
+        op: StationOutcomeOp = undefined,
         gateway: Domain.Eui64,
         attempt_id: i64,
         outcome: Domain.Attempt.Outcome,
@@ -669,7 +669,6 @@ const Serve = struct {
             StationTxOutcome.complete(request.outcome, recorded, request.gateway, .{ .context = serve, .call = releaseStationReservation });
         } else |_| {}
         const complete = request.complete;
-        serve.gpa.destroy(request.op);
         request.arena.deinit();
         serve.gpa.destroy(request);
         if (complete) |callback| callback.run(callback.context);
@@ -693,25 +692,19 @@ const Serve = struct {
     fn queueStationOutcome(self: *Serve, router: u64, diid: i64, outcome: Station.Outcome, complete: ?Station.Service.Confirm) bool {
         if (diid < 0) return false;
         const runtime = self.lns orelse return false;
-        const op = self.gpa.create(StationOutcomeOp) catch return false;
-        const request = self.gpa.create(StationOutcomeRequest) catch {
-            self.gpa.destroy(op);
-            return false;
-        };
+        const request = self.gpa.create(StationOutcomeRequest) catch return false;
         request.* = .{
             .serve = self,
-            .op = op,
             .gateway = .{ .bits = router },
             .attempt_id = diid,
             .outcome = StationTxOutcome.fromStation(outcome),
             .complete = complete,
             .arena = std.heap.ArenaAllocator.init(self.gpa),
         };
-        op.* = .{ .context = request, .operation = runStationOutcome, .done = doneStationOutcome };
-        op.write(runtime.storeService(), .deadline) catch {
+        request.op = .{ .context = request, .operation = runStationOutcome, .done = doneStationOutcome };
+        request.op.write(runtime.storeService(), .deadline) catch {
             request.arena.deinit();
             self.gpa.destroy(request);
-            self.gpa.destroy(op);
             return false;
         };
         return true;

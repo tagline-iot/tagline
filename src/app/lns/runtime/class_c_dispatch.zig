@@ -10,8 +10,7 @@ const TxSchedule = @import("tx_schedule.zig");
 const Bridge = @import("../gateway_bridge.zig").Bridge;
 const GatewayCore = @import("lorawan").gateway_core;
 
-const DispatchOp = Store.Service.Op(*Dispatch, void);
-const HandoffOp = Store.Service.Op(*Dispatch, void);
+const WriteOp = Store.Service.Op(*Dispatch, void);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
 const Dispatch = struct {
@@ -29,9 +28,8 @@ const Dispatch = struct {
     now_ns: i64,
     expires_in_ms: i64,
     arena: std.heap.ArenaAllocator,
-    op: *DispatchOp,
-    op_destroyed: bool = false,
-    handoff_op: ?*HandoffOp = null,
+    /// The one job in flight, assigned just before it is queued.
+    write_op: WriteOp = undefined,
     handoff_is_miss: bool = false,
     reservation_held: bool = false,
     keep_reservation: bool = false,
@@ -73,12 +71,9 @@ const Dispatch = struct {
         self.attempt_id = committed.attempt_id;
         self.deadline_mono_ms = deadline;
         self.downlink = .{ .gateway = self.gateway.bits, .phy_payload = encoded, .frequency_hz = ClassC.frequency_hz, .data_rate = ClassC.data_rate, .timing = .immediate };
-        return;
     }
 
-    fn done(self: *Dispatch, outcome: DispatchOp.Outcome) void {
-        self.gpa.destroy(self.op);
-        self.op_destroyed = true;
+    fn done(self: *Dispatch, outcome: WriteOp.Outcome) void {
         outcome catch return self.destroy();
         const downlink = self.downlink orelse {
             self.destroy();
@@ -91,29 +86,18 @@ const Dispatch = struct {
         const now_ns: i64 = @intCast(self.bridge.listener.clock.now());
         self.now_ms = @intFromFloat(self.bridge.runtime.wall_now() * 1000.0);
         self.bridge.sendImmediateData(now_ns, self.deadline_mono_ms, 14, downlink, .{ .data = .{ .tenant = self.candidate.tenant_id, .attempt_id = attempt } }) catch {
-            self.enqueueMiss(attempt);
+            self.enqueueMiss();
             return;
         };
-        const op = self.gpa.create(HandoffOp) catch {
-            self.destroy();
-            return;
-        };
-        self.handoff_op = op;
         self.keep_reservation = true;
-        op.* = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
-        op.write(self.service, .deadline) catch self.destroy();
+        self.write_op = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
+        self.write_op.write(self.service, .deadline) catch self.destroy();
     }
 
-    fn enqueueMiss(self: *Dispatch, attempt: i64) void {
-        const op = self.gpa.create(HandoffOp) catch {
-            self.destroy();
-            return;
-        };
-        self.handoff_op = op;
+    fn enqueueMiss(self: *Dispatch) void {
         self.handoff_is_miss = true;
-        op.* = .{ .context = self, .operation = runMiss, .done = doneHandoff };
-        self.attempt_id = attempt;
-        op.write(self.service, .deadline) catch self.destroy();
+        self.write_op = .{ .context = self, .operation = runMiss, .done = doneHandoff };
+        self.write_op.write(self.service, .deadline) catch self.destroy();
     }
 
     fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!void {
@@ -125,15 +109,9 @@ const Dispatch = struct {
         _ = try Store.DownlinkTx.missImmediate(db, self.arena.allocator(), self.candidate.tenant_id, self.attempt_id.?, self.now_ms);
     }
 
-    fn doneHandoff(self: *Dispatch, outcome: HandoffOp.Outcome) void {
-        outcome catch if (!self.handoff_is_miss) return self.retryMiss();
+    fn doneHandoff(self: *Dispatch, outcome: WriteOp.Outcome) void {
+        outcome catch if (!self.handoff_is_miss) return self.enqueueMiss();
         self.destroy();
-    }
-
-    fn retryMiss(self: *Dispatch) void {
-        if (self.handoff_op) |op| self.gpa.destroy(op);
-        self.handoff_op = null;
-        self.enqueueMiss(self.attempt_id.?);
     }
 
     fn destroy(self: *Dispatch) void {
@@ -141,8 +119,6 @@ const Dispatch = struct {
         if (self.reservation_held and !self.keep_reservation) self.schedule.release(self.gateway, .{ .tenant = self.candidate.tenant_id, .attempt = self.claim.id });
         self.arena.deinit();
         gpa.free(self.claim_payload);
-        if (self.handoff_op) |op| gpa.destroy(op);
-        if (!self.op_destroyed) gpa.destroy(self.op);
         if (self.counted) self.completion.call(self.completion.context);
         gpa.destroy(self);
     }
@@ -150,35 +126,25 @@ const Dispatch = struct {
 
 pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, claim: Store.DownlinkTx.Claimed, gateway: Domain.Eui64, expires_in_ms: i64, now_ms: i64) bool {
     if (expires_in_ms <= 0) return false;
-    const dispatch = gpa.create(Dispatch) catch return false;
-    const op = gpa.create(DispatchOp) catch {
-        gpa.destroy(dispatch);
-        return false;
-    };
     const now_ns: i64 = @intCast(bridge.listener.clock.now());
-    const claim_payload = gpa.dupe(u8, claim.payload) catch {
-        gpa.destroy(op);
-        gpa.destroy(dispatch);
-        return false;
-    };
     const cfg = ClassC.config(ClassC.default_immediate_slack_us, ClassC.default_rx1_hold_us, 100_000) catch unreachable;
     const airtime = TxSchedule.airtimeUs(ClassC.data_rate, @intCast(claim.payload.len + 13));
     const tag: Domain.TxReservation.Tag = .{ .tenant = candidate.tenant_id, .attempt = claim.id };
     const plan = ClassC.plan(cfg, @divTrunc(now_ns, std.time.ns_per_us), airtime, tag);
     const mono_ms = @divTrunc(now_ns, std.time.ns_per_ms);
     const deadline = @min(plan.handoff_deadline_ms, std.math.add(i64, mono_ms, expires_in_ms) catch std.math.maxInt(i64));
-    if (deadline <= mono_ms) {
-        gpa.free(claim_payload);
-        gpa.destroy(op);
+    if (deadline <= mono_ms) return false;
+    const dispatch = gpa.create(Dispatch) catch return false;
+    const claim_payload = gpa.dupe(u8, claim.payload) catch {
         gpa.destroy(dispatch);
         return false;
-    }
-    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .claim = .{ .id = claim.id, .fport = claim.fport, .payload = claim_payload, .ack_required = claim.ack_required }, .claim_payload = claim_payload, .gateway = gateway, .now_ms = now_ms, .now_ns = now_ns, .expires_in_ms = expires_in_ms, .arena = std.heap.ArenaAllocator.init(gpa), .op = op, .deadline_mono_ms = deadline, .plan = plan };
-    op.* = .{ .context = dispatch, .operation = Dispatch.run, .done = Dispatch.done };
+    };
+    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .claim = .{ .id = claim.id, .fport = claim.fport, .payload = claim_payload, .ack_required = claim.ack_required }, .claim_payload = claim_payload, .gateway = gateway, .now_ms = now_ms, .now_ns = now_ns, .expires_in_ms = expires_in_ms, .arena = std.heap.ArenaAllocator.init(gpa), .deadline_mono_ms = deadline, .plan = plan };
+    dispatch.write_op = .{ .context = dispatch, .operation = Dispatch.run, .done = Dispatch.done };
     dispatch.counted = true;
     // From here on `destroy` reports the completion, so the answer is true.
     const decision = schedule.reserve(gateway, plan.interval) catch .busy;
     dispatch.reservation_held = decision == .reserved;
-    if (decision == .busy) dispatch.destroy() else op.write(service, .normal) catch dispatch.destroy();
+    if (decision == .busy) dispatch.destroy() else dispatch.write_op.write(service, .normal) catch dispatch.destroy();
     return true;
 }

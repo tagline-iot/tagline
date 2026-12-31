@@ -13,8 +13,7 @@ const GatewayCore = @import("lorawan").gateway_core;
 const core = @import("async");
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool);
-const CommitOp = Store.Service.Op(*Dispatch, void);
-const HandoffOp = Store.Service.Op(*Dispatch, void);
+const WriteOp = Store.Service.Op(*Dispatch, void);
 pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
 pub fn stationMessage(arena: Allocator, sender: StationService.Sender, dev_eui: Domain.Eui64, diid: i64, downlink: GatewayCore.Downlink) Allocator.Error!@import("compat").Result(@import("lorawan").basic_station.Dnmsg, GatewayCore.Station.Error) {
@@ -35,9 +34,9 @@ const Dispatch = struct {
     anchor: ClassB.Anchor,
     cfg: ClassB.Config,
     arena: std.heap.ArenaAllocator,
-    prepare_op: ?*PrepareOp = null,
-    commit_op: ?*CommitOp = null,
-    handoff_op: ?*HandoffOp = null,
+    // One job is in flight at a time; each is assigned just before it is queued.
+    prepare_op: PrepareOp = undefined,
+    write_op: WriteOp = undefined,
     work: ?ClassB.Work = null,
     session: ?Store.Session = null,
     slots: []const ClassB.Slot = &.{},
@@ -87,9 +86,6 @@ const Dispatch = struct {
     }
 
     fn donePrepare(self: *Dispatch, outcome: PrepareOp.Outcome) void {
-        const op = self.prepare_op.?;
-        self.prepare_op = null;
-        self.gpa.destroy(op);
         const ready = outcome catch false;
         if (ready) self.trySlot() else self.destroy();
     }
@@ -123,10 +119,8 @@ const Dispatch = struct {
     }
 
     fn commit(self: *Dispatch) void {
-        const op = self.gpa.create(CommitOp) catch return self.destroy();
-        self.commit_op = op;
-        op.* = .{ .context = self, .operation = runCommit, .done = doneCommit };
-        op.write(self.service, .normal) catch self.destroy();
+        self.write_op = .{ .context = self, .operation = runCommit, .done = doneCommit };
+        self.write_op.write(self.service, .normal) catch self.destroy();
     }
 
     fn runCommit(self: *Dispatch, db: *Store.T) anyerror!void {
@@ -140,10 +134,7 @@ const Dispatch = struct {
         self.attempt_id = committed.attempt_id;
     }
 
-    fn doneCommit(self: *Dispatch, outcome: CommitOp.Outcome) void {
-        const op = self.commit_op.?;
-        self.commit_op = null;
-        self.gpa.destroy(op);
+    fn doneCommit(self: *Dispatch, outcome: WriteOp.Outcome) void {
         outcome catch return self.releaseAndDestroy();
         const slot = self.slot orelse return self.releaseAndDestroy();
         self.bridge.listener.clock.sleepUntil(&self.timer, @intCast(@max(slot.arm_us *% 1_000, 0)));
@@ -159,10 +150,8 @@ const Dispatch = struct {
         const downlink: GatewayCore.Downlink = .{ .gateway = gateway.bits, .phy_payload = self.phy_payload.?, .frequency_hz = ClassB.frequency_hz, .data_rate = ClassB.data_rate, .timing = .{ .gps = slot.gps.toUs() } };
         if (@divTrunc(now_us, std.time.us_per_ms) >= slot.handoff_ms) return self.enqueueMiss();
         self.downlink = downlink;
-        const op = self.gpa.create(HandoffOp) catch return self.destroy();
-        self.handoff_op = op;
-        op.* = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
-        op.write(self.service, .deadline) catch self.destroy();
+        self.write_op = .{ .context = self, .operation = runHandoff, .done = doneHandoff };
+        self.write_op.write(self.service, .deadline) catch self.destroy();
     }
 
     fn runHandoff(self: *Dispatch, db: *Store.T) anyerror!void {
@@ -187,16 +176,11 @@ const Dispatch = struct {
 
     fn enqueueMiss(self: *Dispatch) void {
         self.handoff_done = true;
-        const op = self.gpa.create(HandoffOp) catch return self.destroy();
-        self.handoff_op = op;
-        op.* = .{ .context = self, .operation = runMiss, .done = doneHandoff };
-        op.write(self.service, .deadline) catch self.destroy();
+        self.write_op = .{ .context = self, .operation = runMiss, .done = doneHandoff };
+        self.write_op.write(self.service, .deadline) catch self.destroy();
     }
 
-    fn doneHandoff(self: *Dispatch, outcome: HandoffOp.Outcome) void {
-        const op = self.handoff_op.?;
-        self.handoff_op = null;
-        self.gpa.destroy(op);
+    fn doneHandoff(self: *Dispatch, outcome: WriteOp.Outcome) void {
         outcome catch return self.releaseAndDestroy();
         if (self.handoff_done) return self.releaseAndDestroy();
         const downlink = self.downlink orelse return self.releaseAndDestroy();
@@ -223,10 +207,8 @@ const Dispatch = struct {
 
     fn enqueueSendFailure(self: *Dispatch) void {
         self.handoff_done = true;
-        const failure = self.gpa.create(HandoffOp) catch return self.releaseAndDestroy();
-        self.handoff_op = failure;
-        failure.* = .{ .context = self, .operation = runSendFailure, .done = doneHandoff };
-        failure.write(self.service, .deadline) catch self.releaseAndDestroy();
+        self.write_op = .{ .context = self, .operation = runSendFailure, .done = doneHandoff };
+        self.write_op.write(self.service, .deadline) catch self.releaseAndDestroy();
     }
 
     fn keepReservation(self: *Dispatch) void {
@@ -244,9 +226,6 @@ const Dispatch = struct {
     fn destroy(self: *Dispatch) void {
         if (self.reservation_held) self.schedule.release(self.gateway.?, .{ .tenant = self.candidate.tenant_id, .attempt = self.work.?.claim.id });
         self.bridge.listener.clock.cancel(&self.timer);
-        if (self.prepare_op) |op| self.gpa.destroy(op);
-        if (self.commit_op) |op| self.gpa.destroy(op);
-        if (self.handoff_op) |op| self.gpa.destroy(op);
         self.arena.deinit();
         if (self.counted) self.completion.call(self.completion.context);
         self.gpa.destroy(self);
@@ -256,16 +235,12 @@ const Dispatch = struct {
 pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, station: ?*StationService, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, anchor: ClassB.Anchor, cfg: ClassB.Config, now_ms: i64) bool {
     if (receptions.len == 0 or receptions.len > Domain.Dedup.max_observations) return false;
     const self = gpa.create(Dispatch) catch return false;
-    const op = gpa.create(PrepareOp) catch {
-        gpa.destroy(self);
-        return false;
-    };
     const arena = std.heap.ArenaAllocator.init(gpa);
     var saved: [Domain.Dedup.max_observations]Domain.Dedup.Reception = undefined;
     @memcpy(saved[0..receptions.len], receptions);
-    self.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .schedule = schedule, .completion = completion, .candidate = candidate, .receptions = saved, .reception_len = receptions.len, .anchor = anchor, .cfg = cfg, .arena = arena, .prepare_op = op, .now_ms = now_ms };
-    op.* = .{ .context = self, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
-    op.read(service) catch {
+    self.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .schedule = schedule, .completion = completion, .candidate = candidate, .receptions = saved, .reception_len = receptions.len, .anchor = anchor, .cfg = cfg, .arena = arena, .now_ms = now_ms };
+    self.prepare_op = .{ .context = self, .operation = Dispatch.runPrepare, .done = Dispatch.donePrepare };
+    self.prepare_op.read(service) catch {
         self.destroy();
         return false;
     };

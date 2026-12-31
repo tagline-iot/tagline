@@ -305,7 +305,7 @@ pub const Bridge = struct {
         now_mono_ms: i64,
         outcome: Domain.Attempt.Outcome,
         unknown_code: ?[]u8,
-        operation: *AckOperation,
+        operation: AckOperation = undefined,
     };
     const AckOperation = Store.Service.Op(*AckRequest, bool);
 
@@ -314,16 +314,10 @@ pub const Bridge = struct {
             self.counters.tx_acks_ignored += 1;
             return;
         };
-        const operation = self.gpa.create(AckOperation) catch {
-            self.gpa.destroy(request);
-            self.counters.tx_acks_ignored += 1;
-            return;
-        };
         var owned_outcome = outcome;
         var unknown_code: ?[]u8 = null;
         if (outcome == .rejected and outcome.rejected == .unknown) {
             unknown_code = self.gpa.dupe(u8, outcome.rejected.unknown) catch {
-                self.gpa.destroy(operation);
                 self.gpa.destroy(request);
                 self.counters.tx_acks_ignored += 1;
                 return;
@@ -333,7 +327,6 @@ pub const Bridge = struct {
         const wall_ms_f = self.runtime.wall_now() * 1000;
         if (!std.math.isFinite(wall_ms_f) or wall_ms_f < 0 or wall_ms_f >= 0x1p63) {
             if (unknown_code) |code| self.gpa.free(code);
-            self.gpa.destroy(operation);
             self.gpa.destroy(request);
             self.counters.tx_acks_ignored += 1;
             return;
@@ -347,11 +340,10 @@ pub const Bridge = struct {
             .now_mono_ms = @divTrunc(now_ns, 1_000_000),
             .outcome = owned_outcome,
             .unknown_code = unknown_code,
-            .operation = operation,
         };
-        operation.* = .{ .context = request, .operation = runAck, .done = doneAck };
+        request.operation = .{ .context = request, .operation = runAck, .done = doneAck };
         self.pending_tx_acks += 1;
-        operation.write(self.runtime.ingress.store, .deadline) catch {
+        request.operation.write(self.runtime.ingress.store, .deadline) catch {
             self.pending_tx_acks -= 1;
             self.counters.tx_acks_ignored += 1;
             destroyAck(request);
@@ -374,7 +366,6 @@ pub const Bridge = struct {
 
     fn destroyAck(request: *AckRequest) void {
         if (request.unknown_code) |code| request.gpa.free(code);
-        request.gpa.destroy(request.operation);
         request.gpa.destroy(request);
     }
 };

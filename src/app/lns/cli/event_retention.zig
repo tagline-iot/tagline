@@ -7,14 +7,7 @@ const Store = @import("../store.zig");
 pub const batch_size: i64 = 500;
 const full_batch_delay_ns = 10 * std.time.ns_per_ms;
 
-const Request = struct {
-    worker: *Worker,
-    op: *Operation,
-    arena: std.heap.ArenaAllocator,
-    cutoff: f64,
-    requested_at_ns: i64,
-};
-const Operation = Store.Service.Op(*Request, i64);
+const Operation = Store.Service.Op(*Worker, i64);
 
 /// Poll from the runtime coordinator. A full batch is followed by a short
 /// delay so old events are drained quickly; a short batch waits the bounded
@@ -26,7 +19,12 @@ pub const Worker = struct {
     interval_ns: i64 = 0,
     next_poll_ns: i64 = 0,
     initialized: bool = false,
+    /// A sweep is running: the fields below belong to its job.
     pending: bool = false,
+    op: Operation = undefined,
+    arena: std.heap.ArenaAllocator = undefined,
+    cutoff: f64 = 0,
+    requested_at_ns: i64 = 0,
 
     pub fn init(self: *Worker, gpa: Allocator, service: *Store.Service.Service, retention_seconds: f64) error{InvalidArgument}!void {
         if (!std.math.isFinite(retention_seconds) or retention_seconds <= 0) return error.InvalidArgument;
@@ -44,41 +42,30 @@ pub const Worker = struct {
         if (!self.initialized or self.pending or now_ns < self.next_poll_ns) return;
         const cutoff = now_unix_seconds - self.retention_seconds;
         if (!std.math.isFinite(cutoff)) return;
-        const op = self.gpa.create(Operation) catch {
-            std.log.err("could not allocate event-retention operation", .{});
-            return;
-        };
-        const request = self.gpa.create(Request) catch {
-            self.gpa.destroy(op);
-            std.log.err("could not allocate event-retention request", .{});
-            return;
-        };
-        request.* = .{ .worker = self, .op = op, .arena = std.heap.ArenaAllocator.init(self.gpa), .cutoff = cutoff, .requested_at_ns = now_ns };
-        op.* = .{ .context = request, .operation = run, .done = done };
+        self.arena = .init(self.gpa);
+        self.cutoff = cutoff;
+        self.requested_at_ns = now_ns;
+        self.op = .{ .context = self, .operation = run, .done = done };
         self.pending = true;
-        op.write(self.service, .normal) catch {
-            self.pending = false;
-            request.arena.deinit();
-            self.gpa.destroy(request);
-            self.gpa.destroy(op);
-        };
+        self.op.write(self.service, .normal) catch self.finish();
     }
 
-    fn run(request: *Request, db: *Store.T) anyerror!i64 {
-        return Store.pruneApplicationEvents(db, request.arena.allocator(), request.cutoff, batch_size);
+    fn run(self: *Worker, db: *Store.T) anyerror!i64 {
+        return Store.pruneApplicationEvents(db, self.arena.allocator(), self.cutoff, batch_size);
     }
 
-    fn done(request: *Request, outcome: Operation.Outcome) void {
-        const self = request.worker;
-        self.pending = false;
+    fn done(self: *Worker, outcome: Operation.Outcome) void {
         var delay = self.interval_ns;
         if (outcome) |deleted| {
             if (deleted == batch_size) delay = full_batch_delay_ns;
         } else |err| std.log.err("application-event retention sweep failed: {s}", .{@errorName(err)});
-        self.next_poll_ns = request.requested_at_ns +| delay;
-        self.gpa.destroy(request.op);
-        request.arena.deinit();
-        self.gpa.destroy(request);
+        self.next_poll_ns = self.requested_at_ns +| delay;
+        self.finish();
+    }
+
+    fn finish(self: *Worker) void {
+        self.arena.deinit();
+        self.pending = false;
     }
 };
 
