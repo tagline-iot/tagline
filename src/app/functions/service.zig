@@ -1254,7 +1254,7 @@ const Schedule = struct {
 };
 
 /// The outbox schema of a tenant database; the same shape as the control
-/// database's outbox (migrations 3-4) and kvstore's.
+/// database's outbox (migrations 3-4 and 11) and kvstore's.
 const tenant_outbox_schema =
     "CREATE TABLE IF NOT EXISTS outbox (" ++
     "tenant_id TEXT NOT NULL, event_id TEXT NOT NULL, destination TEXT NOT NULL, " ++
@@ -1267,7 +1267,8 @@ const tenant_outbox_schema =
     "CHECK (delivered_at_ms IS NULL OR delivered_at_ms >= 0), " ++
     "PRIMARY KEY (tenant_id, event_id));" ++
     "CREATE INDEX IF NOT EXISTS outbox_ready_by_available ON outbox(tenant_id, available_at_ms, created_at_ms, event_id) WHERE state = 'pending';" ++
-    "CREATE INDEX IF NOT EXISTS outbox_expired_leases_by_expiry ON outbox(tenant_id, lease_expires_at_ms) WHERE state = 'processing' AND lease_expires_at_ms IS NOT NULL;";
+    "CREATE INDEX IF NOT EXISTS outbox_expired_leases_by_expiry ON outbox(tenant_id, lease_expires_at_ms) WHERE state = 'processing' AND lease_expires_at_ms IS NOT NULL;" ++
+    outbox.state_indexes;
 
 /// A function with a `document` trigger, reading the change feed.
 const Consumer = struct {

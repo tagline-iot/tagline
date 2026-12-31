@@ -1,6 +1,7 @@
 const std = @import("std");
 const db_mod = @import("../lib/db.zig");
 
+const outbox = @import("repository/impl/outbox_repository.zig");
 const Db = db_mod.Db;
 
 /// Creates the application schema. Future LoRaWAN state is owned by the
@@ -203,6 +204,13 @@ pub fn run(db: *Db) !void {
                 "SELECT tenant_id, name, revision, spec, updated_at_ms FROM workers;",
         );
         const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(10, 'worker_versions');");
+        defer stmt.deinit();
+        try stmt.expectDone();
+    }
+
+    if (try currentVersion(tx) < 11) {
+        try tx.exec(outbox.state_indexes);
+        const stmt = try tx.prepare("INSERT INTO schema_migrations(version, name) VALUES(11, 'outbox_state_indexes');");
         defer stmt.deinit();
         try stmt.expectDone();
     }

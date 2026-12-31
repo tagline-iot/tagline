@@ -1851,10 +1851,12 @@ fn pruneIn(conn: dbstore.Connection, retention: Retention, now_ms: i64) Error!Pr
     var cutoff: i64 = 0;
     if (retention.max_rows) |max_rows| cutoff = @max(cutoff, head - @as(i64, @intCast(@min(max_rows, std.math.maxInt(i64)))));
     if (retention.max_age_ms) |max_age| {
-        const statement = try conn.prepare("SELECT seq FROM changes WHERE committed_at_ms < ?1 ORDER BY seq DESC LIMIT 1;");
+        // The first change that stays. Looking from the oldest one ends at
+        // once when there is nothing to delete, which is most of the time.
+        const statement = try conn.prepare("SELECT seq FROM changes WHERE committed_at_ms >= ?1 ORDER BY seq LIMIT 1;");
         defer statement.deinit();
         try statement.bindInt64(1, now_ms - max_age);
-        if (try statement.next()) cutoff = @max(cutoff, statement.readInt64(0));
+        cutoff = @max(cutoff, if (try statement.next()) statement.readInt64(0) - 1 else head);
     }
 
     var lagging: usize = 0;

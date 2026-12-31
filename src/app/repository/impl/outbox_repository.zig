@@ -81,6 +81,22 @@ pub const Batch = struct {
     }
 };
 
+/// Delivered rows stay for a day and are most of the table. What the relay
+/// does for every event, and the cleanup, must not read them all: besides the
+/// indexes of ready rows and of leases, each state has one of its own.
+pub const state_indexes =
+    "CREATE INDEX IF NOT EXISTS outbox_processing ON outbox(tenant_id) WHERE state = 'processing';" ++
+    "CREATE INDEX IF NOT EXISTS outbox_delivered_by_time ON outbox(tenant_id, delivered_at_ms, event_id) WHERE state = 'delivered';" ++
+    "CREATE INDEX IF NOT EXISTS outbox_dead_by_created ON outbox(tenant_id, created_at_ms, event_id) WHERE state = 'dead';";
+
+// Each state has an index of its own rows only, which SQLite uses when a
+// query names that one state: `state IN (...)` would read the whole table.
+const processing_sql = "SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state = 'processing';";
+const depth_sql = "SELECT (SELECT COUNT(*) FROM outbox WHERE tenant_id = ?1 AND state = 'pending') + " ++
+    "(SELECT COUNT(*) FROM outbox WHERE tenant_id = ?1 AND state = 'processing');";
+const depth_for_sql = "SELECT (SELECT COUNT(*) FROM outbox WHERE tenant_id = ?1 AND event_type = ?2 AND aggregate_id = ?3 AND state = 'pending') + " ++
+    "(SELECT COUNT(*) FROM outbox WHERE tenant_id = ?1 AND event_type = ?2 AND aggregate_id = ?3 AND state = 'processing');";
+
 pub const Repository = struct {
     db: *Db,
 
@@ -184,7 +200,7 @@ pub const Repository = struct {
         var claim_limit = limit;
         if (queue_limit) |value| {
             const queue_limit_i64 = std.math.cast(i64, value) orelse return error.InvalidQueueDepth;
-            const depth = try tx.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state = 'processing';");
+            const depth = try tx.prepare(processing_sql);
             defer depth.deinit();
             try depth.bindText(1, tenant_id);
             try depth.expectRow();
@@ -398,15 +414,13 @@ pub const Repository = struct {
         errdefer transaction.rollback();
         const tx = transaction.db();
         const stmt = try tx.prepare(
-            "DELETE FROM outbox WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? " ++
-                "AND rowid IN (SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?);",
+            "DELETE FROM outbox WHERE rowid IN (SELECT rowid FROM outbox " ++
+                "WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?);",
         );
         defer stmt.deinit();
         try stmt.bindText(1, tenant_id);
         try stmt.bindInt64(2, cutoff_ms);
-        try stmt.bindText(3, tenant_id);
-        try stmt.bindInt64(4, cutoff_ms);
-        try stmt.bindInt64(5, @as(i64, @intCast(limit)));
+        try stmt.bindInt64(3, @as(i64, @intCast(limit)));
         try stmt.expectDone();
         const count: usize = @intCast(tx.changes());
         try transaction.commit();
@@ -541,7 +555,7 @@ pub const Repository = struct {
         self.db.lock();
         defer self.db.unlock();
 
-        const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND state IN ('pending', 'processing');");
+        const stmt = try self.db.prepare(depth_sql);
         defer stmt.deinit();
         try stmt.bindText(1, tenant_id);
         try stmt.expectRow();
@@ -555,7 +569,7 @@ pub const Repository = struct {
         self.db.lock();
         defer self.db.unlock();
 
-        const stmt = try self.db.prepare("SELECT COUNT(*) FROM outbox WHERE tenant_id = ? AND event_type = ? AND aggregate_id = ? AND state IN ('pending', 'processing');");
+        const stmt = try self.db.prepare(depth_for_sql);
         defer stmt.deinit();
         try stmt.bindText(1, tenant_id);
         try stmt.bindText(2, event_type);
@@ -1147,6 +1161,34 @@ test "outbox queue depth counts only active delivery rows" {
             "('tenant-a', 'delivered', 'mqtt', 'update', 'a', X'03', 'delivered', 0, 2);",
     );
     try std.testing.expectEqual(@as(usize, 1), try Repository.init(fixture.db).queueDepth("tenant-a"));
+}
+
+test "outbox queries of the relay and the cleanup do not read delivered rows" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var fixture = try TestDb.open(&tmp);
+    defer fixture.close();
+    // Without the statistics of ANALYZE, as in a database that is new.
+    for ([_][]const u8{
+        processing_sql,
+        depth_sql,
+        depth_for_sql,
+        "SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'delivered' AND delivered_at_ms < ? ORDER BY delivered_at_ms, event_id LIMIT ?;",
+        "SELECT rowid FROM outbox WHERE tenant_id = ? AND state = 'dead' ORDER BY created_at_ms, event_id LIMIT ?;",
+        "SELECT event_id FROM outbox WHERE tenant_id = ? AND state = 'pending' AND available_at_ms <= ? ORDER BY available_at_ms, created_at_ms, event_id LIMIT ?;",
+    }) |sql| {
+        const explain = try std.mem.concat(std.testing.allocator, u8, &.{ "EXPLAIN QUERY PLAN ", sql });
+        defer std.testing.allocator.free(explain);
+        const plan = try fixture.db.prepare(explain);
+        defer plan.deinit();
+        while (try plan.next()) {
+            const step = plan.readText(3).?;
+            errdefer std.debug.print("{s}\n{s}\n", .{ sql, step });
+            try std.testing.expect(std.mem.find(u8, step, "sqlite_autoindex") == null);
+            try std.testing.expect(!std.mem.startsWith(u8, step, "SCAN outbox"));
+            try std.testing.expect(std.mem.find(u8, step, "TEMP B-TREE") == null);
+        }
+    }
 }
 
 test "outbox tenant scope fences colliding event identities" {

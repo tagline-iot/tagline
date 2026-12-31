@@ -595,7 +595,7 @@ pub const SQLiteDb = struct {
     allocator: std.mem.Allocator,
     conn: Connection,
     options: Options,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: std.Io.Mutex = .init,
     interface: Db,
 
     pub const Options = struct {
@@ -653,11 +653,11 @@ pub const SQLiteDb = struct {
     }
 
     fn lock(db: *Db) void {
-        lockMutex(&fromDb(db).mutex);
+        fromDb(db).mutex.lockUncancelable(lockIo());
     }
 
     fn unlock(db: *Db) void {
-        fromDb(db).mutex.unlock();
+        fromDb(db).mutex.unlock(lockIo());
     }
 
     fn exec(db: *Db, sql: []const u8) !void {
@@ -690,10 +690,12 @@ pub const SQLiteDb = struct {
 pub const create = SQLiteDb.create;
 pub const createWithOptions = SQLiteDb.createWithOptions;
 
-fn lockMutex(mutex: *std.atomic.Mutex) void {
-    while (!mutex.tryLock()) {
-        std.atomic.spinLoopHint();
-    }
+/// For the lock of a `Db`: a thread that finds it taken sleeps until it is
+/// free, because a statement or an fsync may hold it for long. The global
+/// `Io` only makes the futex calls and keeps no state for them, so every
+/// thread can use it.
+fn lockIo() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
 }
 
 fn ensureDbDir(path: []const u8) !void {
@@ -946,6 +948,39 @@ test "create waits for another connection's lock" {
     try std.testing.expectError(error.SqliteExecFailed, quick.exec("INSERT INTO t VALUES (1);"));
     try db.exec("COMMIT;");
     try quick.exec("INSERT INTO t VALUES (1);");
+}
+
+test "a thread that waits for the Db lock sleeps" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const directory = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const path = try std.fs.path.join(std.testing.allocator, &.{ directory, "wait.db" });
+    defer std.testing.allocator.free(path);
+    const db = try create(std.testing.allocator, path);
+    defer db.destroy();
+
+    const Waiter = struct {
+        cpu_ns: i96 = 0,
+
+        fn run(self: *@This(), shared: *Db) void {
+            const clock: std.Io.Clock = .cpu_thread;
+            const before = clock.now(std.testing.io).nanoseconds;
+            shared.lock();
+            shared.unlock();
+            self.cpu_ns = clock.now(std.testing.io).nanoseconds - before;
+        }
+    };
+    var waiter: Waiter = .{};
+    db.lock();
+    const thread = std.Thread.spawn(.{}, Waiter.run, .{ &waiter, db }) catch |err| {
+        db.unlock();
+        return err;
+    };
+    try std.Io.sleep(std.testing.io, .fromMilliseconds(200), .awake);
+    db.unlock();
+    thread.join();
+    try std.testing.expect(waiter.cpu_ns < 50 * std.time.ns_per_ms);
 }
 
 test "failed SQLite commit rolls back and releases the Db lock" {
