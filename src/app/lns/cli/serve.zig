@@ -124,7 +124,7 @@ const Serve = struct {
     rpc_servers_ready: bool = false,
     metrics_listener: MetricsListener = undefined,
     metrics_listener_ready: bool = false,
-    class_c_pending: usize = 0,
+    downlinks_pending: usize = 0,
     gps_anchor: ?ClassB.Anchor = null,
     gps_anchor_sampled_mono_ns: i64 = 0,
     gps_anchor_skew_warned: bool = false,
@@ -555,7 +555,7 @@ const Serve = struct {
         const lns_drained = if (self.lns) |lns| lns.drained() else true;
         const attempts_pending = self.tx_schedule_initialized and self.attempt_expiry.pending;
         if (self.station_joins) |*joins| if (joins.pending != 0) return;
-        if (!rpc_drained or !lns_drained or self.class_c_pending != 0 or attempts_pending or self.event_retention.pending or self.gateway_activity.pending) return;
+        if (!rpc_drained or !lns_drained or self.downlinks_pending != 0 or attempts_pending or self.event_retention.pending or self.gateway_activity.pending) return;
         if (self.join_ready) {
             self.join_runtime.deinit();
             self.join_ready = false;
@@ -637,17 +637,15 @@ const Serve = struct {
             const handoff_lead_us = std.math.mul(i64, self.config.class_b_handoff_lead_ms, std.time.us_per_ms) catch return;
             const guard_us = std.math.mul(i64, self.config.class_b_guard_ms, std.time.us_per_ms) catch return;
             const cfg = ClassB.config(min_lead_us, handoff_lead_us, guard_us, 2) catch return;
-            self.class_c_pending += 1;
-            if (!ClassBDispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, anchor, cfg, time.milliTimestamp())) self.class_c_pending -= 1;
+            if (ClassBDispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, discovered.accepted.candidate, discovered.accepted.receptions, anchor, cfg, time.milliTimestamp())) self.downlinks_pending += 1;
             return;
         }
         if (discovered.accepted.profile_class == .a) {
             const gateway_runtime = self.lns orelse return;
             const bridge = gateway_runtime.gateway;
             if (!self.tx_schedule_initialized) return;
-            self.class_c_pending += 1;
             const anchor = self.currentGpsAnchor(@intCast(self.uv_runtime.clock().now())) orelse discovered.accepted.gps_anchor;
-            if (!ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.class_c_pending -= 1;
+            if (ClassADispatch.start(self.gpa, gateway_runtime.storeService(), bridge, gateway_runtime.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, discovered.accepted.candidate, discovered.accepted.receptions, discovered.accepted.decrypted, anchor, discovered.accepted.persisted.uplink_id, time.milliTimestamp())) self.downlinks_pending += 1;
             return;
         }
         const work = discovered.work orelse return;
@@ -655,8 +653,7 @@ const Serve = struct {
         const gateway = self.lns orelse return;
         const bridge = gateway.gateway orelse return;
         if (!self.tx_schedule_initialized) return;
-        self.class_c_pending += 1;
-        if (!ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = classCComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.class_c_pending -= 1;
+        if (ClassCDispatch.start(self.gpa, gateway.storeService(), bridge, &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, discovered.accepted.candidate, work.claim, work.gateways[0], work.remaining_ms, time.milliTimestamp())) self.downlinks_pending += 1;
     }
 
     fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!?Store.DownlinkTx.GatewayAttempt {
@@ -710,10 +707,10 @@ const Serve = struct {
         return true;
     }
 
-    fn classCComplete(context: *anyopaque) void {
+    fn downlinkComplete(context: *anyopaque) void {
         const self: *Serve = @ptrCast(@alignCast(context));
-        std.debug.assert(self.class_c_pending > 0);
-        self.class_c_pending -= 1;
+        std.debug.assert(self.downlinks_pending > 0);
+        self.downlinks_pending -= 1;
     }
 
     fn stationWallNow() f64 {

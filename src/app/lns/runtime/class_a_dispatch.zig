@@ -6,6 +6,7 @@ const Store = @import("../store.zig");
 const Domain = @import("../domain.zig");
 const ClassA = @import("class_a.zig");
 const TxSchedule = @import("tx_schedule.zig");
+const Shared = @import("downlink_dispatch.zig");
 const Station = @import("../station_server.zig").Service;
 const Clock = @import("async").Clock;
 const Bridge = @import("../gateway_bridge.zig").Bridge;
@@ -14,7 +15,6 @@ const Mac = @import("lorawan").codec.MacCommand;
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool);
 const WriteOp = Store.Service.Op(*Dispatch, void);
-pub const Completion = struct { context: *anyopaque, call: *const fn (*anyopaque) void };
 
 const Dispatch = struct {
     gpa: Allocator,
@@ -24,9 +24,9 @@ const Dispatch = struct {
     clock: Clock,
     wall_now: *const fn () f64,
     station_sender: ?Station.Sender = null,
-    schedule: *TxSchedule.Schedule,
-    completion: Completion,
-    counted: bool = false,
+    airtime: Shared.Airtime,
+    /// Set once the dispatch has started.
+    completion: ?Shared.Completion = null,
     candidate: Domain.Resolution.Candidate,
     reception: Domain.Dedup.Reception,
     plans: [Domain.Dedup.max_observations]Plan = undefined,
@@ -41,10 +41,7 @@ const Dispatch = struct {
     // One job is in flight at a time; each is assigned just before it is queued.
     prepare_op: PrepareOp = undefined,
     write_op: WriteOp = undefined,
-    reservation_held: bool = false,
-    keep_reservation: bool = false,
     claim: ?Store.DownlinkTx.Claimed = null,
-    claim_payload: ?[]u8 = null,
     activation_version: ?Domain.Revision = null,
     counter: i64 = 0,
     phy_payload: ?[]const u8 = null,
@@ -86,17 +83,10 @@ const Dispatch = struct {
         const mac_only: ?Store.DownlinkTx.MacOnly = if (mac_fopts.len == 0) null else .{ .uplink_id = self.uplink_id, .fopts = mac_fopts, .handoff_deadline_ms = @divTrunc(self.rx1_mono_ns -% Domain.Rx1Plan.default_guard_ns, std.time.ns_per_ms) };
         const claimed = (try Store.DownlinkTx.claimNext(db, self.arena.allocator(), mac_only, rx1_mono_ms, self.candidate.tenant_id, self.candidate.activation_id, self.now_ms)) orelse return false;
         self.claim = claimed;
-        self.claim_payload = try self.gpa.dupe(u8, claimed.payload);
-        self.claim.?.payload = self.claim_payload.?;
         errdefer self.releaseClaim(db);
         const next_counter = std.math.add(i64, if (claimed.fport == null) session.n_fcnt_down else session.a_fcnt_down, 1) catch return error.CounterExhausted;
-        const keys = try Store.loadSessionKeys(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id);
-        defer {
-            std.crypto.secureZero(u8, @constCast(keys.network_session_key));
-            std.crypto.secureZero(u8, @constCast(keys.application_session_key));
-        }
-        const fopts = try self.answerFopts(self.claim.?.fport != null, self.claim.?.payload.len, self.claim.?.fopts);
-        const encoded = try ClassA.frame(self.arena.allocator(), self.claim.?, self.radio.data_rate, fopts, session.candidate.dev_addr, next_counter, keys.network_session_key, keys.application_session_key);
+        const fopts = try self.answerFopts(claimed.fport != null, claimed.payload.len, claimed.fopts);
+        const encoded = try Shared.frame(db, self.arena.allocator(), session, claimed, self.radio.data_rate, fopts, next_counter);
         self.activation_version = session.version;
         self.counter = next_counter;
         self.phy_payload = encoded;
@@ -126,9 +116,7 @@ const Dispatch = struct {
         const guard_us = @divTrunc(Domain.Rx1Plan.default_guard_ns, std.time.ns_per_us);
         const tx_us = @divTrunc(self.rx1_mono_ns, std.time.ns_per_us);
         const interval = TxSchedule.interval(tx_us -% guard_us, guard_us *% 2, self.radio.data_rate, @intCast(phy.len), .{ .tenant = self.candidate.tenant_id, .attempt = claim.id });
-        const decision = self.schedule.reserve(self.gateway, interval) catch .busy;
-        if (decision == .busy) return self.enqueueRelease(true);
-        self.reservation_held = true;
+        if (!self.airtime.reserve(self.gateway, interval)) return self.enqueueRelease(true);
         self.commit();
     }
 
@@ -171,7 +159,7 @@ const Dispatch = struct {
                 sender.send(.{ .handoff_deadline_mono_ms = self.handoff_deadline_ms, .expires_mono_ms = self.outcome_deadline_ms }, .{ .downlink = .{ .diid = self.attempt_id.?, .message = encoded.ok } }) catch return self.enqueueMiss();
             },
         }
-        self.keep_reservation = true;
+        self.airtime.keep();
         self.write_op = .{ .context = self, .operation = runHandoff, .done = doneFinish };
         self.write_op.write(self.service, .deadline) catch self.destroy();
     }
@@ -205,26 +193,17 @@ const Dispatch = struct {
     }
 
     fn enqueueRelease(self: *Dispatch, retry: bool) void {
-        if (self.reservation_held) {
-            self.schedule.release(self.gateway, .{ .tenant = self.candidate.tenant_id, .attempt = self.claim.?.id });
-            self.reservation_held = false;
-        }
+        self.airtime.release();
         self.retry_after_release = retry;
         self.write_op = .{ .context = self, .operation = runRelease, .done = doneFinish };
         self.write_op.write(self.service, .normal) catch self.destroy();
     }
 
     fn beginNext(self: *Dispatch) bool {
-        if (self.claim_payload) |bytes| {
-            self.gpa.free(bytes);
-            self.claim_payload = null;
-        }
         self.claim = null;
         self.activation_version = null;
         self.phy_payload = null;
         self.attempt_id = null;
-        self.reservation_held = false;
-        self.keep_reservation = false;
         while (self.plan_index < self.plan_len) : (self.plan_index += 1) {
             const candidate_plan = self.plans[self.plan_index];
             const now_ns: i64 = @intCast(self.clock.now());
@@ -248,10 +227,9 @@ const Dispatch = struct {
     }
 
     fn destroy(self: *Dispatch) void {
-        if (self.reservation_held and !self.keep_reservation) self.schedule.release(self.gateway, .{ .tenant = self.candidate.tenant_id, .attempt = if (self.claim) |c| c.id else 0 });
-        if (self.claim_payload) |bytes| self.gpa.free(bytes);
+        self.airtime.release();
         self.arena.deinit();
-        if (self.counted) self.completion.call(self.completion.context);
+        if (self.completion) |completion| completion.run();
         self.gpa.destroy(self);
     }
 };
@@ -278,7 +256,7 @@ fn makeAnswers(arena: Allocator, decrypted: @import("data_frame.zig").Frame.Decr
     return answers.toOwnedSlice(arena);
 }
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, completion: Shared.Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: @import("data_frame.zig").Frame.Decrypted, gps_anchor: ?@import("class_b.zig").Anchor, uplink_id: i64, now_ms: i64) bool {
     if (receptions.len == 0) return false;
     const dispatch = gpa.create(Dispatch) catch return false;
     const now_ns: i64 = @intCast(clock.now());
@@ -304,8 +282,8 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, 
         gpa.destroy(dispatch);
         return false;
     };
-    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .clock = clock, .wall_now = wall_now, .schedule = schedule, .completion = completion, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .answers = answers, .uplink_id = uplink_id };
+    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .clock = clock, .wall_now = wall_now, .airtime = .{ .schedule = schedule }, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .answers = answers, .uplink_id = uplink_id };
     if (!dispatch.beginNext()) return false;
-    dispatch.counted = true;
+    dispatch.completion = completion;
     return true;
 }
