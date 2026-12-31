@@ -104,10 +104,6 @@ fn dbText(s: []const u8) Db.Data {
 fn dbInt(n: i64) Db.Data {
     return .{ .int = n };
 }
-fn tenantEuiArgs(tenant: TenantId, eui: Eui64) [2]Db.Data {
-    return .{ dbText(tenant.toString()), dbText(&eui.toString()) };
-}
-
 const QueuedRow = struct { id: i64, fport: i64, payload: []const u8, expires: ?i64, periodicity: i64, last: i64, timeout_seconds: i64 };
 const queued_reader = struct {
     pub fn read(_: @This(), arena: Allocator, row: *const Db.Rows) Fault!QueuedRow {
@@ -174,7 +170,7 @@ pub fn queued(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: Eui64, 
 }
 
 pub fn armed(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: Eui64) Store.Error!?Armed {
-    const args = tenantEuiArgs(tenant, dev_eui);
+    const args = [_]Db.Data{ dbText(tenant.toString()), dbText(&dev_eui.toString()) };
     const reader = struct {
         pub fn read(_: @This(), arena_: Allocator, row: *const Db.Rows) Fault!Armed {
             return .{
@@ -201,7 +197,7 @@ pub fn recover(arena: Allocator, db: *Store.T) Store.Error![]const Recovery {
 }
 
 pub fn active(db: *Store.T, tenant: TenantId, dev_eui: Eui64) Store.Error!?Domain.Resolution.Candidate {
-    const args = tenantEuiArgs(tenant, dev_eui);
+    const args = [_]Db.Data{ dbText(tenant.toString()), dbText(&dev_eui.toString()) };
     var rows = db.query("SELECT s.activation_id,s.dev_addr FROM device_sessions s JOIN device_activations a USING (tenant_id,activation_id) WHERE s.tenant_id=?1 AND s.dev_eui=?2 AND s.active=1 AND a.ended_at IS NULL LIMIT 1", &args) catch return error.Unavailable;
     defer rows.deinit();
     if (!(rows.next() catch return error.Unavailable)) return null;

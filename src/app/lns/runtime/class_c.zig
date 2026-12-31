@@ -59,10 +59,6 @@ fn text(value: []const u8) Db.Data {
 fn int(value: i64) Db.Data {
     return .{ .int = value };
 }
-fn tenantEuiArgs(tenant: TenantId, eui: Eui64) [2]Db.Data {
-    return .{ text(tenant.toString()), text(&eui.toString()) };
-}
-
 const QueueRow = struct { id: i64, fport: i64, payload: []const u8, expires: ?i64 };
 const queue_reader = struct {
     pub fn read(_: @This(), arena: Allocator, row: *const Db.Rows) Fault!QueueRow {
@@ -94,7 +90,7 @@ pub fn queued(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: Eui64, 
 }
 
 pub fn profileClass(arena: Allocator, db: *Store.T, tenant: TenantId, dev_eui: Eui64) Store.Error!?ProfileClass {
-    const args = tenantEuiArgs(tenant, dev_eui);
+    const args = [_]Db.Data{ text(tenant.toString()), text(&dev_eui.toString()) };
     var rows = db.query("SELECT p.device_class FROM devices d JOIN device_profiles p ON p.tenant_id=d.tenant_id AND p.id=d.device_profile_id WHERE d.tenant_id=?1 AND d.dev_eui=?2 AND d.enabled=1", &args) catch return error.Unavailable;
     defer rows.deinit();
     if (!(rows.next() catch return error.Unavailable)) return null;
