@@ -354,3 +354,10 @@ For the test suite alone:
 ```sh
 make tagline-host-test
 ```
+
+For the downlinks of the LNS alone, from a real server to a simulated gateway
+(`src/app/lns/e2e`, run with bun; part of the complete check):
+
+```sh
+make tagline-lns-e2e
+```

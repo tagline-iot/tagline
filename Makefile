@@ -232,6 +232,8 @@ tagline-sdk-js-test: tagline-host-check-deps
 BUN ?= bun
 TAGLINE_GAME_E2E = $(addprefix tagline-game-e2e-,planet battle conquest fleet restart chat bots people diplomacy rounds browser)
 .PHONY: $(TAGLINE_GAME_E2E)
+TAGLINE_LNS_E2E = $(addprefix tagline-lns-e2e-,class-a class-b class-c)
+.PHONY: tagline-lns-e2e $(TAGLINE_LNS_E2E)
 
 # The game (game/README.md): its rules, then the whole of it on servers of its
 # own, and a load benchmark. The last two need the programs of
@@ -255,6 +257,15 @@ $(TAGLINE_GAME_E2E): tagline-game-e2e-%:
 tagline-game-bench: tagline-game-build
 	@cd game && TAGLINE_BIN="$(OUTPUT_BASE)/game/build/bin/tagline" "$(BUN)" bench/load.js $(TAGLINE_GAME_BENCH_ARGS)
 
+# Downlinks of each device class from a real network server to a simulated
+# gateway. Each file has a server of its own, so they run side by side.
+tagline-lns-e2e: tagline-host-build
+	@command -v "$(BUN)" >/dev/null 2>&1 || { echo "bun is required for the LNS end-to-end tests; install it or set BUN."; exit 1; }
+	@$(MAKE) --no-print-directory -j3 $(TAGLINE_LNS_E2E)
+
+$(TAGLINE_LNS_E2E): tagline-lns-e2e-%:
+	@TAGLINE_BIN="$(TAGLINE_DIR)/zig-out/bin/tagline" "$(BUN)" test "./src/app/lns/e2e/$*.test.js"
+
 # TAGLINE_URL, TAGLINE_ADMIN_USER and TAGLINE_ADMIN_PASS name the server.
 tagline-game-deploy:
 	@game/deploy.sh $(TAGLINE_GAME_DEPLOY_ARGS)
@@ -266,7 +277,7 @@ tagline-host-outbox-bench: tagline-host-check-deps
 
 ci: tagline-host-ci
 
-tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-thrift-example tagline-sdk-js-test tagline-game-test tagline-host-test
+tagline-host-ci: tagline-host-check-deps tagline-idl-check tagline-thrift-example tagline-sdk-js-test tagline-game-test tagline-host-test tagline-lns-e2e
 	@cd "$(TAGLINE_DIR)" && \
 		mkdir -p .zig-local-cache .zig-global-cache/tmp && \
 		env \
