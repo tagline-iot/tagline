@@ -164,11 +164,7 @@ const Flight = struct {
         const tx_ns = selected.reception.received_mono_ns + selected.plan.delay_ns;
         self.deadline_ms = @divTrunc(tx_ns - Domain.Rx1Plan.default_guard_ns, std.time.ns_per_ms);
         const interval = TxSchedule.interval(@divTrunc(tx_ns, std.time.ns_per_us), self.owner.guard_us, selected.plan.data_rate, 33, self.tag());
-        self.owner.schedule.reserve(.{ .bits = selected.reception.uplink.gateway }, interval, .{ .context = self, .call = reserved });
-    }
-
-    fn reserved(context: *anyopaque, decision: TxSchedule.Decision) void {
-        const self: *Flight = @ptrCast(@alignCast(context));
+        const decision = self.owner.schedule.reserve(.{ .bits = selected.reception.uplink.gateway }, interval) catch .busy;
         self.reservation = decision == .reserved;
         if (decision == .busy or self.owner.stopping or self.nowMs() >= self.deadline_ms) return self.finish();
         self.exchange() catch |err| {
@@ -411,11 +407,7 @@ const Recovery = struct {
         const deadline_us = std.math.mul(i64, self.handoff.rx1_plan.deadline_monotonic_ms, std.time.us_per_ms) catch return self.record(.REJECTED);
         const start_us = std.math.add(i64, deadline_us, @divTrunc(Domain.Rx1Plan.default_guard_ns, std.time.ns_per_us)) catch return self.record(.REJECTED);
         const interval = TxSchedule.interval(start_us, self.owner.guard_us, self.plan.?.data_rate, @intCast(self.handoff.phy_payload.len), self.tag_value.?);
-        self.owner.schedule.reserve(self.gateway.?, interval, .{ .context = self, .call = onReserved });
-    }
-
-    fn onReserved(context: *anyopaque, decision: TxSchedule.Decision) void {
-        const self: *Recovery = @ptrCast(@alignCast(context));
+        const decision = self.owner.schedule.reserve(self.gateway.?, interval) catch .busy;
         self.reserved = decision == .reserved;
         if (decision == .busy or self.owner.stopping) return self.record(.REJECTED);
         const plan = self.plan.?;

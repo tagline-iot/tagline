@@ -53,8 +53,6 @@ const Dispatch = struct {
     downlink: ?GatewayCore.Downlink = null,
     slot: ?ClassB.Slot = null,
     handoff_done: bool = false,
-    reserve_in_progress: bool = false,
-    synchronous_decision: ?TxSchedule.Decision = null,
 
     fn receptionFor(self: *Dispatch, gateway: Domain.Eui64) ?Domain.Dedup.Reception {
         for (self.receptions[0..self.reception_len]) |reception| {
@@ -128,18 +126,10 @@ const Dispatch = struct {
                 const interval = TxSchedule.interval(slot.mono_us, guard, ClassB.data_rate, @intCast(self.phy_payload.?.len), .{ .tenant = self.candidate.tenant_id, .attempt = work.claim.id });
                 self.slot = slot;
                 self.gateway = gateway;
-                self.reserve_in_progress = true;
-                self.schedule.reserve(gateway, interval, .{ .context = self, .call = onReserved });
-                self.reserve_in_progress = false;
-                if (self.synchronous_decision) |decision| {
-                    self.synchronous_decision = null;
-                    if (decision == .reserved) {
-                        self.handleReserved(decision);
-                        return;
-                    }
-                    continue;
-                }
-                return;
+                const decision = self.schedule.reserve(gateway, interval) catch .busy;
+                if (decision == .busy) continue;
+                self.reservation_held = true;
+                return self.commit();
             }
             self.slot_index += 1;
             self.gateway_index = 0;
@@ -147,18 +137,7 @@ const Dispatch = struct {
         self.destroy();
     }
 
-    fn onReserved(context: *anyopaque, decision: TxSchedule.Decision) void {
-        const self: *Dispatch = @ptrCast(@alignCast(context));
-        if (self.reserve_in_progress) {
-            self.synchronous_decision = decision;
-            return;
-        }
-        self.handleReserved(decision);
-    }
-
-    fn handleReserved(self: *Dispatch, decision: TxSchedule.Decision) void {
-        if (decision == .busy or decision == .unavailable) return self.trySlot();
-        self.reservation_held = true;
+    fn commit(self: *Dispatch) void {
         const op = self.gpa.create(CommitOp) catch return self.destroy();
         self.commit_op = op;
         op.* = .{ .context = self, .operation = runCommit, .done = doneCommit };

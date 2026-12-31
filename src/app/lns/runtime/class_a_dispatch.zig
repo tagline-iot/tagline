@@ -132,10 +132,7 @@ const Dispatch = struct {
         if (self.claim) |claim| _ = Store.DownlinkTx.releaseClaim(db, self.arena.allocator(), self.candidate.tenant_id, claim.id);
     }
 
-    fn onPrepared(context: *anyopaque, decision: TxSchedule.Decision) void {
-        const self: *Dispatch = @ptrCast(@alignCast(context));
-        if (decision == .busy) return self.enqueueRelease(true);
-        self.reservation_held = decision == .reserved;
+    fn commit(self: *Dispatch) void {
         const op = self.gpa.create(CommitOp) catch return self.destroy();
         self.commit_op = op;
         op.* = .{ .context = self, .operation = runCommit, .done = doneCommit };
@@ -159,7 +156,10 @@ const Dispatch = struct {
                 const guard_us = @divTrunc(Domain.Rx1Plan.default_guard_ns, std.time.ns_per_us);
                 const tx_us = @divTrunc(self.rx1_mono_ns, std.time.ns_per_us);
                 const interval = TxSchedule.interval(tx_us -% guard_us, guard_us *% 2, self.radio.data_rate, @intCast(phy.len), .{ .tenant = self.candidate.tenant_id, .attempt = claim.id });
-                self.schedule.reserve(self.gateway, interval, .{ .context = self, .call = onPrepared });
+                const decision = self.schedule.reserve(self.gateway, interval) catch .busy;
+                if (decision == .busy) return self.enqueueRelease(true);
+                self.reservation_held = true;
+                self.commit();
             },
         }
     }

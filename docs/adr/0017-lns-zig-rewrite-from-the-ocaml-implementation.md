@@ -49,3 +49,7 @@ Parity evidence comes from one place: the OCaml tests and the OCaml binaries.
 The Pigeon planning package and the Z-slice handoffs stay as history; where
 they cite Lua behavior, the OCaml behavior wins. Revisit if the OCaml
 implementation is retired before cutover, or if a behavior exists only in Lua.
+
+Update, 2026-12-31: the port of `eio_actor` was removed. Its only user, the
+transmit schedule, runs on one loop thread and never waits, so it is a plain
+struct (PORTING D1). The LNS has no actors.

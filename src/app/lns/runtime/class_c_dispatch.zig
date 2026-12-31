@@ -179,16 +179,6 @@ const Dispatch = struct {
     }
 };
 
-fn onReserved(context: *anyopaque, decision: TxSchedule.Decision) void {
-    const self: *Dispatch = @ptrCast(@alignCast(context));
-    if (decision != .reserved) {
-        self.destroy();
-        return;
-    }
-    self.reservation_held = true;
-    if (self.op.write(self.service, .normal) != null) self.destroy();
-}
-
 pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, schedule: *TxSchedule.Schedule, completion: Completion, candidate: Domain.Resolution.Candidate, claim: Store.DownlinkTx.Claimed, gateway: Domain.Eui64, expires_in_ms: i64, now_ms: i64) bool {
     if (expires_in_ms <= 0) return false;
     const dispatch = gpa.create(Dispatch) catch return false;
@@ -217,6 +207,9 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: *Bridge, s
     dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .schedule = schedule, .completion = completion, .candidate = candidate, .claim = .{ .id = claim.id, .fport = claim.fport, .payload = claim_payload, .ack_required = claim.ack_required }, .claim_payload = claim_payload, .gateway = gateway, .now_ms = now_ms, .now_ns = now_ns, .expires_in_ms = expires_in_ms, .arena = std.heap.ArenaAllocator.init(gpa), .op = op, .deadline_mono_ms = deadline, .plan = plan };
     op.* = .{ .context = dispatch, .operation = Dispatch.run, .done = Dispatch.done };
     dispatch.counted = true;
-    schedule.reserve(gateway, plan.interval, .{ .context = dispatch, .call = onReserved });
+    // From here on `destroy` reports the completion, so the answer is true.
+    const decision = schedule.reserve(gateway, plan.interval) catch .busy;
+    dispatch.reservation_held = decision == .reserved;
+    if (decision == .busy or op.write(service, .normal) != null) dispatch.destroy();
     return true;
 }

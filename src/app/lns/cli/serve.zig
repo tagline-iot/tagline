@@ -8,7 +8,6 @@ const Allocator = std.mem.Allocator;
 const uv = @import("uv");
 const UvRuntime = @import("uv").runtime;
 const core = @import("async");
-const Actors = @import("../../../lib/actor.zig");
 const time = @import("../../../lib/time.zig");
 const logger = @import("../../../lib/logger.zig");
 const observability = @import("../../../lib/observability.zig");
@@ -66,7 +65,6 @@ fn validateStationCredentials(gpa: Allocator, path: []const u8) anyerror!void {
 }
 const Domain = @import("../domain.zig");
 
-const CachedReservation = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId, interval: TxSchedule.Interval };
 const GatewayTenant = struct { gateway: @import("../domain.zig").Eui64, tenant: @import("../domain.zig").TenantId };
 const Store = @import("../store.zig");
 const Rpc = @import("../rpc.zig");
@@ -90,18 +88,11 @@ const Serve = struct {
     loop: uv.Loop = undefined,
     uv_runtime: UvRuntime.Runtime = undefined,
     uv_runtime_initialized: bool = false,
-    actor_scope: Actors.Scope = undefined,
-    actor_system: *Actors.ActorSystem.System = undefined,
-    actor_system_initialized: bool = false,
-    actor_shutdown_started: bool = false,
-    actor_shutdown_complete: bool = false,
-    actor_shutdown_waiter: core.Promise(Actors.ActorSystem.Report).Waiter = .{ .task = .{ .run = onActorShutdown } },
     tx_schedule: TxSchedule.Schedule = undefined,
     tx_schedule_initialized: bool = false,
     attempt_expiry: AttemptExpiry.Sweep = .{},
     event_retention: EventRetention.Worker = .{},
     gateway_activity: GatewayActivity.Recorder = .{},
-    reservation_snapshot: []CachedReservation = &.{},
     signal_memory: [2]uv.Signal.Memory = undefined,
     signals: [2]uv.Signal = undefined,
     signals_initialized: usize = 0,
@@ -309,7 +300,6 @@ const Serve = struct {
         self.owner_ready = true;
         if (self.config.udp != null or self.config.station != null) {
             self.setupTxSchedule() catch return error.TxScheduleSetup;
-            logger.info("lns.actors", "started", "actor runtime started", .{});
         }
         self.rpc_servers.init(self.gpa, self.loop, self.config.rpc, &self.owner, 64) catch |err| {
             const message = switch (err) {
@@ -458,17 +448,13 @@ const Serve = struct {
     }
 
     fn setupTxSchedule(self: *Serve) anyerror!void {
-        try self.loadReservationSnapshot();
-        const clock = self.uv_runtime.clock();
-        self.actor_scope = Actors.Scope.init(&self.uv_runtime.queue);
-        self.actor_system = try Actors.ActorSystem.System.create(self.gpa, &self.uv_runtime.queue, &self.actor_scope, clock, .{ .name = "lns-serve", .max_children = 256 });
-        self.actor_system_initialized = true;
-        self.tx_schedule = try TxSchedule.Schedule.create(self.gpa, self.actor_system, clock, 256, .{ .context = self, .call = scheduleNow }, .{ .context = self, .call = rebuildReservations });
+        self.tx_schedule = .init(self.gpa, self.uv_runtime.clock());
         self.tx_schedule_initialized = true;
+        try self.restoreReservations();
         self.attempt_expiry.init(self.gpa, self.lns.?.storeService(), &self.tx_schedule);
     }
 
-    fn loadReservationSnapshot(self: *Serve) anyerror!void {
+    fn restoreReservations(self: *Serve) anyerror!void {
         var db = switch (Store.openDb(self.gpa, self.config.db)) {
             .ok => |value| value,
             .err => return error.StoreUnavailable,
@@ -494,31 +480,14 @@ const Serve = struct {
         defer self.gpa.free(keys);
         var arena_state = std.heap.ArenaAllocator.init(self.gpa);
         defer arena_state.deinit();
-        var snapshot: std.ArrayList(CachedReservation) = .empty;
-        defer snapshot.deinit(self.gpa);
         const immediate: ClassB.ImmediateConfig = .{ .immediate_slack_us = 500_000, .guard_us = 100_000 };
         for (keys) |key| {
             const reservations = switch (ClassB.reservations(arena_state.allocator(), &db, key.gateway, key.tenant, null, immediate.guard_us, immediate, now_ms)) {
                 .ok => |value| value,
                 .err => return error.StoreUnavailable,
             };
-            for (reservations) |interval| try snapshot.append(self.gpa, .{ .gateway = key.gateway, .tenant = key.tenant, .interval = interval });
+            for (reservations) |interval| try self.tx_schedule.restore(key.gateway, interval);
         }
-        self.reservation_snapshot = try snapshot.toOwnedSlice(self.gpa);
-    }
-
-    fn scheduleNow(context: *anyopaque) i64 {
-        const self: *Serve = @ptrCast(@alignCast(context));
-        return @intCast(self.uv_runtime.clock().now() / std.time.ns_per_us);
-    }
-
-    fn rebuildReservations(context: *anyopaque, arena: Allocator, gateway: @import("../domain.zig").Eui64, _: @import("../domain.zig").TenantId) anyerror![]const TxSchedule.Interval {
-        const self: *Serve = @ptrCast(@alignCast(context));
-        var intervals: std.ArrayList(TxSchedule.Interval) = .empty;
-        for (self.reservation_snapshot) |saved| {
-            if (saved.gateway.eql(gateway)) try intervals.append(arena, saved.interval);
-        }
-        return intervals.toOwnedSlice(arena);
     }
 
     fn attachUdp(self: *Serve) !void {
@@ -542,7 +511,7 @@ const Serve = struct {
         if (self.stopping) return;
         self.stopping = true;
         if (self.ready_notified) self.notifier.notifyStatus(&.{SdDaemon.stopping}, "draining");
-        logger.info("lns", "stopping", "stopping: draining listeners, actors, the join link and storage", .{ .drain_timeout_s = self.config.drain_timeout });
+        logger.info("lns", "stopping", "stopping: draining listeners, the join link and storage", .{ .drain_timeout_s = self.config.drain_timeout });
         const now: i64 = @intCast(self.uv_runtime.clock().now());
         const budget_f = self.config.drain_timeout * @as(f64, @floatFromInt(std.time.ns_per_s));
         const budget: i64 = if (budget_f >= @as(f64, @floatFromInt(std.math.maxInt(i64)))) std.math.maxInt(i64) else @intFromFloat(budget_f);
@@ -579,31 +548,7 @@ const Serve = struct {
             self.join_runtime.deinit();
             self.join_ready = false;
         }
-        if (self.actor_system_initialized) {
-            if (!self.actor_shutdown_started) {
-                self.actor_shutdown_started = true;
-                const shutdown_report = self.actor_system.shutdown(null, &self.actor_shutdown_waiter) catch {
-                    self.actor_shutdown_complete = true;
-                    return;
-                };
-                if (shutdown_report != null) self.actor_shutdown_complete = true;
-                return;
-            }
-            if (!self.actor_shutdown_complete) return;
-            self.actor_system.destroy();
-            self.actor_system_initialized = false;
-            if (self.tx_schedule_initialized) {
-                self.tx_schedule.deinit();
-                self.tx_schedule_initialized = false;
-            }
-        }
         self.release();
-    }
-
-    fn onActorShutdown(task: *core.Task) void {
-        const waiter: *core.Promise(Actors.ActorSystem.Report).Waiter = @fieldParentPtr("task", task);
-        const self: *Serve = @fieldParentPtr("actor_shutdown_waiter", waiter);
-        self.actor_shutdown_complete = true;
     }
 
     fn release(self: *Serve) void {
@@ -618,10 +563,12 @@ const Serve = struct {
             lns.destroy();
             self.lns = null;
         }
+        if (self.tx_schedule_initialized) {
+            self.tx_schedule.deinit();
+            self.tx_schedule_initialized = false;
+        }
         self.gateway_activity.deinit();
         if (self.station_loaded) |*loaded| loaded.deinit();
-        self.gpa.free(self.reservation_snapshot);
-        self.reservation_snapshot = &.{};
         self.closeLoopHandles();
     }
 

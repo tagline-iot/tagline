@@ -1,8 +1,8 @@
 //! Change notifications from the management handlers to the runtime
 //! (ADR-0006 §4: "durable database first, then worker notification").
-//! Handlers never touch actor state: they commit through `lns_store` and
+//! Handlers never touch runtime state: they commit through `lns_store` and
 //! then notify. A notification is a hint that cached state may be stale; a
-//! lost one is harmless because actors reload from SQLite. The runtime
+//! lost one is harmless because the runtime reloads from SQLite. The runtime
 //! provides the sink; tests record events. OCaml `lib/lns_rpc/notifier.ml`.
 
 const std = @import("std");

@@ -220,7 +220,7 @@ socket read and written without waiting, as test peers do).
 
 `uv.runtime` runs the `async` package (task queue, promises, streams,
 semaphores, cancellation, clocks) on a loop. `async` itself is plain Zig
-with no libuv: the actors, the Thrift transport and the LNS import it as
+with no libuv: the Thrift transport and the LNS import it as
 `@import("async")`, and tests drive it with its `MockClock`.
 
 `Timer.create`/`Async.create` own their handle memory and release it with
@@ -303,14 +303,16 @@ The platform server opens no UDP socket. LoRaWAN gateways reach the LNS
 process (`tagline lns serve`), whose GWMP listener in `src/lib/gwmp` builds on
 `udp.Socket`; the platform talks to the LNS over RPC.
 
-### Actors
+### State on the loop thread
 
-[src/lib/actor.zig](src/lib/actor.zig) is the actor system: bounded
-mailboxes, `ask` with timeouts, and supervisors, all on the libuv loop thread.
-The LNS transmit schedule runs on it. Handlers must not block; put blocking
-work on a worker that owns its thread, as the LNS store service and the
-functions pool do. The callback is application policy: lib does not decide
-what a message means.
+Code on the libuv loop thread needs no locks or messages between its parts: a
+call that does not wait is atomic. Keep shared state in a plain struct with
+methods that answer at once, as the LNS transmit schedule
+([src/app/lns/runtime/tx_schedule.zig](src/app/lns/runtime/tx_schedule.zig))
+does. Never block the loop: put blocking work on a worker that owns its
+thread and completes on the loop, as the LNS store service and the functions
+pool do. Where work must wait its turn on the loop, use `Stream` or
+`Semaphore` of the `async` package.
 
 ## Ownership and lifecycle
 

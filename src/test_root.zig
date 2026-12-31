@@ -20,6 +20,7 @@ test {
     _ = @import("app/lns/store/test/schema_downlink_test.zig");
     _ = @import("app/lns/runtime/station_tx_outcome.zig");
     _ = @import("app/lns/runtime/station_outcome_schedule_test.zig");
+    _ = @import("app/lns/runtime/tx_schedule.zig");
     _ = @import("app/lns/store/test/schema_payload_test.zig");
     _ = @import("app/lns/store/test/schema_join_test.zig");
     _ = @import("app/lns/join.zig");
@@ -66,15 +67,6 @@ test {
     _ = @import("lib/wiretype/test/hardening_acceptance.zig");
     _ = @import("lib/wiretype/test/vector_shape.zig");
     _ = @import("lib/wiretype/derive/test/acceptance.zig");
-    _ = @import("lib/actor/behavior.zig");
-    _ = @import("lib/actor/mailbox.zig");
-    _ = @import("lib/actor/actor.zig");
-    _ = @import("lib/actor/test/monitor_test.zig");
-    _ = @import("lib/actor/test/timer_test.zig");
-    _ = @import("lib/actor/supervisor.zig");
-    _ = @import("lib/actor/ask.zig");
-    _ = @import("lib/actor/registry.zig");
-    _ = @import("lib/actor/test/system_test.zig");
     _ = @import("lib/logger.zig");
     _ = @import("lib/time.zig");
     _ = @import("app.zig");

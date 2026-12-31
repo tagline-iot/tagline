@@ -1,11 +1,9 @@
-//! Station outcome completion against the real per-gateway schedule actor.
+//! Station outcome completion against the real transmit schedule.
 
 const std = @import("std");
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const core = @import("async");
-const Actors = @import("../../../lib/actor.zig");
-const Harness = @import("../../../lib/actor/test/harness.zig");
 const Domain = @import("../domain.zig");
 const TxSchedule = @import("tx_schedule.zig");
 const StationTxOutcome = @import("station_tx_outcome.zig");
@@ -23,32 +21,6 @@ const Bs = @import("lorawan").basic_station;
 
 const gpa = testing.allocator;
 const async_gpa = std.heap.page_allocator;
-
-fn now(context: *anyopaque) i64 {
-    const loop: *Harness.Loop = @ptrCast(@alignCast(context));
-    return @intCast(loop.mock.now_ns / std.time.ns_per_us);
-}
-
-fn rebuild(_: *anyopaque, _: Allocator, _: Domain.Eui64, _: Domain.TenantId) anyerror![]const TxSchedule.Interval {
-    return &.{};
-}
-
-const RecoverySnapshot = struct {
-    gateway: Domain.Eui64,
-    tenant: Domain.TenantId,
-    intervals: []const TxSchedule.Interval,
-
-    fn rebuild(context: *anyopaque, arena: Allocator, gateway: Domain.Eui64, tenant: Domain.TenantId) anyerror![]const TxSchedule.Interval {
-        const self: *@This() = @ptrCast(@alignCast(context));
-        if (!self.gateway.eql(gateway) or !self.tenant.eql(tenant)) return &.{};
-        return try arena.dupe(TxSchedule.Interval, self.intervals);
-    }
-};
-
-fn nowUv(context: *anyopaque) i64 {
-    const loop: *StationHarness.Loop = @ptrCast(@alignCast(context));
-    return @intCast(loop.mock.now_ns / std.time.ns_per_us);
-}
 
 fn sendClassB(sender: StationServer.Service.Sender, diid: i64) !void {
     const message = switch (try Bs.dnmsg(gpa, 1, diid, 0, .{ .class_b = .{
@@ -79,25 +51,6 @@ const Reservation = struct {
 fn releaseSchedule(context: *anyopaque, gateway: Domain.Eui64, tenant: Domain.TenantId, downlink_id: i64) void {
     const schedule: *TxSchedule.Schedule = @ptrCast(@alignCast(context));
     schedule.release(gateway, .{ .tenant = tenant, .attempt = downlink_id });
-}
-
-const ReserveProbe = struct {
-    called: bool = false,
-    decision: ?TxSchedule.Decision = null,
-
-    fn complete(context: *anyopaque, decision: TxSchedule.Decision) void {
-        const self: *@This() = @ptrCast(@alignCast(context));
-        self.called = true;
-        self.decision = decision;
-    }
-};
-
-fn reserve(loop: *Harness.Loop, schedule: *TxSchedule.Schedule, gateway: Domain.Eui64, interval: TxSchedule.Interval) !TxSchedule.Decision {
-    var probe: ReserveProbe = .{};
-    schedule.reserve(gateway, interval, .{ .context = &probe, .call = ReserveProbe.complete });
-    loop.settle();
-    if (!probe.called) return error.ReservationCallbackMissing;
-    return probe.decision orelse error.ReservationDecisionMissing;
 }
 
 const OutcomeOp = StoreService.Op(*AsyncOutcome, ?Store.DownlinkTx.GatewayAttempt, Store.Error);
@@ -132,15 +85,8 @@ fn waitOutcome(loop: *StationHarness.Loop, probe: *AsyncOutcome) !void {
     }.finished);
 }
 
-fn reserveAsync(loop: *StationHarness.Loop, schedule: *TxSchedule.Schedule, gateway: Domain.Eui64, tenant: Domain.TenantId, at: i64, id: i64) !TxSchedule.Decision {
-    var probe: ReserveProbe = .{};
-    schedule.reserve(gateway, .{ .start = at, .stop = at + 1_000, .tag = .{ .tenant = tenant, .attempt = id } }, .{ .context = &probe, .call = ReserveProbe.complete });
-    try StationHarness.waitUntil(loop, &probe, struct {
-        fn finished(value: *ReserveProbe) bool {
-            return value.called;
-        }
-    }.finished);
-    return probe.decision orelse error.ReservationDecisionMissing;
+fn reserveAt(schedule: *TxSchedule.Schedule, gateway: Domain.Eui64, tenant: Domain.TenantId, at: i64, id: i64) !TxSchedule.Decision {
+    return schedule.reserve(gateway, .{ .start = at, .stop = at + 1_000, .tag = .{ .tenant = tenant, .attempt = id } });
 }
 
 fn asyncOutcome(loop: *StationHarness.Loop, service: *StoreService.Service, schedule: *TxSchedule.Schedule, gateway: Domain.Eui64, attempt_id: i64, outcome: Domain.Attempt.Outcome) !?Store.DownlinkTx.GatewayAttempt {
@@ -214,7 +160,6 @@ test "runtime expiry sweep rejects a missed planned handoff and releases recover
     var restored_only: std.ArrayList(TxSchedule.Interval) = .empty;
     for (restored) |interval| if (interval.tag.attempt == planned.queue_id) try restored_only.append(arena, interval);
     try testing.expectEqual(@as(usize, 1), restored_only.items.len);
-    var recovery: RecoverySnapshot = .{ .gateway = Schema.gateway, .tenant = Schema.alpha, .intervals = restored_only.items };
 
     const store_service = try StoreService.Service.start(async_gpa, loop.loop, .{
         .path = tmp.path,
@@ -224,38 +169,21 @@ test "runtime expiry sweep rejects a missed planned handoff and releases recover
         .reader_count = 1,
     });
     defer store_service.destroy();
-    var scope = Actors.Scope.init(&loop.runtime.queue);
-    var system = try Actors.ActorSystem.System.create(async_gpa, &loop.runtime.queue, &scope, loop.mock.clock(), .{ .name = "planned-expiry-runtime", .max_children = 4 });
-    var schedule: ?*TxSchedule.Schedule = null;
-    defer {
-        var shutdown: Shutdown = .{};
-        shutdown.begin(system) catch @panic("actor system shutdown failed");
-        StationHarness.waitUntil(loop, &shutdown, struct {
-            fn finished(value: *Shutdown) bool {
-                return value.report != null;
-            }
-        }.finished) catch @panic("actor system shutdown did not complete");
-        system.destroy();
-        if (schedule) |value| {
-            value.deinit();
-            async_gpa.destroy(value);
-        }
-    }
-    schedule = try async_gpa.create(TxSchedule.Schedule);
-    schedule.?.* = try TxSchedule.Schedule.create(async_gpa, system, loop.mock.clock(), 4, .{ .context = loop, .call = nowUv }, .{ .context = &recovery, .call = RecoverySnapshot.rebuild });
-    const tx_schedule = schedule.?;
-    const interval = recovery.intervals[0];
-    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAsync(loop, tx_schedule, Schema.gateway, Schema.alpha, interval.start, planned.queue_id + 100));
+    var tx_schedule: TxSchedule.Schedule = .init(async_gpa, loop.mock.clock());
+    defer tx_schedule.deinit();
+    try tx_schedule.restore(Schema.gateway, restored_only.items[0]);
+    const interval = restored_only.items[0];
+    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAt(&tx_schedule, Schema.gateway, Schema.alpha, interval.start, planned.queue_id + 100));
 
     var sweep: AttemptExpiry.Sweep = .{};
-    sweep.init(async_gpa, store_service, tx_schedule);
+    sweep.init(async_gpa, store_service, &tx_schedule);
     sweep.poll(1_000 * std.time.ns_per_ms, 11);
     try StationHarness.waitUntil(loop, &sweep, struct {
         fn finished(value: *AttemptExpiry.Sweep) bool {
             return !value.pending;
         }
     }.finished);
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, Schema.gateway, Schema.alpha, interval.start, planned.queue_id + 200));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, Schema.gateway, Schema.alpha, interval.start, planned.queue_id + 200));
 
     var verify = try Support.openDb(tmp.path);
     defer verify.close();
@@ -315,54 +243,27 @@ test "runtime event retention prunes in batches and waits after a short batch" {
     try testing.expectEqualStrings("3;", try Support.cells(arena, &final_db, "SELECT last_sequence FROM application_event_sequences WHERE tenant_id='alpha'", &.{}));
 }
 
-const Shutdown = struct {
-    waiter: core.Promise(Actors.ActorSystem.Report).Waiter = .{ .task = .{ .run = done } },
-    report: ?Actors.ActorSystem.Report = null,
-
-    fn begin(self: *@This(), system: *Actors.ActorSystem.System) !void {
-        self.report = try system.shutdown(null, &self.waiter);
-    }
-
-    fn done(task: *core.Task) void {
-        const waiter: *core.Promise(Actors.ActorSystem.Report).Waiter = @fieldParentPtr("task", task);
-        const self: *@This() = @fieldParentPtr("waiter", waiter);
-        self.report = waiter.value;
-    }
-};
-
 test "Station outcomes release or retain real TxSchedule reservations" {
-    var loop: Harness.Loop = undefined;
-    loop.init();
-    var system = try Actors.ActorSystem.System.create(gpa, &loop.queue, &loop.scope, loop.clock(), .{ .name = "station-outcome-test", .max_children = 4 });
-    var schedule_storage: ?TxSchedule.Schedule = null;
-    defer {
-        var shutdown: Shutdown = .{};
-        shutdown.begin(system) catch @panic("actor system shutdown failed");
-        loop.settle();
-        if (shutdown.report == null) @panic("actor system shutdown did not complete");
-        system.destroy();
-        if (schedule_storage) |*schedule| schedule.deinit();
-    }
-    schedule_storage = try TxSchedule.Schedule.create(gpa, system, loop.clock(), 4, .{ .context = &loop, .call = now }, .{ .context = &loop, .call = rebuild });
-    const schedule = &schedule_storage.?;
+    var queue: core.RunQueue = .{};
+    var mock: core.MockClock = .init(&queue);
+    var schedule: TxSchedule.Schedule = .init(gpa, mock.clock());
+    defer schedule.deinit();
     const gateway: Domain.Eui64 = .{ .bits = 1 };
     const tenant = try Domain.TenantId.ofString("alpha");
-    var reservation: Reservation = .{ .schedule = schedule };
+    var reservation: Reservation = .{ .schedule = &schedule };
 
     const confirmed_interval: TxSchedule.Interval = .{ .start = 1_000_000, .stop = 1_001_000, .tag = .{ .tenant = tenant, .attempt = 73 } };
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserve(&loop, schedule, gateway, confirmed_interval));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try schedule.reserve(gateway, confirmed_interval));
     StationTxOutcome.complete(.accepted, .{ .tenant = tenant, .downlink_id = 73 }, gateway, .{ .context = &reservation, .call = Reservation.release });
-    loop.settle();
-    try testing.expectEqual(TxSchedule.Decision.busy, try reserve(&loop, schedule, gateway, .{ .start = confirmed_interval.start, .stop = confirmed_interval.stop, .tag = .{ .tenant = tenant, .attempt = 74 } }));
+    try testing.expectEqual(TxSchedule.Decision.busy, try schedule.reserve(gateway, .{ .start = confirmed_interval.start, .stop = confirmed_interval.stop, .tag = .{ .tenant = tenant, .attempt = 74 } }));
 
     const failed_interval: TxSchedule.Interval = .{ .start = 2_000_000, .stop = 2_001_000, .tag = .{ .tenant = tenant, .attempt = 75 } };
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserve(&loop, schedule, gateway, failed_interval));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try schedule.reserve(gateway, failed_interval));
     StationTxOutcome.complete(.{ .rejected = .{ .unknown = "STATION_FAILED" } }, .{ .tenant = tenant, .downlink_id = 75 }, gateway, .{ .context = &reservation, .call = Reservation.release });
-    loop.settle();
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserve(&loop, schedule, gateway, .{ .start = failed_interval.start, .stop = failed_interval.stop, .tag = .{ .tenant = tenant, .attempt = 76 } }));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try schedule.reserve(gateway, .{ .start = failed_interval.start, .stop = failed_interval.stop, .tag = .{ .tenant = tenant, .attempt = 76 } }));
 }
 
-test "async Store Station outcome updates persistence and real TxSchedule actor" {
+test "async Store Station outcome updates persistence and real TxSchedule reservations" {
     var station: StationHarness.Fixture = undefined;
     try station.init(gpa, .{});
     defer station.deinit();
@@ -394,9 +295,9 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     });
     defer store_service.destroy();
 
-    var scope = Actors.Scope.init(&loop.runtime.queue);
-    var system = try Actors.ActorSystem.System.create(async_gpa, &loop.runtime.queue, &scope, loop.mock.clock(), .{ .name = "station-outcome-runtime", .max_children = 4 });
-    var recovery_snapshot: RecoverySnapshot = undefined;
+    var tx_schedule: TxSchedule.Schedule = .init(async_gpa, loop.mock.clock());
+    defer tx_schedule.deinit();
+    var restored_interval: TxSchedule.Interval = undefined;
     {
         var db = try Support.openDb(tmp.path);
         defer db.close();
@@ -406,31 +307,13 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
             try recovered_only.append(arena, interval);
         };
         try testing.expectEqual(@as(usize, 1), recovered_only.items.len);
-        recovery_snapshot = .{ .gateway = Schema.gateway, .tenant = Schema.alpha, .intervals = recovered_only.items };
+        restored_interval = recovered_only.items[0];
+        try tx_schedule.restore(Schema.gateway, restored_interval);
     }
-    var schedule: ?*TxSchedule.Schedule = null;
-    defer {
-        var shutdown: Shutdown = .{};
-        shutdown.begin(system) catch @panic("actor system shutdown failed");
-        StationHarness.waitUntil(loop, &shutdown, struct {
-            fn finished(value: *Shutdown) bool {
-                return value.report != null;
-            }
-        }.finished) catch @panic("actor system shutdown did not complete");
-        system.destroy();
-        if (schedule) |value| {
-            value.deinit();
-            async_gpa.destroy(value);
-        }
-    }
-    schedule = try async_gpa.create(TxSchedule.Schedule);
-    schedule.?.* = try TxSchedule.Schedule.create(async_gpa, system, loop.mock.clock(), 4, .{ .context = loop, .call = nowUv }, .{ .context = &recovery_snapshot, .call = RecoverySnapshot.rebuild });
-    const tx_schedule = schedule.?;
     var expiry_sweep: AttemptExpiry.Sweep = .{};
-    expiry_sweep.init(async_gpa, store_service, tx_schedule);
+    expiry_sweep.init(async_gpa, store_service, &tx_schedule);
     const gateway = Schema.gateway;
-    const restored_interval = recovery_snapshot.intervals[0];
-    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, restored_interval.start, recovered_timeout.queue_id + 100));
+    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAt(&tx_schedule, gateway, Schema.alpha, restored_interval.start, recovered_timeout.queue_id + 100));
 
     expiry_sweep.poll(11_000 * std.time.ns_per_ms, 11);
     try StationHarness.waitUntil(loop, &expiry_sweep, struct {
@@ -438,14 +321,14 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
             return !value.pending;
         }
     }.finished);
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, restored_interval.start, recovered_timeout.queue_id + 200));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, gateway, Schema.alpha, restored_interval.start, recovered_timeout.queue_id + 200));
 
     {
         var db = try Support.openDb(tmp.path);
         defer db.close();
         confirmed = try createGpsAttempt(&db, arena, 91, 2);
     }
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 1_000_000, confirmed.queue_id));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, gateway, Schema.alpha, 1_000_000, confirmed.queue_id));
 
     const client = try station.connect(StationHarness.data_path, "test-router");
     defer client.close();
@@ -458,9 +341,9 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     const confirmed_event = try station.recorder.nextOutcome(loop);
     try testing.expectEqual(@as(i64, confirmed.attempt_id), confirmed_event.diid);
     try testing.expect(confirmed_event.outcome == .confirmed);
-    const confirmed_result = try asyncOutcome(loop, store_service, tx_schedule, gateway, confirmed.attempt_id, StationTxOutcome.fromStation(confirmed_event.outcome));
+    const confirmed_result = try asyncOutcome(loop, store_service, &tx_schedule, gateway, confirmed.attempt_id, StationTxOutcome.fromStation(confirmed_event.outcome));
     try testing.expect(confirmed_result != null and confirmed_result.?.tenant.eql(Schema.alpha) and confirmed_result.?.downlink_id == confirmed.queue_id);
-    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 1_000_000, confirmed.queue_id + 100));
+    try testing.expectEqual(TxSchedule.Decision.busy, try reserveAt(&tx_schedule, gateway, Schema.alpha, 1_000_000, confirmed.queue_id + 100));
 
     var timed_out: AttemptFixture = undefined;
     {
@@ -468,7 +351,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
         defer db.close();
         timed_out = try createGpsAttempt(&db, arena, 93, 3);
     }
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 3_000_000, timed_out.queue_id));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, gateway, Schema.alpha, 3_000_000, timed_out.queue_id));
     try sendClassB(sender, timed_out.attempt_id);
     _ = try client.recvText();
     expiry_sweep.poll(12_000 * std.time.ns_per_ms, 12);
@@ -477,7 +360,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
             return !value.pending;
         }
     }.finished);
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 3_000_000, timed_out.queue_id + 100));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, gateway, Schema.alpha, 3_000_000, timed_out.queue_id + 100));
     try client.closeNormally();
     const late_station_event = try station.recorder.nextOutcome(loop);
     try testing.expectEqual(@as(i64, timed_out.attempt_id), late_station_event.diid);
@@ -489,7 +372,7 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
         defer db.close();
         failed = try createGpsAttempt(&db, arena, 92, 4);
     }
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 2_000_000, failed.queue_id));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, gateway, Schema.alpha, 2_000_000, failed.queue_id));
     const failed_client = try station.connect(StationHarness.data_path, "test-router");
     defer failed_client.close();
     try StationHarness.enableConfig(failed_client, station.router_config.json);
@@ -499,9 +382,9 @@ test "async Store Station outcome updates persistence and real TxSchedule actor"
     const failed_event = try station.recorder.nextOutcome(loop);
     try testing.expectEqual(@as(i64, failed.attempt_id), failed_event.diid);
     try testing.expect(failed_event.outcome == .failed);
-    const failed_result = try asyncOutcome(loop, store_service, tx_schedule, gateway, failed.attempt_id, StationTxOutcome.fromStation(failed_event.outcome));
+    const failed_result = try asyncOutcome(loop, store_service, &tx_schedule, gateway, failed.attempt_id, StationTxOutcome.fromStation(failed_event.outcome));
     try testing.expect(failed_result != null and failed_result.?.tenant.eql(Schema.alpha) and failed_result.?.downlink_id == failed.queue_id);
-    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAsync(loop, tx_schedule, gateway, Schema.alpha, 2_000_000, failed.queue_id + 100));
+    try testing.expectEqual(TxSchedule.Decision.reserved, try reserveAt(&tx_schedule, gateway, Schema.alpha, 2_000_000, failed.queue_id + 100));
 
     var verify = try Support.openDb(tmp.path);
     defer verify.close();
