@@ -18,6 +18,7 @@ pub const Rejection = union(enum) {
 };
 
 pub const Accepted = struct {
+    /// For a confirmed uplink that was sent again, the one stored before.
     persisted: Store.UplinkTx.Accepted,
     decrypted: Frame.Decrypted,
 };
@@ -33,6 +34,7 @@ fn requestedPeriodicity(decrypted: Frame.Decrypted) ?i64 {
 /// Decrypt and persist the authenticated uplink. `received_at` and ACK
 /// expiry are supplied by the runtime clock. Store.UplinkTx.accept performs the frame,
 /// reception, counter, ACK and application event writes in one transaction.
+/// A confirmed uplink that the device sends again is only acknowledged again.
 pub fn accept(
     arena: Allocator,
     db: *Store.T,
@@ -41,18 +43,21 @@ pub fn accept(
     received_at: []const u8,
     ack_expires_at_ms: ?i64,
 ) Allocator.Error!Result(Accepted, Rejection) {
-    const counter = switch (Domain.FcntUp.decide(
+    const repeated = authenticated.frame.decide(authenticated.uplink_counter) == .retransmission;
+    const counter = if (repeated) authenticated.fcnt else switch (Domain.FcntUp.decide(
         authenticated.uplink_counter,
         authenticated.frame.data.fhdr.fcnt16,
         authenticated.frame.fingerprint(),
     )) {
         .fresh => |value| if (value == authenticated.fcnt) value else return .{ .err = .{ .counter = .mismatch } },
-        .retransmission => return .{ .err = .{ .counter = .retransmission } },
+        .retransmission => unreachable,
         .replay => return .{ .err = .{ .counter = .replay } },
         .conflict => return .{ .err = .{ .counter = .conflict } },
         .gap_too_large => return .{ .err = .{ .counter = .gap_too_large } },
         .exhausted => return .{ .err = .{ .counter = .exhausted } },
     };
+
+    if (repeated and !authenticated.frame.confirmed()) return .{ .err = .{ .counter = .retransmission } };
 
     const session_keys = Store.loadSessionKeys(db, arena, authenticated.candidate.tenant_id, authenticated.candidate.activation_id) catch |err|
         return .{ .err = .{ .storage = err } };
@@ -84,6 +89,25 @@ pub fn accept(
         if (expiry <= 0) return .{ .err = .invalid_ack_expiry };
         break :blk .{ .confirmed = .{ .expires_at_ms = expiry } };
     } else .unconfirmed;
+
+    if (repeated) {
+        const uplink_id = Store.UplinkTx.acknowledgeAgain(
+            db,
+            arena,
+            authenticated.candidate.tenant_id,
+            authenticated.candidate.activation_id,
+            authenticated.candidate.dev_eui,
+            counter,
+            @divTrunc(authenticated.best.received_mono_ns, std.time.ns_per_ms),
+            acknowledgment.confirmed.expires_at_ms,
+        ) catch |err| return .{ .err = .{ .storage = err } };
+        return .{ .ok = .{ .persisted = .{
+            .uplink_id = uplink_id orelse return .{ .err = .{ .counter = .retransmission } },
+            .version = authenticated.activation_version,
+            .application_sequence = null,
+            .unexpected_class_b_bit = false,
+        }, .decrypted = decrypted } };
+    }
 
     const receptions = try arena.alloc(GatewayCore.Uplink, 1 + authenticated.other_receptions.len);
     receptions[0] = authenticated.best.uplink;

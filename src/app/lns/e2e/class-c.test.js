@@ -38,6 +38,16 @@ test("a confirmed uplink is acknowledged in RX1, and data still arrives", async 
     expect(await lns.outcome("valve")).toMatchObject({ status: "accepted" });
 }, 25_000);
 
+test("a confirmed uplink sent again is acknowledged again", async () => {
+    await Bun.sleep(3_000);
+    const phy = lns.uplink("valve", { confirmed: true });
+    for (const tmst of [12_000_000, 15_000_000]) {
+        lns.hear(NEAR, tmst, phy);
+        expect(await lns.frame("valve")).toMatchObject({ ack: true, text: "", txpk: { tmst: tmst + 1_000_000 } });
+        await Bun.sleep(2_500);
+    }
+}, 20_000);
+
 test("data queued during an uplink follows the answer", async () => {
     await Bun.sleep(3_000);
     lns.hear(NEAR, 20_000_000, lns.uplink("valve", { confirmed: true }));

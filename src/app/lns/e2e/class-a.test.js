@@ -42,6 +42,44 @@ test("a busy gateway leaves the answer to the second one", async () => {
     expect(await lns.outcome("second")).toMatchObject({ status: "accepted", gateway: FAR });
 }, 15_000);
 
+test("a confirmed uplink sent again is acknowledged again, but stored once", async () => {
+    const stored = () =>
+        lns.db.query("SELECT (SELECT count(*) FROM uplink_frames) AS uplinks, (SELECT count(*) FROM application_events WHERE event_type='application.uplink') AS events").get();
+    const before = stored();
+    lns.queue("first", "data");
+    // An ACK goes along only with data that does not expire before it.
+    lns.db.exec("UPDATE downlink_queue SET expires_at_ms=NULL WHERE status='queued'");
+    const phy = lns.uplink("first", { confirmed: true });
+    lns.hear(NEAR, 20_000_000, phy);
+    expect(await lns.frame("first")).toMatchObject({ ack: true, text: "data" });
+    // The device did not get it. First the ACK had data with it, then not.
+    for (const tmst of [23_000_000, 26_000_000]) {
+        await Bun.sleep(2_500);
+        lns.hear(NEAR, tmst, phy);
+        expect(await lns.frame("first")).toMatchObject({ ack: true, authentic: true, text: "", txpk: { tmst: tmst + 1_000_000 } });
+        expect(await lns.outcome("first")).toMatchObject({ status: "accepted" });
+    }
+    expect(stored()).toEqual({ uplinks: before.uplinks + 1, events: before.events + 1 });
+}, 20_000);
+
+test("a copy that a slow gateway brings late gets no second answer", async () => {
+    const phy = lns.uplink("second", { confirmed: true });
+    lns.hear(NEAR, 30_000_000, phy);
+    await lns.frame("second");
+    lns.hear(FAR, 30_000_000, phy);
+    await Bun.sleep(1_000);
+    expect(lns.frames).toEqual([]);
+}, 15_000);
+
+test("an unconfirmed uplink sent again gets no answer", async () => {
+    const phy = lns.uplink("second");
+    lns.hear(NEAR, 34_000_000, phy);
+    await Bun.sleep(2_000);
+    lns.hear(NEAR, 36_000_000, phy);
+    await Bun.sleep(1_000);
+    expect(lns.frames).toEqual([]);
+}, 15_000);
+
 test("an unreachable gateway ends the downlink", async () => {
     lns.hear(UNREACHABLE, 1_000_000, lns.uplink("remote", { confirmed: true }));
     expect(await lns.outcome("remote")).toMatchObject({ queue: "failed", status: "rejected" });

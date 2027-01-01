@@ -309,3 +309,45 @@ pub fn accept(db: *Db, arena: Allocator, class_b: ?ClassB, tenant: TenantId, act
     if (!(valid_class_b and validFrame(frame, receptions))) return error.InvalidFrame;
     return common.transact(Accepted, db, acceptBody, .{ db, arena, class_b, tenant, activation, frame, receptions });
 }
+
+const Previous = struct { id: i64, ack_only: bool, pending: bool, claimed: bool };
+
+const previous_reader = struct {
+    pub fn read(_: @This(), _: Allocator, rows: *const Db.Rows) Fault!Previous {
+        return .{ .id = rows.columnInt(0), .ack_only = rows.columnInt(1) == 1, .pending = rows.columnInt(2) == 1, .claimed = rows.columnInt(3) == 1 };
+    }
+}{};
+
+fn acknowledgeAgainBody(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId, dev_eui: Eui64, fcnt_up: i64, received_mono_ms: i64, expires_at_ms: i64) Failure!?i64 {
+    const scope = try common.sessionArgs(arena, tenant, activation);
+    const uplinks = try common.collect(i64, arena, db, "SELECT id FROM uplink_frames WHERE tenant_id = ? AND " ++
+        "activation_id = ? AND fcnt_up = ? AND confirmed = 1", &.{ scope[0], scope[1], Db.int(fcnt_up) }, common.int_reader);
+    if (uplinks.len == 0) return null;
+    const uplink_id = uplinks[0];
+    const answers = try common.collect(Previous, arena, db, "SELECT id, fport IS NULL, status = 'queued', status = 'claimed' " ++
+        "FROM downlink_queue WHERE tenant_id = ? AND ack_uplink_id = ?", &.{ scope[0], Db.int(uplink_id) }, previous_reader);
+    for (answers) |answer| {
+        if (answer.pending) return uplink_id;
+        const args = [_]Data{ scope[0], Db.int(answer.id) };
+        const ahead = try common.countRows(db, "SELECT 1 FROM downlink_attempts WHERE tenant_id = ? AND downlink_id = ? AND " ++
+            "status IN ('planned','submitted','accepted') AND deadline_monotonic_ms - 5000 >= ?", &.{ args[0], args[1], Db.int(received_mono_ms) }) != 0;
+        if (answer.claimed or ahead) return null;
+        // An uplink has at most one answer, so the new one takes its place.
+        if (answer.ack_only) {
+            try db.run("DELETE FROM downlink_attempts WHERE tenant_id = ? AND downlink_id = ?", &args);
+            try db.run("DELETE FROM downlink_queue WHERE tenant_id = ? AND id = ?", &args);
+        } else try db.run("UPDATE downlink_queue SET ack_required = 0, ack_expires_at_ms = NULL, " ++
+            "ack_uplink_id = NULL WHERE tenant_id = ? AND id = ?", &args);
+    }
+    try common.markAck(db, arena, scope[0].text, activation, dev_eui, uplink_id, expires_at_ms);
+    return uplink_id;
+}
+
+/// Queues another ACK for a confirmed uplink that the device sent again,
+/// because it did not get the first one. Gives the ID of the uplink, or null
+/// when there is nothing to answer: the uplink was not confirmed, or its
+/// answer was not yet on the air at `received_mono_ms`. In that case this is
+/// the same transmission, heard late through another gateway.
+pub fn acknowledgeAgain(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId, dev_eui: Eui64, fcnt_up: i64, received_mono_ms: i64, expires_at_ms: i64) Error!?i64 {
+    return common.transact(?i64, db, acknowledgeAgainBody, .{ db, arena, tenant, activation, dev_eui, fcnt_up, received_mono_ms, expires_at_ms });
+}
