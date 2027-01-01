@@ -2,6 +2,7 @@
 import { html, hx } from "tagline:html";
 import { buildingTime, costOf, missing, researchTime, unitTime } from "../rules/build.js";
 import { energyOf, production, storage } from "../rules/economy.js";
+import { shotDown } from "../rules/espionage.js";
 import { showCoordinate } from "../rules/fleet.js";
 import { loyaltyAt, recovery } from "../rules/loyalty.js";
 import { BUILDINGS, DEFENSES, objectOf, RESEARCH, SHIPS } from "../rules/objects.js";
@@ -162,6 +163,12 @@ function PlanetPanel(req, view) {
                 <dd>${planet.temperature - 40} to ${planet.temperature} °C</dd>
                 <dt>Ships and defenses</dt>
                 <dd>${number(Object.values(planet.units).reduce((sum, n) => sum + n, 0))}</dd>
+                <dt>Against spies</dt>
+                <dd
+                    title="From a spy of your own espionage level; each level you are ahead doubles it"
+                >
+                    shoots down ${Math.floor(shotDown(planet.units) * 100)}% of probes
+                </dd>
                 <dt>Loyalty</dt>
                 <dd title="${!planet.home && `Regains ${number(recovery(universe))} an hour`}">
                     ${

@@ -25,7 +25,8 @@ test("transport, spying, recycling, colonies and recall", async () => {
         colony_ship: 1,
     });
     await world.server.patch("game_players", "kit", {
-        research: { computer_technology: 8, astrophysics: 1 },
+        // Too good a spy for seven rocket launchers.
+        research: { computer_technology: 8, astrophysics: 1, espionage_technology: 12 },
     });
     await world.server.patch("game_planets", kit.planet, {
         units: { small_cargo: 10, espionage_probe: 9, recycler: 2, colony_ship: 1 },
@@ -94,6 +95,49 @@ test("transport, spying, recycling, colonies and recall", async () => {
     assert.equal(await world.server.document("game_missions", id), null);
     kit.close();
     lea.close();
+});
+
+test("armed planets shoot down probes, and a lost swarm tells nothing", async () => {
+    const ida = await rich("Ida", { espionage_probe: 14 });
+    await world.server.patch("game_players", "ida", { research: { computer_technology: 8 } });
+    const jon = await rich("Jon", { rocket_launcher: 1000 });
+    const spyReports = async (who, kind) =>
+        (await reportsOf(who)).map(({ data }) => data).filter((data) => data.kind === kind);
+    const landed = () =>
+        until(async () => (await playerOf(ida)).fleets === 0, { seconds: 40, what: "no fleet" });
+
+    // 90% at most: of ten, always nine.
+    await ida.mustOrder("fleet", fleet("spy", jon.planet, { espionage_probe: 10 }));
+    await landed();
+    const [first] = await spyReports(ida, "spy");
+    assert.deepEqual([first.details.probes, first.details.lost], [10, 9]);
+    assert.ok(first.details.resources);
+    assert.equal(first.details.units, null);
+    assert.equal((await planetOf(ida)).units.espionage_probe, 5);
+
+    // Single ones: each has one chance in ten, so at least one is lost.
+    for (let n = 0; n < 5; n += 1)
+        await ida.mustOrder("fleet", fleet("spy", jon.planet, { espionage_probe: 1 }));
+    await landed();
+    const single = (await spyReports(ida, "spy")).filter(({ details }) => details.probes === 1);
+    assert.equal(single.length, 5);
+    const lost = single.filter(({ details }) => details.lost === 1);
+    assert.ok(lost.length > 0);
+    for (const { title, details } of lost) {
+        assert.match(title, /were shot down/);
+        assert.ok(!("resources" in details) && !("units" in details));
+    }
+    assert.equal((await planetOf(ida)).units.espionage_probe ?? 0, 5 - lost.length);
+    assert.equal((await missionsOf(ida)).length, 0);
+    const noticed = await spyReports(jon, "spied");
+    assert.equal(noticed.filter(({ title }) => /shot down/.test(title)).length, lost.length);
+
+    const [{ id }] = (await reportsOf(ida)).filter(({ data }) => data.details.lost === 9);
+    const page = (await ida.get(`/p/${ida.planet}/reports/${id}`)).text;
+    assert.match(page, /Probes shot down[^]*9 of 10/);
+    assert.match((await jon.get(`/p/${jon.planet}/overview`)).text, /shoots down 90% of probes/);
+    ida.close();
+    jon.close();
 });
 
 test("the ranking is made by the cron job and pushed to the page", async () => {

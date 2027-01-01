@@ -117,6 +117,21 @@ former owner's fleets that are away fly to their homeworld.
 
 A homeworld cannot be conquered. Pirates' planets can.
 
+## Spies, and how to stop them
+
+Espionage probes always show a planet's stores and loyalty. What else they see
+depends on the probes that get through, plus the spy's level of espionage
+technology, less the level of the planet's commander: 2 show ships and
+defenses, 4 buildings, 6 research.
+
+Armed ships and defenses shoot at probes before they see anything, and so do
+the fleets of allies that defend the planet. Cargo ships, recyclers and shield
+domes do not count. Of a spy of the same level, 100 armed units shoot down 25%.
+Each level the commander is ahead doubles that, and each level behind halves
+it, up to 90%. If no probe is left, the spy learns nothing. The Overview page
+shows the share for your planet, without allies. The rules are in
+[src/rules/espionage.js](src/rules/espionage.js).
+
 ## Races, characters and captains
 
 A new commander chooses a race and a character, once. Their traits add up, and

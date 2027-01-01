@@ -461,6 +461,7 @@ export function Report(req, view) {
             ? BattleDetails(req, battle, details)
             : html`<dl class="details">
                   ${details.owner && Row("Commander", html`${Face(req, details.face)} ${details.owner}${details.face && `, ${faceTitle(details.face)}`}`)}
+                  ${"lost" in details && Row("Probes shot down", `${number(details.lost)} of ${number(details.probes)}`)}
                   ${details.resources && Row("Resources", Price(details.resources))}
                   ${"loyalty" in details && Row("Loyalty", details.loyalty)}
                   ${details.cargo && Row("Cargo", Price(details.cargo))}

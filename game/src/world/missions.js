@@ -16,6 +16,7 @@
 import { randomUUID } from "tagline:crypto";
 import { start } from "tagline:workflow";
 import { countUnits, present } from "../rules/combat.js";
+import { insight, probesLost, shotDown, spyLevel } from "../rules/espionage.js";
 import {
     capacityOf,
     cargoSpace,
@@ -30,6 +31,7 @@ import { planetLimit } from "../rules/galaxy.js";
 import { loyaltyAt } from "../rules/loyalty.js";
 import { objectOf, SHIPS } from "../rules/objects.js";
 import { isProtected } from "../rules/protection.js";
+import { randomFrom } from "../rules/random.js";
 import { add, covers, fill, resources, subtract, total } from "../rules/resources.js";
 import { openBattle } from "./battles.js";
 import { tell } from "./live.js";
@@ -487,31 +489,42 @@ const ARRIVALS = {
         if (!current) return turnBack(tx, missionId, mission, at);
         const { planet } = current;
         const owner = playerNow(tx, planet.ownerId, at);
-        const probes = mission.units.espionage_probe;
+        const spy = playerNow(tx, mission.ownerId, at);
+        const lead = spyLevel(owner) - spyLevel(spy);
         const guests = guestsAt(tx, mission.to).map(({ data }) => data.units);
-        const level = (who) =>
-            (who?.research?.espionage_technology ?? 0) + (who?.traits?.spying ?? 0);
-        // More probes and better technology than the target's see more.
-        const insight = probes + level(playerNow(tx, mission.ownerId, at)) - level(owner);
+        const units = join(planet.units, ...guests);
+        // Whoever is there shoots before the probes have seen anything.
+        const probes = mission.units.espionage_probe;
+        const lost = probesLost(probes, shotDown(units, lead), randomFrom(`${missionId}:probes`));
+        const left = probes - lost;
+        const seen = insight(left, lead);
+        const place = placeOf(planet);
         report(tx, `${missionId}-arrived`, mission.ownerId, {
             kind: "spy",
-            title: `Espionage of ${placeOf(planet)}`,
+            title: left > 0 ? `Espionage of ${place}` : `Your probes were shot down at ${place}`,
             at,
             target: mission.to,
             owner: planet.ownerName,
             face: planet.ownerFace ?? null,
-            resources: planet.resources,
-            loyalty: Math.floor(loyaltyAt(planet, universe, at)),
-            units: insight >= 2 ? join(planet.units, ...guests) : null,
-            buildings: insight >= 4 ? planet.buildings : null,
-            research: insight >= 6 ? (owner?.research ?? {}) : null,
+            probes,
+            lost,
+            ...(left > 0 && {
+                resources: planet.resources,
+                loyalty: Math.floor(loyaltyAt(planet, universe, at)),
+                units: seen.units ? units : null,
+                buildings: seen.buildings ? planet.buildings : null,
+                research: seen.research ? (owner?.research ?? {}) : null,
+            }),
         });
         report(tx, `${missionId}-visited`, planet.ownerId, {
             kind: "spied",
-            title: `Espionage probes from ${mission.fromName} were seen at ${placeOf(planet)}`,
+            title: `Espionage probes from ${mission.fromName} were ${left > 0 ? "seen" : "shot down"} at ${place}`,
             at,
+            probes,
+            lost,
         });
-        return turnBack(tx, missionId, mission, at);
+        if (left === 0) return endMission(tx, missionId, mission);
+        return turnBack(tx, missionId, { ...mission, units: { espionage_probe: left } }, at);
     },
 
     colonize(arrival) {
