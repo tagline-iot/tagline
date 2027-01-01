@@ -22,9 +22,16 @@ pub const Accepted = struct {
     decrypted: Frame.Decrypted,
 };
 
+/// What the device asks for in a PingSlotInfoReq. Until it does, the
+/// periodicity of its profile applies.
+fn requestedPeriodicity(decrypted: Frame.Decrypted) ?i64 {
+    for (decrypted.fopts.commands.items()) |command| if (command == .ping_slot_info_req) return command.ping_slot_info_req.periodicity;
+    if (decrypted.port0) |port0| for (port0.commands.items()) |command| if (command == .ping_slot_info_req) return command.ping_slot_info_req.periodicity;
+    return null;
+}
+
 /// Decrypt and persist the authenticated uplink. `received_at` and ACK
-/// expiry are supplied by the runtime clock; Class B periodicity comes from
-/// the active device profile resolved during authentication. Store.UplinkTx.accept performs the frame,
+/// expiry are supplied by the runtime clock. Store.UplinkTx.accept performs the frame,
 /// reception, counter, ACK and application event writes in one transaction.
 pub fn accept(
     arena: Allocator,
@@ -85,7 +92,7 @@ pub fn accept(
     const persisted = Store.UplinkTx.accept(
         db,
         arena,
-        .{ .bit = authenticated.frame.classB(), .periodicity = authenticated.class_b_periodicity },
+        .{ .bit = authenticated.frame.classB(), .periodicity = requestedPeriodicity(decrypted) },
         authenticated.candidate.tenant_id,
         .{ .id = authenticated.candidate.activation_id, .expected_version = authenticated.activation_version },
         .{
