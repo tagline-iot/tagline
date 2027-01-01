@@ -118,6 +118,25 @@ inBrowser("what was too dear can be ordered once the stores have filled", async 
     }
 });
 
+inBrowser("the stores show what comes in an hour, and when they are full", async () => {
+    const tab = await signUp("Lyra");
+    await world.server.patch("game_planets", tab.planet, {
+        buildings: { metal_mine: 5, crystal_mine: 5, solar_plant: 12 },
+        // Stores without a building hold 10,000: metal is full within seconds.
+        resources: { metal: 9800, crystal: 0, deuterium: 0 },
+        updatedAt: Date.now(),
+    });
+    await tab.open(await tab.run("return location.href"));
+    assert.match(await tab.text(".hud .metal .rate"), /^\+[\d,]{5,} an hour$/);
+    assert.match(await tab.text(".hud .crystal .rate"), /^\+[\d,]{5,} an hour$/);
+    assert.equal(await tab.text(".hud .deuterium .rate"), "0 an hour");
+    assert.match(await tab.text(".hud .energy .rate"), /^[\d,]+ made, [\d,]+ used$/);
+    if (process.env.GAME_SHOTS) await tab.screenshot(`${process.env.GAME_SHOTS}/stores.png`);
+    await shows(tab, ".hud .metal .rate", "stores full");
+    assert.match(await tab.text(".hud .crystal .rate"), /an hour$/);
+    await tab.close();
+});
+
 inBrowser("a fleet is sent with the form, and the page follows it", async () => {
     const tab = await signUp("Rigel");
     await world.server.patch("game_planets", tab.planet, {

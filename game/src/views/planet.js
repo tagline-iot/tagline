@@ -39,29 +39,36 @@ export function Hud(req, view) {
         at(req, view, "parts/hud"),
         ["planet"],
         html`<dl class="hud">
-            ${RESOURCES.map(
-                (name) =>
-                    html`<div
-                        class="${name} ${planet.resources[name] >= limits[name] && "full"}"
-                        title="${number(perHour[name])} an hour, stores hold ${number(limits[name])}"
+            ${RESOURCES.map((name) => {
+                const rate = waiting ? 0 : perHour[name];
+                // A full store takes no more; game.js marks it when it fills.
+                const full = rate > 0 && planet.resources[name] >= limits[name];
+                return html`<div
+                    class="${name} ${full && "full"}"
+                    title="Stores hold ${number(limits[name])}"
+                >
+                    <dt>${name}</dt>
+                    <dd
+                        data-store="${name}"
+                        data-amount="${planet.resources[name].toFixed(2)}"
+                        data-rate="${rate}"
+                        data-limit="${limits[name]}"
                     >
-                        <dt>${name}</dt>
-                        <dd
-                            data-store="${name}"
-                            data-amount="${planet.resources[name].toFixed(2)}"
-                            data-rate="${waiting ? 0 : perHour[name]}"
-                            data-limit="${limits[name]}"
-                        >
-                            ${number(planet.resources[name])}
-                        </dd>
-                    </div>`,
-            )}
+                        ${number(planet.resources[name])}
+                    </dd>
+                    <dd class="rate">
+                        <span>${rate > 0 && "+"}${number(rate)} an hour</span>
+                        <span>stores full</span>
+                    </dd>
+                </div>`;
+            })}
             <div
                 class="energy ${factor < 1 && "short"}"
                 title="Mines run at ${Math.round(factor * 100)} %"
             >
                 <dt>energy</dt>
                 <dd>${number(energy.produced - energy.used)}</dd>
+                <dd class="rate">${number(energy.produced)} made, ${number(energy.used)} used</dd>
             </div>
         </dl>`,
     );

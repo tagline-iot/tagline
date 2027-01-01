@@ -44,6 +44,8 @@ var game = window.game ?? {
                     ? Math.max(0, have + made)
                     : Math.max(have, Math.min(Number(limit), have + made));
             stores[store.dataset.store] = next;
+            const full = Number(rate) > 0 && next >= Number(limit);
+            store.parentElement.classList.toggle("full", full);
             const text = game.show(next);
             if (store.textContent.trim() !== text) store.textContent = text;
         }

@@ -216,6 +216,13 @@ header {
 .hud .short dd {
     color: var(--alarm);
 }
+.hud .rate {
+    font-size: 14px;
+}
+.hud .full .rate span:first-child,
+.hud div:not(.full) > .rate span:last-child {
+    display: none;
+}
 .res {
     margin-right: 10px;
     white-space: nowrap;
