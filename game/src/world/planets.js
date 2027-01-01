@@ -7,8 +7,9 @@ import { showCoordinate } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
 import { CAPTAINS } from "../rules/people.js";
 import { advance, dueAt, QUEUE_LIMIT, startNext, usedFields, yardFinish } from "../rules/planet.js";
-import { add, covers, scale, subtract } from "../rules/resources.js";
+import { add, covers, scale, subtract, total } from "../rules/resources.js";
 import { GATE, gateProblem } from "../rules/rounds.js";
+import { learn } from "./experience.js";
 import { playerNow } from "./players.js";
 import { tell } from "./live.js";
 import { chart } from "./map.js";
@@ -33,8 +34,10 @@ export function planetNow(tx, id, universe, now) {
 
 /** Saves the planet, reports what `events` finished on it and updates open pages. */
 export function savePlanet(tx, id, planet, events = []) {
-    tx.db.set(PLANETS, id, { ...planet, dueAt: dueAt(planet) });
     const { ownerId, name } = planet;
+    for (const { kind, building, level, at } of events)
+        if (kind === "building") learn(tx, ownerId, total(costOf(building, level)), at);
+    tx.db.set(PLANETS, id, { ...planet, dueAt: dueAt(planet) });
     for (const event of events) {
         if (event.kind === "building" && event.building === GATE)
             noteGate(tx, id, planet, event.at);

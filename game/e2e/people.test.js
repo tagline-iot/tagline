@@ -1,6 +1,7 @@
 // Races, characters and pirate captains on the pages and in battle.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { spentOnLevels } from "../src/rules/score.js";
 import { Commander } from "./commander.js";
 import { until } from "./server.js";
 import {
@@ -119,6 +120,37 @@ test("a newcomer is protected, until they attack another commander", async () =>
     assert.equal((await playerOf(pat)).protectedUntil, 0);
     await quin.mustOrder("fleet", attack);
     for (const one of [pat, quin]) one.close();
+});
+
+test("a commander learns from building and research, and levels make faster", async () => {
+    const tia = await rich("Tia");
+    assert.equal((await playerOf(tia)).experience, 0);
+    const time = async () => {
+        const { text } = await tia.get(`/p/${tia.planet}/commander`);
+        return /\+(\d+)% construction speed[^]*?<\/dd>[^]*?Traits, with the level[^]*?\+(\d+)% construction speed/.exec(text);
+    };
+    assert.deepEqual((await time()).slice(1), ["2", "15"]);
+
+    // Just short of level 3; a robot factory of level 6 costs 23,040.
+    await world.server.patch("game_players", tia.id, { experience: 9000 });
+    await tia.mustOrder("build", { building: "robot_factory" });
+    await until(async () => (await planetOf(tia)).buildings.robot_factory === 6, { seconds: 40 });
+    assert.equal((await playerOf(tia)).experience, 9000 + 23_040);
+    await until(() => tia.heard("toast", "level 3"), { what: "the news" });
+    assert.match((await tia.get(`/p/${tia.planet}/parts/level`)).text, /32,040 of 70,000/);
+    assert.deepEqual((await time()).slice(1), ["2", "19"]);
+
+    await tia.mustOrder("research", { tech: "energy_technology" });
+    await until(async () => (await playerOf(tia)).research.energy_technology === 1, { seconds: 40 });
+    assert.equal((await playerOf(tia)).experience, 9000 + 23_040 + 1200);
+
+    // A player from before there were levels gets them with the next deployment.
+    await world.server.patch("game_players", tia.id, { experience: null });
+    await world.server.admin("POST", "/fn/game/game-seed", { systems: 8 });
+    const { experience, research } = await playerOf(tia);
+    const { buildings } = await planetOf(tia);
+    assert.equal(experience, spentOnLevels(buildings) + spentOnLevels(research));
+    tia.close();
 });
 
 test("signing up starts the protection", async () => {

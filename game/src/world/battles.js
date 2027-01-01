@@ -24,7 +24,9 @@ import { shareOut } from "../rules/friends.js";
 import { CAPTAINS } from "../rules/people.js";
 import { randomFrom } from "../rules/random.js";
 import { add, fill, resources, scale, subtract, total } from "../rules/resources.js";
+import { spentOnUnits } from "../rules/score.js";
 import { handOver, shake } from "./conquest.js";
+import { learn } from "./experience.js";
 import { tell } from "./live.js";
 import {
     endMission,
@@ -175,6 +177,12 @@ export function settleBattle(tx, { missionId, universe, now }) {
     }
     const result = { winner: outcome, lost, repaired: back, debris, loot, loyalty };
     tx.db.set(BATTLES, missionId, { ...battle, result, endedAt: now });
+    learn(tx, battle.attackerId, spentOnUnits(without(lost.defender, back)), now);
+    // The defenders share by the worth of what each had there.
+    const worth = spentOnUnits(battle.start.defender) || 1;
+    const learnt = (units) => (spentOnUnits(lost.attacker) * spentOnUnits(units)) / worth;
+    learn(tx, battle.defenderId, learnt(own), now);
+    for (const { ownerId, units } of guests) learn(tx, ownerId, learnt(units), now);
     guests.forEach((guest, index) =>
         dismiss(tx, { missionId, battle, result, guest, units: left[index], now }),
     );

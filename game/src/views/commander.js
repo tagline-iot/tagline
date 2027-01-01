@@ -2,10 +2,11 @@
 // shows them, with everyone else there is to meet.
 import { html, raw } from "tagline:html";
 import { csrfField } from "tagline:htmx";
+import { levelTraits, MAX_LEVEL, neededFor } from "../rules/level.js";
 import { captainFace, CAPTAINS, CHARACTERS, faceTitle, RACES, TRAITS } from "../rules/people.js";
 import { isProtected } from "../rules/protection.js";
 import { PageLink } from "./layout.js";
-import { Countdown, Face, Panel } from "./parts.js";
+import { Countdown, Face, Live, number, Panel } from "./parts.js";
 
 const signed = (amount) => `${amount > 0 ? "+" : "−"}${Math.abs(amount)}`;
 
@@ -71,6 +72,24 @@ const Person = (req, face, { title, about, traits }) =>
         ${Traits(traits)}
     </article>`;
 
+/** The level, and how far it is to the next one. */
+export function Level(req, view) {
+    const { level, experience = 0 } = view.player;
+    const [from, to] = [neededFor(level), neededFor(level + 1)];
+    const share = Math.min(1, (experience - from) / (to - from));
+    return Live(
+        req.url(`/p/${view.id}/parts/level`),
+        ["planet"],
+        level === MAX_LEVEL
+            ? html`${level}, the highest`
+            : html`<span title="Experience: resources put into buildings and research, and destroyed in battle"
+                      >${level}
+                      <small>${number(experience)} of ${number(to)} experience</small></span
+                  >
+                  <div class="bar"><i style="width: ${(share * 100).toFixed(1)}%"></i></div>`,
+    );
+}
+
 /** Who the player is, on the overview. */
 export const Identity = (req, view) => {
     const { player, alliance } = view;
@@ -81,6 +100,8 @@ export const Identity = (req, view) => {
         html`<div class="planet">
             ${Face(req, player.face, 128)}
             <dl>
+                <dt>Level</dt>
+                <dd>${Level(req, view)}</dd>
                 <dt>Race</dt>
                 <dd>${race?.title ?? link("commander", "choose yours")}</dd>
                 ${
@@ -115,9 +136,13 @@ export function CommanderPage(req, view) {
         ? html`<div class="planet">
               ${Face(req, player.face, 128)}
               <dl>
+                  <dt>Level</dt>
+                  <dd>${Level(req, view)}</dd>
+                  <dt>Each level gives</dt>
+                  <dd>${Traits(levelTraits(2))}</dd>
                   <dt>Race and character</dt>
                   <dd>${faceTitle(player.face)}</dd>
-                  <dt>Traits</dt>
+                  <dt>Traits, with the level</dt>
                   <dd>${Traits(player.traits)}</dd>
               </dl>
           </div>`

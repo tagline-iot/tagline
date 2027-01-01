@@ -20,7 +20,7 @@ import { RESOURCES } from "./rules/resources.js";
 import { JoinRound, Main, PAGES, Shell, SignIn } from "./views/layout.js";
 import * as chartViews from "./views/chart.js";
 import * as chatViews from "./views/chat.js";
-import { CommanderPage } from "./views/commander.js";
+import { CommanderPage, Level } from "./views/commander.js";
 import { DiplomacyPage, Standing } from "./views/diplomacy.js";
 import { MarketPage, Offers } from "./views/market.js";
 import * as planetViews from "./views/planet.js";
@@ -277,6 +277,7 @@ const PARTS = {
     conversations: { load: loadConversations, show: chatViews.Conversations },
     commanders: { load: loadCommanders, show: chatViews.Commanders },
     launch: { show: spaceViews.Launch },
+    level: { show: Level },
     unread: { show: chatViews.Unread },
     unseen: { show: spaceViews.Unseen },
 };

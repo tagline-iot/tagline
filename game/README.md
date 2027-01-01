@@ -158,6 +158,19 @@ All of them are data in [src/rules/people.js](src/rules/people.js). To add
 one, write an entry there, draw it in [tools/sprites.js](tools/sprites.js) and
 run `bun run sprites`.
 
+## Levels
+
+Commanders gain experience: one for each resource put into a building or a
+research, when it is finished, and one for each that the enemy's destroyed
+ships and defenses were worth. Allies who defend a planet share what its battle
+teaches. Level 2 takes 10,000, and each level twice as much as the one before,
+up to level 20.
+
+Each level above the first adds 2% to the speed of construction, research and
+shipyard, and 1% to attack, shields and hull. What has been started keeps its
+time. Levels last until the end of the round, also if planets are lost; the
+numbers are in [src/rules/level.js](src/rules/level.js).
+
 ## Alliances and defense pacts
 
 The Diplomacy page has both.

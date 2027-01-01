@@ -3,14 +3,14 @@
 import { costOf } from "./build.js";
 import { total } from "./resources.js";
 
-function spentOnLevels(levels = {}) {
+export function spentOnLevels(levels = {}) {
     let sum = 0;
     for (const [id, level] of Object.entries(levels))
         for (let n = 1; n <= level; n += 1) sum += total(costOf(id, n));
     return sum;
 }
 
-function spentOnUnits(units = {}) {
+export function spentOnUnits(units = {}) {
     let sum = 0;
     for (const [id, count] of Object.entries(units)) sum += count * total(costOf(id));
     return sum;

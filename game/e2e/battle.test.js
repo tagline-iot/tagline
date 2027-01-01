@@ -1,6 +1,7 @@
 // Attacks: the mission workflow, rounds pushed live, and one battle at a time.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { spentOnUnits } from "../src/rules/score.js";
 import { until } from "./server.js";
 import {
     failures,
@@ -55,7 +56,14 @@ test("an attack: alarm, rounds pushed live, loot, debris, reports, and the way h
         const found = (await reportsOf(finn)).map(({ data }) => data.kind).sort();
         return found.includes("landed") && found;
     });
-    assert.deepEqual(kinds, ["battle", "landed", "welcome"]);
+    // Both sides have learnt from it.
+    assert.deepEqual(kinds, ["battle", "landed", "level", "welcome"]);
+    const { lost, repaired } = battle.result;
+    assert.equal(
+        (await playerOf(finn)).experience,
+        spentOnUnits(lost.defender) - spentOnUnits(repaired),
+    );
+    assert.equal((await playerOf(gus)).experience, spentOnUnits(lost.attacker));
     const [report] = (await reportsOf(gus)).filter(({ data }) => data.kind === "battle");
     assert.match((await gus.get(`/p/${gus.planet}/reports/${report.id}`)).text, /Attacker lost/);
     assert.equal((await finn.get(`/p/${finn.planet}/reports/${report.id}`)).status, 404);

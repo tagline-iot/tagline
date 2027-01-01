@@ -4,11 +4,13 @@ import { start } from "tagline:workflow";
 import { costOf, missing, researchTime } from "../rules/build.js";
 import { GALAXIES, planetId, SYSTEMS } from "../rules/fleet.js";
 import { survey } from "../rules/galaxy.js";
+import { levelOf, levelTraits } from "../rules/level.js";
 import { objectOf } from "../rules/objects.js";
 import { protectionMs } from "../rules/protection.js";
-import { CHARACTERS, faceOf, RACES, traitsOf } from "../rules/people.js";
-import { covers, subtract } from "../rules/resources.js";
+import { addTraits, CHARACTERS, faceOf, RACES, traitsOf } from "../rules/people.js";
+import { covers, subtract, total } from "../rules/resources.js";
 import { randomFrom } from "../rules/random.js";
+import { learn } from "./experience.js";
 import { tell } from "./live.js";
 import { chart } from "./map.js";
 import { ownPlanet, planetNow, savePlanet } from "./planets.js";
@@ -26,12 +28,14 @@ export function playerIdOf(name) {
 
 /**
  * The player with a finished research applied, not saved; `finished` names it.
- * `traits` and `face` follow from race and character.
+ * `face` follows from race and character, `traits` from these and the `level`.
  */
 export function playerNow(tx, id, now) {
     const stored = read(tx, PLAYERS, id);
     if (!stored) return null;
-    const player = { id, ...stored, traits: traitsOf(stored), face: faceOf(stored) };
+    const level = levelOf(stored.experience);
+    const traits = addTraits(traitsOf(stored), levelTraits(level));
+    const player = { id, ...stored, level, traits, face: faceOf(stored) };
     const { researching } = stored;
     if (!researching || researching.finishesAt > now) return player;
     return {
@@ -166,6 +170,7 @@ export function createPlayer(tx, player, { universe, now, bot = false }) {
         research: {},
         researching: null,
         fleets: 0,
+        experience: 0,
         dueAt: 0,
         createdAt: now,
         // Computer players need none.
@@ -224,6 +229,7 @@ function completeResearch(tx, player, universe) {
         const before = planetNow(tx, planet, universe, finished.finishesAt - 1);
         if (before) savePlanet(tx, planet, before.planet, before.events);
     }
+    learn(tx, id, total(costOf(finished.tech, finished.level)), finished.finishesAt);
     updatePlayer(tx, id, {
         research: { [finished.tech]: finished.level },
         researching: null,

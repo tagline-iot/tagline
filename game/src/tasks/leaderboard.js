@@ -4,6 +4,7 @@
 // hall of fame, and then leaves the ranking as it is.
 import { db, transaction } from "tagline:data";
 import { publish } from "tagline:events";
+import { levelOf } from "../rules/level.js";
 import { faceOf } from "../rules/people.js";
 import { phaseOf } from "../rules/rounds.js";
 import { score } from "../rules/score.js";
@@ -42,7 +43,8 @@ export async function handler() {
         if (id === PIRATES) continue;
         const points = score({ ...of(id), research: data.research });
         const planets = of(id).planets.length;
-        players.push({ id, name: data.name, face: faceOf(data), planets, ...points });
+        const level = levelOf(data.experience);
+        players.push({ id, name: data.name, face: faceOf(data), level, planets, ...points });
     }
     players.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 

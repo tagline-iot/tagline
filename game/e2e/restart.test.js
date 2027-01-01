@@ -67,7 +67,11 @@ test("orders survive a server that is killed", async () => {
     );
     assert.equal(planet.units.cruiser ?? 0, 30 - (battle.result.lost.attacker.cruiser ?? 0));
     assert.equal(planet.units.small_cargo, 5);
-    const kinds = (await reportsOf(ann)).map(({ data }) => data.kind).sort();
+    const kinds = (await reportsOf(ann))
+        .map(({ data }) => data.kind)
+        // How many levels the battle brings is up to its dice.
+        .filter((kind) => kind !== "level")
+        .sort();
     assert.deepEqual(kinds, ["battle", "landed", "landed", "research", "transport", "welcome"]);
 
     // The pages that were open are connected again and hear what comes next.

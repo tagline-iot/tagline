@@ -503,6 +503,7 @@ export function RankingPanel(req, view) {
                 <td>${index + 1}</td>
                 <td>${Moved(row.moved)}</td>
                 <td>${Face(req, row.face)} ${Status(view, row.id)} ${row.name}</td>
+                <td>${row.level}</td>
                 <td>${number(row.total)}</td>
                 <td>${number(row.economy)}</td>
                 <td>${number(row.research)}</td>
@@ -522,6 +523,7 @@ export function RankingPanel(req, view) {
                         <th>#</th>
                         <th></th>
                         <th>Commander</th>
+                        <th>Level</th>
                         <th>Points</th>
                         <th>Economy</th>
                         <th>Research</th>

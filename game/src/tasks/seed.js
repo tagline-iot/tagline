@@ -11,6 +11,7 @@ import { planetId } from "../rules/fleet.js";
 import { captainFace, captainOf, CAPTAINS } from "../rules/people.js";
 import { between, randomFrom } from "../rules/random.js";
 import { haveBots, MOST_BOTS, settleBots } from "../world/bots.js";
+import { catchUp } from "../world/experience.js";
 import { foundPlanet } from "../world/players.js";
 import { rebuildMap } from "../world/map.js";
 import { roundOf } from "../world/rounds.js";
@@ -18,11 +19,11 @@ import { PIRATES, PLANETS, PLAYERS, read, universeOf } from "../world/store.js";
 
 const PLACES = [3, 7, 11, 12, 13];
 
-async function everyPlanet() {
+async function every(collection) {
     const docs = [];
     let cursor;
     do {
-        const page = await db.query(PLANETS, { limit: 200, cursor });
+        const page = await db.query(collection, { limit: 200, cursor });
         docs.push(...page.docs);
         cursor = page.cursor;
     } while (cursor);
@@ -91,8 +92,11 @@ export async function handler({ systems = 20, bots = null } = {}) {
     });
     // Read in several steps, so in a transaction of its own; a planet founded
     // in between is missed until the next deployment, and only on the map.
-    const planets = await everyPlanet();
+    const planets = await every(PLANETS);
     transaction((tx) => rebuildMap(tx, planets));
+    // From before there were levels.
+    const players = (await every(PLAYERS)).filter(({ data }) => (data.experience ?? null) === null);
+    for (const { id } of players) transaction((tx) => catchUp(tx, id));
     log.info(`founded ${founded} pirate planets`);
     return { statusCode: 200, body: { founded } };
 }
