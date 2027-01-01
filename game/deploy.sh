@@ -91,7 +91,7 @@ api -X PUT "$TAGLINE_URL/api/data/$tenant/game_settings/assets" -o /dev/null -d 
 
 world=(--documents game_players=rw --documents game_planets=rw
     --documents game_missions=rw --documents game_battles=rw --documents game_debris=rw
-    --documents game_reports=rw --documents game_map=rw --documents game_rounds=rw
+    --documents game_reports=rw --documents game_inbox=rw --documents game_map=rw --documents game_rounds=rw
     --publish 'stream:player-*')
 
 # task <name> <file> [options]: a function only the workflows run.
@@ -143,7 +143,7 @@ quiet "$fn" deploy "$tenant" game-world-tick "$here/src/tasks/world-tick.js" --e
     --description "Repairs, pirates and cleaning up"
 quiet "$fn" worker deploy "$tenant" game-leaderboard "$here/src/tasks/leaderboard.js" --cron '* * * * *' \
     --documents game_planets=r --documents game_missions=r --documents game_players=r \
-    --documents game_rankings=rw --documents game_rounds=rw --documents game_reports=rw \
+    --documents game_rankings=rw --documents game_rounds=rw --documents game_reports=rw --documents game_inbox=rw \
     --documents game_alliances=r --publish stream:world --publish 'stream:player-*' --cpu-ms 5000 --timeout-ms 20000 \
     --memory-mb 128 --description "Counts points and writes the ranking"
 quiet "$fn" deploy "$tenant" game-seed "$here/src/tasks/seed.js" --http --cpu-ms 2000 \

@@ -20,6 +20,7 @@ import { PageLink } from "./layout.js";
 import {
     Action,
     Ago,
+    Badge,
     Countdown,
     duration,
     Face,
@@ -371,6 +372,14 @@ export function Reports(req, view) {
         ),
     );
 }
+
+/** How many reports came since the player last saw the list, beside the menu. */
+export const Unseen = (req, view) =>
+    Live(
+        at(req, view, "parts/unseen"),
+        ["reports", "seen"],
+        view.unseen > 0 && Badge(view.unseen, "new"),
+    );
 
 const Levels = (levels) => {
     const known = Object.entries(levels);

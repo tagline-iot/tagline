@@ -5,6 +5,7 @@ import { streamToken } from "tagline:events";
 import { parseCoordinate, showCoordinate } from "../rules/fleet.js";
 import { playerChannel } from "../world/live.js";
 import { Unread } from "./chat.js";
+import { Unseen } from "./space.js";
 import { IdentityFields } from "./commander.js";
 import { Face } from "./parts.js";
 import { Banner, OpeningNote } from "./round.js";
@@ -57,7 +58,8 @@ const Menu = (req, view) =>
             .map(
                 ([id, label]) =>
                     html`${PageLink(req.url(`/p/${view.id}/${id}`), label, { current: id === view.page })}
-                    ${id === "chat" && Unread(req, view)}`,
+                    ${id === "chat" && Unread(req, view)}
+                    ${id === "reports" && Unseen(req, view)}`,
             )}
     </nav>`;
 

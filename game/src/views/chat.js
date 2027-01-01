@@ -2,7 +2,7 @@
 import { html, hx } from "tagline:html";
 import { ALLIANCE, MAX_TEXT } from "../world/chat.js";
 import { PageLink } from "./layout.js";
-import { Ago, Face, Live, Panel } from "./parts.js";
+import { Ago, Badge, Face, Live, Panel } from "./parts.js";
 import { Status, World } from "./status.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
@@ -154,8 +154,6 @@ export function Chat(req, view) {
         <div class="rooms">${Conversations(req, view)}</div>
     </div>`;
 }
-
-export const Badge = (count) => html`<b class="badge" aria-label="${count} unread">${count}</b>`;
 
 /** How many messages wait for the player, beside the menu. */
 export const Unread = (req, view) =>

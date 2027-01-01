@@ -137,6 +137,35 @@ inBrowser("the stores show what comes in an hour, and when they are full", async
     await tab.close();
 });
 
+inBrowser("the menu counts the reports that came since the list was seen", async () => {
+    const tab = await signUp("Carina");
+    const badge = "#menu [hx-get$='parts/unseen'] .badge";
+    const none = () => until(async () => (await tab.text(badge)) === null, { what: "no badge" });
+    // The welcome.
+    assert.equal(await tab.text(badge), "1");
+    await go(tab, "Reports", "Welcome");
+    await none();
+    // One comes while the player is elsewhere: research is finished.
+    await world.server.patch("game_planets", tab.planet, {
+        buildings: { research_lab: 3 },
+        resources: { metal: 9000, crystal: 9000, deuterium: 9000 },
+    });
+    await go(tab, "Research", "Energy technology");
+    assert.equal(await tab.text(badge), null);
+    await tab.click("#card-energy_technology button", "Research 1");
+    await shows(tab, badge, "1");
+    if (process.env.GAME_SHOTS) await tab.screenshot(`${process.env.GAME_SHOTS}/badge.png`);
+    await go(tab, "Reports", "Energy technology");
+    await none();
+    // One that comes onto the list in front of the player has been seen, too.
+    await tab.run(`htmx.ajax("POST", "${tab.base}/p/${tab.planet}/research",
+        { values: { tech: "computer_technology" }, swap: "none" })`);
+    await shows(tab, "#main .reports", "Computer technology");
+    await none();
+    assert.equal((await world.server.document("game_inbox", "carina")).unseen, 0);
+    await tab.close();
+});
+
 inBrowser("a fleet is sent with the form, and the page follows it", async () => {
     const tab = await signUp("Rigel");
     await world.server.patch("game_planets", tab.planet, {
@@ -292,6 +321,7 @@ inBrowser("the map: planets to click, a window to act in, ships that fly", async
 
 inBrowser("two commanders chat, and see each other come and go", async () => {
     const [ann, ben] = [await signUp("Ann"), await signUp("Ben")];
+    const unread = "#menu [hx-get$='parts/unread'] .badge";
     await go(ann, "Chat", "Commanders");
     const mark = (id) =>
         ann.run(`return document.querySelector("[sse-swap=status-${id}] i")?.className`);
@@ -311,10 +341,10 @@ inBrowser("two commanders chat, and see each other come and go", async () => {
     await shows(ann, ".chat h2", "Ben");
     await say(ann, "Peace?");
     await shows(ben, "#toasts", "Peace?");
-    await shows(ben, "#menu .badge", "1");
+    await shows(ben, unread, "1");
     await ben.click("#toasts a", "answer");
     await shows(ben, ".log", "Peace?");
-    await until(async () => (await ben.text("#menu .badge")) === null, { what: "no badge" });
+    await until(async () => (await ben.text(unread)) === null, { what: "no badge" });
     assert.equal(await ben.run(`return document.querySelectorAll("#menu").length`), 1);
     await say(ben, "Agreed.");
     await shows(ann, ".log", "Agreed.");

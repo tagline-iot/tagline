@@ -15,6 +15,7 @@ import { MAP_IDS } from "../world/map.js";
 import { planetNow } from "../world/planets.js";
 import { playerNow } from "../world/players.js";
 import { whoIsThere } from "../world/presence.js";
+import { markSeen, unseenOf } from "../world/reports.js";
 import { roundOf } from "../world/rounds.js";
 import {
     ALLIANCES,
@@ -53,8 +54,10 @@ export function loadView(playerId, id) {
         const current = player && planetNow(tx, wanted, universe, now);
         if (current?.planet.ownerId !== playerId) throw new NoSuchPlanet();
         const unread = unreadOf(tx, playerId);
+        const unseen = unseenOf(tx, playerId);
         const round = roundOf(tx);
-        return { id: wanted, now, universe, round, player, planet: current.planet, unread };
+        const { planet } = current;
+        return { id: wanted, now, universe, round, player, planet, unread, unseen };
     });
 }
 
@@ -124,13 +127,15 @@ export const loadFlights = async (view) => ({
     missions: await loadMissions(view.player.id),
 });
 
+/** The latest reports; whoever loads them has seen them. */
 export async function loadReports(playerId) {
+    transaction((tx) => markSeen(tx, playerId));
     const { docs } = await db.query(REPORTS, {
         where: [["playerId", "==", playerId]],
         orderBy: ["at", "desc"],
         limit: 50,
     });
-    return docs;
+    return { reports: docs, unseen: 0 };
 }
 
 export async function openReport(playerId, id) {

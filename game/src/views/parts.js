@@ -114,6 +114,10 @@ export const Live = (path, events, body, { spreadMs = 0 } = {}) => {
     </div>`;
 };
 
+/** How many of something wait for the player. */
+export const Badge = (count, what = "unread") =>
+    html`<b class="badge" aria-label="${count} ${what}">${count > 99 ? "99+" : count}</b>`;
+
 export const Panel = (title, body, extra) =>
     html`<section class="panel">
         <h2>${title}${extra}</h2>

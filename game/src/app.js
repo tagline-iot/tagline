@@ -184,7 +184,7 @@ const CONTENT = {
     },
     chat: { load: loadChat, show: chatViews.Chat },
     reports: {
-        load: async (view) => ({ reports: await loadReports(view.player.id) }),
+        load: (view) => loadReports(view.player.id),
         show: spaceViews.Reports,
     },
     ranking: { load: loadPoints, show: spaceViews.Ranking },
@@ -263,7 +263,7 @@ const PARTS = {
         show: spaceViews.Fleets,
     },
     reports: {
-        load: async (view) => ({ reports: await loadReports(view.player.id) }),
+        load: (view) => loadReports(view.player.id),
         show: spaceViews.Reports,
     },
     ranking: { load: loadPoints, show: spaceViews.RankingPanel },
@@ -278,6 +278,7 @@ const PARTS = {
     commanders: { load: loadCommanders, show: chatViews.Commanders },
     launch: { show: spaceViews.Launch },
     unread: { show: chatViews.Unread },
+    unseen: { show: spaceViews.Unseen },
 };
 
 app.get("/p/:planet/parts/:part", async (req, res) => {

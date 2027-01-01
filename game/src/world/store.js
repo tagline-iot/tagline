@@ -9,6 +9,7 @@
 //   game_battles/<mission id>    the state and rounds of a battle
 //   game_debris/1-42-8           what battles left in orbit
 //   game_reports/<id>            messages to players
+//   game_inbox/<player id>       { unseen }: reports since the player last saw the list
 //   game_presence/<player id>    when a commander came or left last
 //   game_messages/<uuid>         a chat message
 //   game_chats/<player id>       a player's conversations and unread messages
@@ -29,6 +30,7 @@ export const MISSIONS = "game_missions";
 export const BATTLES = "game_battles";
 export const DEBRIS = "game_debris";
 export const REPORTS = "game_reports";
+export const INBOX = "game_inbox";
 export const PRESENCE = "game_presence";
 export const MESSAGES = "game_messages";
 export const CHATS = "game_chats";

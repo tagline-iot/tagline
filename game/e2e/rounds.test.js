@@ -101,7 +101,13 @@ test("the next round is a new world with the old accounts", async () => {
         players.map(({ id }) => id),
         ["pirates"],
     );
-    for (const gone of ["game_missions", "game_reports", "game_alliances", "game_messages"])
+    for (const gone of [
+        "game_missions",
+        "game_reports",
+        "game_inbox",
+        "game_alliances",
+        "game_messages",
+    ])
         assert.deepEqual(await world.server.all(gone), []);
     assert.equal((await world.server.all("game_planets")).length, 3);
 
