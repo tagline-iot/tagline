@@ -417,7 +417,9 @@ function BattleDetails(req, battle, details) {
                     ),
                 )
             }
+            ${battle && Row("Attacker sent", Units(battle.start.attacker))}
             ${Row("Attacker lost", Units(lost.attacker))}
+            ${battle && Row("Defender had", Units(battle.start.defender))}
             ${Row("Defender lost", Units(lost.defender))} ${Row("Repaired", Units(repaired))}
             ${Row("Loot", Price(loot))} ${Row("Debris", Price(debris))}
             ${loyalty && Row("Loyalty", Loyalty(loyalty))}

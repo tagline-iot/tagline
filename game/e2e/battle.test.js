@@ -65,7 +65,9 @@ test("an attack: alarm, rounds pushed live, loot, debris, reports, and the way h
     );
     assert.equal((await playerOf(gus)).experience, spentOnUnits(lost.attacker));
     const [report] = (await reportsOf(gus)).filter(({ data }) => data.kind === "battle");
-    assert.match((await gus.get(`/p/${gus.planet}/reports/${report.id}`)).text, /Attacker lost/);
+    const shown = (await gus.get(`/p/${gus.planet}/reports/${report.id}`)).text;
+    assert.match(shown, /Attacker sent[^]*20 Large cargo[^]*60 Cruiser[^]*Attacker lost/);
+    assert.match(shown, /Defender had[^]*200 Light fighter[^]*50 Rocket launcher[^]*Defender lost/);
     assert.equal((await finn.get(`/p/${finn.planet}/reports/${report.id}`)).status, 404);
     finn.close();
     gus.close();
