@@ -120,7 +120,7 @@ const queued_sql =
     "JOIN device_class_b_state b ON b.tenant_id=q.tenant_id AND b.activation_id=?1 " ++
     "WHERE q.tenant_id=?2 AND q.dev_eui=?3 AND d.enabled=1 AND p.device_class='B' " ++
     "AND b.class_b_bit=1 AND q.status='queued' AND q.fport IS NOT NULL AND " ++
-    "q.ack_required=0 AND (q.activation_id IS NULL OR q.activation_id=?1) " ++
+    "(q.activation_id IS NULL OR q.activation_id=?1) " ++
     "AND (q.expires_at_ms IS NULL OR q.expires_at_ms>?4) AND NOT EXISTS " ++
     "(SELECT 1 FROM downlink_attempts a JOIN downlink_queue i ON i.tenant_id=a.tenant_id " ++
     "AND i.id=a.downlink_id WHERE a.tenant_id=q.tenant_id AND i.dev_eui=q.dev_eui " ++
@@ -158,7 +158,7 @@ fn loadGateways(arena: Allocator, db: *Store.T, tenant: TenantId, activation: Ac
 }
 fn loadPreviousTx(arena: Allocator, db: *Store.T, tenant: TenantId, activation: ActivationId) anyerror!?i64 {
     const args = [_]Db.Data{ dbText(tenant.toString()), dbInt(activation.toInt64()) };
-    var rows = try db.query("SELECT max(a.deadline_monotonic_ms - 5000) FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE a.tenant_id=?1 AND q.activation_id=?2 AND q.fport IS NOT NULL AND a.status IN ('planned','submitted','accepted')", &args);
+    var rows = try db.query("SELECT max(a.deadline_monotonic_ms - 5000) FROM downlink_attempts a JOIN downlink_queue q ON q.tenant_id=a.tenant_id AND q.id=a.downlink_id WHERE a.tenant_id=?1 AND q.activation_id=?2 AND a.status IN ('planned','submitted','accepted')", &args);
     defer rows.deinit();
     if (!(try rows.next())) return error.MissingClassBTransmissionCutoff;
     _ = arena;

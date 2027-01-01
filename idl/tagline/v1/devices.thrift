@@ -382,10 +382,11 @@ struct DeviceSession {
   // Last accepted uplink frame counter FCntUp, 0..4294967295 (uint32 as
   // i64).
   5: required i64 fcnt_up
-  // Network downlink frame counter NFCntDown (FCntDown in LoRaWAN 1.0.x),
-  // 0..4294967295.
+  // Frame counter of the last downlink without application data,
+  // 0..4294967295. LoRaWAN 1.0.x devices have one downlink counter: the
+  // higher of this and a_fcnt_down.
   6: required i64 n_fcnt_down
-  // Application downlink frame counter AFCntDown as stored by the session,
+  // Frame counter of the last downlink with application data,
   // 0..4294967295.
   7: required i64 a_fcnt_down
   // Confirmed-frame counter ConfFCnt as stored by the session, 0..4294967295.

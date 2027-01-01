@@ -32,8 +32,17 @@ pub const Session = struct {
     candidate: domain.Resolution.Candidate,
     version: Revision,
     uplink_counter: domain.FcntUp.State,
+    /// The last counters of frames without and with application data. A
+    /// LoRaWAN 1.0.x device has one counter for both.
     n_fcnt_down: i64,
     a_fcnt_down: i64,
+
+    /// The counter of the next downlink of any kind. A device ignores a
+    /// frame whose counter is not above that of the last one it took.
+    pub fn nextDownlinkCounter(self: Session) error{CounterExhausted}!i64 {
+        const last = @max(self.n_fcnt_down, self.a_fcnt_down);
+        return if (last >= 0xffff_ffff) error.CounterExhausted else last + 1;
+    }
 };
 
 pub const SessionKeys = struct {

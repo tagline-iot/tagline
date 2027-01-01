@@ -83,10 +83,10 @@ const Dispatch = struct {
         const rx1_mono_ms = @divTrunc(self.rx1_mono_ns, std.time.ns_per_ms);
         const mac_fopts = try self.answerFopts(false, 0, "");
         const mac_only: ?Store.DownlinkTx.MacOnly = if (mac_fopts.len == 0) null else .{ .uplink_id = self.uplink_id, .fopts = mac_fopts, .handoff_deadline_ms = @divTrunc(self.rx1_mono_ns -% Domain.Rx1Plan.default_guard_ns, std.time.ns_per_ms) };
-        const claimed = (try Store.DownlinkTx.claimNext(db, self.arena.allocator(), mac_only, rx1_mono_ms, self.candidate.tenant_id, self.candidate.activation_id, self.now_ms)) orelse return false;
+        const claimed = (try Store.DownlinkTx.claimNext(db, self.arena.allocator(), mac_only, .{ .mono_ms = rx1_mono_ms, .max_payload = ClassA.maxPayload(self.radio.data_rate) }, self.candidate.tenant_id, self.candidate.activation_id, self.now_ms)) orelse return false;
         self.claim = claimed;
         errdefer self.releaseClaim(db);
-        const next_counter = std.math.add(i64, if (claimed.fport == null) session.n_fcnt_down else session.a_fcnt_down, 1) catch return error.CounterExhausted;
+        const next_counter = try session.nextDownlinkCounter();
         const fopts = try self.answerFopts(claimed.fport != null, claimed.payload.len, claimed.fopts);
         const encoded = try Shared.frame(db, self.arena.allocator(), session, claimed, self.radio.data_rate, fopts, next_counter);
         self.activation_version = session.version;

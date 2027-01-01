@@ -80,6 +80,8 @@ const decode = (phy) => {
     const options = phy[5] & 15;
     return {
         address,
+        counter,
+        options: phy.subarray(8, 8 + options).toString("hex"),
         ack: (phy[5] & 0x20) !== 0,
         text: crypt(DOWNLINK, address, counter, message.subarray(9 + options)).toString(),
         authentic: mic(DOWNLINK, address, counter, message).equals(phy.subarray(-4)),
@@ -113,6 +115,8 @@ export class Simulator {
     answer = "NONE";
     /** Frames that the gateways were given and no test has taken yet. */
     frames = [];
+    /** Frames a device ignores: their counter is not above the last one. */
+    ignored = [];
     sockets = {};
     /** Gateways whose PULL_DATA the server has acknowledged. */
     reached = new Set();
@@ -155,7 +159,7 @@ export class Simulator {
         Object.entries(devices).forEach(([name, options], index) => {
             const id = index + 1;
             const { class: deviceClass, periodicity = 0 } = typeof options === "string" ? { class: options } : options;
-            const device = { eui: `00000000000000a${id}`, address: 0x26010000 + id, counter: 0, class: deviceClass };
+            const device = { eui: `00000000000000a${id}`, address: 0x26010000 + id, counter: 0, heard: 0, class: deviceClass };
             this.devices[name] = device;
             this.db
                 .prepare("INSERT INTO device_profiles(id,tenant_id,group_id,application_id,name,device_class,published_at,ping_slot_periodicity) VALUES(?1,'sim','group','app',?1,?2,CURRENT_TIMESTAMP,?3)")
@@ -217,22 +221,24 @@ export class Simulator {
         const { txpk } = JSON.parse(packet.subarray(4).toString());
         const frame = decode(Buffer.from(txpk.data, "base64"));
         const device = Object.values(this.devices).find(({ address }) => address === frame.address);
+        if (frame.counter > device.heard) device.heard = frame.counter;
+        else this.ignored.push({ device: device.eui, last: device.heard, counter: frame.counter, text: frame.text });
         // What the server had stored when it sent the frame.
         this.frames.push({ gateway, txpk, ...frame, stored: this.attempt(device)?.status });
         this.send(gateway, TX_ACK, { txpk_ack: { error: this.answer } }, packet.readUInt16BE(1));
     }
 
-    /** The bytes of the next uplink of a device. */
-    uplink(name, { confirmed = false, classB = false } = {}) {
+    /** The bytes of the next uplink of a device. `options` are its MAC commands, in hex. */
+    uplink(name, { confirmed = false, classB = false, options = "" } = {}) {
         const device = this.devices[name];
         const counter = (device.counter += 1);
-        const head = Buffer.alloc(9);
+        const commands = Buffer.from(options, "hex");
+        const head = Buffer.alloc(8);
         head[0] = confirmed ? 0x80 : 0x40;
         head.writeUInt32LE(device.address, 1);
-        head[5] = classB ? 0x10 : 0;
+        head[5] = (classB ? 0x10 : 0) | commands.length;
         head.writeUInt16LE(counter, 6);
-        head[8] = 7;
-        const message = Buffer.concat([head, crypt(UPLINK, device.address, counter, Buffer.from("up"))]);
+        const message = Buffer.concat([head, commands, Buffer.from([7]), crypt(UPLINK, device.address, counter, Buffer.from("up"))]);
         return Buffer.concat([message, mic(UPLINK, device.address, counter, message)]);
     }
 

@@ -49,6 +49,7 @@ test("an unreachable gateway ends the downlink", async () => {
 
 test("the server stops cleanly", async () => {
     expect(lns.frames).toEqual([]);
+    expect(lns.ignored).toEqual([]);
     const stopped = await lns.stop();
     lns = null;
     expect(stopped).toEqual({ code: 0, leaks: [] });

@@ -225,13 +225,13 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
     const ack = try r.claim();
     try check("ACK-only intent", ack.ack_required and ack.fport == null and ack.payload.len == 0);
     try check("ACK takes precedence over older high-priority traffic", ack.id != waiting);
-    const ack_attempt = (try ok("ACK-only commit", r.commit(6, ack, 1))).attempt_id;
+    const ack_attempt = (try ok("ACK-only commit", r.commit(6, ack, 4))).attempt_id;
     try check("late handoff refused", isErr(DownlinkTx.recordHandoff(&db, arena, s.alpha, ack_attempt, now_ms, 100), error.DeadlinePassed));
     try check("planned attempt misses its handoff", try r.expire(now_ms, 100) == 1);
     try expectStatus(arena, &db, "missed planned attempt fails its queue row", "downlink_queue", ack.id, "failed");
     try expectStatus(arena, &db, "missed planned attempt is rejected", "downlink_attempts", ack_attempt, "rejected");
     const session = try s.load(arena, &db);
-    try check("expired handoff leaves both counters consumed", session.a_fcnt_down == 3 and session.n_fcnt_down == 1);
+    try check("an expired handoff uses up its counter", session.a_fcnt_down == 3 and session.n_fcnt_down == 4);
     try check("expiration is idempotent", try r.expire(now_ms, 100) == 0);
     const uncommitted = try r.claim();
     try check("claim application downlink", uncommitted.id == waiting);
@@ -242,8 +242,8 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
     try db.exec("UPDATE gateways SET class_b_downlink = 1 WHERE tenant_id = 'alpha'");
     const Miss = struct { correlation: i64, version: i64, counter: i64, sweep: bool };
     for ([_]Miss{
-        .{ .correlation = 26, .version = 7, .counter = 4, .sweep = false },
-        .{ .correlation = 27, .version = 8, .counter = 5, .sweep = true },
+        .{ .correlation = 26, .version = 7, .counter = 5, .sweep = false },
+        .{ .correlation = 27, .version = 8, .counter = 6, .sweep = true },
     }) |m| {
         const queue_id = try ok("enqueue GPS downlink", DownlinkTx.enqueue(&db, arena, s.alpha, now_ms, request(m.correlation, .high, null, "gps")));
         const gps = domain.ClassB.GpsTime.ofUs(128_001_500).?;
@@ -268,8 +268,8 @@ test "lns_store schema: RX1, GPS and expiry downlinks" {
         "21,'failed',3,NULL;" ++
         "24,'expired',NULL,NULL;" ++
         "25,'failed',NULL,NULL;" ++
-        "26,'failed',4,NULL;" ++
-        "27,'failed',5,NULL;");
+        "26,'failed',5,NULL;" ++
+        "27,'failed',6,NULL;");
 }
 
 test "lns_store: Basic Station outcomes correlate and retain reservation identity" {
@@ -384,6 +384,80 @@ test "lns_store schema: immediate downlinks" {
         "30,'failed',2,NULL;" ++
         "31,'failed',3,NULL;" ++
         "29,'failed',4,NULL;");
+}
+
+test "lns_store schema: RX1 and a ping slot planned after it" {
+    var f: Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    const arena = f.arena();
+    var db = try support.openDb(f.tmp.path);
+    defer db.close();
+    try db.exec(s.fixture);
+    try s.insertSessionKeys(&db);
+    try db.exec("UPDATE gateways SET class_b_downlink = 1 WHERE tenant_id = 'alpha'");
+    const r: Radio = .{ .arena = arena, .db = &db, .plan = .{
+        .gateway = s.gateway,
+        .radio = try domain.Rx1Plan.plan(.data, s.rx),
+        .coding_rate = "4/5",
+        .power_dbm = 14,
+        .handoff_deadline_ms = 1_000,
+        .outcome_deadline_ms = 6_000,
+    } };
+    const radio: DownlinkTx.Radio = .{
+        .gateway = s.gateway,
+        .frequency_hz = 869_525_000,
+        .data_rate = s.rx.data_rate,
+        .coding_rate = "4/5",
+        .power_dbm = 14,
+        .handoff_deadline_ms = 2_000,
+        .outcome_deadline_ms = 7_000, // The slot is at 2000.
+    };
+    const rx1: DownlinkTx.Rx1 = .{ .mono_ms = 1_000, .max_payload = 51 };
+    const Claim = struct {
+        fn next(database: *Db, allocator: Allocator, window: DownlinkTx.Rx1) !?DownlinkTx.Claimed {
+            return ok("claim for RX1", DownlinkTx.claimNext(database, allocator, null, window, s.alpha, s.activation, now_ms));
+        }
+        fn slot(database: *Db, allocator: Allocator, id: i64, settings: DownlinkTx.Radio) !i64 {
+            const session = try s.load(allocator, database);
+            return (try ok("plan a slot", DownlinkTx.commitGps(database, allocator, s.alpha, id, .{ .id = s.activation, .expected_version = session.version }, try session.nextDownlinkCounter(), "slot", domain.ClassB.GpsTime.ofUs(128_001_500).?, settings, now_ms, 20))).attempt_id;
+        }
+    };
+
+    const data = try ok("enqueue", DownlinkTx.enqueue(&db, arena, s.alpha, now_ms, request(71, .normal, null, "data")));
+    const planned = try Claim.slot(&db, arena, data, radio);
+    try check("nothing to answer keeps the slot", try Claim.next(&db, arena, rx1) == null);
+    try expectStatus(arena, &db, "the slot stays planned", "downlink_attempts", planned, "planned");
+
+    var version = (try s.load(arena, &db)).version;
+    _ = try ok("confirmed uplink", UplinkTx.accept(&db, arena, null, s.alpha, .{ .id = s.activation, .expected_version = version }, try s.frame(arena, 0, 101), &.{s.rx}));
+    try check("data too long for RX1 keeps its slot", try Claim.next(&db, arena, .{ .mono_ms = 1_000, .max_payload = 3 }) == null);
+    const taken = (try Claim.next(&db, arena, rx1)) orelse return error.ExpectedAClaim;
+    try check("RX1 takes the data with the ACK", taken.id == data and taken.ack_required and taken.fport == 5);
+    try check("the slot is withdrawn", taken.withdrawn != null and taken.withdrawn.?.downlink_id == data and taken.withdrawn.?.gateway.eql(s.gateway));
+    try check("no attempt and no second ACK are left", (try support.snapshot(arena, &db, "downlink_attempts")).len == 0 and
+        try support.scalar(&db, "SELECT count(*) FROM downlink_queue", &.{}) == 1);
+
+    const session = try s.load(arena, &db);
+    try check("the counter of the slot is not used again", try session.nextDownlinkCounter() == 2);
+    const answer = (try ok("commit RX1", r.commit(session.version.toInt64(), taken, 2))).attempt_id;
+
+    // An immediate frame must not overtake the one in RX1.
+    const next = try ok("enqueue", DownlinkTx.enqueue(&db, arena, s.alpha, now_ms, request(72, .normal, null, "next")));
+    version = (try s.load(arena, &db)).version;
+    const early = DownlinkTx.commitImmediate(&db, arena, s.alpha, next, .{ .id = s.activation, .expected_version = version }, 3, "next", radio, now_ms, 20);
+    try check("an immediate frame waits for RX1", isErr(early, error.InvalidTransition));
+    try r.submit(answer);
+    try check("RX1 accepted", try r.outcome(answer, 60, .accepted));
+
+    // The ACK put on a queued downlink stays behind when that goes in a slot.
+    _ = try ok("confirmed uplink", UplinkTx.accept(&db, arena, null, s.alpha, .{ .id = s.activation, .expected_version = version }, try s.frame(arena, 1, 102), &.{s.rx}));
+    const handed = try Claim.slot(&db, arena, next, radio);
+    try check("the ACK has a row of its own", try support.scalar(&db, "SELECT count(*) FROM downlink_queue WHERE status = 'queued' AND fport IS NULL AND ack_required = 1", &.{}) == 1);
+    try r.submit(handed);
+    try check("a slot the gateway has keeps RX1 silent", try Claim.next(&db, arena, rx1) == null);
+    const later = (try Claim.next(&db, arena, .{ .mono_ms = 2_001, .max_payload = 51 })) orelse return error.ExpectedAClaim;
+    try check("RX1 after the slot answers", later.ack_required and later.fport == null and later.withdrawn == null);
 }
 
 test "lns_store schema: printable downlink correlations" {

@@ -33,7 +33,7 @@ const Dispatch = struct {
         const arena = self.arena.allocator();
         const candidate = self.candidate;
         const session = try Store.loadSession(db, arena, candidate.tenant_id, candidate.activation_id);
-        const counter = std.math.add(i64, session.a_fcnt_down, 1) catch return error.CounterExhausted;
+        const counter = try session.nextDownlinkCounter();
         const encoded = try Shared.frame(db, arena, session, self.claim, ClassC.data_rate, "", counter);
         const committed = try Store.DownlinkTx.commitImmediate(db, arena, candidate.tenant_id, self.claim.id, .{ .id = candidate.activation_id, .expected_version = session.version }, counter, encoded, .{
             .gateway = self.gateway,

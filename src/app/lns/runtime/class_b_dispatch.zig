@@ -50,7 +50,7 @@ pub const Dispatch = struct {
         const session = try Store.loadSession(db, self.arena.allocator(), self.candidate.tenant_id, self.candidate.activation_id);
         const slots = try ClassB.slots(self.arena.allocator(), self.cfg, self.anchor, self.link.nowNs(), work.remaining_ms, session.candidate.dev_addr, work.periodicity);
         if (slots.len == 0) return false;
-        const counter = std.math.add(i64, session.a_fcnt_down, 1) catch return error.CounterExhausted;
+        const counter = try session.nextDownlinkCounter();
         const framed = try Shared.frame(db, self.arena.allocator(), session, work.claim, ClassB.data_rate, "", counter);
         self.work = work;
         self.session = session;

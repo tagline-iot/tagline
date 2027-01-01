@@ -20,6 +20,12 @@ pub fn fits(data_rate: GatewayCore.DataRate, has_port: bool, payload_length: i64
         Eu868.payloadFits(0, .without_repeater, .mac_payload, dr, 7 + fopts_length);
 }
 
+/// The longest application payload that a frame without FOpts can carry.
+pub fn maxPayload(data_rate: GatewayCore.DataRate) i64 {
+    const dr = Eu868.drOfDataRate(data_rate) orelse return 0;
+    return Eu868.maxPayloadSize(0, .without_repeater, .frm_payload, dr) orelse 0;
+}
+
 /// Encodes and authenticates a claimed downlink. The returned bytes belong
 /// to `arena`; secret key copies are wiped before returning.
 pub fn frame(

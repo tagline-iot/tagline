@@ -57,6 +57,7 @@ pub const Claimed = struct {
     payload: []const u8,
     ack_required: bool,
     fopts: []const u8 = "",
+    withdrawn: ?Withdrawn = null,
 };
 
 pub const Plan = struct {
@@ -311,37 +312,97 @@ fn releasePiggyback(db: *Db, arena: Allocator, tenant: TenantId, now_ms: i64) Fa
         "NULL))", &.{ Db.text(try common.tenantText(arena, tenant)), Db.int(now_ms) });
 }
 
-const Obligation = struct { id: i64, dev_eui: []const u8, expiry: i64, uplink_id: i64 };
+const Obligation = struct { id: i64, dev_eui: []const u8, activation: i64, expiry: i64, uplink_id: i64 };
+
+const obligation_columns = "SELECT id, dev_eui, activation_id, ack_expires_at_ms, ack_uplink_id FROM downlink_queue ";
 
 const obligation_reader = struct {
     pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!Obligation {
-        return .{ .id = rows.columnInt(0), .dev_eui = try arena.dupe(u8, rows.columnText(1)), .expiry = rows.columnInt(2), .uplink_id = rows.columnInt(3) };
+        return .{ .id = rows.columnInt(0), .dev_eui = try arena.dupe(u8, rows.columnText(1)), .activation = rows.columnInt(2), .expiry = rows.columnInt(3), .uplink_id = rows.columnInt(4) };
     }
 }{};
 
-/// A future GPS frame already owns the lower application counter. An RX1
-/// that transmits before it can still carry an ACK or MAC answer.
-fn deferApplication(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId, now_ms: i64, rx1_mono_ms: i64) Fault!bool {
+/// Gives the ACK that a queued application downlink would carry a row of its
+/// own. Only RX1 carries ACKs, and this downlink is sent outside it.
+fn separateAck(db: *Db, arena: Allocator, tenant: TenantId, id: i64, now_ms: i64) Fault!void {
+    const s = try scope(arena, tenant, id);
+    for (try common.collect(Obligation, arena, db, obligation_columns ++ "WHERE tenant_id = ? AND id = ? AND ack_required = 1", &s, obligation_reader)) |ack| {
+        try db.run("UPDATE downlink_queue SET ack_required = 0, ack_expires_at_ms = " ++
+            "NULL, ack_uplink_id = NULL WHERE tenant_id = ? AND id = ?", &s);
+        try db.run("INSERT INTO downlink_queue (tenant_id, dev_eui, activation_id, " ++
+            "payload, priority, status, created_at_ms, ack_required, " ++
+            "ack_expires_at_ms, ack_uplink_id) VALUES (?, ?, ?, x'', 'high', " ++
+            "'queued', ?, 1, ?, ?)", &.{ s[0], Db.text(ack.dev_eui), Db.int(ack.activation), Db.int(now_ms), Db.int(ack.expiry), Db.int(ack.uplink_id) });
+    }
+}
+
+/// The receive window that a claim is for.
+pub const Rx1 = struct {
+    /// When it is sent, on the time base of the attempt plan.
+    mono_ms: i64,
+    /// The longest application payload its data rate can carry.
+    max_payload: i64,
+};
+
+/// A ping slot that was planned and will not be used. The caller gives back
+/// its airtime.
+pub const Withdrawn = struct { gateway: Eui64, downlink_id: i64 };
+
+const Slot = struct { attempt_id: i64, downlink_id: i64, gateway: Eui64, planned: bool, length: i64 };
+
+const slot_reader = struct {
+    pub fn read(_: @This(), _: Allocator, rows: *const Db.Rows) Fault!Slot {
+        return .{
+            .attempt_id = rows.columnInt(0),
+            .downlink_id = rows.columnInt(1),
+            .gateway = try common.checked(rows.db, Eui64.ofString(rows.columnText(2))),
+            .planned = rows.columnInt(3) == 1,
+            .length = rows.columnInt(4),
+        };
+    }
+}{};
+
+/// A ping slot after RX1 already has the lower frame counter, so the device
+/// would ignore its frame once it has taken an answer in RX1.
+const SlotAhead = union(enum) {
+    none,
+    /// Nothing may be sent in RX1.
+    keep,
+    /// The downlink is in the queue again, with the ACK that is due.
+    withdrawn: Withdrawn,
+};
+
+fn slotAhead(db: *Db, arena: Allocator, tenant: TenantId, activation: ActivationId, now_ms: i64, rx1: Rx1, has_answers: bool) Fault!SlotAhead {
     const activation_scope = try common.sessionArgs(arena, tenant, activation);
-    const deferred = try common.countRows(db, "SELECT 1 FROM downlink_attempts a JOIN downlink_queue q ON " ++
+    const slots = try common.collect(Slot, arena, db, "SELECT a.id, q.id, a.gateway_eui, a.status = 'planned', length(q.payload) " ++
+        "FROM downlink_attempts a JOIN downlink_queue q ON " ++
         "q.tenant_id = a.tenant_id AND q.id = a.downlink_id WHERE a.tenant_id " ++
         "= ? AND q.activation_id = ? AND a.gps_time_us IS NOT NULL AND " ++
         "a.status IN ('planned','submitted','accepted') AND " ++
-        "a.deadline_monotonic_ms - 5000 >= ? LIMIT 1", &.{ activation_scope[0], activation_scope[1], Db.int(rx1_mono_ms) }) != 0;
-    if (deferred) {
-        const obligations = try common.collect(Obligation, arena, db, "SELECT id, dev_eui, ack_expires_at_ms, ack_uplink_id FROM " ++
-            "downlink_queue WHERE tenant_id = ? AND activation_id = ? AND " ++
-            "status = 'queued' AND fport IS NOT NULL AND ack_required = 1", &activation_scope, obligation_reader);
-        for (obligations) |o| {
-            try db.run("UPDATE downlink_queue SET ack_required = 0, ack_expires_at_ms = " ++
-                "NULL, ack_uplink_id = NULL WHERE tenant_id = ? AND id = ?", &.{ activation_scope[0], Db.int(o.id) });
-            try db.run("INSERT INTO downlink_queue (tenant_id, dev_eui, activation_id, " ++
-                "payload, priority, status, created_at_ms, ack_required, " ++
-                "ack_expires_at_ms, ack_uplink_id) VALUES (?, ?, ?, x'', 'high', " ++
-                "'queued', ?, 1, ?, ?)", &.{ activation_scope[0], Db.text(o.dev_eui), activation_scope[1], Db.int(now_ms), Db.int(o.expiry), Db.int(o.uplink_id) });
-        }
+        "a.deadline_monotonic_ms - 5000 >= ?", &.{ activation_scope[0], activation_scope[1], Db.int(rx1.mono_ms) }, slot_reader);
+    if (slots.len == 0) return .none;
+    // The gateway has the frame, or RX1 cannot take it over.
+    if (slots.len > 1 or !slots[0].planned or slots[0].length > rx1.max_payload) return .keep;
+    const acks = try common.collect(Obligation, arena, db, obligation_columns ++ "WHERE tenant_id = ? AND activation_id = ? AND " ++
+        "status = 'queued' AND ack_required = 1 AND ack_expires_at_ms > ? ORDER BY fport IS NOT NULL, id DESC", &.{ activation_scope[0], activation_scope[1], Db.int(now_ms) }, obligation_reader);
+    if (acks.len == 0 and !has_answers) return .keep;
+
+    const slot = slots[0];
+    const s = try scope(arena, tenant, slot.downlink_id);
+    try db.run("DELETE FROM downlink_attempts WHERE tenant_id = ? AND id = ?", &.{ s[0], Db.int(slot.attempt_id) });
+    try db.run("UPDATE downlink_queue SET status = 'queued', frame_counter = NULL, " ++
+        "claimed_at_ms = NULL WHERE tenant_id = ? AND id = ?", &s);
+    if (acks.len > 0) {
+        // Send the data along with the ACK. If it had to wait for another
+        // slot, a device that sends often would never get it.
+        const ack = acks[0];
+        try db.run("DELETE FROM downlink_queue WHERE tenant_id = ? AND id = ? AND fport IS NULL", &.{ s[0], Db.int(ack.id) });
+        try db.run("UPDATE downlink_queue SET ack_required = 0, ack_expires_at_ms = NULL, " ++
+            "ack_uplink_id = NULL WHERE tenant_id = ? AND id = ?", &.{ s[0], Db.int(ack.id) });
+        try db.run("UPDATE downlink_queue SET ack_required = 1, ack_expires_at_ms = ?, " ++
+            "ack_uplink_id = ? WHERE tenant_id = ? AND id = ?", &.{ Db.int(ack.expiry), Db.int(ack.uplink_id), s[0], s[1] });
     }
-    return deferred;
+    return .{ .withdrawn = .{ .gateway = slot.gateway, .downlink_id = slot.downlink_id } };
 }
 
 const claimed_reader = struct {
@@ -356,24 +417,26 @@ const claimed_reader = struct {
     }
 }{};
 
-fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i64, tenant: TenantId, activation: ActivationId, now_ms: i64) Failure!?Claimed {
+fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1: ?Rx1, tenant: TenantId, activation: ActivationId, now_ms: i64) Failure!?Claimed {
     const session = try common.findSession(db, arena, tenant, activation);
     try releasePiggyback(db, arena, tenant, now_ms);
-    const application_deferred = if (rx1_mono_ms) |rx1| try deferApplication(db, arena, tenant, activation, now_ms, rx1) else false;
+    const withdrawn: ?Withdrawn = if (rx1) |window| switch (try slotAhead(db, arena, tenant, activation, now_ms, window, mac_only != null)) {
+        .none => null,
+        .keep => return null,
+        .withdrawn => |value| value,
+    } else null;
     const tenant_data = Db.text(try common.tenantText(arena, tenant));
     const candidates = try common.collect(Claimed, arena, db, "SELECT id, fport, payload, ack_required, mac_fopts FROM downlink_queue " ++
         "WHERE tenant_id = ? AND dev_eui = ? AND status = 'queued' AND " ++
         "(activation_id IS NULL OR activation_id = ?) AND " ++
         "(expires_at_ms IS NULL OR expires_at_ms > ?) AND " ++
-        "(ack_expires_at_ms IS NULL OR ack_expires_at_ms > ?) AND (? = " ++
-        "0 OR fport IS NULL) ORDER BY ack_required DESC, priority = " ++
+        "(ack_expires_at_ms IS NULL OR ack_expires_at_ms > ?) ORDER BY ack_required DESC, priority = " ++
         "'high' DESC, created_at_ms, id LIMIT 1", &.{
         tenant_data,
         Db.text(try common.euiText(arena, session.candidate.dev_eui)),
         Db.int(activation.toInt64()),
         Db.int(now_ms),
         Db.int(now_ms),
-        Db.int(@intFromBool(application_deferred)),
     }, claimed_reader);
     switch (candidates.len) {
         0 => {
@@ -396,7 +459,8 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
             return Claimed{ .id = id, .fport = null, .payload = "", .ack_required = false, .fopts = m.fopts };
         },
         1 => {
-            const claimed = candidates[0];
+            var claimed = candidates[0];
+            claimed.withdrawn = withdrawn;
             const state = try transition(DownlinkQueue.queued, .claim);
             try db.run("UPDATE downlink_queue SET status = ?, activation_id = ?, " ++
                 "claimed_at_ms = ? WHERE tenant_id = ? AND id = ?", &.{
@@ -411,11 +475,11 @@ fn claimNextBody(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i6
 /// Bind the next eligible row to the active session. An ACK-only row has
 /// no application correlation ID or FPort. When no pending row is eligible,
 /// `mac_only` creates a claimed RX1-only row linked to the accepted
-/// unconfirmed uplink. `rx1_mono_ms` is the transmit instant; it defers
-/// application data when a committed GPS frame for the activation
-/// transmits at or after RX1.
-pub fn claimNext(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1_mono_ms: ?i64, tenant: TenantId, activation: ActivationId, now_ms: i64) Error!?Claimed {
-    return common.transact(?Claimed, db, claimNextBody, .{ db, arena, mac_only, rx1_mono_ms, tenant, activation, now_ms });
+/// unconfirmed uplink. For `rx1`, a ping slot planned after it is withdrawn
+/// when there is something to answer; otherwise, or when the gateway already
+/// has that frame, the result is null.
+pub fn claimNext(db: *Db, arena: Allocator, mac_only: ?MacOnly, rx1: ?Rx1, tenant: TenantId, activation: ActivationId, now_ms: i64) Error!?Claimed {
+    return common.transact(?Claimed, db, claimNextBody, .{ db, arena, mac_only, rx1, tenant, activation, now_ms });
 }
 
 fn releaseClaimBody(db: *Db, arena: Allocator, tenant: TenantId, id: i64) Failure!void {
@@ -454,6 +518,17 @@ const CommitArgs = struct {
     now_mono_ms: i64,
 };
 
+/// Whether a frame planned for RX1 is still to be sent. It has the lower
+/// frame counter, so an immediate frame must not overtake it.
+fn answerAhead(db: *Db, arena: Allocator, c: CommitArgs) Fault!bool {
+    const activation_scope = try common.sessionArgs(arena, c.tenant, c.activation.id);
+    return try common.countRows(db, "SELECT 1 FROM downlink_attempts a JOIN downlink_queue q ON " ++
+        "q.tenant_id = a.tenant_id AND q.id = a.downlink_id WHERE a.tenant_id " ++
+        "= ? AND q.activation_id = ? AND a.rx_window = 1 AND " ++
+        "a.status IN ('planned','submitted','accepted') AND " ++
+        "a.deadline_monotonic_ms > ? LIMIT 1", &.{ activation_scope[0], activation_scope[1], Db.int(c.now_mono_ms +| 5_000) }) != 0;
+}
+
 fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Failure!Committed {
     const row = try stateAndActivation(db, arena, c.tenant, c.id);
     const activation_id = c.activation.id.toInt64();
@@ -461,7 +536,7 @@ fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Failure!Committed {
     var state: ?DownlinkQueue = row.state;
     switch (c.timing) {
         .gps, .immediate => {
-            const ok = if (row.state) |q| q.status == .queued and row.fport != null and row.ack_expiry == null else false;
+            const ok = if (row.state) |q| q.status == .queued and row.fport != null else false;
             if (!ok) return error.InvalidTransition;
             const is_immediate = Db.int(@intFromBool(c.timing == .immediate));
             switch (try common.countRows(db, "SELECT 1 FROM downlink_queue q JOIN " ++
@@ -478,6 +553,8 @@ fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Failure!Committed {
                 1 => {},
                 else => return error.Unavailable,
             }
+            if (c.timing == .immediate and try answerAhead(db, arena, c)) return error.InvalidTransition;
+            try separateAck(db, arena, c.tenant, c.id, c.now_ms);
             state = try transition(row.state.?, .claim);
         },
         .rx1 => {},
@@ -485,7 +562,7 @@ fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Failure!Committed {
     const wrong_binding = if (row.activation) |bound| bound != activation_id else false;
     const unbound_rx1 = c.timing == .rx1 and row.activation == null;
     if (wrong_binding or unbound_rx1) return error.StaleActivation;
-    if (due(c.now_ms, row.expiry) or due(c.now_ms, row.ack_expiry) or c.now_mono_ms >= c.handoff_deadline_ms)
+    if (due(c.now_ms, row.expiry) or (c.timing == .rx1 and due(c.now_ms, row.ack_expiry)) or c.now_mono_ms >= c.handoff_deadline_ms)
         return error.DeadlinePassed;
     const scheduled = try transition(state orelse return error.InvalidTransition, .{ .schedule = c.counter });
     const activation_scope = try common.sessionArgs(arena, c.tenant, c.activation.id);
@@ -495,12 +572,8 @@ fn commitBody(db: *Db, arena: Allocator, c: CommitArgs) Failure!Committed {
         1 => if (sessions[0].version.eql(c.activation.expected_version)) sessions[0] else return error.StaleActivation,
         else => return error.Unavailable,
     };
-    const stored_counter, const column = if (row.fport == null)
-        .{ session.n_fcnt_down, "n_fcnt_down" }
-    else
-        .{ session.a_fcnt_down, "a_fcnt_down" };
-    if (stored_counter == 0xffff_ffff) return error.CounterExhausted;
-    if (c.counter != stored_counter +% 1) return error.StaleActivation;
+    if (c.counter != try session.nextDownlinkCounter()) return error.StaleActivation;
+    const column = if (row.fport == null) "n_fcnt_down" else "a_fcnt_down";
     const version = try common.checked(db, Revision.ofInt64(session.version.toInt64() +% 1));
     const gateway = Db.text(try common.euiText(arena, c.gateway));
     switch (try common.countRows(db, "SELECT 1 FROM gateways WHERE tenant_id = ? AND " ++
@@ -572,8 +645,8 @@ fn commit(db: *Db, arena: Allocator, c: CommitArgs) Error!Committed {
 }
 
 /// Commit the immutable RX1 plan and PHY bytes with the next counter and
-/// activation revision. An application frame increments AFCntDown and an
-/// ACK-only frame increments NFCntDown. Station plans retain the original
+/// activation revision. The counter is that of `Session.nextDownlinkCounter`,
+/// stored for frames with or without application data. Station plans retain the original
 /// radio context and RX1 delay.
 pub fn commitAttempt(db: *Db, arena: Allocator, tenant: TenantId, id: i64, activation: uplink_tx.ActivationRef, counter: i64, phy_payload: []const u8, plan: Plan, now_ms: i64, now_mono_ms: i64) Error!Committed {
     return commit(db, arena, .{
