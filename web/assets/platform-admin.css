@@ -487,6 +487,7 @@
     font-size: 12px;
     font-weight: 600;
 }
+.admin-form textarea,
 .station-control textarea {
     width: 100%;
     resize: vertical;
@@ -598,4 +599,16 @@
     .admin-pill {
         font-size: 10px;
     }
+}
+.schema-form label,
+.schema-form button {
+    grid-column: 1 / -1;
+}
+.schema-descriptor {
+    max-width: 480px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.payload-page .panel {
+    margin-bottom: 16px;
 }

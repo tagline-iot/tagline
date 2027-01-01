@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { Client, createRequestContext, InvalidArgumentError, paginate } from "../src/index.js";
+import {
+    Client,
+    createRequestContext,
+    InvalidArgumentError,
+    metricPoint,
+    paginate,
+    payloadBytes,
+    payloadCodec,
+    payloadValues,
+} from "../src/index.js";
 
 assert.throws(() => createRequestContext("", {}), TypeError);
 assert.throws(() => createRequestContext("secret", { actingTenantId: "BAD" }), TypeError);
@@ -56,3 +65,36 @@ const iterator = tailClient.events.tail({ waitMs: 0 });
 assert.equal((await iterator.next()).value.cursor, "c1");
 assert.equal((await iterator.next()).done, true);
 assert.deepEqual(tailCalls, ["", "c1"]);
+
+const leaves = [
+    { path: "level", integer_value: 215 },
+    { path: "valves[0].open", boolean_value: true },
+    { path: "valves[1].open", boolean_value: false },
+    { path: "tag", bytes_value: [1, 255] },
+];
+const fields = {
+    level: 215,
+    valves: [{ open: true }, { open: false }],
+    tag: new Uint8Array([1, 255]),
+};
+assert.deepEqual(payloadValues(fields), leaves);
+for (const wrong of [{ level: 21.5 }, { level: "215" }, { level: null }, null, "x"])
+    assert.throws(() => payloadValues(wrong), TypeError);
+
+const encoded = [];
+const codec = payloadCodec(
+    new Client({ apiKey: "secret", rpc: { call: async (...call) => encoded.push(call[2].values) } }),
+);
+await codec.encode({ schema_id: "tank", version: 1 }, fields);
+await codec.encode({ schema_id: "tank", version: 1 }, leaves);
+assert.deepEqual(encoded, [leaves, leaves]);
+
+assert.deepEqual([...payloadBytes("\0a%é€")], [0, 97, 37, 195, 169, 226, 130, 172]);
+assert.deepEqual([...payloadBytes("")], []);
+assert.deepEqual([...payloadBytes([0, 215])], [0, 215]);
+// A payload that happens to be valid UTF-8 arrives as a string.
+const point = metricPoint(
+    { event_type: "APPLICATION_UPLINK", uplink: { payload: "\u0001\u0002" } },
+    { level: { offset: 0, width: 2 } },
+);
+assert.equal(point.metrics.level.value, 258);

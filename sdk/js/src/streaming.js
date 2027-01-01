@@ -1,3 +1,5 @@
+import { payloadBytes, valueList } from "./payload.js";
+
 /** Iterate only application uplinks from the tenant's LNS event cursor. */
 export async function* tailUplinks(client, options = {}) {
     if (!client?.events || typeof client.events.tail !== "function")
@@ -24,7 +26,7 @@ export function metricPoint(event, mapping = {}) {
     const decoded = uplink?.payload_decode ?? uplink?.payloadDecode;
     const values = decoded && ["DECODED", 1].includes(decoded.status) ? (decoded.values ?? []) : [];
     const byPath = new Map(values.map((value) => [value.path, value]));
-    const payload = Array.isArray(uplink?.payload) ? uplink.payload : null;
+    const payload = uplink?.payload == null ? null : payloadBytes(uplink.payload);
     const metrics = {};
     for (const [name, configured] of Object.entries(mapping)) {
         const config =
@@ -86,12 +88,15 @@ export async function streamUplinks(
     }
 }
 
-/** Schema-directed helpers for raw uplink decode and typed downlink encoding. */
+/**
+ * Schema-directed helpers for raw uplink decode and typed downlink encoding.
+ * `encode` takes an object of fields, or the API's list of values.
+ */
 export function payloadCodec(client) {
     if (!client?.schemas || typeof client.schemas.call !== "function")
         throw new TypeError("an LNS Client is required");
     return Object.freeze({
         decode: (schema, payload) => client.schemas.call("decodePayload", { schema, payload }),
-        encode: (schema, values) => client.schemas.call("encodePayload", { schema, values }),
+        encode: (schema, values) => client.schemas.call("encodePayload", { schema, values: valueList(values) }),
     });
 }

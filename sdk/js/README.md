@@ -78,7 +78,8 @@ Errors are subclasses of `TaglineError`, such as `NotFoundError`.
 `enums.GatewayTransport.BASIC_STATION` is the number the IDL gives a value.
 
 `tailUplinks`, `metricPoint`, `streamUplinks` and `payloadCodec` turn uplinks
-into chart points and decode payloads.
+into chart points and decode payloads. `payloadBytes` gives the bytes of a
+binary field of a response, such as `application_payload`.
 
 ## The RPC adapter
 
@@ -115,9 +116,10 @@ older reconcilers raise `UnsupportedByReconcilerError`.
 Its LNS methods (`listLnsTenants`, `createGateway`, `createDevice` and others)
 call `LnsAdminService`, which only the Tagline server's adapter provides.
 
-Payload schemas are managed the same way. A schema version never changes and
-cannot be deleted; a binding selects the version for a device profile, direction
-and FPort. Uplinks are linked to the version bound when they arrive.
+Payload schemas are managed the same way. A schema version never changes, and
+`deletePayloadSchema` deletes it only if no binding, uplink or downlink uses it.
+A binding selects the version for a device profile, direction and FPort. Uplinks
+are linked to the version bound when they arrive.
 
 ```js
 import { enums } from "@tagline/js-sdk"; // the admin module has enums of its own
@@ -134,6 +136,20 @@ await admin.putPayloadBinding("tenant-a", {
     expected_revision: bindings.find((binding) => binding.fport === 7)?.revision,
 });
 ```
+
+With a schema bound, `listUplinks` and uplink events have the decoded values in
+`payload_decode`, and a downlink is sent by the names of its fields. Integers
+are raw values: a level of 21.5 m with a scale of 0.1 is 215.
+
+```js
+await admin.enqueueTypedDownlink("tenant-a", {
+    dev_eui: "00112233445566bb", fport: 7, schema: { schema_id: "tank", version: 1 },
+    values: { level: 215 },
+});
+```
+
+`payloadValues` makes the list of values that the LNS API takes from such an
+object, and `payloadCodec(client).encode` accepts both.
 
 A client of the LNS itself has these calls, and `decodePayload` and
 `encodePayload` to try a schema, in `client.schemas`. They need a key with the

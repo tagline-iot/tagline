@@ -9,6 +9,8 @@ export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
 
 "$fn" deploy _default platform-tenants "$here/tenants.js" --request \
 	--description "Platform admin: tenants, gateways and devices"
+"$fn" deploy _default platform-payload-schemas "$here/payload-schemas.js" --request \
+	--description "Platform admin: payload schemas, bindings and decoded uplinks"
 "$fn" deploy _default platform-deployments "$here/deployments.js" --request \
 	--description "Platform admin: deployed functions, jobs and workflows"
 "$fn" deploy _default platform-cron-jobs "$here/cron-jobs.js" --request \
@@ -21,12 +23,13 @@ export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
 cat <<'MSG'
 Platform admin pages deployed:
   /fn/_default/platform-tenants/
+  /fn/_default/platform-payload-schemas/
   /fn/_default/platform-deployments/
   /fn/_default/platform-cron-jobs/
   /fn/_default/platform-migrations/
   /fn/_default/platform-station-certificates/
 
-These pages use the platform's authenticated HTTP trigger. Tenant management
-uses the _default-only tagline:lns-admin Lambda adapter. Deployment, migration
+These pages use the platform's authenticated HTTP trigger. Tenant and
+payload schema management use the _default-only tagline:lns-admin Lambda adapter. Deployment, migration
 and certificate actions use their protected native API routes.
 MSG

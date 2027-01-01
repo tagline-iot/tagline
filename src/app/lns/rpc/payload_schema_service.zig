@@ -10,6 +10,8 @@ const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
+const Codec = @import("payload_codec.zig");
+const Pin = Codec.Pin;
 const Payloads = @import("payloads.zig").Payloads;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
@@ -28,14 +30,12 @@ const Bindings = Store.Management.PayloadBinding;
 /// the canonical form.
 const max_descriptor_bytes = 64 * 1024;
 
-/// A schema version, and the content hash it must have if the caller pinned it.
-const Pin = struct { schema_id: []const u8, version: i64, content_hash: ?[]const u8 = null };
-
-const Method = enum { register, get, list, put_binding, list_bindings, delete_binding, decode, encode };
+const Method = enum { register, get, list, delete, put_binding, list_bindings, delete_binding, decode, encode };
 const rpc_names = .{
     .register = "registerSchema",
     .get = "getSchema",
     .list = "listSchemas",
+    .delete = "deleteSchema",
     .put_binding = "putBinding",
     .list_bindings = "listBindings",
     .delete_binding = "deleteBinding",
@@ -88,6 +88,11 @@ pub const Handler = struct {
         state.begin(.schemas_read, .{ .list = own.page });
     }
 
+    pub fn deleteSchema(self: *Handler, reply: anytype, args: Rpc.deleteSchema_args) void {
+        const state, const own = call_support.accept(CallState, self.service, reply, .delete, args) orelse return;
+        state.begin(.schemas_write, .{ .delete = own });
+    }
+
     pub fn putBinding(self: *Handler, reply: anytype, args: Rpc.putBinding_args) void {
         const state, const own = call_support.accept(CallState, self.service, reply, .put_binding, args) orelse return;
         state.begin(.schemas_write, .{ .put_binding = own.binding });
@@ -119,6 +124,7 @@ const Arguments = union(Method) {
     register: ?[]const u8,
     get: Handler.Rpc.getSchema_args,
     list: ?*const Common.PageRequest,
+    delete: Handler.Rpc.deleteSchema_args,
     put_binding: ?*const Payloads.PayloadBindingWrite,
     list_bindings: Handler.Rpc.listBindings_args,
     delete_binding: Handler.Rpc.deleteBinding_args,
@@ -132,6 +138,7 @@ const Job = union(Method) {
     register: []const u8,
     get: Pin,
     list: Validate.Page,
+    delete: Pin,
     put_binding: struct { key: domain.PayloadBinding, schema: Pin, expected_revision: ?domain.Revision },
     list_bindings: struct { device_profile_id: domain.ResourceId, page: Validate.Page },
     delete_binding: struct { key: domain.PayloadBinding, expected_revision: domain.Revision },
@@ -140,7 +147,7 @@ const Job = union(Method) {
 
     fn mode(self: Job) StoreCall.Mode {
         return switch (self) {
-            .register, .put_binding, .delete_binding => .write,
+            .register, .delete, .put_binding, .delete_binding => .write,
             else => .read,
         };
     }
@@ -179,13 +186,14 @@ const Work = struct {
                 if (text.len > max_descriptor_bytes) return self.invalid("", "limit_exceeded");
                 return .{ .register = text };
             },
-            .get => |args| return .{ .get = try self.version("", args.schema_id orelse return self.invalid("schema_id", "missing"), args.version orelse return self.invalid("version", "missing")) },
+            .get => |args| return .{ .get = try self.version(args.schema_id, args.version) },
             .list => |page| return .{ .list = try self.unwrap(Validate.page(page)) },
+            .delete => |args| return .{ .delete = try self.version(args.schema_id, args.version) },
             .put_binding => |binding| {
                 const value = binding orelse return self.invalid("binding", "missing");
                 return .{ .put_binding = .{
                     .key = try self.bindingKey("binding.key.", value.key),
-                    .schema = try self.pin("binding.schema.", value.schema),
+                    .schema = try self.unwrap(Codec.pin("binding.schema.", value.schema)),
                     .expected_revision = if (value.expected_revision) |n| try self.unwrap(Validate.revision("binding.expected_revision", n)) else null,
                 } };
             },
@@ -198,27 +206,18 @@ const Work = struct {
                 .expected_revision = try self.unwrap(Validate.revision("expected_revision", args.expected_revision orelse return self.invalid("expected_revision", "missing"))),
             } },
             .decode => |args| return .{ .decode = .{
-                .schema = try self.pin("schema.", (args.schema orelse return self.invalid("schema", "missing")).*),
+                .schema = try self.unwrap(Codec.pin("schema.", (args.schema orelse return self.invalid("schema", "missing")).*)),
                 .payload = args.payload orelse return self.invalid("payload", "missing"),
             } },
             .encode => |args| return .{ .encode = .{
-                .schema = try self.pin("schema.", (args.schema orelse return self.invalid("schema", "missing")).*),
-                .values = try self.inputs(args.values orelse return self.invalid("values", "missing")),
+                .schema = try self.unwrap(Codec.pin("schema.", (args.schema orelse return self.invalid("schema", "missing")).*)),
+                .values = try self.unwrap(try Codec.inputs(self.arena, args.values orelse return self.invalid("values", "missing"))),
             } },
         }
     }
 
-    fn version(self: *Work, comptime prefix: []const u8, schema_id: []const u8, number: i32) Error!Pin {
-        if (!domain.PayloadSchemaRef.validId(schema_id)) return self.invalid(prefix ++ "schema_id", "malformed");
-        if (number < 1) return self.invalid(prefix ++ "version", "out_of_range");
-        return .{ .schema_id = schema_id, .version = number };
-    }
-
-    fn pin(self: *Work, comptime prefix: []const u8, ref: Payloads.PayloadSchemaRef) Error!Pin {
-        var out = try self.version(prefix, ref.schema_id, ref.version);
-        if (ref.content_hash) |hash| if (!domain.PayloadSchemaRef.validHash(hash)) return self.invalid(prefix ++ "content_hash", "malformed");
-        out.content_hash = ref.content_hash;
-        return out;
+    fn version(self: *Work, schema_id: ?[]const u8, number: ?i32) Error!Pin {
+        return self.unwrap(Codec.version("", schema_id orelse return self.invalid("schema_id", "missing"), number orelse return self.invalid("version", "missing")));
     }
 
     fn bindingKey(self: *Work, comptime prefix: []const u8, key: Payloads.PayloadBindingKey) Error!domain.PayloadBinding {
@@ -229,17 +228,6 @@ const Work = struct {
             else => return self.invalid(prefix ++ "direction", "unknown_enum_value"),
         };
         return domain.PayloadBinding.make(profile, direction, key.fport) catch self.invalid(prefix ++ "fport", "out_of_range");
-    }
-
-    fn inputs(self: *Work, values: []const Payloads.PayloadValueInput) Error![]const wiretype.Leaf.Input {
-        if (values.len > wiretype.Schema.max_leaves) return self.invalid("values", "out_of_range");
-        const out = try self.arena.alloc(wiretype.Leaf.Input, values.len);
-        for (values, out) |value, *input| {
-            const given = @as(u8, @intFromBool(value.integer_value != null)) + @intFromBool(value.boolean_value != null) + @intFromBool(value.bytes_value != null);
-            if (given != 1) return self.invalid(leafField(value.path), if (given == 0) "missing_value" else "unexpected_value");
-            input.* = .{ .path = value.path, .raw = if (value.integer_value) |n| .{ .int = n } else if (value.boolean_value) |b| .{ .bool = b } else .{ .bytes = value.bytes_value.? } };
-        }
-        return out;
     }
 
     // ------------------------------------------------------ storage
@@ -264,6 +252,16 @@ const Work = struct {
                 for (found.items, schemas) |entry, *out| out.* = try self.toSchema(caller.tenant, entry);
                 return .{ .schemas = .{ .schemas = schemas, .next_cursor = found.next_cursor } };
             },
+            .delete => |wanted| {
+                switch (Schemas.delete(db, self.arena, caller.tenant, caller.audit.?, wanted.schema_id, wanted.version)) {
+                    .ok => return .deleted,
+                    .err => |err| if (err != .resource_in_use) return self.reject(ApiErrors.ofManagement(.{ .resource = "payload_schema", .id = try versionText(self.arena, wanted), .field = "schema_id" }, err)),
+                }
+                const users = Schemas.users(db, self.arena, caller.tenant, wanted.schema_id, wanted.version) catch return self.reject(.{ .unavailable = .storage_unavailable });
+                const refs = try self.arena.alloc(ApiErrors.ResourceRef, users.len);
+                for (users, refs) |user, *ref| ref.* = .{ .resource = user.resource, .id = user.id };
+                return self.reject(.{ .resource_in_use = refs });
+            },
             .put_binding => |put| return .{ .binding = try self.putBinding(db, caller, put.key, put.schema, put.expected_revision) },
             .list_bindings => |args| {
                 try self.requireProfile(db, caller.tenant, args.device_profile_id);
@@ -284,11 +282,11 @@ const Work = struct {
             },
             .decode => |args| {
                 const entry = try self.find(db, caller.tenant, args.schema);
-                return .{ .decoded = try self.decode(entry, args.payload) };
+                return .{ .decoded = try Codec.decode(self.arena, &entry, args.payload) };
             },
             .encode => |args| {
                 const entry = try self.find(db, caller.tenant, args.schema);
-                return .{ .encoded = try self.encode(&entry.schema, args.values) };
+                return .{ .encoded = try self.unwrap(try Codec.encode(self.arena, &entry.schema, args.values)) };
             },
         }
     }
@@ -310,7 +308,7 @@ const Work = struct {
 
     /// The tenant's schema version, which must have the pinned hash if any.
     fn find(self: *Work, db: *Store.T, tenant: domain.TenantId, wanted: Pin) Error!Schemas.Entry {
-        const id = try std.fmt.allocPrint(self.arena, "{s}/{d}", .{ wanted.schema_id, wanted.version });
+        const id = try versionText(self.arena, wanted);
         const entry = switch (Schemas.find(db, self.arena, tenant, wanted.schema_id, wanted.version)) {
             .ok => |entry| entry,
             .err => |err| return self.reject(ofSchemas(id, err)),
@@ -344,53 +342,15 @@ const Work = struct {
         return ApiErrors.ofManagement(.{ .resource = "payload_binding", .id = try Bindings.keyText(self.arena, key), .field = field }, err);
     }
 
-    // ------------------------------------------------------- codecs
-
-    fn decode(self: *Work, entry: Schemas.Entry, payload: []const u8) Error!Payloads.PayloadDecode {
-        const schema = try self.arena.create(Payloads.PayloadSchemaRef);
-        schema.* = try self.toRef(entry.reference);
-        const decoded = switch (try wiretype.Interp.decode(self.arena, &entry.schema, payload)) {
-            .ok => |decoded| decoded,
-            .err => |err| {
-                const failure = try self.arena.create(Payloads.PayloadError);
-                failure.* = .{
-                    .code = err.code(),
-                    .byte_offset = @intCast(err.location.byte_offset),
-                    .bit_offset = if (err.location.bit_offset) |bit| @intCast(bit) else null,
-                    .path = if (err.location.path.len == 0) null else err.location.path,
-                };
-                return .{ .status = .FAILED, .schema = schema, .@"error" = failure };
-            },
-        };
-        const values = try self.arena.alloc(Payloads.DecodedValue, decoded.leaves.len);
-        for (decoded.leaves, values) |leaf, *out| out.* = toValue(leaf);
-        return .{ .status = .DECODED, .schema = schema, .values = values, .consumed_bytes = @intCast(decoded.consumed_bytes) };
-    }
-
-    fn encode(self: *Work, schema: *const wiretype.Schema, values: []const wiretype.Leaf.Input) Error![]const u8 {
-        const value = switch (try wiretype.Leaf.toValue(self.arena, schema, values)) {
-            .ok => |value| value,
-            .err => |err| return self.invalid(leafField(err.path), err.code()),
-        };
-        return switch (try wiretype.Interp.encode(self.arena, schema, value)) {
-            .ok => |payload| payload,
-            .err => |err| self.invalid(leafField(err.path), err.code()),
-        };
-    }
-
     // ---------------------------------------------------- responses
 
     fn timestamp(self: *Work, text: []const u8) error{Rejected}!Common.Timestamp {
         return Timestamp.ofSql(text) orelse self.reject(.internal);
     }
 
-    fn toRef(self: *Work, reference: domain.PayloadSchemaRef) Allocator.Error!Payloads.PayloadSchemaRef {
-        return .{ .schema_id = reference.schema_id, .version = @intCast(reference.version), .content_hash = try self.arena.dupe(u8, &reference.content_hash) };
-    }
-
     fn toSchema(self: *Work, tenant: domain.TenantId, entry: Schemas.Entry) Error!Payloads.PayloadSchema {
         return .{
-            .ref = try self.toRef(entry.reference),
+            .ref = try Codec.toRef(self.arena, entry.reference),
             .tenant_id = try self.arena.dupe(u8, tenant.toString()),
             .format = Schemas.format,
             .descriptor = wiretype.Canonical.toString(&entry.schema),
@@ -406,7 +366,7 @@ const Work = struct {
                 .downlink => .DOWNLINK,
             },
             .fport = @intCast(entry.key.fport),
-            .schema = try self.toRef(entry.reference),
+            .schema = try Codec.toRef(self.arena, entry.reference),
             .revision = entry.revision.toInt64(),
             .created_at = try self.timestamp(entry.created_at),
             .updated_at = try self.timestamp(entry.updated_at),
@@ -418,6 +378,10 @@ const malformed_cursor = ApiError.invalidArg("page.cursor", "malformed");
 
 fn options(page: Validate.Page) Store.Management.ListOptions {
     return .{ .limit = @intCast(page.limit), .cursor = page.cursor };
+}
+
+fn versionText(arena: Allocator, wanted: Pin) Allocator.Error![]const u8 {
+    return std.fmt.allocPrint(arena, "{s}/{d}", .{ wanted.schema_id, wanted.version });
 }
 
 fn ofSchemas(id: []const u8, err: Schemas.SchemaError) ApiError {
@@ -432,33 +396,6 @@ fn ofSchemas(id: []const u8, err: Schemas.SchemaError) ApiError {
         .invalid_input => malformed_cursor,
         .unavailable => .{ .unavailable = .storage_unavailable },
     };
-}
-
-/// The field to blame for a leaf; the root stands for the whole list.
-fn leafField(path: []const u8) []const u8 {
-    return if (path.len == 0) "values" else path;
-}
-
-fn toValue(leaf: wiretype.Leaf) Payloads.DecodedValue {
-    var out: Payloads.DecodedValue = .{ .path = leaf.path, .kind = .INTEGER };
-    switch (leaf.raw) {
-        .int => |n| out.integer_value = n,
-        .bool => |b| {
-            out.kind = .BOOLEAN;
-            out.boolean_value = b;
-        },
-        .bytes => |b| {
-            out.kind = .BYTES;
-            out.bytes_value = b;
-        },
-    }
-    if (leaf.normalization) |n| {
-        out.normalized_decimal = n.decimal;
-        out.normalized_value = n.double;
-        out.unit = n.unit;
-        out.symbol = n.symbol;
-    }
-    return out;
 }
 
 fn CallState(comptime Call: type) type {
@@ -521,7 +458,7 @@ fn CallState(comptime Call: type) type {
                 .list => Support.sendOk(self, .list, value.schemas),
                 .put_binding => Support.sendOk(self, .put_binding, value.binding),
                 .list_bindings => Support.sendOk(self, .list_bindings, value.bindings),
-                .delete_binding => Support.sendOk(self, .delete_binding, {}),
+                inline .delete, .delete_binding => |method| Support.sendOk(self, method, {}),
                 .decode => Support.sendOk(self, .decode, value.decoded),
                 .encode => Support.sendOk(self, .encode, value.encoded),
             }
@@ -633,6 +570,27 @@ test "payload schemas are registered, read and listed" {
     try bench.expectError(missing("payload_schema", "sensor/2"), .{ .get = .{ .schema_id = "sensor", .version = 2 } });
     bench.caller.tenant = store_support.tenant("beta");
     try bench.expectError(missing("payload_schema", "sensor/1"), .{ .get = .{ .schema_id = "sensor", .version = 1 } });
+}
+
+test "a payload schema is deleted once nothing uses it" {
+    var bench: Bench = .{};
+    try bench.init();
+    defer bench.deinit();
+    const version: Handler.Rpc.deleteSchema_args = .{ .schema_id = "sensor", .version = 1 };
+    bench.caller.idempotency_key = "retry-1";
+    _ = try bench.ok(.{ .register = Bench.sensor });
+    _ = try bench.ok(.{ .put_binding = &Bench.put(Bench.ref, null) });
+    try bench.db.exec(
+        \\INSERT INTO downlink_queue (id,tenant_id,dev_eui,correlation_id,fport,payload,priority,status,created_at_ms,schema_id,schema_version)
+        \\  VALUES (5,'alpha','00112233445566bb','typed',7,x'00','normal','sent',1,'sensor',1);
+    );
+    try bench.expectError(.{ .resource_in_use = &.{ .{ .resource = "payload_binding", .id = "profile/uplink/7" }, .{ .resource = "downlink", .id = "5" } } }, .{ .delete = version });
+    try bench.db.exec("DELETE FROM downlink_queue");
+    _ = try bench.ok(.{ .delete_binding = .{ .key = &Bench.key, .expected_revision = 1 } });
+    try testing.expectEqual(.deleted, try bench.ok(.{ .delete = version }));
+    try bench.expectError(missing("payload_schema", "sensor/1"), .{ .delete = version });
+    // The version is free again, also for a retry of its registration.
+    _ = try bench.ok(.{ .register = Bench.sensor });
 }
 
 test "payload bindings are created, replaced, listed and deleted" {

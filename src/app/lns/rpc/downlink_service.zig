@@ -10,7 +10,10 @@ const DbQuery = @import("../../../lib/db/lns_storage/query.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
 const call_support = @import("call_support.zig");
+const Codec = @import("payload_codec.zig");
 const Common = @import("common.zig").Common;
+const payload_refs = @import("../store/payload_refs.zig");
+const Payloads = @import("payloads.zig").Payloads;
 const Request = @import("request.zig");
 const RequestContext = @import("request_context.zig");
 const ServiceEnv = @import("service_env.zig").ServiceEnv;
@@ -22,6 +25,7 @@ const Notifier = @import("notifier.zig").Notifier;
 const Timestamp = @import("timestamp.zig");
 const Result = @import("compat").Result;
 const Thrift = @import("thrift").wire;
+const wiretype = @import("../../../lib/wiretype.zig");
 
 fn mapPriority(value: []const u8) Traffic.DownlinkPriority {
     if (std.mem.eql(u8, value, "normal")) return .NORMAL;
@@ -96,18 +100,36 @@ pub const Input = struct {
     payload: []const u8,
     priority: Store.Management.Downlinks.Priority,
     expires_at_ms: ?i64,
+    /// Set if `payload` is still to be encoded, with the schema bound to the
+    /// port.
+    typed: ?Typed = null,
+    schema: ?domain.PayloadSchemaRef = null,
+
+    const Typed = struct { schema: Codec.Pin, values: []const wiretype.Leaf.Input };
 };
 
-pub fn validateEnqueue(arena: Allocator, value: ?*const Traffic.DownlinkEnqueue) Allocator.Error!Result(Input, ApiError) {
+/// `value` is an optional `DownlinkEnqueue` or `TypedDownlinkEnqueue`.
+fn validateEnqueue(arena: Allocator, value: anytype) Allocator.Error!Result(Input, ApiError) {
     const request = value orelse return .{ .err = ApiError.invalidArg("downlink", "missing") };
+    const is_typed = @TypeOf(request.*) == Traffic.TypedDownlinkEnqueue;
     const dev_eui = domain.Eui64.ofString(request.dev_eui) catch return .{ .err = ApiError.invalidArg("downlink.dev_eui", "malformed") };
     if (request.fport < 1 or request.fport > 223) return .{ .err = ApiError.invalidArg("downlink.fport", "out_of_range") };
     if (request.correlation_id.len == 0) return .{ .err = ApiError.invalidArg("downlink.correlation_id", "empty") };
     if (request.correlation_id.len > 128) return .{ .err = ApiError.invalidArg("downlink.correlation_id", "too_long") };
     for (request.correlation_id) |c| if (c < 0x21 or c > 0x7e) return .{ .err = ApiError.invalidArg("downlink.correlation_id", "malformed") };
     if (request.confirmed) return .{ .err = ApiError.invalidArg("downlink.confirmed", "unsupported_feature") };
-    if (request.payload.len == 0) return .{ .err = ApiError.invalidArg("downlink.payload", "empty") };
-    if (request.payload.len > 222) return .{ .err = ApiError.invalidArg("downlink.payload", "too_long") };
+    const typed: ?Input.Typed = if (is_typed) .{
+        .schema = switch (Codec.pin("downlink.schema.", request.schema)) {
+            .ok => |schema| schema,
+            .err => |err| return .{ .err = err },
+        },
+        .values = switch (try Codec.inputs(arena, request.values)) {
+            .ok => |values| values,
+            .err => |err| return .{ .err = err },
+        },
+    } else null;
+    const payload = if (is_typed) "" else request.payload;
+    if (!is_typed) if (checkSize(payload)) |err| return .{ .err = err };
     const priority: Store.Management.Downlinks.Priority = switch (request.priority) {
         .NORMAL => .normal,
         .HIGH => .high,
@@ -117,10 +139,35 @@ pub fn validateEnqueue(arena: Allocator, value: ?*const Traffic.DownlinkEnqueue)
         .dev_eui = dev_eui,
         .correlation_id = try arena.dupe(u8, request.correlation_id),
         .fport = request.fport,
-        .payload = try arena.dupe(u8, request.payload),
+        .payload = payload,
         .priority = priority,
         .expires_at_ms = request.expires_at,
+        .typed = typed,
     } };
+}
+
+fn checkSize(payload: []const u8) ?ApiError {
+    if (payload.len == 0) return ApiError.invalidArg("downlink.payload", "empty");
+    if (payload.len > 222) return ApiError.invalidArg("downlink.payload", "too_long");
+    return null;
+}
+
+/// Encodes the values of a typed downlink with the schema bound to its port.
+fn encodeTyped(db: *Db, arena: Allocator, tenant: domain.TenantId, input: *Input) anyerror!?ApiError {
+    const typed = input.typed orelse return null;
+    const not_bound = ApiError.invalidArg("downlink.schema", "schema_not_bound");
+    const bound = try Store.Management.PayloadBinding.forDevice(db, arena, tenant, input.dev_eui, .downlink, input.fport) orelse return not_bound;
+    if (!typed.schema.matches(bound)) return not_bound;
+    const entry = switch (Store.Management.PayloadSchema.find(db, arena, tenant, bound.schema_id, bound.version)) {
+        .ok => |entry| entry,
+        .err => return error.StorageFailed,
+    };
+    input.schema = entry.reference;
+    input.payload = switch (try Codec.encode(arena, &entry.schema, typed.values)) {
+        .ok => |payload| payload,
+        .err => |err| return err,
+    };
+    return checkSize(input.payload);
 }
 
 pub const Service = struct {
@@ -159,7 +206,8 @@ pub const Handler = struct {
     }
 
     pub fn enqueueTypedDownlink(self: *Handler, reply: anytype, args: Traffic.DownlinkService.enqueueTypedDownlink_args) void {
-        const state, _ = call_support.accept(CallState, self.service, reply, .enqueue_typed, args) orelse return;
+        const state, const own = call_support.accept(CallState, self.service, reply, .enqueue_typed, args) orelse return;
+        state.typed_input = own.downlink;
         state.begin();
     }
 };
@@ -181,6 +229,8 @@ fn CallState(comptime Call: type) type {
         request_context: ?*const Common.RequestContext = null,
         page: ?*const Common.PageRequest = null,
         enqueue_input: ?*const Traffic.DownlinkEnqueue = null,
+        typed_input: ?*const Traffic.TypedDownlinkEnqueue = null,
+        input: Input = undefined,
         raw_id: ?[]const u8 = null,
         id: ?i64 = null,
         auth_pending: bool = true,
@@ -202,10 +252,10 @@ fn CallState(comptime Call: type) type {
         pub fn run(self: *Self) Allocator.Error!void {
             const authorized = &self.authorized.?;
             switch (self.method) {
-                .enqueue_typed => return self.finishApi(ApiError.invalidArg("downlink", "unsupported_feature")),
-                .enqueue => {
-                    const valid = try validateEnqueue(self.arena(), self.enqueue_input);
+                .enqueue, .enqueue_typed => {
+                    const valid = if (self.method == .enqueue) try validateEnqueue(self.arena(), self.enqueue_input) else try validateEnqueue(self.arena(), self.typed_input);
                     if (valid == .err) return self.finishApi(valid.err);
+                    self.input = valid.ok;
                     self.startStore(.write);
                 },
                 .list => {
@@ -234,31 +284,35 @@ fn CallState(comptime Call: type) type {
         }
         pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             return switch (self.method) {
-                .enqueue => self.writeEnqueue(db),
+                .enqueue, .enqueue_typed => self.writeEnqueue(db),
                 .list => self.readList(db),
                 .get => self.readGet(db),
                 .cancel => self.writeCancel(db),
-                .enqueue_typed => unreachable,
             };
         }
         fn writeEnqueue(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
-            const input = self.enqueue_input.?;
-            const valid = try validateEnqueue(self.arena(), self.enqueue_input);
-            if (valid == .err) return .{ .ok = .{ .err = valid.err } };
-            const value = valid.ok;
+            const value = &self.input;
             const tenant = self.authorized.?.tenant;
             const now = self.service.services.clock.now();
-            const digest = try self.fingerprint(input, value);
+            const digest = try self.fingerprint();
             const context = self.management_context orelse StoreCallModule.managementContext(&self.authorized.?, now, self.service.services.random);
             const idempotency = if (self.request_context) |request| if (request.idempotency_key) |key| Store.Management.Idempotency{ .key = key, .fingerprint = &digest } else null else null;
             if (idempotency) |idem| {
                 const replay = self.lookupReplay(db, idem, context.now_ms) catch return error.OutOfMemory;
                 switch (replay) {
                     .err => |err| return .{ .ok = .{ .err = err } },
-                    .ok => |receipt| if (receipt) |existing| return .{ .ok = .{ .ok = .{ .downlink = try self.queuedDownlink(input, existing) } } },
+                    .ok => |receipt| if (receipt) |existing| {
+                        if (value.typed != null) {
+                            // As encoded then: the binding may have changed.
+                            const stored = try self.readDownlink(db, existing.id);
+                            value.payload = stored.payload;
+                            return .{ .ok = .{ .ok = .{ .downlink = try self.queuedDownlink(existing, stored.payload_schema) } } };
+                        }
+                        return .{ .ok = .{ .ok = .{ .downlink = try self.queuedDownlink(existing, null) } } };
+                    },
                 }
             }
-            if (input.expires_at) |expiry| {
+            if (value.expires_at_ms) |expiry| {
                 if (expiry <= now or expiry -% now > 604_800_000) return .{ .ok = .{ .err = ApiError.invalidArg("downlink.expires_at", "out_of_range") } };
             }
             const device_text = value.dev_eui.toString();
@@ -271,6 +325,7 @@ fn CallState(comptime Call: type) type {
                 const dev_text = value.dev_eui.toString();
                 return .{ .ok = .{ .err = .{ .not_found = .{ .resource = "device_session", .id = try self.arena().dupe(u8, &dev_text) } } } };
             }
+            if (try encodeTyped(db, self.arena(), tenant, value)) |err| return .{ .ok = .{ .err = err } };
             const pending_args = [_]Db.Data{ Db.text(tenant.toString()), Db.text(&device_text), Db.int(now) };
             if (try DbQuery.countRows(db, "SELECT 1 FROM downlink_queue WHERE tenant_id = ? AND dev_eui = ? AND fport IS NOT NULL AND status IN ('queued', 'claimed') AND (expires_at_ms IS NULL OR expires_at_ms > ?) LIMIT 100", &pending_args) >= 100)
                 return .{ .ok = .{ .err = .{ .overloaded = .{ .retry_after_ms = 1000 } } } };
@@ -279,19 +334,24 @@ fn CallState(comptime Call: type) type {
             if (latest_rate.len > 0) if (maxPayload(latest_rate[0])) |max| {
                 if (value.payload.len > max) return .{ .ok = .{ .err = ApiError.invalidArg("downlink.payload", "too_long") } };
             };
-            const enqueued = Store.Management.Downlinks.enqueue(db, self.arena(), tenant, context, idempotency, .{ .correlation_id = value.correlation_id, .dev_eui = value.dev_eui, .fport = value.fport, .payload = value.payload, .priority = value.priority, .expires_at_ms = value.expires_at_ms });
+            const enqueued = Store.Management.Downlinks.enqueue(db, self.arena(), tenant, context, idempotency, .{ .correlation_id = value.correlation_id, .dev_eui = value.dev_eui, .fport = value.fport, .payload = value.payload, .priority = value.priority, .expires_at_ms = value.expires_at_ms, .schema = value.schema });
             const receipt = switch (enqueued) {
                 .ok => |queued| queued,
                 .err => |err| return .{ .ok = .{ .err = mapDownlinkStoreError(self.arena(), err, value.dev_eui) } },
             };
-            const item = try self.queuedDownlink(input, receipt);
-            return .{ .ok = .{ .ok = .{ .downlink = item } } };
+            const schema = if (value.schema) |schema| try Codec.createRef(self.arena(), schema) else null;
+            return .{ .ok = .{ .ok = .{ .downlink = try self.queuedDownlink(receipt, schema) } } };
         }
-        fn fingerprint(self: *Self, input: *const Traffic.DownlinkEnqueue, value: Input) Allocator.Error![32]u8 {
+        fn fingerprint(self: *Self) Allocator.Error![32]u8 {
+            const value = self.input;
+            const dev_eui = value.dev_eui.toString();
             const payload64 = try self.arena().alloc(u8, std.base64.standard.Encoder.calcSize(value.payload.len));
             const encoded = std.base64.standard.Encoder.encode(payload64, value.payload);
             const expires: ?[]const u8 = if (value.expires_at_ms) |ms| try std.fmt.allocPrint(self.arena(), "{d}", .{ms}) else null;
-            const canonical = try std.json.Stringify.valueAlloc(self.arena(), .{ input.dev_eui, input.correlation_id, input.fport, encoded, @tagName(value.priority), expires }, .{});
+            const canonical = if (self.typed_input) |typed|
+                try std.json.Stringify.valueAlloc(self.arena(), .{ "typed", &dev_eui, value.correlation_id, value.fport, typed.schema, typed.values, @tagName(value.priority), expires }, .{})
+            else
+                try std.json.Stringify.valueAlloc(self.arena(), .{ &dev_eui, value.correlation_id, value.fport, encoded, @tagName(value.priority), expires }, .{});
             var digest: [32]u8 = undefined;
             std.crypto.hash.sha2.Sha256.hash(canonical, &digest, .{});
             return digest;
@@ -404,14 +464,16 @@ fn CallState(comptime Call: type) type {
             try db.run("INSERT INTO application_events (tenant_id, sequence, application_id, correlation_id, event_type, payload_json, created_at) SELECT tenant_id, last_sequence, ?, ?, 'application.downlink', ?, strftime('%Y-%m-%d %H:%M:%f', ? / 1000.0, 'unixepoch') FROM application_event_sequences WHERE tenant_id = ?", &.{ Db.text(app), Db.int(correlation_id), Db.text(payload), Db.int(now), Db.text(tenant) });
         }
 
-        fn queuedDownlink(self: *Self, input: *const Traffic.DownlinkEnqueue, receipt: Store.Management.Downlinks.Enqueued) anyerror!Traffic.Downlink {
+        fn queuedDownlink(self: *Self, receipt: Store.Management.Downlinks.Enqueued, schema: ?*const Payloads.PayloadSchemaRef) anyerror!Traffic.Downlink {
+            const input = self.input;
+            const dev_eui = input.dev_eui.toString();
             const id_text = try std.fmt.allocPrint(self.arena(), "{d}", .{receipt.id});
             const activation = try std.fmt.allocPrint(self.arena(), "{d}", .{receipt.activation_id.toInt64()});
-            return .{ .id = id_text, .tenant_id = self.authorized.?.tenant.toString(), .dev_eui = input.dev_eui, .activation_id = activation, .correlation_id = input.correlation_id, .fport = input.fport, .confirmed = false, .payload = input.payload, .priority = input.priority, .status = .QUEUED, .frame_counter = null, .ack_required = false, .expires_at = input.expires_at, .attempts = &.{}, .created_at = receipt.created_at_ms, .updated_at = receipt.created_at_ms, .payload_schema = null };
+            return .{ .id = id_text, .tenant_id = self.authorized.?.tenant.toString(), .dev_eui = try self.arena().dupe(u8, &dev_eui), .activation_id = activation, .correlation_id = input.correlation_id, .fport = @intCast(input.fport), .confirmed = false, .payload = input.payload, .priority = mapPriority(@tagName(input.priority)), .status = .QUEUED, .frame_counter = null, .ack_required = false, .expires_at = input.expires_at_ms, .attempts = &.{}, .created_at = receipt.created_at_ms, .updated_at = receipt.created_at_ms, .payload_schema = schema };
         }
         fn readDownlink(self: *Self, db: *Store.T, id: i64) anyerror!Traffic.Downlink {
             var wire = blk: {
-                var rows = try db.query("SELECT id, dev_eui, activation_id, correlation_id, fport, confirmed, payload, priority, status, frame_counter, ack_required, expires_at_ms, created_at_ms, claimed_at_ms, payload_schema_id, payload_schema_version, payload_schema_hash, (SELECT max(created_at) FROM audit_events WHERE tenant_id = q.tenant_id AND resource_type = 'downlink' AND resource_id = CAST(q.id AS TEXT) AND action = 'cancel') FROM downlink_queue q WHERE tenant_id = ? AND id = ? AND fport IS NOT NULL", &.{ Db.text(self.authorized.?.tenant.toString()), Db.int(id) });
+                var rows = try db.query("SELECT id, dev_eui, activation_id, correlation_id, fport, confirmed, payload, priority, status, frame_counter, ack_required, expires_at_ms, created_at_ms, claimed_at_ms, schema_id, schema_version, (SELECT content_hash FROM payload_schemas s WHERE s.tenant_id = q.tenant_id AND s.schema_id = q.schema_id AND s.version = q.schema_version), (SELECT max(created_at) FROM audit_events WHERE tenant_id = q.tenant_id AND resource_type = 'downlink' AND resource_id = CAST(q.id AS TEXT) AND action = 'cancel') FROM downlink_queue q WHERE tenant_id = ? AND id = ? AND fport IS NOT NULL", &.{ Db.text(self.authorized.?.tenant.toString()), Db.int(id) });
                 defer rows.deinit();
                 if (!try rows.next()) return error.NotFound;
                 var item = Traffic.Downlink{
@@ -433,6 +495,7 @@ fn CallState(comptime Call: type) type {
                     .updated_at = @max(rows.columnInt(12), if (rows.isNull(13)) 0 else rows.columnInt(13)),
                     .payload_schema = null,
                 };
+                if (!rows.isNull(14)) item.payload_schema = try Codec.createRef(self.arena(), try payload_refs.ofRow(self.arena(), &rows, 14));
                 if (!rows.isNull(17)) item.updated_at = @max(item.updated_at, Timestamp.ofSql(rows.columnText(17)) orelse return error.InvalidTimestamp);
                 break :blk item;
             };
@@ -483,12 +546,12 @@ fn CallState(comptime Call: type) type {
         fn notifyChanged(self: *Self, stored: Response) void {
             const tenant = self.authorized.?.tenant;
             switch (self.method) {
-                .enqueue => {
+                .enqueue, .enqueue_typed => {
                     const device = domain.Eui64.ofString(stored.downlink.dev_eui) catch return;
                     self.service.notifier.notify(.{ .downlink_queued = .{ .tenant = tenant, .downlink_id = stored.downlink.id, .device = device } });
                 },
                 .cancel => self.service.notifier.notify(.{ .application_events_committed = .{ .tenant = tenant } }),
-                .list, .get, .enqueue_typed => {},
+                .list, .get => {},
             }
         }
         pub fn storageDone(self: *Self, result: anyerror!Result(StoreResult, ApiError)) void {
@@ -500,9 +563,132 @@ fn CallState(comptime Call: type) type {
         pub fn sendResponse(self: *Self, value: Response) void {
             switch (self.method) {
                 .list => self.sendOk(.list, value.page),
-                inline .enqueue, .get, .cancel => |method| self.sendOk(method, value.downlink),
-                .enqueue_typed => unreachable,
+                inline .enqueue, .enqueue_typed, .get, .cancel => |method| self.sendOk(method, value.downlink),
             }
         }
     };
+}
+
+const testing = std.testing;
+const lifetime = @import("test/lifetime_support.zig");
+const schema_support = @import("../store/test/schema_support.zig");
+const store_support = @import("../store/test/support.zig");
+
+/// The storage half of the calls, over a database with one joined device.
+const Bench = struct {
+    const State = CallState(lifetime.Call);
+    const dev_eui = "00112233445566bb";
+
+    path: store_support.TempPath = .{},
+    db: Store.T = undefined,
+    arena_state: std.heap.ArenaAllocator = .init(testing.allocator),
+    services: ServiceEnv = undefined,
+    service: Service = undefined,
+    cursors: Cursor = undefined,
+
+    fn init(self: *Bench) !void {
+        const arena = self.arena_state.allocator();
+        try self.path.init();
+        self.db = try store_support.openDb(self.path.path);
+        try self.db.exec(schema_support.fixture);
+        try schema_support.insertSessionKeys(&self.db);
+        try Codec.fixture(&self.db, arena, lifetime.tenant);
+        try self.db.exec("INSERT INTO payload_bindings (tenant_id,device_profile_id,direction,fport,schema_id,schema_version) VALUES ('alpha','profile','downlink',7,'tank',1)");
+        self.services.clock = .{ .context = self, .now_ms = now };
+        self.services.random = .{ .context = self, .fill = fill };
+        self.cursors = try .init(&@as([32]u8, @splat('k')));
+        self.service.services = &self.services;
+        self.service.cursors = &self.cursors;
+    }
+
+    fn deinit(self: *Bench) void {
+        self.db.close();
+        self.arena_state.deinit();
+        self.path.deinit();
+    }
+
+    fn now(_: *anyopaque) i64 {
+        return 1000;
+    }
+    fn fill(_: *anyopaque, bytes: []u8) void {
+        @memset(bytes, 7);
+    }
+
+    fn run(self: *Bench, method: Method, typed: ?*const Traffic.TypedDownlinkEnqueue, raw_id: ?[]const u8, idempotency_key: ?[]const u8) !Result(Response, ApiError) {
+        const arena = self.arena_state.allocator();
+        const context = try arena.create(Common.RequestContext);
+        context.* = .{ .api_key = "", .idempotency_key = idempotency_key };
+        const authorized = lifetime.Backend.authorized();
+        var state: State = .{
+            .service = &self.service,
+            .responder = undefined,
+            .method = method,
+            .arena_state = .init(arena),
+            .request_context = context,
+            .authorized = authorized,
+            .management_context = StoreCallModule.managementContext(&authorized, 1000, self.services.random),
+            .typed_input = typed,
+            .raw_id = raw_id,
+            .id = if (raw_id) |id| try std.fmt.parseInt(i64, id, 10) else null,
+        };
+        if (typed != null) switch (try validateEnqueue(arena, typed)) {
+            .ok => |input| state.input = input,
+            .err => |err| return .{ .err = err },
+        };
+        return switch (try state.storageRun(&self.db)) {
+            .ok => |result| result,
+            .err => error.StorageFailed,
+        };
+    }
+
+    fn level(correlation_id: []const u8, fport: i32, value: i64) Traffic.TypedDownlinkEnqueue {
+        return .{ .dev_eui = dev_eui, .correlation_id = correlation_id, .fport = fport, .confirmed = false, .schema = .{ .schema_id = "tank", .version = 1 }, .priority = .NORMAL, .values = switch (value) {
+            0 => &.{},
+            215 => &.{.{ .path = "level", .integer_value = 215 }},
+            else => &.{.{ .path = "level", .integer_value = 1 << 20 }},
+        } };
+    }
+};
+
+test "a typed downlink is encoded with the schema bound to its port" {
+    var bench: Bench = .{};
+    try bench.init();
+    defer bench.deinit();
+    const request = Bench.level("first", 7, 215);
+    const sent = (try bench.run(.enqueue_typed, &request, null, "retry")).ok.downlink;
+    try testing.expectEqualStrings("\x00\xd7", sent.payload);
+    try testing.expectEqualStrings("tank", sent.payload_schema.?.schema_id);
+
+    for ([_]struct { Traffic.TypedDownlinkEnqueue, []const u8, []const u8 }{
+        .{ Bench.level("unbound", 8, 215), "downlink.schema", "schema_not_bound" },
+        .{ Bench.level("missing", 7, 0), "level", "missing_value" },
+        .{ Bench.level("large", 7, 1), "level", "out_of_range" },
+    }) |case| {
+        const err = (try bench.run(.enqueue_typed, &case[0], null, null)).err;
+        try testing.expectEqualDeep(ApiError.invalidArg(case[1], case[2]), err);
+    }
+    var other = request;
+    other.schema.version = 2;
+    try testing.expectEqualDeep(ApiError.invalidArg("downlink.schema", "schema_not_bound"), (try bench.run(.enqueue_typed, &other, null, null)).err);
+
+    // A retry gets the stored downlink, even after the binding is gone.
+    try bench.db.exec("DELETE FROM payload_bindings");
+    try testing.expectEqualDeep(sent, (try bench.run(.enqueue_typed, &request, null, "retry")).ok.downlink);
+    const changed = Bench.level("first", 7, 1);
+    try testing.expectEqualDeep(ApiError{ .conflict = .idempotency_key_reused }, (try bench.run(.enqueue_typed, &changed, null, "retry")).err);
+}
+
+test "downlinks are read, listed and cancelled" {
+    var bench: Bench = .{};
+    try bench.init();
+    defer bench.deinit();
+    const request = Bench.level("first", 7, 215);
+    const sent = (try bench.run(.enqueue_typed, &request, null, null)).ok.downlink;
+    try testing.expectEqualDeep(sent, (try bench.run(.get, null, sent.id, null)).ok.downlink);
+    const page = (try bench.run(.list, null, null, null)).ok.page;
+    try testing.expectEqual(1, page.downlinks.len);
+    try testing.expectEqualDeep(sent, page.downlinks[0]);
+    try testing.expectEqual(.CANCELLED, (try bench.run(.cancel, null, sent.id, null)).ok.downlink.status);
+    try testing.expectEqual(.CANCELLED, (try bench.run(.get, null, sent.id, null)).ok.downlink.status);
+    try testing.expectEqualDeep(ApiError{ .conflict = .not_cancellable }, (try bench.run(.cancel, null, sent.id, null)).err);
 }

@@ -12,6 +12,7 @@ const TrafficRead = @import("traffic_read.zig");
 const Cursor = @import("traffic_cursor.zig").TrafficCursor;
 const ApiError = @import("api_error.zig").ApiError;
 const ApiErrors = @import("api_error.zig");
+const Codec = @import("payload_codec.zig");
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -76,14 +77,37 @@ fn project(db: *Db, arena: Allocator, tenant: []const u8, rows: *const Db.Rows) 
     };
 }
 
+/// Adds the decoded payloads, and returns how many of the uplinks the reply
+/// has room for: at least one.
+fn addDecoded(db: *Db, arena: Allocator, tenant: domain.TenantId, uplinks: []Cursor.Row(Traffic.Uplink)) anyerror!usize {
+    const ids = try arena.alloc(i64, uplinks.len);
+    for (uplinks, ids) |row, *id| id.* = try std.fmt.parseInt(i64, row.id, 10);
+    const refs = switch (Store.Management.PayloadSchema.refsForUplinks(db, arena, tenant, ids)) {
+        .ok => |refs| refs,
+        .err => return error.StorageFailed,
+    };
+    var decoder: Codec.Decoder = .{ .db = db, .arena = arena, .tenant = tenant };
+    for (uplinks, ids, 0..) |*row, id, count| {
+        const payload = row.item.application_payload orelse continue;
+        const reference = for (refs) |ref| {
+            if (ref.uplink_id == id) break ref.reference;
+        } else null;
+        row.item.payload_decode = try decoder.decode(reference, payload) orelse return count;
+    }
+    return uplinks.len;
+}
+
 pub const Read = struct {
-    pub fn one(db: *Db, arena: Allocator, tenant: []const u8, id: i64) anyerror!?Traffic.Uplink {
+    pub fn one(db: *Db, arena: Allocator, tenant_id: domain.TenantId, id: i64) anyerror!?Traffic.Uplink {
+        const tenant = tenant_id.toString();
         var rows = try db.query(select_frames ++ "AND id = ?", &.{ Db.text(tenant), Db.int(id) });
         defer rows.deinit();
         if (!try rows.next()) return null;
-        const result = try project(db, arena, tenant, &rows);
+        const item = try project(db, arena, tenant, &rows);
         if (try rows.next()) return error.Corrupt;
-        return result;
+        var found = [_]Cursor.Row(Traffic.Uplink){.{ .time = "", .id = item.id, .item = item }};
+        _ = try addDecoded(db, arena, tenant_id, &found);
+        return found[0].item;
     }
 
     pub fn page(db: *Db, arena: Allocator, cursors: *const Cursor, tenant_id: domain.TenantId, request: ?*const Common.PageRequest) anyerror!Result(Cursor.Finished(Traffic.Uplink), ApiError) {
@@ -102,7 +126,9 @@ pub const Read = struct {
             }
         }{ .db = db, .tenant = tenant };
         const rows = DbQuery.collect(Cursor.Row(Traffic.Uplink), arena, db, select_frames ++ "AND (? IS NULL OR (received_at, id) < (?, CAST(? AS INTEGER))) ORDER BY received_at DESC, id DESC LIMIT ?", &args, reader) catch return .{ .err = .{ .unavailable = .storage_unavailable } };
-        const finished = try cursors.finish(Traffic.Uplink, arena, stream, tenant, parsed.ok.limit, rows);
+        const uplinks = try arena.dupe(Cursor.Row(Traffic.Uplink), rows);
+        const room = try addDecoded(db, arena, tenant_id, uplinks[0..@min(parsed.ok.limit, uplinks.len)]);
+        const finished = try cursors.finish(Traffic.Uplink, arena, stream, tenant, @min(parsed.ok.limit, room), uplinks);
         return .{ .ok = finished };
     }
 };
@@ -187,7 +213,7 @@ fn CallState(comptime Call: type) type {
         }
         pub fn storageRun(self: *Self, db: *Store.T) anyerror!Result(StoreResult, Store.Management.Error) {
             if (self.method == .get) {
-                const result = Read.one(db, self.arena(), self.authorized.?.tenant.toString(), self.id.?) catch return error.StorageFailed;
+                const result = Read.one(db, self.arena(), self.authorized.?.tenant, self.id.?) catch return error.StorageFailed;
                 return .{ .ok = if (result) |uplink| .{ .ok = .{ .uplink = uplink } } else .{ .err = .{ .not_found = .{ .resource = "uplink", .id = self.raw_id.? } } } };
             }
             const result = Read.page(db, self.arena(), self.service.cursors, self.authorized.?.tenant, self.page) catch return error.StorageFailed;
@@ -209,4 +235,50 @@ fn CallState(comptime Call: type) type {
             }
         }
     };
+}
+
+const testing = std.testing;
+const store_support = @import("../store/test/support.zig");
+const schema_support = @import("../store/test/schema_support.zig");
+
+test "uplinks carry their payload decoded with the schema they arrived under" {
+    var path: store_support.TempPath = .{};
+    try path.init();
+    defer path.deinit();
+    var db = try store_support.openDb(path.path);
+    defer db.close();
+    try db.exec(schema_support.fixture);
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const tenant = store_support.tenant("alpha");
+    try Codec.fixture(&db, arena, tenant);
+    try schema_support.insertSessionKeys(&db);
+    // 1: no port. 2: decoded. 3: too short. 4: no schema.
+    for ([_]struct { port: ?i64, payload: ?[]const u8, schema: bool }{
+        .{ .port = null, .payload = null, .schema = false },
+        .{ .port = 7, .payload = "\x00\xd7", .schema = true },
+        .{ .port = 7, .payload = "x", .schema = true },
+        .{ .port = 7, .payload = "\x00\xd7", .schema = false },
+    }, 1..) |frame, id| {
+        try db.run("INSERT INTO uplink_frames (id,tenant_id,dev_eui,activation_id,correlation_id,dev_addr,fcnt_up,fport,confirmed,phy_payload,application_payload,received_at) " ++
+            "SELECT ?1,tenant_id,dev_eui,activation_id,?1,dev_addr,?1,?2,0,x'00',?3,'2026-01-01 00:00:00.000' FROM device_activations WHERE tenant_id = 'alpha'", &.{ Db.int(@intCast(id)), if (frame.port) |port| Db.int(port) else .null, if (frame.payload) |payload| .{ .blob = payload } else .null });
+        if (frame.schema) try db.run("INSERT INTO uplink_payload_refs (tenant_id,uplink_id,schema_id,schema_version) VALUES ('alpha',?,'tank',1)", &.{Db.int(@intCast(id))});
+    }
+
+    const cursors: Cursor = try .init(&@as([32]u8, @splat('k')));
+    const page = (try Read.page(&db, arena, &cursors, tenant, null)).ok;
+    try testing.expectEqual(4, page.items.len);
+    try testing.expectEqual(.NO_SCHEMA, page.items[0].payload_decode.?.status);
+    const failed = page.items[1].payload_decode.?;
+    try testing.expectEqual(.FAILED, failed.status);
+    try testing.expectEqualStrings("truncated", failed.@"error".?.code);
+    try testing.expectEqual(null, page.items[3].payload_decode);
+
+    const decoded = (try Read.one(&db, arena, tenant, 2)).?.payload_decode.?;
+    try testing.expectEqualDeep(page.items[2].payload_decode.?, decoded);
+    try testing.expectEqual(.DECODED, decoded.status);
+    try testing.expectEqualStrings("tank", decoded.schema.?.schema_id);
+    try testing.expectEqual(215, decoded.values.?[0].integer_value);
+    try testing.expectEqualStrings("21.5", decoded.values.?[0].normalized_decimal.?);
 }

@@ -25,6 +25,7 @@ const sdk_modules = [_]struct { []const u8, []const u8 }{
     .{ "tagline:lns/contract", "contract.js" },
     .{ "tagline:lns/errors", "errors.js" },
     .{ "tagline:lns/pagination", "pagination.js" },
+    .{ "tagline:lns/payload", "payload.js" },
     .{ "tagline:lns/streaming", "streaming.js" },
     // Platform admin SDK; the runtime restricts it to the reserved _default tenant.
     .{ "tagline:lns-admin", "admin.js" },

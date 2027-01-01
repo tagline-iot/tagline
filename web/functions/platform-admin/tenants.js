@@ -1,32 +1,12 @@
 import { Router } from "tagline:http";
 import { html, hx } from "tagline:html";
 import { htmx } from "tagline:htmx";
-import {
-    AdminClient,
-    AdminConflictError,
-    AdminInvalidError,
-    AdminNotFoundError,
-    AdminOverloadedError,
-    AdminResourceInUseError,
-    AdminTransportError,
-    AdminUnavailableError,
-} from "tagline:lns-admin";
-import { randomBytes } from "tagline:crypto";
+import { AdminResourceInUseError } from "tagline:lns-admin";
 import { renderPage } from "./shared/layout.js";
-const app = new Router();
-const admin = new AdminClient();
-app.use(htmx());
+import { admin, allPages, describeError, formValues, operationId } from "./shared/lns.js";
 
-async function allPages(fetchPage, key) {
-    const values = [];
-    let cursor = null;
-    do {
-        const page = await fetchPage({ cursor, limit: 100 });
-        values.push(...(page[key] || []));
-        cursor = page.next_cursor ?? null;
-    } while (cursor);
-    return values;
-}
+const app = new Router();
+app.use(htmx());
 
 async function loadTenantData(tenantId) {
     if (!tenantId) return { tenants: [], gateways: [], devices: [], profiles: [] };
@@ -357,48 +337,6 @@ async function page(req, res, selected = "", message = "", isError = false) {
     });
 }
 
-function formValues(req) {
-    return Object.fromEntries(
-        Object.entries(req.body || {}).map(([key, value]) => [key, String(value ?? "").trim()]),
-    );
-}
-
-function operationId() {
-    return Array.from(randomBytes(16), (value) => value.toString(16).padStart(2, "0")).join("");
-}
-
-const resourceNames = {
-    api_key: "API key",
-    dead_letter: "undelivered message",
-    join_accept_handoff: "join in progress",
-    network_policy: "network",
-};
-
-function resourceName(resource) {
-    return resourceNames[resource] ?? resource.replaceAll("_", " ");
-}
-
-const conflicts = {
-    already_exists: "The ID, name, or EUI is already in use.",
-    idempotency_key_reused: "This request was already sent with different values. Try again.",
-    revision_mismatch: "Someone else changed this in the meantime. Try again.",
-};
-
-function describeError(error) {
-    if (error instanceof AdminConflictError)
-        return conflicts[error.reason] ?? `The change is not possible: ${error.reason}.`;
-    if (error instanceof AdminInvalidError)
-        return `The value of ${error.field.split(".").pop().replaceAll("_", " ")} is not valid (${error.reason.replaceAll("_", " ")}).`;
-    if (error instanceof AdminNotFoundError)
-        return `The ${resourceName(error.resource)} ${error.id} does not exist.`;
-    if (error instanceof AdminResourceInUseError)
-        return `Still in use by: ${error.dependents.map(({ resource, id }) => `${resourceName(resource)} ${id}`).join(", ")}.`;
-    if (error instanceof AdminOverloadedError) return "The LNS is busy. Try again in a moment.";
-    if (error instanceof AdminUnavailableError || error instanceof AdminTransportError)
-        return "The LNS is not available right now. Try again in a moment.";
-    return error.message;
-}
-
 // What removing a tenant deletes first. Anything else that blocks its removal
 // cannot be deleted here.
 const removable = new Set([
@@ -409,6 +347,7 @@ const removable = new Set([
     "device_profile",
     "gateway",
     "network_policy",
+    "payload_schema",
 ]);
 
 function removalBlocked(tenantId, blockers) {
@@ -423,7 +362,7 @@ function removalBlocked(tenantId, blockers) {
     if (accounts.length)
         reasons.push(`it still has a${accounts.includes("user") ? " user" : "n API key"}`);
     if (kinds.some((kind) => !accounts.includes(kind) && kind !== "command_result"))
-        reasons.push("the LNS keeps its device sessions, traffic, or payload schemas");
+        reasons.push("the LNS keeps its device sessions or traffic");
     return new Error(`${unchanged} It cannot be removed here because ${reasons.join(", and ")}.`);
 }
 
@@ -492,7 +431,7 @@ app.post("/tenants/:tenant/delete", async (req, res) => {
             const blockers = error.dependents.filter(({ resource }) => !removable.has(resource));
             if (blockers.length) throw removalBlocked(tenantId, blockers);
         }
-        const [devices, gateways, profiles, groups, applications, areas, policies] =
+        const [devices, gateways, profiles, groups, applications, areas, policies, schemas] =
             await Promise.all([
                 allPages((page) => admin.listDevices(tenantId, page), "devices"),
                 allPages((page) => admin.listGateways(tenantId, page), "gateways"),
@@ -501,10 +440,25 @@ app.post("/tenants/:tenant/delete", async (req, res) => {
                 allPages((page) => admin.listApplications(tenantId, page), "applications"),
                 allPages((page) => admin.listAreas(tenantId, page), "areas"),
                 allPages((page) => admin.listNetworkPolicies(tenantId, page), "network_policies"),
+                allPages((page) => admin.listPayloadSchemas(tenantId, page), "schemas"),
             ]);
         for (const device of devices) await admin.deleteDevice(tenantId, device.dev_eui);
         for (const gateway of gateways) await admin.deleteGateway(tenantId, gateway.gateway_eui);
-        for (const profile of profiles) await admin.deleteDeviceProfile(tenantId, profile.id);
+        for (const profile of profiles) {
+            const bindings = await allPages(
+                (page) => admin.listPayloadBindings(tenantId, profile.id, page),
+                "bindings",
+            );
+            for (const { direction, fport, revision } of bindings)
+                await admin.deletePayloadBinding(
+                    tenantId,
+                    { device_profile_id: profile.id, direction, fport },
+                    revision,
+                );
+            await admin.deleteDeviceProfile(tenantId, profile.id);
+        }
+        for (const { ref } of schemas)
+            await admin.deletePayloadSchema(tenantId, ref.schema_id, ref.version);
         for (const group of groups) await admin.deleteDeviceGroup(tenantId, group.id);
         for (const application of applications)
             await admin.deleteApplication(tenantId, application.id);

@@ -1,5 +1,6 @@
 import { randomBytes } from "./random.js";
 import { rpc as hostRpc } from "./admin-rpc.js";
+import { valueList } from "./payload.js";
 
 /** The enums of the admin API, by name: `enums.Intent`. */
 export { enums } from "./admin-contract.js";
@@ -371,6 +372,13 @@ export class AdminClient {
             page: { cursor, limit },
         });
     }
+    /** Fails with `AdminResourceInUseError` while a binding, uplink or downlink uses it. */
+    deletePayloadSchema(tenantId, schemaId, version) {
+        return this.#invokeLns(tenantId, "PayloadSchemaService", "deleteSchema", {
+            schema_id: schemaId,
+            version,
+        });
+    }
     /** Create a binding, or replace its schema if `binding.expected_revision` is current. */
     putPayloadBinding(tenantId, binding) {
         return this.#invokeLns(tenantId, "PayloadSchemaService", "putBinding", { binding });
@@ -386,6 +394,34 @@ export class AdminClient {
             key,
             expected_revision: expectedRevision,
         });
+    }
+
+    /** The newest uplinks first, each with its decoded payload. */
+    listUplinks(tenantId, { cursor = null, limit = 100 } = {}) {
+        return this.#invokeLns(tenantId, "UplinkService", "listUplinks", {
+            page: { cursor, limit },
+        });
+    }
+    /**
+     * Queue a downlink encoded with the schema bound to its port.
+     * `downlink.values` is an object of fields, or the API's list of values.
+     */
+    enqueueTypedDownlink(tenantId, downlink, operationId) {
+        return this.#invokeLns(
+            tenantId,
+            "DownlinkService",
+            "enqueueTypedDownlink",
+            {
+                downlink: {
+                    correlation_id: operationId ?? makeRequestId(),
+                    confirmed: false,
+                    priority: "NORMAL",
+                    ...downlink,
+                    values: valueList(downlink.values),
+                },
+            },
+            operationId,
+        );
     }
 
     async submitIntent(intent, { retries = 0 } = {}) {

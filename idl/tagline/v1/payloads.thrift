@@ -312,4 +312,24 @@ service PayloadSchemaService {
             4: common.NotFound not_found,
             5: common.Overloaded overloaded,
             6: common.Unavailable unavailable)
+
+  // Deletes a schema version that nothing uses. Requires `schemas:write`.
+  // Argument rules are those of getSchema; a missing or cross-tenant version
+  // raises NotFound "payload_schema". Bindings and retained uplinks and
+  // downlinks that refer to the version raise ResourceInUse: their payloads
+  // could not be decoded without it. The dependents are of type
+  // "payload_binding" (ID "<device profile>/<direction>/<fport>"), "uplink"
+  // and "downlink"; of the last two, one is given. The ID and version may be
+  // registered again afterwards, with any definition. An application event
+  // that refers to a deleted version reports NO_SCHEMA.
+  void deleteSchema(1: common.RequestContext ctx,
+                    2: string schema_id,
+                    3: i32 version)
+    throws (1: common.Unauthenticated unauthenticated,
+            2: common.PermissionDenied denied,
+            3: common.InvalidArgument invalid,
+            4: common.NotFound not_found,
+            5: common.ResourceInUse in_use,
+            6: common.Overloaded overloaded,
+            7: common.Unavailable unavailable)
 }

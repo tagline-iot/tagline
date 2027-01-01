@@ -111,6 +111,7 @@ test("the admin client covers the admin API with the arguments of the IDL", asyn
         issueTenantKey: [{ scopes: [] }],
         createAdminKey: [{ scopes: [] }],
         createDevice: ["acme", device],
+        enqueueTypedDownlink: ["acme", { values: {} }],
     };
     const names = Object.getOwnPropertyNames(AdminClient.prototype).filter(
         (name) => !["constructor", "toString"].includes(name),

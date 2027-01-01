@@ -85,7 +85,8 @@ tagline-web-format:
 tagline-web-format-check:
 	@cd "$(TAGLINE_WEB_DIR)" && bun run format:check
 
-tagline-platform-admin-deploy:
+tagline-platform-admin-deploy: tagline-host-check-deps
+	@cd functions && env ZIG_LOCAL_CACHE_DIR="$(CURDIR)/.zig-local-cache" ZIG_GLOBAL_CACHE_DIR="$(CURDIR)/.zig-global-cache" zig build
 	@cd "$(TAGLINE_DIR)" && \
 		TAGLINE_URL="$(TAGLINE_API_ORIGIN)" \
 		TAGLINE_ADMIN_USER="$(TAGLINE_ADMIN_USER)" \

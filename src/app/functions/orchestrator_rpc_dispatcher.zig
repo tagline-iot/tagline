@@ -65,6 +65,9 @@ pub const Dispatcher = struct {
         if (std.mem.eql(u8, request.method, "PayloadSchemaService.putBinding")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.putBinding, client.RpcResult(lns_rpc.Payloads.PayloadBinding, lns_rpc.Payloads.PayloadSchemaService.putBinding_exception));
         if (std.mem.eql(u8, request.method, "PayloadSchemaService.listBindings")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.listBindings, client.RpcResult(lns_rpc.Payloads.PayloadBindingPage, lns_rpc.Payloads.PayloadSchemaService.listBindings_exception));
         if (std.mem.eql(u8, request.method, "PayloadSchemaService.deleteBinding")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.deleteBinding, client.RpcResult(void, lns_rpc.Payloads.PayloadSchemaService.deleteBinding_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.deleteSchema")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.deleteSchema, client.RpcResult(void, lns_rpc.Payloads.PayloadSchemaService.deleteSchema_exception));
+        if (std.mem.eql(u8, request.method, "UplinkService.listUplinks")) return self.callLns(request, lns_rpc.Traffic.UplinkService.Client.listUplinks, client.RpcResult(lns_rpc.Traffic.UplinkPage, lns_rpc.Traffic.UplinkService.listUplinks_exception));
+        if (std.mem.eql(u8, request.method, "DownlinkService.enqueueTypedDownlink")) return self.callLns(request, lns_rpc.Traffic.DownlinkService.Client.enqueueTypedDownlink, client.RpcResult(lns_rpc.Traffic.Downlink, lns_rpc.Traffic.DownlinkService.enqueueTypedDownlink_exception));
         bridge.Bridge.complete(request, error.UnsupportedAdminLnsMethod);
     }
 

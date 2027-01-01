@@ -10,6 +10,7 @@ const domain = @import("../domain.zig");
 const Store = @import("../store.zig");
 const ApiErrors = @import("api_error.zig");
 const ApiError = ApiErrors.ApiError;
+const Codec = @import("payload_codec.zig");
 const call_support = @import("call_support.zig");
 const Common = @import("common.zig").Common;
 const Request = @import("request.zig");
@@ -275,8 +276,16 @@ fn CallState(comptime Call: type) type {
             }
             const events = try self.arena().alloc(Traffic.Event, rows.len);
             var count: usize = 0;
+            var decoder: Codec.Decoder = .{ .db = db, .arena = self.arena(), .tenant = self.authorized.?.tenant };
             for (rows) |row| if (row.event) |event| {
                 events[count] = event;
+                if (event.uplink) |stored| {
+                    const uplink = try self.arena().create(Traffic.UplinkEventData);
+                    uplink.* = stored.*;
+                    // The rest of the events fit the next poll.
+                    uplink.payload_decode = try decoder.decode(row.schema, stored.payload) orelse break;
+                    events[count].uplink = uplink;
+                }
                 count += 1;
             };
             var next = self.after_cursor;
@@ -371,14 +380,14 @@ fn CallState(comptime Call: type) type {
             }
         }
 
-        const EventRow = struct { high_water: i64, sequence: ?i64, event: ?Traffic.Event };
+        const EventRow = struct { high_water: i64, sequence: ?i64, event: ?Traffic.Event, schema: ?domain.PayloadSchemaRef = null };
         const EventReader = struct {
             self: *Self,
             pub fn read(reader: @This(), allocator: Allocator, rows: *const Db.Rows) DbQuery.Fault!EventRow {
                 const high = rows.columnInt(0);
                 if (rows.isNull(1)) return .{ .high_water = high, .sequence = null, .event = null };
                 const sequence = rows.columnInt(1);
-                return .{ .high_water = high, .sequence = sequence, .event = try reader.self.decodeEvent(allocator, rows, sequence) };
+                return .{ .high_water = high, .sequence = sequence, .event = try reader.self.decodeEvent(allocator, rows, sequence), .schema = try eventSchema(allocator, rows) };
             }
         };
         const AuditReader = struct {
@@ -402,6 +411,14 @@ fn CallState(comptime Call: type) type {
                 return .{ .time = time, .id = id, .item = item };
             }
         };
+
+        /// The schema bound to the port when the uplink arrived.
+        fn eventSchema(allocator: Allocator, rows: *const Db.Rows) DbQuery.Fault!?domain.PayloadSchemaRef {
+            const Stored = struct { payload_schema: ?struct { schema_id: []const u8, version: i64, content_hash: []const u8 } = null };
+            const stored = std.json.parseFromSliceLeaky(Stored, allocator, rows.columnText(4), .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch return DbQuery.storageFail(rows.db, "invalid application event schema");
+            const schema = stored.payload_schema orelse return null;
+            return domain.PayloadSchemaRef.make(schema.schema_id, schema.version, schema.content_hash) catch return DbQuery.storageFail(rows.db, "invalid application event schema");
+        }
 
         fn decodeEvent(self: *Self, allocator: Allocator, rows: *const Db.Rows, sequence: i64) DbQuery.Fault!Traffic.Event {
             const parsed = std.json.parseFromSlice(std.json.Value, allocator, rows.columnText(4), .{}) catch return DbQuery.storageFail(rows.db, "invalid application event JSON");
@@ -443,7 +460,9 @@ fn CallState(comptime Call: type) type {
             const tenant = self.authorized.?.tenant.toString();
             const created_text = rows.columnText(6);
             const cursor = try self.service.cursors.encode(allocator, poll_stream, tenant, try std.fmt.allocPrint(allocator, "{d}", .{sequence}));
-            return .{ .cursor = cursor, .event_id = event_id, .event_type = kind, .version = @intCast(version), .tenant_id = tenant, .application_id = try allocator.dupe(u8, rows.columnText(2)), .dev_eui = dev_eui, .activation_id = activation_id, .dev_addr = dev_addr, .correlation_id = try std.fmt.allocPrint(allocator, "{d}", .{rows.columnInt(5)}), .created_at = Timestamp.ofSql(created_text) orelse return DbQuery.storageFail(rows.db, "invalid application event timestamp"), .uplink = uplink, .downlink = downlink };
+            // Uplinks are stored as version 1. Reading one adds the decoded
+            // payload, which makes it version 2.
+            return .{ .cursor = cursor, .event_id = event_id, .event_type = kind, .version = if (kind == .APPLICATION_UPLINK) 2 else @intCast(version), .tenant_id = tenant, .application_id = try allocator.dupe(u8, rows.columnText(2)), .dev_eui = dev_eui, .activation_id = activation_id, .dev_addr = dev_addr, .correlation_id = try std.fmt.allocPrint(allocator, "{d}", .{rows.columnInt(5)}), .created_at = Timestamp.ofSql(created_text) orelse return DbQuery.storageFail(rows.db, "invalid application event timestamp"), .uplink = uplink, .downlink = downlink };
         }
     };
 }

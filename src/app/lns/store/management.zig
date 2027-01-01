@@ -1500,6 +1500,8 @@ pub const Downlinks = struct {
         payload: []const u8,
         priority: Priority,
         expires_at_ms: ?i64,
+        /// The schema that `payload` was encoded with.
+        schema: ?PayloadSchemaRef = null,
     };
 
     pub const Enqueued = struct {
@@ -1562,6 +1564,8 @@ pub const Downlinks = struct {
             Db.text(request.priority.wire()),
             optional(i64, request.expires_at_ms, int64),
             int64(context.now_ms),
+            if (request.schema) |s| Db.text(s.schema_id) else .null,
+            if (request.schema) |s| Db.int(s.version) else .null,
             try tenantValue(arena, tenant),
             try eui(arena, request.dev_eui),
         };
@@ -1569,8 +1573,8 @@ pub const Downlinks = struct {
             \\
             \\INSERT INTO downlink_queue
             \\  (tenant_id, dev_eui, activation_id, correlation_id, fport, payload,
-            \\   priority, status, expires_at_ms, created_at_ms)
-            \\SELECT s.tenant_id, s.dev_eui, s.activation_id, ?, ?, ?, ?, 'queued', ?, ?
+            \\   priority, status, expires_at_ms, created_at_ms, schema_id, schema_version)
+            \\SELECT s.tenant_id, s.dev_eui, s.activation_id, ?, ?, ?, ?, 'queued', ?, ?, ?, ?
             \\FROM device_sessions AS s JOIN device_activations AS a USING (tenant_id, activation_id)
             \\WHERE s.tenant_id = ? AND s.dev_eui = ? AND s.active = 1 AND a.ended_at IS NULL
             \\RETURNING id, activation_id, created_at_ms
@@ -1729,13 +1733,16 @@ pub const PayloadSchema = struct {
         }
     }{};
 
+    fn registration(arena: Allocator, schema_id: []const u8, version: i64) Allocator.Error!yojson.Value {
+        return .{ .list = try arena.dupe(yojson.Value, &.{ .{ .string = schema_id }, .{ .string = try decimal(arena, version) } }) };
+    }
+
     /// Receipts: the schema ID and version. The row itself never changes.
     const RegisterCodec = struct {
         tenant: TenantId,
 
         pub fn encode(_: RegisterCodec, _: *Db, arena: Allocator, entry: Entry) Fault!yojson.Value {
-            const items = try arena.dupe(yojson.Value, &.{ .{ .string = entry.reference.schema_id }, .{ .string = try decimal(arena, entry.reference.version) } });
-            return .{ .list = items };
+            return registration(arena, entry.reference.schema_id, entry.reference.version);
         }
 
         pub fn decode(self: RegisterCodec, db: *Db, arena: Allocator, json: yojson.Value) Fault!Entry {
@@ -1790,6 +1797,40 @@ pub const PayloadSchema = struct {
         if (bound <= 0) return error.InvalidArgument;
         if (validateContext(context) != null) return .{ .err = .invalid_input };
         return protectSchema(Entry, inTx(db, Result(Entry, SchemaError), registerBody, .{ db, arena, tenant, context, idempotency, bound, schema }));
+    }
+
+    fn deleteBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, schema_id: []const u8, version: i64) Fault!Result(void, Error) {
+        if ((try lookup(db, arena, tenant, schema_id, version)) == null) return .{ .err = .not_found };
+        const scope = try tenantValue(arena, tenant);
+        try db.run("DELETE FROM payload_schemas WHERE tenant_id = ? AND schema_id = ? AND version = ?", &.{ scope, Db.text(schema_id), Db.int(version) });
+        // A receipt of its registration would promise a version that is gone.
+        const receipt = try jsonString(db, arena, try registration(arena, schema_id, version));
+        try db.run("DELETE FROM command_results WHERE tenant_id = ? AND message_type = '" ++ table ++ ".register' AND result_json = ?", &.{ scope, Db.text(receipt) });
+        try audit(db, arena, tenant, context, "delete", table, schema_id, try revision(db, version), &.{});
+        return .{ .ok = {} };
+    }
+
+    /// Delete and audit a version. `resource_in_use` if a binding, or a
+    /// stored uplink or downlink, still refers to it: see `users`.
+    pub fn delete(db: *Db, arena: Allocator, tenant: TenantId, context: Context, schema_id: []const u8, version: i64) Result(void, Error) {
+        if (validateContext(context)) |e| return .{ .err = e };
+        return protectResult(db, void, true, inTx(db, Result(void, Error), deleteBody, .{ db, arena, tenant, context, schema_id, version }));
+    }
+
+    /// What keeps a version from being deleted: its bindings (at most 18),
+    /// one uplink and one downlink.
+    pub fn users(db: *Db, arena: Allocator, tenant: TenantId, schema_id: []const u8, version: i64) Fault![]const Tenants.Dependent {
+        var found: std.ArrayList(Tenants.Dependent) = .empty;
+        const args = [_]Data{ try tenantValue(arena, tenant), Db.text(schema_id), Db.int(version) };
+        const filter = " WHERE tenant_id = ? AND schema_id = ? AND schema_version = ? ";
+        inline for (.{
+            .{ "payload_binding", "SELECT device_profile_id || '/' || direction || '/' || fport FROM payload_bindings" ++ filter ++ "LIMIT 18" },
+            .{ "uplink", "SELECT CAST(uplink_id AS TEXT) FROM uplink_payload_refs" ++ filter ++ "LIMIT 1" },
+            .{ "downlink", "SELECT CAST(id AS TEXT) FROM downlink_queue" ++ filter ++ "LIMIT 1" },
+        }) |kind| {
+            for (try collect([]const u8, arena, db, kind[1], &args, text_reader)) |id| try found.append(arena, .{ .resource = kind[0], .id = id });
+        }
+        return found.items;
     }
 
     pub const Key = struct { schema_id: []const u8, version: i64 };
@@ -1987,6 +2028,22 @@ pub const PayloadBinding = struct {
     }
 
     const KeyedEntry = Keyed(PayloadBindingKey, Entry);
+
+    const reference_reader = struct {
+        pub fn read(_: @This(), arena: Allocator, rows: *const Db.Rows) Fault!PayloadSchemaRef {
+            return payload_refs.ofRow(arena, rows, 0);
+        }
+    }{};
+
+    /// The schema bound for a device's payloads on a port; null for none.
+    pub fn forDevice(db: *Db, arena: Allocator, tenant: TenantId, dev_eui: Eui64, towards: PayloadBindingKey.Direction, fport: i64) Fault!?PayloadSchemaRef {
+        const args = [_]Data{ try tenantValue(arena, tenant), try eui(arena, dev_eui), Db.text(@tagName(towards)), Db.int(fport) };
+        const found = try collect(PayloadSchemaRef, arena, db, "SELECT s.schema_id, s.version, s.content_hash FROM devices d " ++
+            "JOIN payload_bindings b ON b.tenant_id = d.tenant_id AND b.device_profile_id = d.device_profile_id " ++
+            "JOIN payload_schemas s ON s.tenant_id = b.tenant_id AND s.schema_id = b.schema_id AND s.version = b.schema_version " ++
+            "WHERE d.tenant_id = ? AND d.dev_eui = ? AND b.direction = ? AND b.fport = ?", &args, reference_reader);
+        return if (found.len == 0) null else found[0];
+    }
 
     const ListReader = struct {
         device_profile_id: ResourceId,

@@ -36,6 +36,9 @@ test {
     _ = @import("app/lns/rpc/runtime_dependencies.zig");
     _ = @import("app/lns/rpc/device_service.zig");
     _ = @import("app/lns/rpc/event_service.zig");
+    _ = @import("app/lns/rpc/downlink_service.zig");
+    _ = @import("app/lns/rpc/payload_codec.zig");
+    _ = @import("app/lns/rpc/uplink_service.zig");
     _ = @import("app/lns/rpc/gateway_service.zig");
     _ = @import("app/lns/rpc/payload_schema_service.zig");
     _ = @import("app/lns/rpc/user_service.zig");
