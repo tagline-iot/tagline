@@ -43,7 +43,8 @@ pub const Frame = struct {
         return self.raw;
     }
 
-    pub fn fingerprint(self: Frame) []const u8 {
+    /// Borrowed from the frame.
+    pub fn fingerprint(self: *const Frame) []const u8 {
         return &self.sha256;
     }
 
@@ -74,7 +75,7 @@ pub const Frame = struct {
         };
     }
 
-    pub fn decide(self: Frame, state: FcntUp.State) FcntUp.Decision {
+    pub fn decide(self: *const Frame, state: FcntUp.State) FcntUp.Decision {
         return FcntUp.decide(state, self.data.fhdr.fcnt16, self.fingerprint());
     }
 
@@ -129,3 +130,12 @@ pub const Frame = struct {
         return .{ .ok = .{ .fopts = fopts, .port0 = null, .application_payload = .{ .port = port.?, .bytes = plaintext } } };
     }
 };
+
+test "the fingerprint of a frame is the digest of its bytes" {
+    const raw = "\x80\x01\x00\x01\x26\x00\x01\x00\x01\x02\x03\x04";
+    const frame = try Frame.decode(raw);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
+    try std.testing.expectEqual(@intFromPtr(&frame.sha256), @intFromPtr(frame.fingerprint().ptr));
+    try std.testing.expectEqualSlices(u8, &digest, frame.fingerprint());
+}
