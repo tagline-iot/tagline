@@ -116,6 +116,24 @@ var game = window.game ?? {
         }
     },
 
+    // A live part hears nothing between its question and the moment the answer
+    // stands in its place: an event then reaches the old element alone, and
+    // the answer may be older than the event. What replaces it asks again.
+    asks({ detail: { elt } }) {
+        if (!elt.classList.contains("live")) return;
+        elt.hears ??= ({ target }) => {
+            if (target === elt) elt.missed = true;
+        };
+        elt.addEventListener("htmx:sseMessage", elt.hears);
+        elt.missed = false;
+    },
+    settled({ target, detail: { requestConfig } }) {
+        const old = requestConfig?.elt;
+        if (!old?.missed || old.isConnected || !target.classList.contains("live")) return;
+        old.missed = false;
+        target.dispatchEvent(new CustomEvent("late", { bubbles: true }));
+    },
+
     // EventSource reconnects by itself after a dropped connection. If it
     // still has none after a while, the token is no longer valid: a new page
     // brings a new one.
@@ -147,6 +165,8 @@ document.addEventListener("DOMContentLoaded", () => {
     game.showMap();
     setInterval(game.tick, 500);
 });
+document.addEventListener("htmx:beforeRequest", game.asks);
+document.addEventListener("htmx:afterSettle", game.settled);
 document.addEventListener("htmx:sseOpen", () => clearTimeout(game.reload));
 document.addEventListener("htmx:sseBeforeMessage", game.seen);
 // The window over the page: open while there is something in it.

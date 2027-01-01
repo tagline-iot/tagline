@@ -163,6 +163,21 @@ inBrowser("the menu counts the reports that came since the list was seen", async
     await shows(tab, "#main .reports", "Computer technology");
     await none();
     assert.equal((await world.server.document("game_inbox", "carina")).unseen, 0);
+    // "seen" often comes while the badge loads; it must not be lost (game.js, asks).
+    for (let n = 1; n <= 8; n += 1) {
+        await world.server.patch("game_inbox", "carina", { unseen: 1 });
+        await world.server.admin("PUT", `/api/data/game/game_reports/quick-${n}`, {
+            playerId: "carina",
+            kind: "landed",
+            title: `Quick report ${n}`,
+            at: Date.now(),
+            read: false,
+            details: {},
+        });
+        await shows(tab, "#main .reports", `Quick report ${n}`);
+        await Bun.sleep(600);
+        assert.equal(await tab.text(badge), null, `after report ${n}`);
+    }
     await tab.close();
 });
 
