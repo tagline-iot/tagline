@@ -347,6 +347,47 @@ export class AdminClient {
         );
     }
 
+    /** `descriptor` is a wiretype/1 document: an object, or its JSON text. */
+    registerPayloadSchema(tenantId, descriptor, operationId) {
+        return this.#invokeLns(
+            tenantId,
+            "PayloadSchemaService",
+            "registerSchema",
+            {
+                descriptor:
+                    typeof descriptor === "string" ? descriptor : JSON.stringify(descriptor),
+            },
+            operationId,
+        );
+    }
+    getPayloadSchema(tenantId, schemaId, version) {
+        return this.#invokeLns(tenantId, "PayloadSchemaService", "getSchema", {
+            schema_id: schemaId,
+            version,
+        });
+    }
+    listPayloadSchemas(tenantId, { cursor = null, limit = 100 } = {}) {
+        return this.#invokeLns(tenantId, "PayloadSchemaService", "listSchemas", {
+            page: { cursor, limit },
+        });
+    }
+    /** Create a binding, or replace its schema if `binding.expected_revision` is current. */
+    putPayloadBinding(tenantId, binding) {
+        return this.#invokeLns(tenantId, "PayloadSchemaService", "putBinding", { binding });
+    }
+    listPayloadBindings(tenantId, profileId, { cursor = null, limit = 100 } = {}) {
+        return this.#invokeLns(tenantId, "PayloadSchemaService", "listBindings", {
+            device_profile_id: profileId,
+            page: { cursor, limit },
+        });
+    }
+    deletePayloadBinding(tenantId, key, expectedRevision) {
+        return this.#invokeLns(tenantId, "PayloadSchemaService", "deleteBinding", {
+            key,
+            expected_revision: expectedRevision,
+        });
+    }
+
     async submitIntent(intent, { retries = 0 } = {}) {
         if (!Number.isInteger(retries) || retries < 0)
             throw new TypeError("retries must be a non-negative integer");

@@ -124,6 +124,8 @@ test "lns_rpc mapping: wire exceptions" {
         .{ "invalid key", .{ .unauthenticated = .invalid_key }, "Unauthenticated invalid" },
         .{ "scope", .{ .permission_denied = .devices_write }, "PermissionDenied devices:write" },
         .{ "operator", .{ .permission_denied = .operator }, "PermissionDenied operator" },
+        .{ "existing binding", .{ .conflict = .{ .already_exists = revision(3) } }, "Conflict already_exists 3" },
+        .{ "registered schema", .{ .conflict = .immutable_version }, "Conflict immutable_version -" },
         .{ "invalid", ApiError.ApiError.invalidArg("page.limit", "out_of_range"), "InvalidArgument page.limit out_of_range" },
         .{ "dependents sorted, unique, at most 20", .{ .resource_in_use = refs.items }, first_twenty.items },
         .{ "retry clamp high", .{ .overloaded = .{ .retry_after_ms = 90_000 } }, "Overloaded 60000" },

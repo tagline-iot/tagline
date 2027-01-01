@@ -249,6 +249,7 @@ const stored_receipt_reader = struct {
 /// `create_args` when the key is new.
 fn idempotent(
     comptime T: type,
+    comptime E: type,
     db: *Db,
     arena: Allocator,
     tenant: TenantId,
@@ -258,7 +259,7 @@ fn idempotent(
     codec: anytype,
     comptime create: anytype,
     create_args: anytype,
-) Fault!Result(T, Error) {
+) Fault!Result(T, E) {
     const idem = idempotency orelse return @call(.auto, create, create_args);
     if (!printable(idem.key) or idem.fingerprint.len != 32) return .{ .err = .invalid_input };
     const lookup_args = [_]Data{
@@ -627,7 +628,7 @@ fn Repo(comptime Key: type, comptime Row: type, comptime spec: Spec) type {
         }
 
         fn createBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, id: Id, rev: Revision, publish: bool, fields: []const Field) Fault!Result(C, Error) {
-            return idempotent(C, db, arena, tenant, context, spec.name ++ ".create", idempotency, CreatedCodec{}, insertAndCapture, .{ db, arena, tenant, context, id, rev, publish, fields });
+            return idempotent(C, Error, db, arena, tenant, context, spec.name ++ ".create", idempotency, CreatedCodec{}, insertAndCapture, .{ db, arena, tenant, context, id, rev, publish, fields });
         }
 
         pub fn create(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, id: Id, rev: Revision, publish: bool, fields: []const Field) Result(C, Error) {
@@ -927,7 +928,7 @@ pub const Tenants = struct {
     }
 
     fn bootstrapBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, value: Bootstrap, d: Derived) Fault!Result(Bootstrapped, Error) {
-        return idempotent(Bootstrapped, db, arena, tenant, context, "tenants.bootstrap", idempotency, BootstrapCodec{ .tenant = tenant, .derived = d }, bootstrapInsert, .{ db, arena, tenant, context, value, d });
+        return idempotent(Bootstrapped, Error, db, arena, tenant, context, "tenants.bootstrap", idempotency, BootstrapCodec{ .tenant = tenant, .derived = d }, bootstrapInsert, .{ db, arena, tenant, context, value, d });
     }
 
     /// Provision the EU868 defaults, published Class A OTAA profile and
@@ -1586,7 +1587,7 @@ pub const Downlinks = struct {
     }
 
     fn enqueueBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, request: Request) Fault!Result(Enqueued, Error) {
-        return idempotent(Enqueued, db, arena, tenant, context, "downlinks.enqueue", idempotency, Codec{}, insertQueued, .{ db, arena, tenant, context, request });
+        return idempotent(Enqueued, Error, db, arena, tenant, context, "downlinks.enqueue", idempotency, Codec{}, insertQueued, .{ db, arena, tenant, context, request });
     }
 
     /// Enqueue against the current active session. `not_found` means no
@@ -1611,6 +1612,7 @@ pub const PayloadSchema = struct {
     pub const SchemaError = union(enum) {
         not_found,
         conflict: Conflict,
+        idempotency_key_reused,
         quota_exceeded,
         invalid_input,
         unavailable,
@@ -1623,7 +1625,7 @@ pub const PayloadSchema = struct {
         created_by_key_id: ResourceId,
     };
 
-    const format = "wiretype/1";
+    pub const format = "wiretype/1";
     const table = "payload_schemas";
 
     const entry_reader = struct {
@@ -1727,7 +1729,27 @@ pub const PayloadSchema = struct {
         }
     }{};
 
-    fn registerBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, max_versions: i64, schema: *const wiretype.Schema) Fault!Result(Entry, SchemaError) {
+    /// Receipts: the schema ID and version. The row itself never changes.
+    const RegisterCodec = struct {
+        tenant: TenantId,
+
+        pub fn encode(_: RegisterCodec, _: *Db, arena: Allocator, entry: Entry) Fault!yojson.Value {
+            const items = try arena.dupe(yojson.Value, &.{ .{ .string = entry.reference.schema_id }, .{ .string = try decimal(arena, entry.reference.version) } });
+            return .{ .list = items };
+        }
+
+        pub fn decode(self: RegisterCodec, db: *Db, arena: Allocator, json: yojson.Value) Fault!Entry {
+            if (json != .list or json.list.len != 2 or json.list[0] != .string or json.list[1] != .string) return invalidReceipt(db);
+            const version = int64OfString(json.list[1].string) orelse return invalidReceipt(db);
+            return (try lookup(db, arena, self.tenant, json.list[0].string, version)) orelse invalidReceipt(db);
+        }
+    };
+
+    fn registerBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, max_versions: i64, schema: *const wiretype.Schema) Fault!Result(Entry, SchemaError) {
+        return idempotent(Entry, SchemaError, db, arena, tenant, context, table ++ ".register", idempotency, RegisterCodec{ .tenant = tenant }, insertVersion, .{ db, arena, tenant, context, max_versions, schema });
+    }
+
+    fn insertVersion(db: *Db, arena: Allocator, tenant: TenantId, context: Context, max_versions: i64, schema: *const wiretype.Schema) Fault!Result(Entry, SchemaError) {
         const reference = PayloadSchemaRef.ofSchema(schema);
         if (try lookup(db, arena, tenant, reference.schema_id, reference.version)) |entry| {
             if (std.mem.eql(u8, &entry.reference.content_hash, &reference.content_hash)) return .{ .ok = entry };
@@ -1758,15 +1780,16 @@ pub const PayloadSchema = struct {
     }
 
     /// Register and audit a new immutable version in one writer
-    /// transaction. A matching content hash returns the existing entry. A
+    /// transaction. A matching content hash returns the existing entry, and so
+    /// does a replay with the same idempotency key. A
     /// different hash for the same ID and version returns
     /// `conflict.immutable_version`. `max_versions` (default 1000) bounds the
     /// tenant's versions; a nonpositive bound is `error.InvalidArgument`.
-    pub fn register(db: *Db, arena: Allocator, tenant: TenantId, context: Context, max_versions: ?i64, schema: *const wiretype.Schema) error{InvalidArgument}!Result(Entry, SchemaError) {
+    pub fn register(db: *Db, arena: Allocator, tenant: TenantId, context: Context, idempotency: ?Idempotency, max_versions: ?i64, schema: *const wiretype.Schema) error{InvalidArgument}!Result(Entry, SchemaError) {
         const bound = max_versions orelse 1000;
         if (bound <= 0) return error.InvalidArgument;
         if (validateContext(context) != null) return .{ .err = .invalid_input };
-        return protectSchema(Entry, inTx(db, Result(Entry, SchemaError), registerBody, .{ db, arena, tenant, context, bound, schema }));
+        return protectSchema(Entry, inTx(db, Result(Entry, SchemaError), registerBody, .{ db, arena, tenant, context, idempotency, bound, schema }));
     }
 
     pub const Key = struct { schema_id: []const u8, version: i64 };
@@ -1824,10 +1847,25 @@ pub const PayloadSchema = struct {
         try args.append(arena, Db.int(limit + 1));
         const sql = try std.mem.concat(arena, u8, &.{ select, where, " ORDER BY schema_id, version LIMIT ?" });
         const rows = try collect(KeyedEntry, arena, db, sql, args.items, keyed_reader);
-        return .{ .ok = try page(Key, Entry, arena, @intCast(limit), rows, Encoder{ .scope = tenant.toString() }) };
+        return .{ .ok = try page(Key, Entry, arena, fitting(rows[0..@min(rows.len, @as(usize, @intCast(limit)))]), rows, Encoder{ .scope = tenant.toString() }) };
     }
 
-    /// List in `(schema_id, version)` order using tenant-bound cursors.
+    /// How many of `rows` fit in a page; the first always does.
+    fn fitting(rows: []const KeyedEntry) usize {
+        var bytes: usize = 0;
+        for (rows, 0..) |row, i| {
+            bytes += wiretype.Canonical.toString(&row.row.schema).len;
+            if (i > 0 and bytes > max_page_bytes) return i;
+        }
+        return @max(rows.len, 1);
+    }
+
+    /// The descriptors of one page take at most this much, so that the page
+    /// fits the 1 MiB frame of an RPC reply.
+    const max_page_bytes = 512 * 1024;
+
+    /// List in `(schema_id, version)` order using tenant-bound cursors. Large
+    /// descriptors make a page shorter than `options.limit`.
     pub fn list(db: *Db, arena: Allocator, tenant: TenantId, options: ListOptions) Result(Page(Entry), SchemaError) {
         if (options.limit < 1 or options.limit > 100) return .{ .err = .invalid_input };
         const start = switch (cursorStart(arena, 320, tenant.toString(), table, validKey, options.cursor) catch return .{ .err = .unavailable }) {
@@ -1878,8 +1916,7 @@ pub const PayloadBinding = struct {
     }
 
     fn auditChange(db: *Db, arena: Allocator, tenant: TenantId, context: Context, key: PayloadBindingKey, action: []const u8, rev: Revision, fields: []const []const u8) Fault!void {
-        const id = try std.fmt.allocPrint(arena, "{s}/{s}/{d}", .{ key.device_profile_id.toString(), @tagName(key.direction), key.fport });
-        try audit(db, arena, tenant, context, action, table, id, rev, fields);
+        try audit(db, arena, tenant, context, action, table, try keyText(arena, key), rev, fields);
     }
 
     const Times = struct { created_at: []const u8, updated_at: []const u8 };
@@ -1949,41 +1986,78 @@ pub const PayloadBinding = struct {
         return protectResult(db, Entry, false, inTx(db, Result(Entry, Error), putBody, .{ db, arena, tenant, context, key, expected_revision, schema_id, version }));
     }
 
+    const KeyedEntry = Keyed(PayloadBindingKey, Entry);
+
     const ListReader = struct {
         device_profile_id: ResourceId,
-        pub fn read(self: @This(), arena: Allocator, rows: *const Db.Rows) Fault!Entry {
+        pub fn read(self: @This(), arena: Allocator, rows: *const Db.Rows) Fault!KeyedEntry {
             const db = rows.db;
             const key = PayloadBindingKey.make(self.device_profile_id, try direction(db, rows.columnText(0)), rows.columnInt(1)) catch
                 return storageFail(db, "invalid persisted management value");
             const schema_id = try arena.dupe(u8, rows.columnText(2));
             const reference = PayloadSchemaRef.make(schema_id, rows.columnInt(3), rows.columnText(4)) catch
                 return storageFail(db, "invalid persisted management value");
-            return .{
+            return .{ .key = key, .row = .{
                 .key = key,
                 .reference = reference,
                 .revision = try revision(db, rows.columnInt(5)),
                 .created_at = try arena.dupe(u8, rows.columnText(6)),
                 .updated_at = try arena.dupe(u8, rows.columnText(7)),
-            };
+            } };
         }
     };
 
-    fn listInner(db: *Db, arena: Allocator, tenant: TenantId, device_profile_id: ResourceId) Fault!Result([]const Entry, Error) {
-        const args = [_]Data{ try tenantValue(arena, tenant), try resource(arena, device_profile_id) };
-        return .{ .ok = try collect(Entry, arena, db, "SELECT b.direction, b.fport, b.schema_id, " ++
-            "b.schema_version,               s.content_hash, b.revision, " ++
-            "b.created_at, b.updated_at               FROM payload_bindings b " ++
-            "JOIN payload_schemas s               ON s.tenant_id = " ++
-            "b.tenant_id AND s.schema_id = b.schema_id               AND " ++
-            "s.version = b.schema_version               WHERE b.tenant_id = ? " ++
-            "AND b.device_profile_id = ?               ORDER BY b.direction, " ++
-            "b.fport", &args, ListReader{ .device_profile_id = device_profile_id }) };
+    /// The key as audit events and cursors spell it, such as `profile/uplink/7`.
+    pub fn keyText(arena: Allocator, key: PayloadBindingKey) Allocator.Error![]const u8 {
+        return std.fmt.allocPrint(arena, "{s}/{s}/{d}", .{ key.device_profile_id.toString(), @tagName(key.direction), key.fport });
     }
 
-    /// List bindings in direction and FPort order. A profile with no
-    /// matching rows yields an empty list.
-    pub fn list(db: *Db, arena: Allocator, tenant: TenantId, device_profile_id: ResourceId) Result([]const Entry, Error) {
-        return protectResult(db, []const Entry, false, listInner(db, arena, tenant, device_profile_id));
+    fn parseKey(value: []const u8) ?PayloadBindingKey {
+        var parts = std.mem.splitScalar(u8, value, '/');
+        const profile = ResourceId.ofString(parts.first()) catch return null;
+        const towards = std.meta.stringToEnum(PayloadBindingKey.Direction, parts.next() orelse return null) orelse return null;
+        const fport = std.fmt.parseInt(u8, parts.next() orelse return null, 10) catch return null;
+        if (parts.next() != null) return null;
+        return PayloadBindingKey.make(profile, towards, fport) catch null;
+    }
+
+    fn validKey(value: []const u8) bool {
+        return parseKey(value) != null;
+    }
+
+    const Encoder = struct {
+        scope: []const u8,
+        fn encode(self: @This(), arena: Allocator, key: PayloadBindingKey) Allocator.Error![]const u8 {
+            return encodeCursor(arena, self.scope, table, try keyText(arena, key));
+        }
+    };
+
+    fn listInner(db: *Db, arena: Allocator, tenant: TenantId, device_profile_id: ResourceId, limit: i64, start: []const u8) Fault!Result(Page(Entry), Error) {
+        // Before the first key: "" sorts below both directions.
+        var after: struct { direction: []const u8 = "", fport: i64 = 0 } = .{};
+        if (parseKey(start)) |key| {
+            if (!key.device_profile_id.eql(device_profile_id)) return .{ .err = .invalid_input };
+            after = .{ .direction = @tagName(key.direction), .fport = key.fport };
+        }
+        const args = [_]Data{ try tenantValue(arena, tenant), try resource(arena, device_profile_id), Db.text(after.direction), Db.int(after.fport), Db.int(limit + 1) };
+        const rows = try collect(KeyedEntry, arena, db, "SELECT b.direction, b.fport, b.schema_id, b.schema_version, " ++
+            "s.content_hash, b.revision, b.created_at, b.updated_at FROM payload_bindings b " ++
+            "JOIN payload_schemas s ON s.tenant_id = b.tenant_id AND s.schema_id = b.schema_id " ++
+            "AND s.version = b.schema_version WHERE b.tenant_id = ? AND b.device_profile_id = ? " ++
+            "AND (b.direction, b.fport) > (?, ?) ORDER BY b.direction, b.fport LIMIT ?", &args, ListReader{ .device_profile_id = device_profile_id });
+        return .{ .ok = try page(PayloadBindingKey, Entry, arena, @intCast(limit), rows, Encoder{ .scope = tenant.toString() }) };
+    }
+
+    /// List the bindings of a profile in direction and FPort order, using
+    /// cursors bound to the tenant and the profile. A profile with no
+    /// matching rows yields an empty page.
+    pub fn list(db: *Db, arena: Allocator, tenant: TenantId, device_profile_id: ResourceId, options: ListOptions) Result(Page(Entry), Error) {
+        if (options.limit < 1 or options.limit > 100) return .{ .err = .invalid_input };
+        const start = switch (cursorStart(arena, 256, tenant.toString(), table, validKey, options.cursor) catch return .{ .err = .unavailable }) {
+            .ok => |s| s,
+            .err => |e| return .{ .err = e },
+        };
+        return protectResult(db, Page(Entry), false, listInner(db, arena, tenant, device_profile_id, options.limit, start));
     }
 
     fn deleteBody(db: *Db, arena: Allocator, tenant: TenantId, context: Context, key: PayloadBindingKey, expected: Revision) Fault!Result(void, Error) {

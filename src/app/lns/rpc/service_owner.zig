@@ -16,6 +16,7 @@ const SystemConfig = @import("system_service.zig").Config;
 const Applications = @import("applications.zig").Applications;
 const Devices = @import("devices.zig").Devices;
 const Network = @import("network.zig").Network;
+const Payloads = @import("payloads.zig").Payloads;
 const System = @import("system.zig").System;
 const Tenancy = @import("tenancy.zig").Tenancy;
 const Traffic = @import("traffic.zig").Traffic;
@@ -35,6 +36,7 @@ const contract = .{
     .{ "DeviceProfileService", Devices, @import("device_profile_service.zig") },
     .{ "DeviceService", Devices, @import("device_service.zig") },
     .{ "ApplicationService", Applications, @import("application_service.zig") },
+    .{ "PayloadSchemaService", Payloads, @import("payload_schema_service.zig") },
     .{ "UplinkService", Traffic, @import("uplink_service.zig") },
     .{ "DownlinkService", Traffic, @import("downlink_service.zig") },
     .{ "EventService", Traffic, @import("event_service.zig") },

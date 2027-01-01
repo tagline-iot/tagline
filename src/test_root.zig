@@ -37,6 +37,7 @@ test {
     _ = @import("app/lns/rpc/device_service.zig");
     _ = @import("app/lns/rpc/event_service.zig");
     _ = @import("app/lns/rpc/gateway_service.zig");
+    _ = @import("app/lns/rpc/payload_schema_service.zig");
     _ = @import("app/lns/rpc/user_service.zig");
     _ = @import("app/lns/rpc.zig");
     _ = @import("app/lns/rpc/test/auth_unit_test.zig");

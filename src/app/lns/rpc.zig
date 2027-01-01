@@ -18,6 +18,7 @@ pub const DeviceGroupService = @import("rpc/device_group_service.zig");
 pub const DeviceProfileService = @import("rpc/device_profile_service.zig");
 pub const DeviceService = @import("rpc/device_service.zig");
 pub const DownlinkService = @import("rpc/downlink_service.zig");
+pub const PayloadSchemaService = @import("rpc/payload_schema_service.zig");
 pub const EventService = @import("rpc/event_service.zig");
 pub const GatewayService = @import("rpc/gateway_service.zig");
 pub const UplinkService = @import("rpc/uplink_service.zig");
@@ -101,6 +102,10 @@ test "lns_rpc TEMP refall" {
     std.testing.refAllDecls(DownlinkService.Service);
     std.testing.refAllDecls(DownlinkService.Handler);
     std.testing.refAllDecls(Traffic.DownlinkService.AsyncDispatcher(DownlinkService.Handler, thrift_uv.Call));
+    std.testing.refAllDecls(PayloadSchemaService);
+    std.testing.refAllDecls(PayloadSchemaService.Service);
+    std.testing.refAllDecls(PayloadSchemaService.Handler);
+    std.testing.refAllDecls(Payloads.PayloadSchemaService.AsyncDispatcher(PayloadSchemaService.Handler, thrift_uv.Call));
     std.testing.refAllDecls(EventService);
     std.testing.refAllDecls(GatewayService);
     std.testing.refAllDecls(GatewayService.Service);

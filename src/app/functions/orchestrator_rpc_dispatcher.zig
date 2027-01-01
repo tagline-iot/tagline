@@ -59,6 +59,12 @@ pub const Dispatcher = struct {
         if (std.mem.eql(u8, request.method, "DeviceGroupService.deleteDeviceGroup")) return self.callLns(request, lns_rpc.Devices.DeviceGroupService.Client.deleteDeviceGroup, client.RpcResult(void, lns_rpc.Devices.DeviceGroupService.deleteDeviceGroup_exception));
         if (std.mem.eql(u8, request.method, "ApplicationService.listApplications")) return self.callLns(request, lns_rpc.Applications.ApplicationService.Client.listApplications, client.ApplicationPageResult);
         if (std.mem.eql(u8, request.method, "ApplicationService.deleteApplication")) return self.callLns(request, lns_rpc.Applications.ApplicationService.Client.deleteApplication, client.RpcResult(void, lns_rpc.Applications.ApplicationService.deleteApplication_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.registerSchema")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.registerSchema, client.RpcResult(lns_rpc.Payloads.PayloadSchema, lns_rpc.Payloads.PayloadSchemaService.registerSchema_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.getSchema")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.getSchema, client.RpcResult(lns_rpc.Payloads.PayloadSchema, lns_rpc.Payloads.PayloadSchemaService.getSchema_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.listSchemas")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.listSchemas, client.RpcResult(lns_rpc.Payloads.PayloadSchemaPage, lns_rpc.Payloads.PayloadSchemaService.listSchemas_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.putBinding")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.putBinding, client.RpcResult(lns_rpc.Payloads.PayloadBinding, lns_rpc.Payloads.PayloadSchemaService.putBinding_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.listBindings")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.listBindings, client.RpcResult(lns_rpc.Payloads.PayloadBindingPage, lns_rpc.Payloads.PayloadSchemaService.listBindings_exception));
+        if (std.mem.eql(u8, request.method, "PayloadSchemaService.deleteBinding")) return self.callLns(request, lns_rpc.Payloads.PayloadSchemaService.Client.deleteBinding, client.RpcResult(void, lns_rpc.Payloads.PayloadSchemaService.deleteBinding_exception));
         bridge.Bridge.complete(request, error.UnsupportedAdminLnsMethod);
     }
 
@@ -189,4 +195,15 @@ test "a declared exception keeps its fields for the SDK" {
         defer allocator.free(json);
         try std.testing.expectEqualStrings(case.json, json);
     }
+}
+
+test "a payload binding is read from the SDK's arguments" {
+    const Args = lns_rpc.Payloads.PayloadSchemaService.putBinding_args;
+    const json = "{\"binding\":{\"key\":{\"device_profile_id\":\"sensor\",\"direction\":1,\"fport\":7},\"schema\":{\"schema_id\":\"tank\",\"version\":1}}}";
+    const parsed = try std.json.parseFromSlice(Args, std.testing.allocator, json, .{ .ignore_unknown_fields = true });
+    defer parsed.deinit();
+    try std.testing.expectEqualDeep(&lns_rpc.Payloads.PayloadBindingWrite{
+        .key = .{ .device_profile_id = "sensor", .direction = .UPLINK, .fport = 7 },
+        .schema = .{ .schema_id = "tank", .version = 1 },
+    }, parsed.value.binding.?);
 }

@@ -88,16 +88,53 @@ const decode = (phy) => {
     };
 };
 
-/** A Thrift binary struct of `[id, type, bytes]` fields. */
-const struct = (...fields) =>
-    Buffer.concat([...fields.map(([id, type, bytes]) => Buffer.concat([Buffer.from([type, id >> 8, id & 255]), bytes])), Buffer.alloc(1)]);
+/** A Thrift binary struct of the fields `{ id: value }`, each a value of `thrift`. */
+const struct = (fields) => {
+    const parts = Object.entries(fields).map(([id, { type, bytes }]) => Buffer.concat([Buffer.from([type, id >> 8, id & 255]), bytes]));
+    return { type: 12, bytes: Buffer.concat([...parts, Buffer.alloc(1)]) };
+};
 const int32 = (value) => {
     const out = Buffer.alloc(4);
     out.writeInt32BE(value);
     return out;
 };
-const text = (value) => Buffer.concat([int32(Buffer.byteLength(value)), Buffer.from(value)]);
-const [BOOL, I32, STRING, STRUCT] = [2, 8, 11, 12];
+const int64 = (value) => {
+    const out = Buffer.alloc(8);
+    out.writeBigInt64BE(BigInt(value));
+    return out;
+};
+/** Values of a Thrift call. */
+export const thrift = {
+    bool: (value) => ({ type: 2, bytes: Buffer.from([value ? 1 : 0]) }),
+    i32: (value) => ({ type: 8, bytes: int32(value) }),
+    i64: (value) => ({ type: 10, bytes: int64(value) }),
+    /** Text or bytes. */
+    string: (value) => ({ type: 11, bytes: Buffer.concat([int32(Buffer.byteLength(value)), Buffer.from(value)]) }),
+    struct,
+    list: (items) => ({ type: 15, bytes: Buffer.concat([Buffer.from([items[0].type]), int32(items.length), ...items.map(({ bytes }) => bytes)]) }),
+};
+
+/** Reads a value: a struct becomes `{ id: value }`, a string a Buffer. */
+const read = (type, input) => {
+    const take = (length) => input.bytes.subarray(input.at, (input.at += length));
+    if (type === 2) return take(1)[0] !== 0;
+    if (type === 4) return take(8).readDoubleBE();
+    if (type === 8) return take(4).readInt32BE();
+    if (type === 10) return Number(take(8).readBigInt64BE());
+    if (type === 11) return take(take(4).readInt32BE());
+    if (type === 15) {
+        const item = take(1)[0];
+        return Array.from({ length: take(4).readInt32BE() }, () => read(item, input));
+    }
+    if (type !== 12) throw new Error(`unexpected Thrift type ${type}`);
+    const out = {};
+    for (;;) {
+        const field = take(1)[0];
+        if (field === 0) return out;
+        const id = take(2).readInt16BE();
+        out[id] = read(field, input);
+    }
+};
 
 /** Asks until `probe` gives a value, for at most `timeout` ms. */
 export const until = async (what, probe, timeout = 5_000) => {
@@ -255,19 +292,21 @@ export class Simulator {
             .run(this.devices[name].eui, crypto.randomUUID(), Buffer.from(text), now, now + 300_000);
     }
 
-    /** Queues a downlink as an application does, through the API. */
-    async enqueue(name, payload) {
-        const key = readFileSync(join(this.directory, "operator.key"), "utf8").trim();
-        const context = struct([1, STRING, text(key)], [4, STRING, text("sim")]);
-        const downlink = struct(
-            [1, STRING, text(this.devices[name].eui)],
-            [2, STRING, text(crypto.randomUUID())],
-            [3, I32, int32(7)],
-            [4, BOOL, Buffer.from([0])],
-            [5, STRING, text(payload)],
-            [6, I32, int32(1)],
-        );
-        const call = Buffer.concat([int32(0x80010001 | 0), text("DownlinkService:enqueueDownlink"), int32(1), struct([1, STRUCT, context], [2, STRUCT, downlink])]);
+    /** The key of `lns init`, which may act for every tenant. */
+    operatorKey() {
+        return readFileSync(join(this.directory, "operator.key"), "utf8").trim();
+    }
+
+    /**
+     * Calls the API for a tenant. `fields` are the arguments after the context,
+     * by their number in the IDL. Gives the result, or throws an error whose
+     * `exception` is `{ id: fields }` of the one that the method declares.
+     */
+    async call(method, fields, { key = this.operatorKey(), tenant = "sim", idempotencyKey } = {}) {
+        const context = { 1: thrift.string(key) };
+        if (idempotencyKey) context[3] = thrift.string(idempotencyKey);
+        if (tenant) context[4] = thrift.string(tenant);
+        const call = Buffer.concat([int32(0x80010001 | 0), thrift.string(method).bytes, int32(1), struct({ 1: struct(context), ...fields }).bytes]);
         const socket = connect(join(this.directory, "rpc.sock"));
         try {
             socket.write(Buffer.concat([int32(call.length), call]));
@@ -276,12 +315,27 @@ export class Simulator {
                 reply = Buffer.concat([reply, chunk]);
                 if (reply.length >= 4 && reply.length >= 4 + reply.readInt32BE(0)) break;
             }
-            // The result has one field: 0 is the downlink, others are errors.
-            const field = 4 + 4 + 4 + "enqueueDownlink".length + 4;
-            if (reply[7] !== 2 || reply[field] !== STRUCT || reply.readInt16BE(field + 1) !== 0) throw new Error(`enqueueDownlink failed: ${reply.toString("latin1")}`);
+            if (reply[7] !== 2) throw new Error(`${method} failed: ${reply.toString("latin1")}`);
+            const result = read(12, { bytes: reply, at: 4 + 4 + 4 + reply.readInt32BE(8) + 4 });
+            const declared = Object.keys(result).find((id) => id !== "0");
+            if (declared) throw Object.assign(new Error(`${method} answered with exception ${declared}`), { exception: result });
+            return result[0];
         } finally {
             socket.destroy();
         }
+    }
+
+    /** Queues a downlink as an application does, through the API. */
+    async enqueue(name, payload) {
+        const downlink = struct({
+            1: thrift.string(this.devices[name].eui),
+            2: thrift.string(crypto.randomUUID()),
+            3: thrift.i32(7),
+            4: thrift.bool(false),
+            5: thrift.string(payload),
+            6: thrift.i32(1),
+        });
+        await this.call("DownlinkService:enqueueDownlink", { 2: downlink });
     }
 
     /** From now on the third gateway can be reached too. */

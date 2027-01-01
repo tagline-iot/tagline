@@ -115,6 +115,30 @@ older reconcilers raise `UnsupportedByReconcilerError`.
 Its LNS methods (`listLnsTenants`, `createGateway`, `createDevice` and others)
 call `LnsAdminService`, which only the Tagline server's adapter provides.
 
+Payload schemas are managed the same way. A schema version never changes and
+cannot be deleted; a binding selects the version for a device profile, direction
+and FPort. Uplinks are linked to the version bound when they arrive.
+
+```js
+import { enums } from "@tagline/js-sdk"; // the admin module has enums of its own
+
+const schema = await admin.registerPayloadSchema("tenant-a", {
+    format: "wiretype/1", id: "tank", version: 1, byte_order: "big", max_length: 2,
+    fields: [{ name: "level", type: { kind: "uint", bits: 16 }, scale: "0.1", unit: "m" }],
+});
+const { bindings } = await admin.listPayloadBindings("tenant-a", "sensor");
+await admin.putPayloadBinding("tenant-a", {
+    key: { device_profile_id: "sensor", direction: enums.PayloadDirection.UPLINK, fport: 7 },
+    schema: schema.ref,
+    // Left out to create the binding; its current revision to replace it.
+    expected_revision: bindings.find((binding) => binding.fport === 7)?.revision,
+});
+```
+
+A client of the LNS itself has these calls, and `decodePayload` and
+`encodePayload` to try a schema, in `client.schemas`. They need a key with the
+`schemas:read` and `schemas:write` scopes.
+
 ## In a function
 
 ```js

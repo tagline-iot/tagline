@@ -230,6 +230,6 @@ pub fn page(request: ?*const Common.PageRequest) Result(Page, ApiError) {
         break :blk @intCast(v);
     } else 50 else 50;
     const cursor = if (request) |p| p.cursor else null;
-    if (cursor) |c| if (c.len > 256) return .{ .err = invalid("page.cursor", "malformed") };
+    if (cursor) |c| if (c.len > 512) return .{ .err = invalid("page.cursor", "malformed") };
     return .{ .ok = .{ .limit = limit, .cursor = cursor } };
 }

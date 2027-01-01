@@ -25,6 +25,8 @@ pub const Scope = enum {
     uplinks_write,
     events_read,
     events_write,
+    schemas_read,
+    schemas_write,
     /// Cross-tenant administration; implies every other scope and allows
     /// `ctx.acting_tenant_id`.
     operator,
@@ -55,6 +57,8 @@ pub const Scope = enum {
             .uplinks_write => "uplinks:write",
             .events_read => "events:read",
             .events_write => "events:write",
+            .schemas_read => "schemas:read",
+            .schemas_write => "schemas:write",
             .operator => "operator",
         };
     }

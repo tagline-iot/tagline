@@ -53,7 +53,7 @@ fn mapDownlinkStoreError(arena: Allocator, err: Store.Management.Error, dev_eui:
     return switch (err) {
         .not_found => .{ .not_found = .{ .resource = "device_session", .id = owned } },
         .conflict => |v| .{ .conflict = .{ .revision_mismatch = v.current_revision } },
-        .already_exists => .{ .conflict = .already_exists },
+        .already_exists => .{ .conflict = .{ .already_exists = null } },
         .resource_in_use => .{ .internal = {} },
         .idempotency_key_reused => .{ .conflict = .idempotency_key_reused },
         .invalid_input => ApiError.invalidArg("downlink", "invalid_input"),

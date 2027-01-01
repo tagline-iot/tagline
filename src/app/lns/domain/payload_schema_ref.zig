@@ -22,7 +22,8 @@ fn isAlphanumeric(c: u8) bool {
     return (c >= 'a' and c <= 'z') or text.isDigit(c);
 }
 
-fn validId(id: []const u8) bool {
+/// Whether `id` follows the grammar `make` documents.
+pub fn validId(id: []const u8) bool {
     if (id.len < 1 or id.len > 128 or !isAlphanumeric(id[0])) return false;
     for (id) |c| switch (c) {
         '.', '_', '-' => {},
@@ -31,7 +32,7 @@ fn validId(id: []const u8) bool {
     return true;
 }
 
-fn validHash(hash: []const u8) bool {
+pub fn validHash(hash: []const u8) bool {
     if (hash.len != hash_prefix.len + 64 or !std.mem.startsWith(u8, hash, hash_prefix)) return false;
     for (hash[hash_prefix.len..]) |c| switch (c) {
         'a'...'f' => {},

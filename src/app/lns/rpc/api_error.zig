@@ -23,7 +23,10 @@ pub const Unauthenticated = enum {
 pub const Conflict = union(enum) {
     /// "revision_mismatch" with the current revision.
     revision_mismatch: domain.Revision,
-    already_exists,
+    /// "already_exists", with the current revision where the method reports it.
+    already_exists: ?domain.Revision,
+    /// Another definition is registered under the same identity.
+    immutable_version,
     idempotency_key_reused,
     /// The resource's state does not allow the operation.
     invalid_state,
@@ -72,7 +75,7 @@ pub fn ofManagement(subject: Subject, e: store.Management.Error) ApiError {
     return switch (e) {
         .not_found => notFound(subject),
         .conflict => |c| .{ .conflict = .{ .revision_mismatch = c.current_revision } },
-        .already_exists => .{ .conflict = .already_exists },
+        .already_exists => .{ .conflict = .{ .already_exists = null } },
         .resource_in_use => .{ .resource_in_use = &.{} },
         .idempotency_key_reused => .{ .conflict = .idempotency_key_reused },
         .invalid_input => .{ .invalid = .{ .field = subject.field, .reason = "invalid_input" } },
@@ -99,7 +102,8 @@ pub const max_retry_after_ms: i64 = 60_000;
 fn conflictRecord(c: Conflict) Common.Conflict {
     return switch (c) {
         .revision_mismatch => |r| .{ .reason = "revision_mismatch", .current_revision = r.toInt64() },
-        .already_exists => .{ .reason = "already_exists" },
+        .already_exists => |r| .{ .reason = "already_exists", .current_revision = if (r) |known| known.toInt64() else null },
+        .immutable_version => .{ .reason = "immutable_version" },
         .idempotency_key_reused => .{ .reason = "idempotency_key_reused" },
         .invalid_state => .{ .reason = "invalid_state" },
         .not_cancellable => .{ .reason = "not_cancellable" },

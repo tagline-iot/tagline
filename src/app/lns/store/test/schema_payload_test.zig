@@ -96,21 +96,21 @@ test "lns_store schema: payload schema registry" {
     defer db.close();
     try db.exec(s.fixture);
 
-    const registered = try ok("register schema", try Registry.register(&db, arena, s.alpha, ctx, null, first));
+    const registered = try ok("register schema", try Registry.register(&db, arena, s.alpha, ctx, null, null, first));
     const canonical = wiretype.Canonical.toString(first);
     const hash = wiretype.Canonical.contentHash(first);
     const persisted = try support.cells(arena, &db, "SELECT descriptor, content_hash FROM payload_schemas WHERE " ++
         "tenant_id = 'alpha' AND schema_id = 'sensor.v1' AND version = 1", &.{});
     try check("canonical text and hash persisted", std.mem.eql(u8, persisted, try std.fmt.allocPrint(arena, "'{s}','{s}';", .{ canonical, &hash })));
 
-    const replay = try ok("replay at quota", try Registry.register(&db, arena, s.alpha, context("schema-register", 2000), 1, try parseSchema(arena, canonical)));
+    const replay = try ok("replay at quota", try Registry.register(&db, arena, s.alpha, context("schema-register", 2000), null, 1, try parseSchema(arena, canonical)));
     try check("replay keeps the original identity and timestamp", std.mem.eql(u8, &replay.reference.content_hash, &hash) and
         std.mem.eql(u8, replay.created_at, registered.created_at));
-    const conflict = try Registry.register(&db, arena, s.alpha, ctx, 1, conflicting);
+    const conflict = try Registry.register(&db, arena, s.alpha, ctx, null, 1, conflicting);
     try check("different content conflicts even at quota", conflict == .err and conflict.err == .conflict and conflict.err.conflict == .immutable_version);
-    try check("new version exceeds tenant quota", isSchemaErr(try Registry.register(&db, arena, s.alpha, ctx, 1, second), .quota_exceeded));
+    try check("new version exceeds tenant quota", isSchemaErr(try Registry.register(&db, arena, s.alpha, ctx, null, 1, second), .quota_exceeded));
     try check("other tenant cannot find the schema", isSchemaErr(Registry.find(&db, arena, s.beta, "sensor.v1", 1), .not_found));
-    _ = try ok("other tenant has its own quota", try Registry.register(&db, arena, s.beta, ctx, 1, conflicting));
+    _ = try ok("other tenant has its own quota", try Registry.register(&db, arena, s.beta, ctx, null, 1, conflicting));
     try support.expectConstraint(&db, "schema even rejects no-op SQL updates", "CONSTRAINT: immutable payload schema version", "UPDATE payload_schemas SET descriptor = descriptor WHERE tenant_id = " ++
         "'alpha'");
     try expectCells(arena, &db, "replay, conflict and quota do not append an audit event", "SELECT actor_id, resource_id, resource_revision, correlation_id " ++
@@ -118,10 +118,10 @@ test "lns_store schema: payload schema registry" {
         "'payload_schemas' AND action = 'register' AND result = 'success'", &.{}, "'key','sensor.v1',1,'schema-register';");
     try db.exec("CREATE TEMP TRIGGER reject_schema_audit BEFORE INSERT ON audit_events " ++
         "BEGIN SELECT RAISE(ABORT, 'test audit failure'); END");
-    try check("audit failure rolls registration back", isSchemaErr(try Registry.register(&db, arena, s.alpha, ctx, null, second), .unavailable) and
+    try check("audit failure rolls registration back", isSchemaErr(try Registry.register(&db, arena, s.alpha, ctx, null, null, second), .unavailable) and
         isSchemaErr(Registry.find(&db, arena, s.alpha, "sensor.v1", 2), .not_found));
     try db.exec("DROP TRIGGER reject_schema_audit");
-    _ = try ok("register second version", try Registry.register(&db, arena, s.alpha, ctx, 2, second));
+    _ = try ok("register second version", try Registry.register(&db, arena, s.alpha, ctx, null, 2, second));
     const loaded = try ok("find registered schema", Registry.find(&db, arena, s.alpha, "sensor.v1", 2));
     try check("find reconstitutes the validated schema", std.mem.eql(u8, wiretype.Canonical.toString(&loaded.schema), wiretype.Canonical.toString(second)));
 
@@ -131,11 +131,66 @@ test "lns_store schema: payload schema registry" {
     try check("page advances by version within the same schema ID", first_page.items.len == 1 and first_page.items[0].reference.version == 1 and
         second_page.items.len == 1 and second_page.items[0].reference.version == 2 and second_page.next_cursor == null);
     try check("cursor is tenant-bound", isSchemaErr(Registry.list(&db, arena, s.beta, .{ .cursor = cursor }), .invalid_input));
+
+    var digest: [32]u8 = @splat(1);
+    const key: Management.Idempotency = .{ .key = "retry-1", .fingerprint = &digest };
+    const keyed = try ok("register with a key", try Registry.register(&db, arena, s.beta, ctx, key, null, second));
+    const again = try ok("replay with the key", try Registry.register(&db, arena, s.beta, context("schema-register", 5000), key, null, second));
+    try check("a replay returns the registered version", again.reference.eql(keyed.reference) and std.mem.eql(u8, again.created_at, keyed.created_at));
+    digest[0] = 2;
+    try check("a key cannot be used for another request", isSchemaErr(try Registry.register(&db, arena, s.beta, ctx, key, null, first), .idempotency_key_reused));
     try db.exec("INSERT INTO payload_schemas SELECT tenant_id, schema_id, 3, format, " ++
         "content_hash, '{}', created_at, created_by_key_id FROM " ++
         "payload_schemas WHERE tenant_id = 'alpha' AND version = 1");
     try check("corrupt persisted descriptor fails find and list", isSchemaErr(Registry.find(&db, arena, s.alpha, "sensor.v1", 3), .unavailable) and
         isSchemaErr(Registry.list(&db, arena, s.alpha, .{}), .unavailable));
+}
+
+test "a page of large schemas is cut to fit an RPC reply" {
+    var f: Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    const arena = f.arena();
+    var db = try support.openDb(f.tmp.path);
+    defer db.close();
+    try db.exec(s.fixture);
+    const count = 12;
+    var largest: usize = 0;
+    for (1..count + 1) |version| {
+        const schema = try parseSchema(arena, try largeDescriptor(arena, version));
+        largest = @max(largest, wiretype.Canonical.toString(schema).len);
+        _ = try ok("register a large schema", try Registry.register(&db, arena, s.alpha, context("large", 1000), null, null, schema));
+    }
+    try testing.expect(largest > 50_000);
+
+    var cursor: ?[]const u8 = null;
+    var pages: usize = 0;
+    var seen: usize = 0;
+    while (true) {
+        const found = try ok("list large schemas", Registry.list(&db, arena, s.alpha, .{ .limit = 100, .cursor = cursor }));
+        pages += 1;
+        var bytes: usize = 0;
+        for (found.items) |entry| {
+            seen += 1;
+            try testing.expectEqual(@as(i64, @intCast(seen)), entry.reference.version);
+            bytes += wiretype.Canonical.toString(&entry.schema).len;
+        }
+        try testing.expect(bytes <= 512 * 1024);
+        cursor = found.next_cursor orelse break;
+    }
+    try testing.expectEqual(count, seen);
+    try testing.expectEqual(2, pages);
+}
+
+fn largeDescriptor(arena: Allocator, version: usize) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.print(arena, "{{\"format\":\"wiretype/1\",\"id\":\"large\",\"version\":{d},\"byte_order\":\"big\",\"max_length\":200,\"fields\":[", .{version});
+    for (0..180) |i| {
+        if (i > 0) try out.append(arena, ',');
+        try out.print(arena, "{{\"name\":\"f{d}\",\"type\":{{\"kind\":\"uint\",\"bits\":8}},\"description\":\"{s}\"}}", .{ i, @as([250]u8, @splat('x')) });
+    }
+    try out.appendSlice(arena, "]}");
+    return out.items;
 }
 
 fn bindingEql(a: Binding.Entry, b: Binding.Entry) bool {
@@ -145,8 +200,8 @@ fn bindingEql(a: Binding.Entry, b: Binding.Entry) bool {
 }
 
 fn listIs(result: anytype, expected: []const Binding.Entry) bool {
-    if (result != .ok or result.ok.len != expected.len) return false;
-    for (result.ok, expected) |x, y| if (!bindingEql(x, y)) return false;
+    if (result != .ok or result.ok.items.len != expected.len or result.ok.next_cursor != null) return false;
+    for (result.ok.items, expected) |x, y| if (!bindingEql(x, y)) return false;
     return true;
 }
 
@@ -170,7 +225,7 @@ test "lns_store schema: payload bindings" {
     const Reg = struct {
         fn register(a: Allocator, d: *Db, tenant: domain.TenantId, version: i64, field: []const u8) !Registry.Entry {
             const schema = try parseSchema(a, try descriptor(a, schema_id, version, field));
-            return ok("register binding schema", try Registry.register(d, a, tenant, context("binding-create", 1000), null, schema));
+            return ok("register binding schema", try Registry.register(d, a, tenant, context("binding-create", 1000), null, null, schema));
         }
     };
     const first = try Reg.register(arena, &db, s.alpha, 1, "value");
@@ -184,7 +239,7 @@ test "lns_store schema: payload bindings" {
     try check("creation returns revision 1 and the pinned schema", first_revision.toInt64() == 1 and
         created.reference.eql(first.reference) and std.mem.eql(u8, created.created_at, created.updated_at));
     try check("create cannot replace an existing binding", isConflict(Binding.put(&db, arena, s.alpha, ctx, key, null, schema_id, 2), first_revision));
-    try check("other tenant cannot list, update or delete an existing binding", listIs(Binding.list(&db, arena, s.beta, profile), &.{}) and
+    try check("other tenant cannot list, update or delete an existing binding", listIs(Binding.list(&db, arena, s.beta, profile, .{}), &.{}) and
         isErr(Binding.put(&db, arena, s.beta, ctx, key, first_revision, schema_id, 1), .not_found) and
         isErr(Binding.delete(&db, arena, s.beta, ctx, key, first_revision), .not_found));
     try db.exec(
@@ -199,16 +254,25 @@ test "lns_store schema: payload bindings" {
     try check("another tenant's schema version cannot satisfy put", isErr(Binding.put(&db, arena, s.beta, ctx, beta_key, null, schema_id, 2), .not_found));
     const beta_entry = try ok("create binding in beta", Binding.put(&db, arena, s.beta, ctx, beta_key, null, schema_id, 1));
     try check("listing joins only the tenant-local schema and filters by profile", beta_entry.reference.eql(beta_schema.reference) and
-        listIs(Binding.list(&db, arena, s.beta, beta_profile), &.{beta_entry}) and
-        listIs(Binding.list(&db, arena, s.alpha, profile), &.{created}) and
-        listIs(Binding.list(&db, arena, s.alpha, support.resourceId("other")), &.{}));
+        listIs(Binding.list(&db, arena, s.beta, beta_profile, .{}), &.{beta_entry}) and
+        listIs(Binding.list(&db, arena, s.alpha, profile, .{}), &.{created}) and
+        listIs(Binding.list(&db, arena, s.alpha, support.resourceId("other"), .{}), &.{}));
 
     const update_ctx = context("binding-update", 2000);
     const updated = try ok("update binding", Binding.put(&db, arena, s.alpha, update_ctx, key, first_revision, schema_id, 2));
     try check("CAS updates the target and timestamps", updated.revision.toInt64() == 2 and
         updated.reference.eql(second.reference) and std.mem.eql(u8, updated.created_at, created.created_at) and
         std.mem.order(u8, updated.updated_at, created.updated_at) == .gt and
-        listIs(Binding.list(&db, arena, s.alpha, profile), &.{updated}));
+        listIs(Binding.list(&db, arena, s.alpha, profile, .{}), &.{updated}));
+    const towards_device = try ok("bind the other direction", Binding.put(&db, arena, s.alpha, ctx, try domain.PayloadBinding.make(profile, .downlink, 200), null, schema_id, 1));
+    const second_port = try ok("bind another port", Binding.put(&db, arena, s.alpha, ctx, try domain.PayloadBinding.make(profile, .uplink, 10), null, schema_id, 1));
+    const page = try ok("first page", Binding.list(&db, arena, s.alpha, profile, .{ .limit = 2 }));
+    const cursor = page.next_cursor orelse return error.ExpectedCursor;
+    try check("pages are in direction and FPort order", page.items.len == 2 and bindingEql(page.items[0], towards_device) and bindingEql(page.items[1], updated) and
+        listIs(Binding.list(&db, arena, s.alpha, profile, .{ .limit = 2, .cursor = cursor }), &.{second_port}));
+    try check("a cursor is bound to its tenant and profile", isErr(Binding.list(&db, arena, s.beta, profile, .{ .cursor = cursor }), .invalid_input) and
+        isErr(Binding.list(&db, arena, s.alpha, support.resourceId("other"), .{ .cursor = cursor }), .invalid_input));
+    try db.exec("DELETE FROM payload_bindings WHERE fport IN (10, 200); DELETE FROM audit_events WHERE resource_id IN ('profile/downlink/200', 'profile/uplink/10')");
     try check("stale CAS put", isConflict(Binding.put(&db, arena, s.alpha, ctx, key, first_revision, schema_id, 1), updated.revision));
     try check("stale CAS delete", isConflict(Binding.delete(&db, arena, s.alpha, ctx, key, first_revision), updated.revision));
     const delete_schema = "DELETE FROM payload_schemas WHERE tenant_id = 'alpha' AND schema_id = " ++
@@ -222,11 +286,11 @@ test "lns_store schema: payload bindings" {
     const delete_ctx = context("binding-delete", 3000);
     try check("audit failure rolls back both CAS operations", isErr(Binding.put(&db, arena, s.alpha, ctx, key, updated.revision, schema_id, 1), .unavailable) and
         isErr(Binding.delete(&db, arena, s.alpha, delete_ctx, key, updated.revision), .unavailable) and
-        listIs(Binding.list(&db, arena, s.alpha, profile), &.{updated}));
+        listIs(Binding.list(&db, arena, s.alpha, profile, .{}), &.{updated}));
     try db.exec("DROP TRIGGER reject_binding_audit");
     try ok("delete binding", Binding.delete(&db, arena, s.alpha, delete_ctx, key, updated.revision));
-    try check("delete leaves other tenants untouched", listIs(Binding.list(&db, arena, s.alpha, profile), &.{}) and
-        listIs(Binding.list(&db, arena, s.beta, beta_profile), &.{beta_entry}));
+    try check("delete leaves other tenants untouched", listIs(Binding.list(&db, arena, s.alpha, profile, .{}), &.{}) and
+        listIs(Binding.list(&db, arena, s.beta, beta_profile, .{}), &.{beta_entry}));
     try db.exec(delete_schema);
     try db.exec(delete_profile);
     try expectCells(arena, &db, "audit records exactly the successful binding writes", "SELECT action, actor_id, resource_id, resource_revision, " ++
@@ -295,7 +359,7 @@ test "lns_store schema: uplink and downlink payload schema refs" {
     const Reg = struct {
         fn register(a: Allocator, d: *Db, c: Management.Context, tenant: domain.TenantId, version: i64) !PayloadSchemaRef {
             const schema = try parseSchema(a, try descriptor(a, "telemetry", version, "value"));
-            return (try ok("register schema", try Registry.register(d, a, tenant, c, null, schema))).reference;
+            return (try ok("register schema", try Registry.register(d, a, tenant, c, null, null, schema))).reference;
         }
     };
     const v1 = try Reg.register(arena, &db, ctx, s.alpha, 1);

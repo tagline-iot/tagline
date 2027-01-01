@@ -595,7 +595,7 @@ fn joinError(arena: Allocator, err: JoinClient.CommissioningError, resource: []c
         .unavailable, .timeout => .{ .unavailable = .join_service_unavailable },
         .invalid_argument => |v| .{ .invalid = .{ .field = v.field, .reason = v.reason } },
         .not_found => .{ .not_found = .{ .resource = resource, .id = id } },
-        .conflict => .{ .conflict = .already_exists },
+        .conflict => .{ .conflict = .{ .already_exists = null } },
         .overloaded => |v| .{ .overloaded = .{ .retry_after_ms = v.retry_after_ms } },
         .resource_in_use => |refs| blk: {
             const out = arena.alloc(ApiErrors.ResourceRef, refs.len) catch break :blk .internal;
