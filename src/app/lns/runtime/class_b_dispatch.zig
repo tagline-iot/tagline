@@ -130,6 +130,13 @@ pub const Dispatch = struct {
         if (self.armed) self.end(.wait);
     }
 
+    /// An answer in RX1 takes the downlink over: its slot is no longer
+    /// planned, and whoever withdrew it gives back the airtime.
+    pub fn withdraw(self: *Dispatch) void {
+        self.airtime.keep();
+        self.abandon();
+    }
+
     fn onArm(task: *core.Task) void {
         const timer: *core.Clock.Timer = @fieldParentPtr("task", task);
         const self: *Dispatch = @fieldParentPtr("timer", timer);

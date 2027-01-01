@@ -1,4 +1,5 @@
-//! Class A RX1 claim, airtime reservation, durable attempt and gateway handoff.
+//! The answer to an uplink in RX1, which every class listens to: claim,
+//! airtime reservation, durable attempt and gateway handoff.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -14,6 +15,8 @@ const GatewayCore = @import("lorawan").gateway_core;
 const Mac = @import("lorawan").codec.MacCommand;
 const DataFrame = @import("data_frame.zig");
 const ClassB = @import("class_b.zig");
+const DownlinkPasses = @import("downlink_passes.zig");
+const Passes = DownlinkPasses.Passes;
 
 const PrepareOp = Store.Service.Op(*Dispatch, bool);
 const WriteOp = Store.Service.Op(*Dispatch, void);
@@ -27,6 +30,8 @@ const Dispatch = struct {
     wall_now: *const fn () f64,
     station_sender: ?Station.Sender = null,
     airtime: Shared.Airtime,
+    /// What else is sent to a Class B or C device. Null for Class A.
+    passes: ?*Passes,
     /// Set once the dispatch has started.
     completion: ?Shared.Completion = null,
     candidate: Domain.Resolution.Candidate,
@@ -44,6 +49,7 @@ const Dispatch = struct {
     prepare_op: PrepareOp = undefined,
     write_op: WriteOp = undefined,
     claim: ?Store.DownlinkTx.Claimed = null,
+    withdrawn: ?Store.DownlinkTx.Withdrawn = null,
     activation_version: ?Domain.Revision = null,
     counter: i64 = 0,
     phy_payload: ?[]const u8 = null,
@@ -85,6 +91,7 @@ const Dispatch = struct {
         const mac_only: ?Store.DownlinkTx.MacOnly = if (mac_fopts.len == 0) null else .{ .uplink_id = self.uplink_id, .fopts = mac_fopts, .handoff_deadline_ms = @divTrunc(self.rx1_mono_ns -% Domain.Rx1Plan.default_guard_ns, std.time.ns_per_ms) };
         const claimed = (try Store.DownlinkTx.claimNext(db, self.arena.allocator(), mac_only, .{ .mono_ms = rx1_mono_ms, .max_payload = ClassA.maxPayload(self.radio.data_rate) }, self.candidate.tenant_id, self.candidate.activation_id, self.now_ms)) orelse return false;
         self.claim = claimed;
+        self.withdrawn = claimed.withdrawn;
         errdefer self.releaseClaim(db);
         const next_counter = try session.nextDownlinkCounter();
         const fopts = try self.answerFopts(claimed.fport != null, claimed.payload.len, claimed.fopts);
@@ -108,6 +115,8 @@ const Dispatch = struct {
     }
 
     fn donePrepare(self: *Dispatch, outcome: PrepareOp.Outcome) void {
+        if (self.withdrawn) |slot| if (self.passes) |passes| passes.withdrawn(self.key(), slot);
+        self.withdrawn = null;
         const ready = outcome catch return self.destroy();
         if (!ready) {
             _ = self.beginNext();
@@ -119,7 +128,12 @@ const Dispatch = struct {
         const tx_us = @divTrunc(self.rx1_mono_ns, std.time.ns_per_us);
         const interval = TxSchedule.interval(tx_us -% guard_us, guard_us *% 2, self.radio.data_rate, @intCast(phy.len), .{ .tenant = self.candidate.tenant_id, .attempt = claim.id });
         if (!self.airtime.reserve(self.gateway, interval)) return self.enqueueRelease(true);
+        if (self.passes) |passes| passes.answering(self.key(), interval.stop);
         self.commit();
+    }
+
+    fn key(self: *const Dispatch) DownlinkPasses.Key {
+        return .{ .tenant = self.candidate.tenant_id, .dev_eui = self.candidate.dev_eui };
     }
 
     fn runCommit(self: *Dispatch, db: *Store.T) anyerror!void {
@@ -258,7 +272,9 @@ fn makeAnswers(arena: Allocator, decrypted: DataFrame.Frame.Decrypted, reception
     return answers.toOwnedSlice(arena);
 }
 
-pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, completion: Shared.Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: DataFrame.Frame.Decrypted, gps_anchor: ?ClassB.Anchor, uplink_id: i64, now_ms: i64) bool {
+/// Answers an uplink with what is due to the device: an ACK, answers to its
+/// MAC commands, queued data. False when no gateway can send in RX1.
+pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, station: ?*Station, clock: Clock, wall_now: *const fn () f64, schedule: *TxSchedule.Schedule, passes: ?*Passes, completion: Shared.Completion, candidate: Domain.Resolution.Candidate, receptions: []const Domain.Dedup.Reception, decrypted: DataFrame.Frame.Decrypted, gps_anchor: ?ClassB.Anchor, uplink_id: i64, now_ms: i64) bool {
     if (receptions.len == 0) return false;
     const dispatch = gpa.create(Dispatch) catch return false;
     const now_ns: i64 = @intCast(clock.now());
@@ -267,7 +283,11 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, 
     for (receptions) |reception| {
         const radio = Domain.Rx1Plan.plan(.data, reception.uplink) catch continue;
         if (radio.timing == .xtime and station == null) continue;
-        if (radio.timing == .tmst and bridge == null) continue;
+        if (radio.timing == .tmst) {
+            const udp = bridge orelse continue;
+            // What a Class B or C device is not sent now can go out later.
+            if (passes != null and !udp.hasGatewayPath(now_ns, reception.uplink.gateway)) continue;
+        }
         plans[plan_len] = .{ .reception = reception, .radio = radio };
         plan_len += 1;
     }
@@ -284,7 +304,7 @@ pub fn start(gpa: Allocator, service: *Store.Service.Service, bridge: ?*Bridge, 
         gpa.destroy(dispatch);
         return false;
     };
-    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .clock = clock, .wall_now = wall_now, .airtime = .{ .schedule = schedule }, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .answers = answers, .uplink_id = uplink_id };
+    dispatch.* = .{ .gpa = gpa, .service = service, .bridge = bridge, .station = station, .clock = clock, .wall_now = wall_now, .airtime = .{ .schedule = schedule }, .passes = passes, .candidate = candidate, .reception = reception, .plans = plans, .plan_len = plan_len, .plan_index = 0, .gateway = .{ .bits = reception.uplink.gateway }, .radio = radio, .rx1_mono_ns = rx1_mono_ns, .now_ms = now_ms, .now_ns = now_ns, .arena = arena, .answers = answers, .uplink_id = uplink_id };
     if (!dispatch.beginNext()) return false;
     dispatch.completion = completion;
     return true;

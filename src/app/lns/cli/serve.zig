@@ -681,14 +681,12 @@ const Serve = struct {
         if (outcome != .processed or outcome.processed != .accepted) return;
         const accepted = outcome.processed.accepted;
         const candidate = accepted.candidate;
-        if (accepted.profile_class != .a) {
-            if (self.passes) |*passes| passes.heard(.{ .tenant = candidate.tenant_id, .dev_eui = candidate.dev_eui }, accepted.best_reception.received_mono_ns);
-            return;
-        }
+        const passes = if (accepted.profile_class == .a) null else if (self.passes) |*value| value else null;
+        if (passes) |value| value.heard(.{ .tenant = candidate.tenant_id, .dev_eui = candidate.dev_eui }, accepted.best_reception.received_mono_ns);
         const lns = self.lns orelse return;
         if (!self.tx_schedule_initialized) return;
         const anchor = gpsNow(self) orelse accepted.gps_anchor;
-        if (ClassADispatch.start(self.gpa, lns.storeService(), lns.gateway, lns.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, .{ .context = self, .call = downlinkComplete }, candidate, accepted.receptions, accepted.decrypted, anchor, accepted.persisted.uplink_id, time.milliTimestamp())) self.downlinks_pending += 1;
+        if (ClassADispatch.start(self.gpa, lns.storeService(), lns.gateway, lns.stationService(), self.uv_runtime.clock(), stationWallNow, &self.tx_schedule, passes, .{ .context = self, .call = downlinkComplete }, candidate, accepted.receptions, accepted.decrypted, anchor, accepted.persisted.uplink_id, time.milliTimestamp())) self.downlinks_pending += 1;
     }
 
     fn runStationOutcome(request: *StationOutcomeRequest, db: *Store.T) anyerror!?Store.DownlinkTx.GatewayAttempt {

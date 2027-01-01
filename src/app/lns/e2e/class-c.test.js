@@ -26,6 +26,28 @@ test("downlinks queued together go out one after the other", async () => {
     expect(await lns.outcome("valve")).toMatchObject({ status: "accepted" });
 }, 25_000);
 
+test("a confirmed uplink is acknowledged in RX1, and data still arrives", async () => {
+    await Bun.sleep(3_000); // The last frame is still on the air.
+    for (const tmst of [5_000_000, 9_000_000]) {
+        lns.hear(NEAR, tmst, lns.uplink("valve", { confirmed: true }));
+        expect(await lns.frame("valve")).toMatchObject({ gateway: NEAR, ack: true, authentic: true, text: "", txpk: { tmst: tmst + 1_000_000 } });
+        await Bun.sleep(2_000);
+    }
+    await lns.enqueue("valve", "after");
+    expect(await lns.frame("valve", 5_000)).toMatchObject({ ack: false, text: "after", txpk: { imme: true } });
+    expect(await lns.outcome("valve")).toMatchObject({ status: "accepted" });
+}, 25_000);
+
+test("data queued during an uplink follows the answer", async () => {
+    await Bun.sleep(3_000);
+    lns.hear(NEAR, 20_000_000, lns.uplink("valve", { confirmed: true }));
+    await Bun.sleep(400);
+    await lns.enqueue("valve", "next");
+    expect(await lns.frame("valve")).toMatchObject({ ack: true, text: "" });
+    expect(await lns.frame("valve", 10_000)).toMatchObject({ ack: false, text: "next", txpk: { imme: true } });
+    expect(await lns.outcome("valve")).toMatchObject({ status: "accepted" });
+}, 25_000);
+
 test("a downlink waits for its gateway to connect", async () => {
     await lns.enqueue("remote", "wait");
     await Bun.sleep(1_500);
@@ -45,6 +67,7 @@ test("a downlink left in the queue is sent after a restart", async () => {
 
 test("the server stops cleanly", async () => {
     expect(lns.frames).toEqual([]);
+    expect(lns.ignored).toEqual([]);
     const stopped = await lns.stop();
     lns = null;
     expect(stopped).toEqual({ code: 0, leaks: [] });

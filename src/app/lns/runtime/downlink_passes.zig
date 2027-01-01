@@ -74,6 +74,22 @@ pub const Passes = struct {
         device.request(self.link.nowNs());
     }
 
+    /// An answer to the device is on the air in RX1 until `until_us`, so
+    /// nothing else is sent before that.
+    pub fn answering(self: *Passes, key: Key, until_us: i64) void {
+        const device = self.deviceOf(key) orelse return;
+        device.hold_until_ns = @max(device.hold_until_ns, until_us *| std.time.ns_per_us);
+        device.request(self.link.nowNs());
+    }
+
+    /// The ping slot planned for the device was withdrawn in SQLite.
+    pub fn withdrawn(self: *Passes, key: Key, slot: Store.DownlinkTx.Withdrawn) void {
+        self.link.schedule.release(slot.gateway, .{ .tenant = key.tenant, .attempt = slot.downlink_id });
+        const device = self.devices.get(key) orelse return;
+        device.request(self.link.nowNs());
+        if (device.class_b) |class_b| class_b.withdraw();
+    }
+
     /// Wakes the devices that this gateway heard last.
     pub fn gatewayReady(self: *Passes, gateway: Domain.Eui64) void {
         Scan.start(self, gateway);
