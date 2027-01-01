@@ -3,6 +3,8 @@
 // number is worked out from the attributes the server wrote.
 //
 //   data-amount, data-rate, data-limit   a store: now, per hour, and its limit
+//   data-store                           which resource that store holds
+//   data-needs                           a price or button: what the stores must hold
 //   data-until                           a countdown, ms since the epoch
 //   data-from, data-to                   a progress bar
 // Defined once: htmx may run this file again when it restores a page.
@@ -30,6 +32,7 @@ var game = window.game ?? {
 
     tick() {
         const now = Date.now() + game.skew;
+        const stores = {};
         for (const store of document.querySelectorAll("[data-amount]")) {
             // Counted from when this element was first seen.
             store.since ??= now;
@@ -40,8 +43,18 @@ var game = window.game ?? {
                 made < 0
                     ? Math.max(0, have + made)
                     : Math.max(have, Math.min(Number(limit), have + made));
+            stores[store.dataset.store] = next;
             const text = game.show(next);
             if (store.textContent.trim() !== text) store.textContent = text;
+        }
+        // Nothing is sent when a store has filled far enough, so what was too
+        // dear when the server wrote it is allowed here, and the reverse.
+        for (const item of document.querySelectorAll("[data-needs]")) {
+            const short = Object.entries(JSON.parse(item.dataset.needs)).some(
+                ([name, amount]) => stores[name] < amount,
+            );
+            if (item.matches("button")) item.disabled = short;
+            else item.classList.toggle("short", short);
         }
         for (const clock of document.querySelectorAll("[data-until]")) {
             clock.textContent = game.left(clock.dataset.until - now);

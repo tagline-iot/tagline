@@ -5,7 +5,7 @@
 import { html, hx } from "tagline:html";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
-import { RESOURCES } from "../rules/resources.js";
+import { covers, RESOURCES } from "../rules/resources.js";
 
 export const number = (value) =>
     String(Math.floor(value ?? 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -57,8 +57,15 @@ export const Face = (req, face, size = 32) =>
         >${Sprite(req, `face-${face}`, size, faceTitle(face))}</span
     >`;
 
-export const Resource = (name, amount, short = false) =>
-    html`<span class="res ${name} ${short && "short"}"><i></i>${number(amount)}</span>`;
+// What the stores must hold: assets/game.js compares it with them as they fill.
+const Needs = (cost) => html`data-needs="${JSON.stringify(cost)}"`;
+
+/** An amount. `short` says whether the stores lack it; leave it out if it is no price to pay. */
+export const Resource = (name, amount, short) =>
+    html`<span
+        class="res ${name} ${short && "short"}"
+        ${short !== undefined && Needs({ [name]: amount })}
+        ><i></i>${number(amount)}</span>`;
 
 /** A price; what `have` does not cover is marked. */
 export const Price = (cost, have) =>
@@ -113,12 +120,16 @@ export const Panel = (title, body, extra) =>
         ${body}
     </section>`;
 
-/** A button that posts and shows the page it gets back. */
-export const Action = (path, label, vals = {}, { confirm, disabled, kind = "" } = {}) =>
+/**
+ * A button that posts and shows the page it gets back. With `cost` it is
+ * disabled for as long as `have` does not cover that, also while the page is open.
+ */
+export const Action = (path, label, vals = {}, { confirm, disabled, cost, have, kind = "" } = {}) =>
     html`<button
         class="${kind}"
         ${hx({ post: path, vals, target: "#main", swap: "innerHTML", confirm })}
-        ${disabled && html`disabled`}
+        ${(disabled || (cost && !covers(have, cost))) && html`disabled`}
+        ${!disabled && cost && Needs(cost)}
     >
         ${label}
     </button>`;

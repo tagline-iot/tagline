@@ -16,7 +16,7 @@ export function Offers(req, view) {
         return html`<tr class="${mine && "mine"}">
             <td>${Face(req, data.sellerFace)} ${Status(view, data.sellerId)} ${data.sellerName}</td>
             <td>${Resource(data.give, data.amount)}</td>
-            <td>${Resource(data.want, data.price, !mine && short)}</td>
+            <td>${Resource(data.want, data.price, mine ? undefined : short)}</td>
             <td title="Compared with what mines yield">
                 <span class="${good >= 1 ? "up" : "down"}">${Math.round(good * 100)}%</span>
             </td>
@@ -34,7 +34,11 @@ export function Offers(req, view) {
                               at(req, view, "market"),
                               "Take",
                               { what: "take", offer: id },
-                              { kind: "small", disabled: short },
+                              {
+                                  kind: "small",
+                                  cost: { [data.want]: data.price },
+                                  have: planet.resources,
+                              },
                           )
                 }
             </td>

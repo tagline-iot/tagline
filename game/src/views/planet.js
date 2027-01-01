@@ -7,7 +7,7 @@ import { loyaltyAt, recovery } from "../rules/loyalty.js";
 import { BUILDINGS, DEFENSES, objectOf, RESEARCH, SHIPS } from "../rules/objects.js";
 import { boost } from "../rules/people.js";
 import { usedFields, yardFinish } from "../rules/planet.js";
-import { covers, RESOURCES } from "../rules/resources.js";
+import { RESOURCES } from "../rules/resources.js";
 import { GATE, gateProblem, phaseOf } from "../rules/rounds.js";
 import { Identity } from "./commander.js";
 import {
@@ -47,6 +47,7 @@ export function Hud(req, view) {
                     >
                         <dt>${name}</dt>
                         <dd
+                            data-store="${name}"
                             data-amount="${planet.resources[name].toFixed(2)}"
                             data-rate="${waiting ? 0 : perHour[name]}"
                             data-limit="${limits[name]}"
@@ -202,7 +203,7 @@ export function Buildings(req, view) {
             energyOf(id, next, player.research) - energyOf(id, next - 1, player.research);
         const energy = change > 0 ? boost(change, player.traits, "energy") : change;
         // A building may wait in the queue until it can be paid for.
-        const possible = planet.queue.length > 0 || covers(planet.resources, cost);
+        const pay = planet.queue.length === 0 && { cost, have: planet.resources };
         return Card(req, id, {
             level,
             body: html`${Price(cost, planet.resources)}
@@ -210,7 +211,7 @@ export function Buildings(req, view) {
                     ${duration(buildingTime(id, next, planet.buildings, universe, player.traits))}
                     ${energy !== 0 && html`· ${energy > 0 && "+"}${number(energy)} energy`}
                 </p>
-                ${Action(at(req, view, "build"), `Build ${next}`, { building: id }, { disabled: !possible })}`,
+                ${Action(at(req, view, "build"), `Build ${next}`, { building: id }, pay || {})}`,
         });
     });
     // No form fields here, so the whole list may be replaced when a building is done.
@@ -240,7 +241,7 @@ export function Research(req, view) {
                     at(req, view, "research"),
                     `Research ${level + 1}`,
                     { tech: id },
-                    { disabled: Boolean(player.researching) || !covers(planet.resources, cost) },
+                    { disabled: Boolean(player.researching), cost, have: planet.resources },
                 )}`,
         });
     });

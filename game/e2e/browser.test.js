@@ -85,6 +85,39 @@ inBrowser("every page stays as it was loaded", async () => {
     await tab.close();
 });
 
+inBrowser("what was too dear can be ordered once the stores have filled", async () => {
+    const button = (tab, id) =>
+        tab.run(`const button = document.querySelector("#card-${id} button");
+            return { disabled: button.disabled,
+                short: document.querySelectorAll("#card-${id} .short").length };`);
+    const dear = { disabled: true, short: 1 };
+    const payable = { disabled: false, short: 0 };
+    // Each on a planet of its own: a building that is finished loads the page again.
+    for (const [name, page, title, id, order, lacking, have] of [
+        ["Mira", "buildings", "Robot factory", "robot_factory", "Build 1", "metal", 100],
+        ["Atria", "research", "Energy technology", "energy_technology", "Research 1", "crystal", 500],
+    ]) {
+        const tab = await signUp(name);
+        // All but 300 metal or crystal, which the mines bring within seconds.
+        await world.server.patch("game_planets", tab.planet, {
+            buildings: { metal_mine: 5, crystal_mine: 5, solar_plant: 12, research_lab: 1 },
+            resources: { metal: 5000, crystal: 5000, deuterium: 5000, [lacking]: have },
+            updatedAt: Date.now(),
+        });
+        await tab.open(`${tab.base}/p/${tab.planet}/${page}`);
+        assert.deepEqual(await button(tab, id), dear);
+        // The same elements all along: nothing may have loaded them again.
+        await tab.run(`document.querySelector("#card-${id}").same = true`);
+        await until(async () => !(await button(tab, id)).disabled, { what: `${id} to be payable` });
+        assert.deepEqual(await button(tab, id), payable);
+        assert.equal(await tab.run(`return document.querySelector("#card-${id}").same`), true);
+        await tab.click(`#card-${id} button`, order);
+        await shows(tab, ".queue", title);
+        assert.equal(await tab.text("#main .error"), null);
+        await tab.close();
+    }
+});
+
 inBrowser("a fleet is sent with the form, and the page follows it", async () => {
     const tab = await signUp("Rigel");
     await world.server.patch("game_planets", tab.planet, {
