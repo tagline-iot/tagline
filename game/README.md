@@ -312,6 +312,7 @@ wakes them.
 
 ```text
 src/rules/     prices, times, production, combat, loyalty, races, rounds: pure functions
+               fleet-state.js draws the states of a fleet (tagline:redux)
 src/world/     what may happen, and the documents it changes
 src/views/     HTML
 src/web/       sessions, and loading what pages show

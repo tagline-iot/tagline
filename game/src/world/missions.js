@@ -4,8 +4,8 @@
 //   mission = { type, ownerId, ownerName, from, to, targetOwnerId, units,
 //               cargo, status, departedAt, flightMs, arrivesAt, returnsAt, run }
 //   standing is the id of the standing order that sent it, if one did
-//   status  = "outbound" -> "fighting" (attack, conquer) -> "returning"
-//             "outbound" -> "holding" (defend) -> "returning"
+//   status is its state: rules/fleet-state.js draws them all, and every change goes
+//             through its move()
 //
 // A fleet that holds stays at an ally's planet until it is called back, and
 // fights there: `battle` names the one it is in (world/battles.js).
@@ -17,6 +17,7 @@
 import { randomUUID } from "tagline:crypto";
 import { start } from "tagline:workflow";
 import { countUnits, present } from "../rules/combat.js";
+import { canMove, DEPARTED, move } from "../rules/fleet-state.js";
 import { insight, probesLost, shotDown, spyLevel } from "../rules/espionage.js";
 import {
     capacityOf,
@@ -126,7 +127,8 @@ export function objection(tx, { type, player, units, target, planet, universe, n
         case "colonize":
             if (!units.colony_ship) return "Send a colony ship.";
             if (planet) return "That place is taken.";
-            if (!isWithin(target, universe)) return "That place is beyond the edge of the universe.";
+            if (!isWithin(target, universe))
+                return "That place is beyond the edge of the universe.";
             return noRoom(player);
         case "conquer":
             if (!planet) return "There is no planet at that place.";
@@ -203,7 +205,7 @@ export function sendFleet(tx, order) {
         targetOwnerId: destination?.ownerId ?? null,
         units,
         cargo,
-        status: "outbound",
+        status: DEPARTED,
         departedAt: now,
         flightMs,
         arrivesAt: now + flightMs,
@@ -235,9 +237,10 @@ export function sendFleet(tx, order) {
     return { missionId, mission, exposed };
 }
 
+/** A fleet that is "returning" lands at `returnsAt`, in a workflow run of its own. */
 function flyHome(tx, missionId, mission, returnsAt) {
     const run = randomUUID();
-    saveMission(tx, missionId, { ...mission, status: "returning", returnsAt, run });
+    saveMission(tx, missionId, { ...mission, returnsAt, run });
     start("game-return", { missionId, returnsAt }, { runId: run });
 }
 
@@ -247,12 +250,10 @@ export function recallFleet(tx, { missionId, player, now }) {
     if (mission?.ownerId !== player.id) refuse("That is not one of your fleets.");
     if (mission.type === "trade") refuse("Convoys belong to the market.");
     if (mission.battle) refuse("The fleet is in battle.");
-    if (mission.status === "holding")
-        return flyHome(tx, missionId, mission, now + mission.flightMs);
-    if (mission.status !== "outbound" || mission.arrivesAt <= now)
-        refuse("It is too late to call the fleet back.");
+    if (!canMove(mission, "recall", now)) refuse("It is too late to call the fleet back.");
+    const wayBack = mission.status === "holding" ? mission.flightMs : now - mission.departedAt;
     // The run that waits for the arrival finds itself replaced and ends.
-    flyHome(tx, missionId, mission, now + (now - mission.departedAt));
+    flyHome(tx, missionId, move(mission, "recall", now), now + wayBack);
 }
 
 /** The fleets of allies that hold at a planet, as `[{ id, data }]`. */
@@ -266,7 +267,7 @@ export function partIfStrangers(tx, id, mission, now) {
     const owner = playerNow(tx, mission.ownerId, now);
     const host = playerNow(tx, mission.targetOwnerId, now);
     if (host && areAllies(owner, host)) return false;
-    flyHome(tx, id, mission, now + mission.flightMs);
+    flyHome(tx, id, move(mission, "turnBack"), now + mission.flightMs);
     return true;
 }
 
@@ -303,7 +304,7 @@ export function sendConvoy(tx, { from, to, cargo, universe, now }) {
         buyerId: to.planet.ownerId,
         units: {},
         cargo,
-        status: "outbound",
+        status: DEPARTED,
         departedAt: now,
         flightMs,
         arrivesAt,
@@ -322,6 +323,7 @@ const standing = (missionId, mission) => ({
 
 /** The fleet is gone: destroyed, or merged into a planet. */
 export function endMission(tx, missionId, mission) {
+    const { status } = move(mission, "end");
     tx.db.delete(MISSIONS, missionId);
     if (mission.type !== "trade") {
         const { fleets } = read(tx, PLAYERS, mission.ownerId);
@@ -330,12 +332,12 @@ export function endMission(tx, missionId, mission) {
     tell(tx, mission.ownerId, "fleet");
     if (HOSTILE.has(mission.type) || FRIENDLY.has(mission.type))
         tell(tx, mission.targetOwnerId, "fleet");
-    return standing(missionId, null);
+    return standing(missionId, { status });
 }
 
 /** Turns a fleet around; it lands `flightMs` after `from`. */
 export function turnBack(tx, missionId, mission, from) {
-    const next = { ...mission, status: "returning", returnsAt: from + mission.flightMs };
+    const next = { ...move(mission, "turnBack"), returnsAt: from + mission.flightMs };
     saveMission(tx, missionId, next);
     return standing(missionId, next);
 }
@@ -411,7 +413,7 @@ function attack(arrival) {
         throw Object.assign(new Error(`${mission.toName} is already under attack`), {
             code: "busy",
         });
-    const fighting = { ...mission, status: "fighting", targetOwnerId: current.planet.ownerId };
+    const fighting = { ...move(mission, "fight"), targetOwnerId: current.planet.ownerId };
     saveMission(tx, missionId, fighting);
     return {
         ...standing(missionId, fighting),
@@ -473,9 +475,8 @@ const ARRIVALS = {
             return back("the orbit is full of allies");
         settle(tx, mission.to, current, { ...mission, units: {} });
         const holding = {
-            ...mission,
+            ...move(mission, "hold"),
             cargo: resources(),
-            status: "holding",
             targetOwnerId: owner.id,
             battle: null,
         };

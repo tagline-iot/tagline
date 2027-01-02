@@ -9,6 +9,7 @@ import {
     showCoordinate,
     slowest,
 } from "../rules/fleet.js";
+import { canMove } from "../rules/fleet-state.js";
 import { levelForMore, noRoom, planetLimit, survey } from "../rules/galaxy.js";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
@@ -52,8 +53,6 @@ const STATUS = {
     returning: "back in",
 };
 const COUNTED = new Set(["outbound", "returning"]);
-const canRecall = ({ type, status, battle }) =>
-    type !== "trade" && (status === "outbound" || (status === "holding" && !battle));
 
 /** The player's fleets, and those of others on their way to the player. */
 export function Fleets(req, view) {
@@ -75,7 +74,7 @@ export function Fleets(req, view) {
             ${(mine || mission.status === "holding") && mission.type !== "trade" && Units(mission.units)}
             ${
                 mine &&
-                canRecall(mission) &&
+                canMove(mission, "recall", now) &&
                 Action(at(req, view, "recall"), "Recall", { mission: id }, { kind: "small" })
             }
         </li>`;
@@ -111,7 +110,8 @@ export const OwnPlanets = ({ id: here, player }) =>
     </datalist>`;
 
 /** How many ships the query asks for, of the `count` there are. */
-const wanted = (query, id, count) => Math.min(count, Math.max(0, Math.trunc(query[`ship.${id}`]) || 0));
+const wanted = (query, id, count) =>
+    Math.min(count, Math.max(0, Math.trunc(query[`ship.${id}`]) || 0));
 
 /** The fleet form, filled in from the query. `path` and `target` are where it goes. */
 function FleetForm(req, view, path, target) {
@@ -132,7 +132,12 @@ function FleetForm(req, view, path, target) {
                     html`<label
                         >${Sprite(req, id)} ${objectOf(id).title}
                         <small>${number(count)}</small>
-                        <input type="number" name="ship.${id}" value="${wanted(query, id, count)}" min="0" max="${count}"
+                        <input
+                            type="number"
+                            name="ship.${id}"
+                            value="${wanted(query, id, count)}"
+                            min="0"
+                            max="${count}"
                     /></label>`,
             )}
         </fieldset>
@@ -261,8 +266,8 @@ function Missions(req, view, { coordinate, planet, debris }) {
     const send = (type, label = type) => MissionLink(req, view, type, coordinate, label);
     return html`${!planet && send("colonize")} ${friend && send("defend")}
     ${other && html`${send("spy")} ${send("attack")}`} ${other && !planet.home && send("conquer")}
-    ${mine && !here && send("deploy", "move ships here")}
-    ${planet && !here && send("transport")} ${debris && send("recycle")}
+    ${mine && !here && send("deploy", "move ships here")} ${planet && !here && send("transport")}
+    ${debris && send("recycle")}
     ${treaty && PageLink(at(req, view, `diplomacy?with=${planet.ownerName}`), "treaty")}`;
 }
 
@@ -373,7 +378,8 @@ export function Place(req, view) {
                 ${planet && !planet.home && html`<span>loyalty ${LoyaltyNow(planet, view)} of 100</span>`}
                 <span>${Yields(land)} <small class="quiet">of ordinary mines</small></span>
                 <span class="quiet"
-                    >${land.fields} fields · ${land.temperature - 40} to ${land.temperature} °C</span
+                    >${land.fields} fields · ${land.temperature - 40} to ${land.temperature}
+                    °C</span
                 >
                 ${debris && Price(debris)}
                 <span class="actions">
@@ -402,10 +408,13 @@ export function Room(req, view) {
         at(req, view, "parts/room"),
         ["planet"],
         html`<p class="room">
-            <span class="${full ? "alarm" : "quiet"}">You hold ${planets.length} of ${limit} planets</span>
+            <span class="${full ? "alarm" : "quiet"}"
+                >You hold ${planets.length} of ${limit} planets</span
+            >
             ${
                 full &&
-                html`· ${PageLink(at(req, view, "research"), `astrophysics ${levelForMore(research)}`)}
+                html`·
+                ${PageLink(at(req, view, "research"), `astrophysics ${levelForMore(research)}`)}
                 needed to colonize or conquer another`
             }
         </p>`,
