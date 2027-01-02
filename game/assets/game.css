@@ -387,6 +387,14 @@ fieldset {
 .fleet label :is(input, select) {
     margin-left: auto;
 }
+/* What mines yield on a planet. */
+.yields {
+    white-space: nowrap;
+}
+.yields .good {
+    font-weight: bold;
+    color: var(--good);
+}
 #standing-form {
     margin-top: 10px;
 }

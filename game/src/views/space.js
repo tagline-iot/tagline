@@ -8,11 +8,13 @@ import {
     showCoordinate,
     slowest,
 } from "../rules/fleet.js";
+import { survey } from "../rules/galaxy.js";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
 import { isPact } from "../rules/friends.js";
 import { isProtected } from "../rules/protection.js";
+import { randomFrom } from "../rules/random.js";
 import { isHostile, MISSION_NAMES, MISSION_TYPES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Flights, Planets, Toolbar } from "./chart.js";
@@ -31,6 +33,7 @@ import {
     Resource,
     Sprite,
     Units,
+    Yields,
 } from "./parts.js";
 import { RoundPanel } from "./round.js";
 import { StandingPanel } from "./standing.js";
@@ -239,6 +242,15 @@ const Owner = (req, view, planet) => {
     }`;
 };
 
+/**
+ * What a place is like: its planet, or the one a colony ship would found there. That
+ * follows from the coordinate, so it is known before.
+ */
+const landOf = ({ coordinate, planet }) => ({
+    ...coordinate,
+    ...(planet ?? survey(coordinate.position, randomFrom(planetId(coordinate)))),
+});
+
 const galaxyUrl = (req, view, kind, { galaxy, system }) =>
     at(req, view, `galaxy?view=${kind}&galaxy=${galaxy}&system=${system}`);
 
@@ -250,11 +262,14 @@ export function Galaxy(req, view) {
     const go = (to, label) => PageLink(galaxyUrl(req, view, kind, { galaxy, system: to }), label);
     const rows = places.map((place) => {
         const { coordinate, planet, debris } = place;
+        const land = landOf(place);
         return html`<tr class="${planet?.ownerId === player.id && "mine"}">
             <td>${coordinate.position}</td>
             <td>${planet && Sprite(req, `planet-${planet.look}`)}</td>
             <td>${planet?.name ?? html`<span class="quiet">empty</span>`}</td>
             <td>${planet && Owner(req, view, planet)}</td>
+            <td>${Yields(land)}</td>
+            <td>${land.fields}</td>
             <td>${debris && Price(debris)}</td>
             <td class="actions">${Missions(req, view, place)}</td>
         </tr>`;
@@ -275,6 +290,8 @@ export function Galaxy(req, view) {
                         <th></th>
                         <th>Planet</th>
                         <th>Commander</th>
+                        <th title="What mines yield there; 100 % is ordinary">Yields</th>
+                        <th title="Room for so many levels of buildings">Fields</th>
                         <th>Debris</th>
                         <th></th>
                     </tr>
@@ -298,6 +315,7 @@ export function Place(req, view) {
     const { coordinate, planet, debris } = view.place;
     const id = planetId(coordinate);
     const mine = planet?.ownerId === view.player.id;
+    const land = landOf(view.place);
     return Live(
         at(req, view, `parts/place?at=${id}`),
         ["map"],
@@ -306,6 +324,10 @@ export function Place(req, view) {
             html`<div class="place" data-place="${id}">
                 ${planet && Sprite(req, `planet-${planet.look}`, 64)}
                 ${planet && html`<span>${Owner(req, view, planet)}</span>`}
+                <span>${Yields(land)} <small class="quiet">of ordinary mines</small></span>
+                <span class="quiet"
+                    >${land.fields} fields · ${land.temperature - 40} to ${land.temperature} °C</span
+                >
                 ${debris && Price(debris)}
                 <span class="actions">
                     ${mine && PageLink(req.url(`/p/${id}/overview`), "open")}

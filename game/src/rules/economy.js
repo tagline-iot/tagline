@@ -15,6 +15,21 @@ const METAL_BONUS = { 6: 1.17, 7: 1.23, 8: 1.35, 9: 1.23, 10: 1.17 };
 const CRYSTAL_BONUS = { 1: 1.4, 2: 1.3, 3: 1.2 };
 const PLASMA_BONUS = { metal: 0.01, crystal: 0.0066, deuterium: 0.0033 };
 
+/**
+ * What mines yield on a planet by its orbit and climate, 1 being ordinary: metal in
+ * the middle orbits, crystal close to the star, deuterium where it is cold.
+ */
+export const yields = ({ position, temperature }) => ({
+    metal: METAL_BONUS[position] ?? 1,
+    crystal: CRYSTAL_BONUS[position] ?? 1,
+    deuterium: Math.max(0, 1.44 - 0.004 * (temperature - 20)),
+});
+
+// From here on a planet is a good one for a resource. Deuterium: colder than
+// any orbit in which homes are.
+const GOOD = { metal: 1.1, crystal: 1.1, deuterium: 1.5 };
+export const isGood = (name, share) => share >= GOOD[name];
+
 const level = (levels, id) => levels?.[id] ?? 0;
 const growth = (n) => n * 1.1 ** n;
 
@@ -52,14 +67,11 @@ export function energyOf(building, n, research = {}) {
  */
 export function production(planet, research = {}, { economySpeed = 1 } = {}, traits) {
     const of = (id) => level(planet.buildings, id);
-    const averageTemperature = planet.temperature - 20;
+    const rich = yields(planet);
     const mines = {
         metal: 30 * growth(of("metal_mine")),
         crystal: 20 * growth(of("crystal_mine")),
-        deuterium:
-            10 *
-            growth(of("deuterium_synthesizer")) *
-            Math.max(0, 1.44 - 0.004 * averageTemperature),
+        deuterium: 10 * growth(of("deuterium_synthesizer")) * rich.deuterium,
     };
     const fusionBurns = Math.ceil(10 * growth(of("fusion_plant")) * economySpeed);
 
@@ -82,8 +94,8 @@ export function production(planet, research = {}, { economySpeed = 1 } = {}, tra
         for (const name of RESOURCES) {
             const mine = Math.ceil(boost(mines[name] * economySpeed, traits, name)) * factor;
             const basic = BASIC_INCOME[name] * economySpeed;
-            const bonus =
-                { metal: METAL_BONUS, crystal: CRYSTAL_BONUS }[name]?.[planet.position] ?? 1;
+            // That of deuterium is in its mine: the basic income has none.
+            const bonus = name === "deuterium" ? 1 : rich[name];
             const plasma = 1 + PLASMA_BONUS[name] * level(research, "plasma_technology");
             perHour[name] = Math.floor(basic * bonus + mine * bonus * plasma);
         }

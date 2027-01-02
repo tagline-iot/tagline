@@ -47,6 +47,9 @@ test("transport, spying, recycling, colonies and recall", async () => {
     );
     await kit.mustOrder("fleet", fleet("spy", lea.planet, { espionage_probe: 9 }));
     await kit.mustOrder("fleet", fleet("recycle", lea.planet, { recycler: 2 }));
+    const card = () => kit.get(`/p/${kit.planet}/parts/place?at=${empty}`);
+    const landOf = ({ text }) => text.match(/\d+(?= fields)|\d+(?=%)/g);
+    const promised = landOf(await card());
     await kit.mustOrder("fleet", fleet("colonize", empty, { colony_ship: 1 }));
     const refused = await kit.order(
         "fleet",
@@ -58,6 +61,8 @@ test("transport, spying, recycling, colonies and recall", async () => {
         seconds: 40,
         what: "every fleet to land",
     });
+    assert.equal(promised.length, 4);
+    assert.deepEqual(landOf(await card()), promised, "the colony is what the card promised");
     const kinds = (await reportsOf(kit)).map(({ data }) => data.kind).sort();
     assert.deepEqual(kinds, [
         "colonize",

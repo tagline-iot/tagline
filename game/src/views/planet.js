@@ -21,6 +21,7 @@ import {
     Price,
     Progress,
     Sprite,
+    Yields,
 } from "./parts.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
@@ -161,6 +162,8 @@ function PlanetPanel(req, view) {
                 <dd>${usedFields(planet)} of ${planet.fields}</dd>
                 <dt>Temperature</dt>
                 <dd>${planet.temperature - 40} to ${planet.temperature} °C</dd>
+                <dt>Yields</dt>
+                <dd>${Yields(planet)}</dd>
                 <dt>Ships and defenses</dt>
                 <dd>${number(Object.values(planet.units).reduce((sum, n) => sum + n, 0))}</dd>
                 <dt>Against spies</dt>

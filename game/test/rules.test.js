@@ -1,6 +1,7 @@
 // The rules against values from OGameX's own unit tests
 // (tests/Unit/ResourceProductionTest, CoordinateDistanceCalculatorTest,
 // ObjectPropertiesTest) and hand-worked ones.
+import { isGood, yields } from "../src/rules/economy.js";
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { buildingTime, costOf, missing, researchTime, unitTime } from "../src/rules/build.js";
@@ -254,4 +255,16 @@ test("survey, colonies and points", () => {
     });
     assert.deepEqual(points, { total: 40, economy: 2, research: 1, military: 37 });
     assert.equal(countUnits({ a: 2, b: 3 }), 5);
+});
+
+test("orbit and climate decide what mines yield", () => {
+    assert.deepEqual(yields({ position: 8, temperature: 20 }), {
+        metal: 1.35,
+        crystal: 1,
+        deuterium: 1.44,
+    });
+    assert.equal(yields({ position: 1, temperature: 240 }).crystal, 1.4);
+    assert.ok(yields({ position: 15, temperature: -110 }).deuterium > 1.9);
+    assert.equal(yields({ position: 1, temperature: 999 }).deuterium, 0);
+    assert.ok(isGood("metal", 1.17) && !isGood("crystal", 1) && !isGood("deuterium", 1.4));
 });

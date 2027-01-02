@@ -3,6 +3,7 @@
 // assets/game.js counts them on in the browser; the server sends new values
 // only when something happens.
 import { html, hx } from "tagline:html";
+import { isGood, yields } from "../rules/economy.js";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
 import { covers, RESOURCES } from "../rules/resources.js";
@@ -72,6 +73,19 @@ export const Price = (cost, have) =>
     html`<span class="price"
         >${RESOURCES.filter((name) => cost[name] > 0).map((name) =>
             Resource(name, cost[name], have && have[name] < cost[name]),
+        )}</span
+    >`;
+
+/** How much mines yield on a planet with this `position` and `temperature`; the good ones stand out. */
+export const Yields = (planet) =>
+    html`<span class="yields"
+        >${Object.entries(yields(planet)).map(
+            ([name, share]) =>
+                html`<span
+                    class="res ${name} ${isGood(name, share) && "good"}"
+                    title="${name} mines yield ${Math.round(share * 100)} % here"
+                    ><i></i>${Math.round(share * 100)}%</span
+                > `,
         )}</span
     >`;
 

@@ -110,6 +110,12 @@ centre.
 - Ships fly over the map as they move: your fleets, and those on their way to
   you. Fleets of others are not shown; that is what spying is for.
 
+- The card of a place and the table say what mines yield there and how many
+  fields it has, also where nobody lives yet: 100% is ordinary, and what is
+  clearly better is green. Orbits 6 to 10 are rich in metal (135% in orbit 8),
+  1 to 3 in crystal (140% in orbit 1), and the colder a planet, the more
+  deuterium (about 200% in orbit 15).
+
 The map needs WebGL, which every current browser has. The table does not.
 
 ## Standing orders
