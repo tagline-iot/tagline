@@ -3,6 +3,7 @@
 //
 //   mission = { type, ownerId, ownerName, from, to, targetOwnerId, units,
 //               cargo, status, departedAt, flightMs, arrivesAt, returnsAt, run }
+//   standing is the id of the standing order that sent it, if one did
 //   status  = "outbound" -> "fighting" (attack, conquer) -> "returning"
 //             "outbound" -> "holding" (defend) -> "returning"
 //
@@ -20,6 +21,7 @@ import { insight, probesLost, shotDown, spyLevel } from "../rules/espionage.js";
 import {
     capacityOf,
     cargoSpace,
+    fleetSlots,
     flightTime,
     fuelFor,
     parseCoordinate,
@@ -63,8 +65,6 @@ export const isHostile = ({ type }) => HOSTILE.has(type);
 // The allies' ships at one planet: with its own, a battle fits its limits.
 const MOST_GUESTS = MAX_UNITS / 2;
 
-export const fleetSlots = (player) => 1 + (player.research.computer_technology ?? 0);
-
 /** Adds units to units. */
 export function join(...groups) {
     const sum = {};
@@ -94,7 +94,7 @@ function nextStop({ status, arrivesAt, returnsAt }) {
 }
 
 /** The refusal a mission would meet at its target, or null. */
-function objection(tx, { type, player, units, target, planet, universe, now }) {
+export function objection(tx, { type, player, units, target, planet, universe, now }) {
     const mine = planet?.ownerId === player.id;
     const owner = planet && { ...read(tx, PLAYERS, planet.ownerId), id: planet.ownerId };
     const ally = !mine && owner && areAllies(player, owner);
@@ -210,6 +210,7 @@ export function sendFleet(tx, order) {
         arrivesAt: now + flightMs,
         returnsAt: null,
         run,
+        ...(order.standing && { standing: order.standing }),
     };
     savePlanet(
         tx,
@@ -362,9 +363,13 @@ export function arrive(tx, { missionId, run, universe }) {
     return ARRIVALS[mission.type](arrival);
 }
 
+// What a standing order does every few minutes is no news to who gave it.
+const ROUTINE = new Set(["transport", "deploy", "recycle"]);
+
 const tellBoth = ({ tx, missionId, mission, at, current }, title, details) => {
     const base = { kind: mission.type, at, ...details };
-    report(tx, `${missionId}-arrived`, mission.ownerId, { ...base, title });
+    if (!(mission.standing && ROUTINE.has(mission.type)))
+        report(tx, `${missionId}-arrived`, mission.ownerId, { ...base, title });
     const other = current?.planet.ownerId;
     if (other && other !== mission.ownerId)
         report(tx, `${missionId}-visited`, other, { ...base, title });
@@ -601,13 +606,14 @@ export function land(tx, { missionId, run, universe }) {
         fromName = `${placeOf(home.planet)}; ${fromName} is lost`;
     }
     settle(tx, from, home, mission);
-    report(tx, `${missionId}-landed`, mission.ownerId, {
-        kind: "landed",
-        title: `Your fleet is back at ${fromName}`,
-        at: mission.returnsAt,
-        units: mission.units,
-        cargo: mission.cargo,
-    });
+    if (!mission.standing || from !== mission.from)
+        report(tx, `${missionId}-landed`, mission.ownerId, {
+            kind: "landed",
+            title: `Your fleet is back at ${fromName}`,
+            at: mission.returnsAt,
+            units: mission.units,
+            cargo: mission.cargo,
+        });
     endMission(tx, missionId, mission);
     return null;
 }

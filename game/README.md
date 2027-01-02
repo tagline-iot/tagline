@@ -112,6 +112,22 @@ centre.
 
 The map needs WebGL, which every current browser has. The table does not.
 
+## Standing orders
+
+On the Fleet page, **New standing order** sends the same fleet again and again,
+also while you are away. Choose the mission, the target, the ships and the cargo
+of each flight, and what must always stay on the planet.
+
+- The fleet sets out within seconds once the planet has all its ships, the cargo,
+  the fuel and what has to stay. Until then the order says what it waits for.
+- Each order has one fleet in the air at a time, and each takes a fleet slot. You may
+  also set the minutes from one launch to the next, and have 10 orders.
+- Transport, Deploy, Attack, Espionage and Recycle can be repeated. Found and
+  conquer planets by hand.
+- An order is paused, with a report, when an attack is not won, when the target has
+  a new owner, or when you lose its planet. Calling its fleet back pauses it, too.
+- Routine deliveries and landings write no reports; battles and espionage do.
+
 ## Conquer a planet
 
 Winning an attack brings loot. To take the planet itself, wear down its

@@ -25,6 +25,7 @@ import { DiplomacyPage, Standing } from "./views/diplomacy.js";
 import { MarketPage, Offers } from "./views/market.js";
 import * as planetViews from "./views/planet.js";
 import * as spaceViews from "./views/space.js";
+import { Orders } from "./views/standing.js";
 import { Notice } from "./views/toasts.js";
 import { versioned } from "./web/assets.js";
 import { checkPassword, hashPassword, session, signedIn, signIn, signOut } from "./web/auth.js";
@@ -56,6 +57,7 @@ import { recallFleet, sendFleet } from "./world/missions.js";
 import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
 import { chooseIdentity, orderResearch, join, playerNow, register } from "./world/players.js";
 import { whoIsThere } from "./world/presence.js";
+import { changeOrder, giveOrder, ordersOf, pauseAfterRecall } from "./world/standing.js";
 import { mustRun, roundOf } from "./world/rounds.js";
 import { PLAYERS, read, Refusal, universeOf } from "./world/store.js";
 
@@ -163,7 +165,10 @@ const CONTENT = {
     shipyard: { show: planetViews.Shipyard },
     defense: { show: planetViews.Defense },
     fleet: {
-        load: async (view) => ({ missions: await loadMissions(view.player.id) }),
+        load: async (view) => ({
+            missions: await loadMissions(view.player.id),
+            ...(await loadOrders(view)),
+        }),
         show: (req, view) =>
             spaceViews.FleetPage(req, { ...view, fleets: spaceViews.Fleets(req, view) }),
     },
@@ -191,6 +196,8 @@ const CONTENT = {
     commander: { show: CommanderPage },
 };
 
+const loadOrders = async ({ player, now }) => ({ orders: await ordersOf(player, now) });
+
 async function loadPoints() {
     return {
         ranking: await loadRanking(),
@@ -216,6 +223,7 @@ async function rankOf(playerId) {
 /** Answers with a page: #main for htmx, the whole document otherwise. */
 async function showPage(req, res, page, messages) {
     const view = { ...loadView(req.playerId, req.params.planet), page, query: req.query };
+    view.draft = messages?.draft;
     const { load, show } = CONTENT[page];
     Object.assign(view, await load?.(view));
     return send(req, res, view, show(req, view), messages);
@@ -262,6 +270,7 @@ const PARTS = {
         load: async (view) => ({ missions: await loadMissions(view.player.id) }),
         show: spaceViews.Fleets,
     },
+    orders: { load: loadOrders, show: Orders },
     reports: {
         load: (view) => loadReports(view.player.id),
         show: spaceViews.Reports,
@@ -322,7 +331,7 @@ function order(path, page, give, options) {
         } catch (error) {
             if (!(error instanceof Refusal)) throw error;
             res.status(422);
-            return showPage(req, res, back, { error: error.message });
+            return showPage(req, res, back, { error: error.message, draft: req.body });
         }
     });
 }
@@ -388,9 +397,21 @@ order("market", "market", (tx, to, { body }) =>
 );
 
 order("recall", "fleet", (tx, to, req) => {
-    recallFleet(tx, { ...to, missionId: String(req.body?.mission) });
-    return "The fleet turns around.";
+    const missionId = String(req.body?.mission);
+    recallFleet(tx, { ...to, missionId });
+    return pauseAfterRecall(tx, { ...to, missionId })
+        ? "The fleet turns around. Its standing order is paused."
+        : "The fleet turns around.";
 });
+
+order("repeat", "fleet", (tx, to, { body }) => {
+    const keep = countsOf(body, "keep", RESOURCES);
+    giveOrder(tx, { ...to, ...fleetForm(body), keep, every: Number(body?.every || 0) });
+    return "The standing order is given.";
+});
+order("standing", "fleet", (tx, to, { body }) =>
+    changeOrder(tx, { ...to, id: body?.id, what: body?.what }),
+);
 
 function launch(tx, to, req) {
     const { mission, exposed } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
@@ -417,15 +438,16 @@ app.post("/p/:planet/launch", (req, res) => {
 });
 
 /** The fleet form's fields: "ship.<id>" and "cargo.<resource>" hold counts. */
+const countsOf = (body, prefix, names) =>
+    Object.fromEntries(names.map((name) => [name, Number(body?.[`${prefix}.${name}`] || 0)]));
+
 function fleetForm(body = {}) {
-    const counts = (prefix, names) =>
-        Object.fromEntries(names.map((name) => [name, Number(body?.[`${prefix}.${name}`] || 0)]));
     return {
         type: body?.type,
         to: body?.to,
         percent: Number(body?.percent ?? 100),
-        units: counts("ship", SHIPS),
-        cargo: counts("cargo", RESOURCES),
+        units: countsOf(body, "ship", SHIPS),
+        cargo: countsOf(body, "cargo", RESOURCES),
     };
 }
 

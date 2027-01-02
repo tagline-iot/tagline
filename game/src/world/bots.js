@@ -44,7 +44,14 @@ import {
     skillOf,
     stands,
 } from "../rules/habits.js";
-import { distance, parseCoordinate, planetId, POSITIONS, showCoordinate } from "../rules/fleet.js";
+import {
+    distance,
+    fleetSlots,
+    parseCoordinate,
+    planetId,
+    POSITIONS,
+    showCoordinate,
+} from "../rules/fleet.js";
 import { MOST_BOTS } from "../rules/settings.js";
 import { planetLimit } from "../rules/galaxy.js";
 import { SHIPS } from "../rules/objects.js";
@@ -59,7 +66,7 @@ import { alliesOf, entriesOf, negotiate } from "./diplomacy.js";
 import { tellWorld } from "./live.js";
 import { MAP_IDS } from "./map.js";
 import { deal } from "./market.js";
-import { fleetSlots, isHostile, join, recallFleet, sendFleet } from "./missions.js";
+import { isHostile, join, recallFleet, sendFleet } from "./missions.js";
 import { orderBuilding, orderUnits, planetNow } from "./planets.js";
 import { chooseIdentity, createPlayer, orderResearch, playerIdOf, playerNow } from "./players.js";
 import { onlinePeople, statusEvent } from "./presence.js";

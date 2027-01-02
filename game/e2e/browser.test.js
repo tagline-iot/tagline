@@ -206,6 +206,31 @@ inBrowser("a fleet is sent with the form, and the page follows it", async () => 
     await tab.close();
 });
 
+inBrowser("a standing order is filled in, paused and deleted", async () => {
+    const tab = await signUp("Rhea");
+    await world.server.patch("game_planets", tab.planet, {
+        units: { small_cargo: 1 },
+        resources: { metal: 9000, crystal: 9000, deuterium: 9000 },
+    });
+    await tab.open(`${tab.base}/p/${tab.planet}/fleet`);
+    const [pirates] = (await world.server.all("game_planets")).filter(
+        ({ data }) => data.ownerId === "pirates",
+    );
+    await tab.click("#main summary", "New standing order");
+    await tab.type('#standing-form [name="to"]', pirates.id.replaceAll("-", ":"));
+    // More ships than there are: it waits for them.
+    await tab.run(`const form = document.querySelector("#standing-form");
+        form.elements["ship.small_cargo"].value = 2;
+        form.elements["cargo.metal"].value = 500;`);
+    await tab.click("#standing-form button", "Repeat");
+    await shows(tab, ".standing", "Waits until the planet has 2 Small cargo");
+    await tab.click(".standing button", "Pause");
+    await shows(tab, ".standing", "Paused");
+    await tab.click(".standing button", "Resume");
+    await shows(tab, ".standing", "Waits until");
+    await tab.close();
+});
+
 inBrowser("the map: planets to click, a window to act in, ships that fly", async () => {
     const [vega, orion] = [await signUp("Vega"), await signUp("Orion")];
     await world.server.patch("game_planets", vega.planet, {

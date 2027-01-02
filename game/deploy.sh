@@ -86,7 +86,7 @@ for index in game_planets/ownerId game_planets/dueAt game_players/dueAt \
     game_missions/ownerId game_missions/targetOwnerId game_missions/to game_missions/dueAt \
     game_reports/playerId game_reports/at game_debris/updatedAt game_battles/endedAt \
     game_messages/room game_messages/at game_presence/seenAt \
-    game_offers/sellerId game_offers/at; do
+    game_offers/sellerId game_offers/at game_orders/ownerId game_orders/nextAt; do
     api -X PUT "$TAGLINE_URL/api/indexes/$tenant/$index" -o /dev/null
 done
 
@@ -139,9 +139,12 @@ step "Web app, trigger and jobs"
 quiet "$fn" deploy "$tenant" game "$here/src/app.js" --request --public "${world[@]}" "${starts[@]}" \
     --documents game_accounts=rw --documents game_settings=rw --documents game_rankings=r \
     --documents game_messages=rw --documents game_chats=rw --documents game_presence=r --documents game_bots=rw \
-    --documents game_alliances=rw --documents game_offers=rw \
+    --documents game_alliances=rw --documents game_offers=rw --documents game_orders=rw \
     --publish stream:world --secret game-session-key --secret game-csrf \
     --cpu-ms 300 --memory-mb 32 --concurrency 16 --description "Star Settlers: the web app"
+quiet "$fn" deploy "$tenant" game-orders "$here/src/tasks/orders.js" --every 5 --documents game_settings=r \
+    "${world[@]}" "${starts[@]}" --documents game_orders=rw --documents game_bots=rw --documents game_alliances=r \
+    --cpu-ms 2000 --timeout-ms 20000 --memory-mb 64 --concurrency 1 --description "Sends the fleets of standing orders"
 quiet "$fn" deploy "$tenant" game-notify "$here/src/tasks/notify.js" --on game_reports:create \
     --publish 'stream:player-*' --description "Tells players about new reports"
 quiet "$fn" deploy "$tenant" game-presence "$here/src/tasks/presence.js" \
@@ -169,7 +172,7 @@ quiet "$fn" deploy "$tenant" game-bots "$here/src/tasks/bots.js" --every 5 --doc
 
 quiet "$fn" deploy "$tenant" game-round "$here/src/tasks/round.js" --http --cpu-ms 5000 --timeout-ms 20000 \
     "${world[@]}" --documents game_settings=rw --documents game_accounts=rw --documents game_offers=rw \
-    --documents game_alliances=rw --documents game_bots=rw --documents game_presence=rw \
+    --documents game_orders=rw --documents game_alliances=rw --documents game_bots=rw --documents game_presence=rw \
     --documents game_messages=rw --documents game_chats=rw --documents game_rankings=rw --memory-mb 64 \
     --description "Opens a round, and clears the world of the one before"
 

@@ -387,6 +387,17 @@ fieldset {
 .fleet label :is(input, select) {
     margin-left: auto;
 }
+#standing-form {
+    margin-top: 10px;
+}
+/* Ships are the long list: what else there is stands beside it. */
+#standing-form fieldset:first-child {
+    grid-row: span 2;
+}
+#standing-form > :is(p, button) {
+    grid-column: 1 / -1;
+    margin: 0;
+}
 #estimate {
     min-height: 1.6em;
 }

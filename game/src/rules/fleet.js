@@ -86,6 +86,9 @@ export function fuelFor(from, to, units, research, percent = 100, traits) {
     return Math.max(1, Math.round(fuel));
 }
 
+/** How many fleets a commander can have in the air. */
+export const fleetSlots = (player) => 1 + (player.research.computer_technology ?? 0);
+
 export function capacityOf(id, research = {}, traits) {
     const base = objectOf(id).capacity;
     const known = base + Math.trunc((base * 5 * (research.hyperspace_technology ?? 0)) / 100);

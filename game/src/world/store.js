@@ -6,6 +6,7 @@
 //   game_planets/1-42-8          one per occupied coordinate, so an id is a place
 //   game_map/<galaxy>-<block>    what the map shows of each planet
 //   game_missions/<uuid>         one per fleet in the air, deleted when it lands
+//   game_orders/<uuid>           fleets that are sent again and again (standing.js)
 //   game_battles/<mission id>    the state and rounds of a battle
 //   game_debris/1-42-8           what battles left in orbit
 //   game_reports/<id>            messages to players
@@ -29,6 +30,7 @@ export const PLAYERS = "game_players";
 export const PLANETS = "game_planets";
 export const MAP = "game_map";
 export const MISSIONS = "game_missions";
+export const ORDERS = "game_orders";
 export const BATTLES = "game_battles";
 export const DEBRIS = "game_debris";
 export const REPORTS = "game_reports";

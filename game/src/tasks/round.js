@@ -25,6 +25,7 @@ import {
     MESSAGES,
     MISSIONS,
     OFFERS,
+    ORDERS,
     PLANETS,
     PLAYERS,
     PRESENCE,
@@ -37,6 +38,7 @@ import {
 
 // Fleets first: those in the air then find nothing to arrive for.
 const WORLD = [
+    ORDERS,
     MISSIONS,
     BATTLES,
     OFFERS,

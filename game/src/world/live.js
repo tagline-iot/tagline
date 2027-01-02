@@ -4,7 +4,7 @@
 //
 // Three kinds:
 // - "toast" carries HTML, which the page appends to its messages;
-// - "planet", "fleet" and "reports" carry no data: they tell the parts of
+// - "planet", "fleet", "orders" and "reports" carry no data: they tell the parts of
 //   the page that show such things to load themselves again. A page can then
 //   never show something the player may not see, or an older state than the
 //   database has. "seen" says that the list of reports was looked at;
