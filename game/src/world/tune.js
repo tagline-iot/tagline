@@ -4,7 +4,7 @@ import { loyaltyAt } from "../rules/loyalty.js";
 import { dueAt } from "../rules/planet.js";
 import { gatesOf } from "../rules/rounds.js";
 import { isWithin } from "../rules/settings.js";
-import { botsPlaying, settleBots } from "./bots.js";
+import { botsPlaying, settleBots } from "./bots/roster.js";
 import { tell } from "./live.js";
 import { foundPirates, removePirates } from "./pirates.js";
 import { planetNow, savePlanet } from "./planets.js";
@@ -55,11 +55,14 @@ export function tune(tx, { bots, ...values }, now) {
         const outside = planets.find(
             ({ id, ownerId }) => ownerId !== PIRATES && !isWithin(parseCoordinate(id), values),
         );
-        if (outside) refuse(`The map has to hold the planet at ${outside.id.replaceAll("-", ":")}.`);
+        if (outside)
+            refuse(`The map has to hold the planet at ${outside.id.replaceAll("-", ":")}.`);
     }
     const [gate] = gatesOf(round);
     if (!round.endedAt && gate?.level >= values.gateLevels)
-        refuse(`A star gate has level ${gate.level} already; it takes more levels than that to win.`);
+        refuse(
+            `A star gate has level ${gate.level} already; it takes more levels than that to win.`,
+        );
 
     if (values.economySpeed !== before.economySpeed || values.fleetSpeed !== before.fleetSpeed)
         settleAccounts(tx, planets, before, now);

@@ -29,7 +29,7 @@ export const onlinePeople = () =>
 /**
  * `{ online, bots, tags }` for the marks of commanders: two sets of ids, and
  * the tag of the alliance by id. Computer
- * players have no page open; world/bots.js notes which of them are playing.
+ * players have no page open; world/bots/ notes which of them are playing.
  */
 export async function whoIsThere() {
     const bots = (await db.get(BOTS, "all"))?.data ?? { ids: [], online: [] };

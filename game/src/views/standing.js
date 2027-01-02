@@ -5,14 +5,15 @@ import { objectOf } from "../rules/objects.js";
 import { isProtected } from "../rules/protection.js";
 import { RESOURCES, total } from "../rules/resources.js";
 import { LONGEST_PAUSE, MOST_ORDERS, REPEATED, SENT } from "../rules/standing.js";
-import { MISSION_TYPES } from "../world/missions.js";
+import { MISSION_TYPES } from "../rules/missions.js";
 import { Action, Countdown, Live, number, Panel, Price, Sprite, Units } from "./parts.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
 
 function State(order, now) {
     const { nextAt, problem, flying, waits, again } = order;
-    if (nextAt === 0) return html`<span class="alarm">Paused${problem && html`: ${problem}`}</span>`;
+    if (nextAt === 0)
+        return html`<span class="alarm">Paused${problem && html`: ${problem}`}</span>`;
     if (flying) return html`<span>Its fleet is in the air.</span>`;
     if (again) return html`<span>Next in ${Countdown(again, now)}</span>`;
     return html`<span class="quiet">${waits ?? problem ?? "Sets out in a moment."}</span>`;
@@ -55,7 +56,9 @@ function NewOrder(req, view) {
     const { planet, player, draft, now } = view;
     const value = (name, otherwise = 0) => draft?.[name] ?? otherwise;
     const Amount = (name, label, more) =>
-        html`<label>${label} <input type="number" name="${name}" value="${value(name)}" min="0" ${more} /></label>`;
+        html`<label
+            >${label} <input type="number" name="${name}" value="${value(name)}" min="0" ${more}
+        /></label>`;
     return html`<details ${draft && html`open`}>
         <summary>New standing order from ${planet.name}</summary>
         <form
@@ -80,7 +83,10 @@ function NewOrder(req, view) {
                     <select name="type">
                         ${REPEATED.map(
                             (id) =>
-                                html`<option value="${id}" ${id === value("type") && html`selected`}>
+                                html`<option
+                                    value="${id}"
+                                    ${id === value("type") && html`selected`}
+                                >
                                     ${MISSION_TYPES[id]}
                                 </option>`,
                         )}
@@ -120,8 +126,8 @@ function NewOrder(req, view) {
                 ${RESOURCES.map((name) => Amount(`keep.${name}`, name))}
             </fieldset>
             <p class="quiet">
-                The fleet sets out as soon as all of this is there, also while you are away, and again
-                when it is back. Attacks stop when one is not won.
+                The fleet sets out as soon as all of this is there, also while you are away, and
+                again when it is back. Attacks stop when one is not won.
                 ${
                     isProtected(player, now) &&
                     "Attacking another commander ends your protection. Pirates do not count."
@@ -136,5 +142,8 @@ export const StandingPanel = (req, view) =>
     Panel(
         "Standing orders",
         html`${Orders(req, view)} ${NewOrder(req, view)}`,
-        html` <small>at most ${MOST_ORDERS}; each flight takes one of ${fleetSlots(view.player)} slots</small>`,
+        html` <small
+            >at most ${MOST_ORDERS}; each flight takes one of ${fleetSlots(view.player)}
+            slots</small
+        >`,
     );

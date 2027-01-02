@@ -17,7 +17,7 @@ import { RESOURCES } from "../rules/resources.js";
 import { relationOf } from "../rules/friends.js";
 import { isProtected } from "../rules/protection.js";
 import { randomFrom } from "../rules/random.js";
-import { isHostile, MISSION_NAMES, MISSION_TYPES } from "../world/missions.js";
+import { isHostile, MISSION_NAMES, MISSION_TYPES } from "../rules/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Flights, Planets, Toolbar } from "./chart.js";
 import { PageLink } from "./layout.js";

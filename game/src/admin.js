@@ -8,7 +8,7 @@ import { secrets } from "tagline:secrets";
 import { readForm } from "./rules/settings.js";
 import { AdminPage } from "./views/admin.js";
 import { versioned } from "./web/assets.js";
-import { rosterOf } from "./world/bots.js";
+import { rosterOf } from "./world/bots/roster.js";
 import { tellWorld } from "./world/live.js";
 import { rebuildMap } from "./world/map.js";
 import { roundOf } from "./world/rounds.js";

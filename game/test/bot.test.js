@@ -24,7 +24,7 @@ import { covers, scale, subtract } from "../src/rules/resources.js";
 
 const universe = { economySpeed: 100, researchSpeed: 1, fleetSpeed: 100 };
 
-/** Plays `turns` orders, 15 seconds apart, as world/bots.js does. */
+/** Plays `turns` orders, 15 seconds apart, as world/bots/turn.js does. */
 function play(character, turns, patience) {
     let planet = {
         home: true,
@@ -116,7 +116,12 @@ test("a raid is sent only when it was scouted, is won, and pays", () => {
         units: { light_fighter: 60, small_cargo: 5, espionage_probe: 3 },
     };
     const rich = { metal: 40_000, crystal: 20_000, deuterium: 0 };
-    const report = { target: "1-6-8", units: { rocket_launcher: 3 }, resources: rich, research: null };
+    const report = {
+        target: "1-6-8",
+        units: { rocket_launcher: 3 },
+        resources: rich,
+        research: null,
+    };
     const go = (over, more) =>
         raid({ planet, player, report: { ...report, ...over }, seed: "r", universe, ...more });
     assert.deepEqual(go().units, { light_fighter: 60, small_cargo: 5 });
@@ -139,8 +144,7 @@ test("the better a bot, the fewer ships it risks", () => {
         resources: { metal: 400_000, crystal: 400_000, deuterium: 0 },
     };
     const player = { research: {} };
-    const go = (skill) =>
-        raid({ planet, player, report, seed: "r", universe, skill });
+    const go = (skill) => raid({ planet, player, report, seed: "r", universe, skill });
     assert.ok(go(0), "a careless one goes");
     assert.equal(go(1), null);
 });

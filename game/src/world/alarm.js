@@ -18,7 +18,7 @@ export function raiseAlarm(tx, mission, now) {
     for (const id of alliesOf(tx, target)) if (id !== mission.ownerId) tell(tx, id, "toast", text);
 }
 
-/** Sets the time at which a bot will look up (world/bots.js). */
+/** Sets the time at which a bot will look up (world/bots/turn.js). */
 function warnBot(tx, mission) {
     const { targetOwnerId: id, run } = mission;
     const bot = read(tx, BOTS, id);

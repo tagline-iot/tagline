@@ -7,7 +7,7 @@ import { placeAt } from "../rules/chart.js";
 import { parseCoordinate } from "../rules/fleet.js";
 import { relationOf } from "../rules/friends.js";
 import { objectOf } from "../rules/objects.js";
-import { isHostile, MISSION_NAMES } from "../world/missions.js";
+import { isHostile, MISSION_NAMES } from "../rules/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Live } from "./parts.js";
 

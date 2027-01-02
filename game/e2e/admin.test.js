@@ -8,7 +8,13 @@ useServer({ speed: 1000 });
 
 const LOGIN = { authorization: `Basic ${btoa("admin:admin")}` };
 const ask = (options = {}) =>
-    fetch(`${world.server.url}/fn/game/game-admin/`, { redirect: "manual", ...options });
+    fetch(`${world.server.url}/fn/game/game-admin/`, {
+        // bun may send a request on a connection that the server has just closed
+        // after refusing the one before.
+        keepalive: false,
+        redirect: "manual",
+        ...options,
+    });
 
 /** The page as a browser has it: its cookie, and the fields of its form. */
 async function load() {

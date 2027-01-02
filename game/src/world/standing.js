@@ -16,7 +16,7 @@ import { fleetSlots, parseCoordinate, planetId, showCoordinate } from "../rules/
 import { lacking, mayLaunchAt, MOST_ORDERS, orderProblem } from "../rules/standing.js";
 import { raiseAlarm } from "./alarm.js";
 import { tell } from "./live.js";
-import { objection, sendFleet } from "./missions.js";
+import { objection, sendFleet } from "./missions/send.js";
 import { ownPlanet, placeOf, planetNow } from "./planets.js";
 import { playerNow } from "./players.js";
 import { report } from "./reports.js";

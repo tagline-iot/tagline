@@ -160,8 +160,8 @@ test("how loyal a planet is stands in the galaxy, the form and the report", asyn
     const [, link] = /href="[^"]*(\/p\/[^"]*type=conquer[^"]*)"[^>]*>\s*Send the next/.exec(page);
     await world.server.patch("game_planets", eve.planet, { units: { cruiser: 15 } });
     const form = (await eve.get(link.replaceAll("&amp;", "&"))).text;
-    assert.match(form, /name="ship.cruiser" value="15"/);
-    assert.match(form, /name="ship.governor_ship" value="1"/);
+    assert.match(form, /name="ship.cruiser"\s+value="15"/);
+    assert.match(form, /name="ship.governor_ship"\s+value="1"/);
 
     // An attack leaves the loyalty alone, and says so before and after.
     const attack = fleet("attack", outpost, { cruiser: 15 });

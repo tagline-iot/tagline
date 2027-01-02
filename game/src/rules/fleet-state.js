@@ -8,7 +8,7 @@
 //   gone       landed, stationed or destroyed; its document is deleted
 //
 // This says what may follow. What happens then, to ships, planets and reports,
-// is in world/missions.js and world/battles.js, which ask move() for every
+// is in world/missions/ and world/battles.js, which ask move() for every
 // change. A mission holds its state in `status`.
 import { createMachine } from "tagline:redux";
 

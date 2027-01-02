@@ -314,6 +314,8 @@ wakes them.
 src/rules/     prices, times, production, combat, loyalty, races, rounds: pure functions
                fleet-state.js draws the states of a fleet (tagline:redux)
 src/world/     what may happen, and the documents it changes
+  missions/    fleets: send.js, flight.js, arrive.js, and a file for each mission
+  bots/        computer players: turn.js, and a file for each thing they do
 src/views/     HTML
 src/web/       sessions, and loading what pages show
 src/tasks/     workflow steps, jobs and the trigger

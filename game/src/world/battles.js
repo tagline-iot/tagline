@@ -25,18 +25,12 @@ import { CAPTAINS } from "../rules/people.js";
 import { randomFrom } from "../rules/random.js";
 import { add, fill, resources, scale, subtract, total } from "../rules/resources.js";
 import { spentOnUnits } from "../rules/score.js";
+import { join, without } from "../rules/units.js";
 import { handOver, shake } from "./conquest.js";
 import { learn } from "./experience.js";
 import { tell, tellWorld } from "./live.js";
-import {
-    endMission,
-    guestsAt,
-    join,
-    partIfStrangers,
-    saveMission,
-    turnBack,
-    without,
-} from "./missions.js";
+import { endMission, saveMission, turnBack } from "./missions/flight.js";
+import { guestsAt, partIfStrangers } from "./missions/guests.js";
 import { placeOf, planetNow, savePlanet, traitsAt } from "./planets.js";
 import { playerNow } from "./players.js";
 import { report } from "./reports.js";

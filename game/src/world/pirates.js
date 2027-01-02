@@ -80,3 +80,17 @@ export function removePirates(tx, count) {
     }
     return removed;
 }
+
+/** Puts pirates' ships and defenses back up to strength, a tenth at a time. */
+export function reinforce(planet) {
+    if (planet.ownerId !== PIRATES || planet.battle || !planet.garrison) return null;
+    const units = { ...planet.units };
+    let changed = false;
+    for (const [id, full] of Object.entries(planet.garrison)) {
+        const have = units[id] ?? 0;
+        if (have >= full) continue;
+        units[id] = Math.min(full, have + Math.ceil(full / 10));
+        changed = true;
+    }
+    return changed ? { ...planet, units } : null;
+}

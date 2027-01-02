@@ -9,7 +9,7 @@
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { MOST_BOTS, MOST_PIRATES } from "../rules/settings.js";
-import { haveBots, settleBots } from "../world/bots.js";
+import { haveBots, settleBots } from "../world/bots/roster.js";
 import { catchUp } from "../world/experience.js";
 import { foundPirates } from "../world/pirates.js";
 import { rebuildMap } from "../world/map.js";

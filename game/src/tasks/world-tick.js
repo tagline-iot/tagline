@@ -13,7 +13,8 @@
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { expireOffer } from "../world/market.js";
-import { reinforce, repairMission } from "../world/missions.js";
+import { repairMission } from "../world/missions/flight.js";
+import { reinforce } from "../world/pirates.js";
 import { planetNow, repairPlanet, savePlanet } from "../world/planets.js";
 import { repairPlayer } from "../world/players.js";
 import {

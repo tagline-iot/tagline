@@ -1,5 +1,5 @@
 // How a computer player thinks: pure functions from what it can see to what
-// it would do next. world/bots.js gives the orders, through the same doors as
+// it would do next. world/bots/ gives the orders, through the same doors as
 // a person's, so nothing here can break a rule: a wrong idea is refused.
 //
 // A character is a list of goals. The first goals that are not reached decide

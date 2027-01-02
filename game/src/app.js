@@ -56,7 +56,7 @@ import { raiseAlarm } from "./world/alarm.js";
 import { say } from "./world/chat.js";
 import { negotiate } from "./world/diplomacy.js";
 import { deal } from "./world/market.js";
-import { recallFleet, sendFleet } from "./world/missions.js";
+import { recallFleet, sendFleet } from "./world/missions/send.js";
 import { cancelBuilding, orderBuilding, orderUnits, renamePlanet } from "./world/planets.js";
 import { chooseIdentity, orderResearch, join, playerNow, register } from "./world/players.js";
 import { whoIsThere } from "./world/presence.js";

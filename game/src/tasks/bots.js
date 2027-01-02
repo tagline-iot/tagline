@@ -1,10 +1,11 @@
 // Schedule trigger, every 5 seconds: lets the computer players whose time has
-// come take their turn (world/bots.js). Few at a time: an invocation may send
+// come take their turn (world/bots/turn.js). Few at a time: an invocation may send
 // only so many events, and the next one follows soon.
 import { transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { phaseOf } from "../rules/rounds.js";
-import { dueBots, mountedAt, takeTurn } from "../world/bots.js";
+import { mountedAt } from "../world/bots/talk.js";
+import { dueBots, takeTurn } from "../world/bots/turn.js";
 import { roundOf } from "../world/rounds.js";
 
 const TURNS = 5;

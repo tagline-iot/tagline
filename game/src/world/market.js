@@ -7,12 +7,12 @@
 // What is offered leaves the planet at once, so nothing can be promised twice.
 // When someone takes the offer, two convoys set out, one each way: missions of
 // the type "trade", which belong to the market and use nobody's ships or fleet
-// slots (world/missions.js).
+// slots (world/missions/send.js).
 import { randomUUID } from "tagline:crypto";
 import { bargainProblem } from "../rules/friends.js";
 import { add, covers, resources, subtract } from "../rules/resources.js";
 import { tellWorld } from "./live.js";
-import { sendConvoy } from "./missions.js";
+import { sendConvoy } from "./missions/send.js";
 import { ownPlanet, planetNow, savePlanet } from "./planets.js";
 import { OFFERS, PLAYERS, read, refuse } from "./store.js";
 

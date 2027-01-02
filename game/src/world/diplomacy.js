@@ -19,7 +19,7 @@
 import { randomUUID } from "tagline:crypto";
 import { areAllies, isPact } from "../rules/friends.js";
 import { tell, tellWorld } from "./live.js";
-import { recallGuests } from "./missions.js";
+import { recallGuests } from "./missions/guests.js";
 import { playerIdOf, playerNow } from "./players.js";
 import { report } from "./reports.js";
 import { ALLIANCES, PIRATES, PLAYERS, read, refuse } from "./store.js";
@@ -160,8 +160,7 @@ function end(tx, { field, title }, { player, who, now }) {
         if (field === DEFENSE.field) recallGuests(tx, player.id, now);
         return `The ${title} with ${other.name} is over.`;
     }
-    if (mine.status === "asked")
-        inform(tx, other.id, `${player.name} declines your ${title}`, now);
+    if (mine.status === "asked") inform(tx, other.id, `${player.name} declines your ${title}`, now);
     return null;
 }
 
