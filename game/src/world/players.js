@@ -2,7 +2,7 @@
 import { randomUUID } from "tagline:crypto";
 import { start } from "tagline:workflow";
 import { costOf, missing, researchTime } from "../rules/build.js";
-import { GALAXIES, planetId, SYSTEMS } from "../rules/fleet.js";
+import { planetId } from "../rules/fleet.js";
 import { survey } from "../rules/galaxy.js";
 import { levelOf, levelTraits } from "../rules/level.js";
 import { objectOf } from "../rules/objects.js";
@@ -90,16 +90,16 @@ export function foundPlanet(
 // orbits; places that are taken are passed over.
 const HOME_ORBITS = [8, 5, 10, 6, 9, 4];
 
-function findHome(tx) {
+function findHome(tx, { galaxies, systems }) {
     let next = read(tx, SETTINGS, "homes")?.next ?? 0;
     for (; ; next += 1) {
         const index = Math.floor(next / 2);
         const coordinate = {
-            galaxy: 1 + Math.floor(index / SYSTEMS),
-            system: 1 + (index % SYSTEMS),
+            galaxy: 1 + Math.floor(index / systems),
+            system: 1 + (index % systems),
             position: HOME_ORBITS[(index * 2 + (next % 2)) % HOME_ORBITS.length],
         };
-        if (coordinate.galaxy > GALAXIES) refuse("The universe is full.");
+        if (coordinate.galaxy > galaxies) refuse("The universe is full.");
         if (read(tx, PLANETS, planetId(coordinate))) continue;
         tx.db.set(SETTINGS, "homes", { next: next + 1 });
         return coordinate;
@@ -132,8 +132,22 @@ export function join(tx, { id, race, character, universe, now }) {
     return settle(tx, { id, name: account.name ?? id, race, character }, { universe, now });
 }
 
+function countPeople(tx) {
+    let count = 0;
+    let cursor;
+    do {
+        const page = tx.db.query(PLAYERS, { limit: 100, cursor });
+        count += page.docs.filter(({ id, data }) => id !== PIRATES && !data.bot).length;
+        cursor = page.cursor;
+    } while (cursor);
+    return count;
+}
+
 function settle(tx, player, { universe, now }) {
     if (roundOf(tx).preparing) refuse("The next round is being prepared. Try again in a minute.");
+    if (!universe.signup) refuse("Nobody can join at the moment.");
+    if (universe.maxPlayers > 0 && countPeople(tx) >= universe.maxPlayers)
+        refuse("The universe has as many players as it takes.");
     const { id } = player;
     const home = createPlayer(tx, player, { universe, now });
     report(tx, `${id}-welcome`, id, {
@@ -152,7 +166,7 @@ export function createPlayer(tx, player, { universe, now, bot = false }) {
     const since = Math.max(now, roundOf(tx).opensAt);
     const home = foundPlanet(
         tx,
-        findHome(tx),
+        findHome(tx, universe),
         { id, name, face: faceOf(player) },
         {
             name: "Homeworld",

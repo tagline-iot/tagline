@@ -6,7 +6,6 @@ import {
     POSITIONS,
     showCoordinate,
     slowest,
-    SYSTEMS,
 } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
@@ -242,6 +241,7 @@ const galaxyUrl = (req, view, kind, { galaxy, system }) =>
 /** The table of one system: a page of its own, and the panel of a star on the map. */
 export function Galaxy(req, view) {
     const { galaxy, system, places, player, query } = view;
+    const last = view.universe.systems;
     const kind = query.view === "map" ? "map" : "table";
     const go = (to, label) => PageLink(galaxyUrl(req, view, kind, { galaxy, system: to }), label);
     const rows = places.map((place) => {
@@ -260,8 +260,8 @@ export function Galaxy(req, view) {
         html`${
                 kind === "table" &&
                 html`<p class="steps">
-                    ${go(system === 1 ? SYSTEMS : system - 1, "◀ previous")}
-                    ${go(system === SYSTEMS ? 1 : system + 1, "next ▶")}
+                    ${go(system === 1 ? last : system - 1, "◀ previous")}
+                    ${go(system >= last ? 1 : system + 1, "next ▶")}
                 </p>`
             }
             <table data-place="${galaxy}-${system}">

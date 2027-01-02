@@ -26,6 +26,7 @@ import {
 } from "../rules/bot.js";
 import { isPact } from "../rules/friends.js";
 import { distance, parseCoordinate, planetId, POSITIONS, showCoordinate } from "../rules/fleet.js";
+import { MOST_BOTS } from "../rules/settings.js";
 import { planetLimit } from "../rules/galaxy.js";
 import { isProtected } from "../rules/protection.js";
 import { between, randomFrom } from "../rules/random.js";
@@ -77,7 +78,6 @@ const NAMES = [
     ["Dr_Orbit", "turtle", "terran", "scientist"],
     ["Hektor", "warlord", "vorrak", "engineer"],
 ];
-export const MOST_BOTS = NAMES.length;
 
 const everyone = (tx) => ({ ids: [], online: [], raids: {}, spokeAt: 0, ...read(tx, BOTS, ALL) });
 
@@ -116,6 +116,10 @@ export function settleBots(tx, { count, universe, now }) {
     const online = everyone(tx).online.filter((id) => awake.has(id));
     tx.db.set(BOTS, ALL, { ...all, online });
 }
+
+/** How many of them play. */
+export const botsPlaying = (tx) =>
+    everyone(tx).ids.filter((id) => read(tx, BOTS, id)?.playing).length;
 
 /** Whether bots were ever founded here. */
 export const haveBots = (tx) => read(tx, BOTS, ALL) !== null;
@@ -298,7 +302,7 @@ async function sendOut(turn) {
     };
 
     if (planet.units.colony_ship > 0 && player.planets.length < planetLimit(player.research)) {
-        const free = nearestFree(here, map);
+        const free = nearestFree(here, map, universe);
         const done = free && firstOf([["colonize", send("colonize", free, { colony_ship: 1 })]]);
         if (done) return done;
     }
@@ -353,8 +357,8 @@ async function sendOut(turn) {
     ]);
 }
 
-function nearestFree({ galaxy, system }, map) {
-    for (let step = 0; step < REACH; step += 1)
+function nearestFree({ galaxy, system }, map, { systems }) {
+    for (let step = 0; step < REACH && system + step <= systems; step += 1)
         for (const position of [8, 7, 9, 6, 10, 5, 4, 11, 12, 3]) {
             const id = planetId({ galaxy, system: system + step, position });
             if (position <= POSITIONS && !map[id] && parseCoordinate(id)) return id;

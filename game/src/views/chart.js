@@ -4,7 +4,7 @@
 // own and those flying to them, and follow the player's.
 import { html, raw } from "tagline:html";
 import { placeAt } from "../rules/chart.js";
-import { GALAXIES, parseCoordinate, SYSTEMS } from "../rules/fleet.js";
+import { parseCoordinate } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
 import { isHostile, MISSION_NAMES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
@@ -27,7 +27,7 @@ export const Toolbar = (view) => {
         ${go("in", "+", "Closer")} ${go("out", "−", "Further away")}
         ${go("here", "Here", `System ${view.galaxy}:${view.system}`)}
         ${go("all", "All", "Every galaxy")}
-        ${Array.from({ length: GALAXIES }, (_, index) =>
+        ${Array.from({ length: view.universe.galaxies }, (_, index) =>
             go(index + 1, `Galaxy ${index + 1}`, `The whole of galaxy ${index + 1}`),
         )}
         <span class="key mine">yours</span> <span class="key other">commanders</span>
@@ -37,7 +37,7 @@ export const Toolbar = (view) => {
 
 /** Every planet, as [id, name, whose, look]. */
 export function Planets(req, view) {
-    const { planets, player } = view;
+    const { planets, player, universe } = view;
     const kind = (ownerId) =>
         ownerId === player.id ? "mine" : ownerId === PIRATES ? "pirates" : "other";
     const list = Object.entries(planets).map(([id, { name, ownerId, look }]) => [
@@ -49,7 +49,7 @@ export function Planets(req, view) {
     return Live(
         at(req, view, "parts/map"),
         ["map"],
-        Data("planets", { galaxies: GALAXIES, systems: SYSTEMS, planets: list }),
+        Data("planets", { galaxies: universe.galaxies, systems: universe.systems, planets: list }),
         { spreadMs: 2000 },
     );
 }

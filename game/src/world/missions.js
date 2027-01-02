@@ -33,6 +33,7 @@ import { objectOf, SHIPS } from "../rules/objects.js";
 import { isProtected } from "../rules/protection.js";
 import { randomFrom } from "../rules/random.js";
 import { add, covers, fill, resources, subtract, total } from "../rules/resources.js";
+import { isWithin } from "../rules/settings.js";
 import { openBattle } from "./battles.js";
 import { tell } from "./live.js";
 import { chart } from "./map.js";
@@ -93,7 +94,7 @@ function nextStop({ status, arrivesAt, returnsAt }) {
 }
 
 /** The refusal a mission would meet at its target, or null. */
-function objection(tx, { type, player, units, target, planet, now }) {
+function objection(tx, { type, player, units, target, planet, universe, now }) {
     const mine = planet?.ownerId === player.id;
     const owner = planet && { ...read(tx, PLAYERS, planet.ownerId), id: planet.ownerId };
     const ally = !mine && owner && areAllies(player, owner);
@@ -122,6 +123,7 @@ function objection(tx, { type, player, units, target, planet, now }) {
         case "colonize":
             if (!units.colony_ship) return "Send a colony ship.";
             if (planet) return "That place is taken.";
+            if (!isWithin(target, universe)) return "That place is beyond the edge of the universe.";
             return player.planets.length < planetLimit(player.research)
                 ? null
                 : "Research astrophysics to hold more planets.";
@@ -167,7 +169,7 @@ export function sendFleet(tx, order) {
         refuse("Every fleet slot is in use; research computer technology for more.");
 
     const destination = planetNow(tx, id, universe, now)?.planet ?? null;
-    const no = objection(tx, { type, player, units, target, planet: destination, now });
+    const no = objection(tx, { type, player, units, target, planet: destination, universe, now });
     if (no) refuse(no);
 
     const cargo = { ...resources(), ...order.cargo };

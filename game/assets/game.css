@@ -655,6 +655,30 @@ fieldset {
     }
 }
 
+/* The page of the administrator. */
+.settings {
+    max-width: 760px;
+    margin: 0 auto;
+}
+.setting {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 9em 11em;
+    gap: 4px 12px;
+    align-items: center;
+    padding: 5px 0;
+}
+.setting input[type="number"] {
+    width: 100%;
+}
+.setting input[type="checkbox"] {
+    justify-self: start;
+}
+@media (max-width: 720px) {
+    .setting {
+        grid-template-columns: minmax(0, 1fr) 9em;
+    }
+}
+
 /* Faces, and the choice of one. */
 .face {
     display: inline-block;

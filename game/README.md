@@ -36,14 +36,33 @@ private window, find the first one under Galaxy, and attack.
 | Option | Default | |
 | --- | --- | --- |
 | `--tenant` | `game` | The tenant to deploy to |
-| `--speed` | 100 | How much faster than real time the universe runs |
-| `--pirates` | 20 | Systems with a planet of pirates |
+| `--speed` | 100 in a new universe, then unchanged | How much faster than real time the universe runs |
+| `--pirates` | 20 in a new universe, then unchanged | Systems with a planet of pirates |
 | `--bots` | 6 in a new universe, then unchanged | Computer players, 0 to 12 |
 | `--opens` | at once | When a new universe opens, as `date -d` reads it: `"2027-01-15 18:00"` or `"+2 days"` |
 | `--new-round` | | Begin the next round. **Deletes the world**; see below |
 | `--round-ms` | 2000 | Pause between the rounds of a battle; set together with `--speed` |
 
 Running it again deploys what changed and keeps the world.
+
+## Settings
+
+<http://127.0.0.1:9080/fn/game/game-admin/> tunes a running universe: speeds,
+resources at the start, the size of the map, pirates, computer players, how many
+people may join, protection, the levels of the star gate, and when old things
+are deleted. It asks for the **admin login of the server**
+(`TAGLINE_ADMIN_USER`), not for an account of the game.
+
+- Every planet is brought up to date before a speed changes, so the new speed
+  counts from that moment. What is being built, and fleets in the air, keep
+  their time.
+- The map cannot be made smaller than what is inhabited. Distances stay as they
+  are in the full map.
+- With fewer pirates, the furthest planets they still hold are removed. Those
+  that were conquered stay.
+
+The settings and their limits are in
+[src/rules/settings.js](src/rules/settings.js).
 
 ## Rounds
 
@@ -74,8 +93,7 @@ players: it opens at a set time, and people may join until the end.
    the hall of fame stay; whoever signs in chooses a race and gets a new
    planet. While nobody has won it refuses, unless you add `--abandon`.
 
-Hours of protection (`protectionHours`) and levels of the gate (`gateLevels`)
-can be set in the document `game_settings/universe`.
+Hours of protection and levels of the gate are on the settings page.
 
 ## The map
 

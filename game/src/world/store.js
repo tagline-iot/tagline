@@ -1,6 +1,6 @@
 // The game's collections and how its documents are read and written.
 //
-//   game_settings/universe       speeds and starting resources, written by deploy.sh
+//   game_settings/universe       what the administrator tunes (rules/settings.js)
 //   game_accounts/<player id>    { hash }: the password, apart from the player
 //   game_players/<player id>     race, character, research, fleets in the air, home
 //   game_planets/1-42-8          one per occupied coordinate, so an id is a place
@@ -21,6 +21,8 @@
 //
 // Everything that changes the world runs in a transaction, and takes the
 // transaction object `tx` first.
+import { DEFAULTS } from "../rules/settings.js";
+
 export const SETTINGS = "game_settings";
 export const ACCOUNTS = "game_accounts";
 export const PLAYERS = "game_players";
@@ -42,23 +44,6 @@ export const ROUNDS = "game_rounds";
 
 /** The owner of planets that no player holds. */
 export const PIRATES = "pirates";
-
-const DEFAULTS = {
-    economySpeed: 1,
-    researchSpeed: 1,
-    fleetSpeed: 1,
-    // Pause between the rounds of a battle.
-    roundMs: 2000,
-    startResources: { metal: 500, crystal: 500, deuterium: 0 },
-    // Of a new commander, at speed 1 (rules/protection.js).
-    protectionHours: 72,
-    // How many levels of a star gate win the round.
-    gateLevels: 10,
-    debrisHours: 72,
-    reportDays: 7,
-    // Multiplies the pauses of computer players; tests make them short.
-    botPace: 1,
-};
 
 export const read = (tx, collection, id) => tx.db.get(collection, id)?.data ?? null;
 

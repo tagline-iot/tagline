@@ -8,7 +8,12 @@
 # --speed (default 100) is how much faster than real time the universe runs:
 # buildings, research, production and flights. It is kept in the document
 # game_settings/universe, so running this again with another speed changes a
-# running universe; without --speed an existing universe keeps its settings.
+# running universe; without --speed an existing universe keeps its settings. The
+# settings page (game-admin) does the same without changing what was produced
+# at the old speed, and has every other setting.
+#
+# --pirates (0 to 100) is how many planets of pirates there are at least: 20 in a
+# new universe, and as many as before in an existing one.
 #
 # --bots (0 to 12) is how many computer players take part: 6 in a new universe,
 # and as many as before in an existing one.
@@ -29,11 +34,11 @@ fn=${TAGLINE_FN:-$here/../functions/zig-out/bin/tagline-fn}
 export TAGLINE_URL=${TAGLINE_URL:-http://127.0.0.1:9080}
 export TAGLINE_ADMIN_USER=${TAGLINE_ADMIN_USER:-admin}
 export TAGLINE_ADMIN_PASS=${TAGLINE_ADMIN_PASS:-admin}
-tenant=game speed='' pirates=20 round_ms=2000 bots=null opens=null begin=false abandon=false
+tenant=game speed='' pirates=null round_ms=2000 bots=null opens=null begin=false abandon=false
 
 while (($#)); do
     case "$1" in
-    -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --tenant) tenant=${2:?--tenant needs a value}; shift 2 ;;
     --speed) speed=${2:?--speed needs a value}; shift 2 ;;
     --pirates) pirates=${2:?--pirates needs a value}; shift 2 ;;
@@ -67,9 +72,14 @@ done
 
 step "Settings and indexes"
 settings=$TAGLINE_URL/api/data/$tenant/game_settings/universe
-if [[ -n $speed ]] || ! api "$settings" >/dev/null 2>&1; then
+if ! known=$(api "$settings" 2>/dev/null); then
+    api -X PUT "$settings" -o /dev/null -d '{}'
+    known=
+fi
+if [[ -n $speed || $known != *economySpeed* ]]; then
     speed=${speed:-100}
-    api -X PUT "$settings" -o /dev/null -d "{\"economySpeed\": $speed, \"researchSpeed\": 1, \"fleetSpeed\": $speed, \"roundMs\": $round_ms}"
+    # Everything else that is set stays.
+    api -X PATCH "$settings" -o /dev/null -d "{\"economySpeed\": $speed, \"fleetSpeed\": $speed, \"roundMs\": $round_ms}"
 fi
 # Every field a query filters or sorts by.
 for index in game_planets/ownerId game_planets/dueAt game_players/dueAt \
@@ -163,6 +173,12 @@ quiet "$fn" deploy "$tenant" game-round "$here/src/tasks/round.js" --http --cpu-
     --documents game_messages=rw --documents game_chats=rw --documents game_rankings=rw --memory-mb 64 \
     --description "Opens a round, and clears the world of the one before"
 
+# Without --public: only the admin login of the server opens it.
+quiet "$fn" deploy "$tenant" game-admin "$here/src/admin.js" --request "${world[@]}" \
+    --documents game_settings=rw --documents game_bots=rw --documents game_presence=rw \
+    --publish stream:world --secret game-csrf --cpu-ms 5000 --timeout-ms 20000 --memory-mb 64 \
+    --concurrency 1 --description "Star Settlers: the settings, for the administrator"
+
 step "Round"
 # A large world takes several calls to clear. The administrator can stop in
 # between: the next deployment goes on.
@@ -178,4 +194,5 @@ done
 step "Pirates and computer players"
 "$fn" invoke "$tenant" game-seed "{\"systems\": $pirates, \"bots\": $bots}"
 
-printf '\nOpen %s/fn/%s/game/\n' "$TAGLINE_URL" "$tenant"
+printf '\nOpen %s/fn/%s/game/\nSettings, with the admin login: %s/fn/%s/game-admin/\n' \
+    "$TAGLINE_URL" "$tenant" "$TAGLINE_URL" "$tenant"

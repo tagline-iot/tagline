@@ -375,6 +375,22 @@ inBrowser("two commanders chat, and see each other come and go", async () => {
     await ann.close();
 });
 
+inBrowser("the administrator saves the settings", async () => {
+    const tab = await browser.tab();
+    const url = new URL(`${world.server.url}/fn/game/game-admin/`);
+    Object.assign(url, { username: "admin", password: "admin" });
+    await tab.open(url.href);
+    await tab.type("[name=protectionHours]", "48");
+    if (process.env.GAME_SHOTS) await tab.screenshot(`${process.env.GAME_SHOTS}/admin.png`);
+    await tab.click("form button.main", "Save");
+    await until(async () => /Saved/.test((await tab.text(".notice").catch(() => "")) ?? ""), {
+        what: "the answer",
+    });
+    const { protectionHours } = await world.server.document("game_settings", "universe");
+    assert.equal(protectionHours, 48);
+    await tab.close();
+});
+
 inBrowser("the page opens by itself with the round", async () => {
     const tab = await signUp("Early");
     await world.server.patch("game_rounds", "current", { opensAt: Date.now() + 4000 });
