@@ -3,6 +3,7 @@ import { html, hx } from "tagline:html";
 import {
     cargoSpace,
     fleetSlots,
+    parseCoordinate,
     planetId,
     POSITIONS,
     showCoordinate,
@@ -93,11 +94,28 @@ export function Fleets(req, view) {
     );
 }
 
+// What the name of a mission does not say.
+const HINTS = {
+    deploy: "ships stay",
+    transport: "ships come back",
+    defend: "an ally",
+};
+
+/** The player's other planets, offered where a target is typed. */
+export const OwnPlanets = ({ id: here, player }) =>
+    html`<datalist id="own-planets">
+        ${player.planets
+            .filter((id) => id !== here)
+            .map((id) => html`<option value="${showCoordinate(parseCoordinate(id))}"></option>`)}
+    </datalist>`;
+
 /** The fleet form, filled in from the query. `path` and `target` are where it goes. */
 function FleetForm(req, view, path, target) {
     const { planet, query } = view;
     const ships = Object.entries(planet.units).filter(([id]) => objectOf(id).kind === "ship");
-    if (ships.length === 0) return html`<p class="quiet">There are no ships on this planet.</p>`;
+    if (ships.length === 0)
+        return html`<p class="quiet">There are no ships on this planet.</p>
+            ${OwnPlanets(view)}`;
     return html`<form
         class="fleet"
         id="fleet-form"
@@ -122,14 +140,21 @@ function FleetForm(req, view, path, target) {
                     ${Object.entries(MISSION_TYPES).map(
                         ([id, label]) =>
                             html`<option value="${id}" ${id === query.type && html`selected`}>
-                                ${label}
+                                ${label}${HINTS[id] && ` (${HINTS[id]})`}
                             </option>`,
                     )}
                 </select></label
             >
             <label
-                >Target <input name="to" value="${query.to ?? ""}" placeholder="1:42:8" required
+                >Target
+                <input
+                    name="to"
+                    value="${query.to ?? ""}"
+                    placeholder="1:42:8"
+                    list="own-planets"
+                    required
             /></label>
+            ${OwnPlanets(view)}
             <label
                 >Speed
                 <select name="percent">
@@ -204,22 +229,24 @@ const isFriend = ({ player, tags }, id) =>
 
 /** What can be done with a place: each opens the fleet form, filled in. */
 function Missions(req, view, { coordinate, planet, debris }) {
+    const here = planetId(coordinate) === view.id;
     const mine = planet?.ownerId === view.player.id;
     const friend = planet && !mine && isFriend(view, planet.ownerId);
     const other = planet && !mine && !friend && !isProtected(planet, view.now);
     // Opens in the window over this page; without a script, the fleet page.
-    const send = (type) => {
+    const send = (type, label = type) => {
         const query = `type=${type}&to=${showCoordinate(coordinate)}`;
         const window = { get: at(req, view, `parts/launch?${query}`), target: "#modal" };
         return html`<a
             href="${at(req, view, `fleet?${query}`)}"
             ${hx({ ...window, swap: "innerHTML", pushUrl: false })}
-            >${type}</a
+            >${label}</a
         >`;
     };
     return html`${!planet && send("colonize")} ${friend && send("defend")}
     ${other && html`${send("spy")} ${send("attack")}`} ${other && !planet.home && send("conquer")}
-    ${planet && send("transport")} ${debris && send("recycle")}`;
+    ${mine && !here && send("deploy", "move ships here")}
+    ${planet && !here && send("transport")} ${debris && send("recycle")}`;
 }
 
 const Owner = (req, view, planet) => {

@@ -1,6 +1,6 @@
 // Standing orders on the fleet page: the list, and the form for a new one.
 import { html, hx } from "tagline:html";
-import { fleetSlots, parseCoordinate, showCoordinate } from "../rules/fleet.js";
+import { fleetSlots } from "../rules/fleet.js";
 import { objectOf } from "../rules/objects.js";
 import { isProtected } from "../rules/protection.js";
 import { RESOURCES, total } from "../rules/resources.js";
@@ -95,11 +95,6 @@ function NewOrder(req, view) {
                         list="own-planets"
                         required
                 /></label>
-                <datalist id="own-planets">
-                    ${player.planets
-                        .filter((id) => id !== view.id)
-                        .map((id) => html`<option value="${showCoordinate(parseCoordinate(id))}"></option>`)}
-                </datalist>
                 <label
                     >Speed
                     <select name="percent">

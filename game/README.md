@@ -118,6 +118,16 @@ centre.
 
 The map needs WebGL, which every current browser has. The table does not.
 
+## Move ships between your planets
+
+The mission **Deploy** stations ships at another planet of yours: on the map or
+in the table, choose *move ships here* on the planet they shall go to. They may
+take cargo along. From then on they belong to that planet: they defend it, and
+it is the one that sends them. The mission needs a fleet slot only until they
+arrive. **Transport** is for cargo alone: its ships come back.
+
+Defenses cannot be moved.
+
 ## Standing orders
 
 On the Fleet page, **New standing order** sends the same fleet again and again,

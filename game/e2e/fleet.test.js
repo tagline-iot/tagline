@@ -17,6 +17,43 @@ import {
 
 useServer();
 
+test("ships move to a colony, defend it, and are its to send", async () => {
+    const max = await rich("Mover", { battle_ship: 5, small_cargo: 2 });
+    const colony = (await rich("Settled")).planet;
+    // That planet becomes a colony of Mover.
+    await world.server.patch("game_planets", colony, { ownerId: "mover", home: false });
+    await world.server.patch("game_players", "mover", { planets: [max.planet, colony] });
+
+    const card = await max.get(`/p/${max.planet}/parts/place?at=${colony}`);
+    assert.match(card.text, /type=deploy[^>]*>\s*move ships here/);
+    const own = await max.get(`/p/${max.planet}/parts/place?at=${max.planet}`);
+    assert.doesNotMatch(own.text, /type=(deploy|transport)/);
+
+    const ships = { battle_ship: 3, small_cargo: 1 };
+    await max.mustOrder("fleet", fleet("deploy", colony, ships, { "cargo.metal": 700 }));
+    const at = async (id) => (await world.server.document("game_planets", id)).units;
+    await until(async () => (await at(colony)).battle_ship === 3, { what: "the ships to arrive" });
+    assert.deepEqual(await at(colony), ships);
+    assert.deepEqual(await at(max.planet), { battle_ship: 2, small_cargo: 1 });
+    assert.equal((await playerOf(max)).fleets, 0, "the slot is free again");
+
+    // They are the colony's now: it fights with them, and sends them.
+    const attacker = await rich("Raider", { light_fighter: 5 });
+    await attacker.mustOrder("fleet", fleet("attack", colony, { light_fighter: 5 }));
+    const battle = await until(
+        async () =>
+            (await world.server.all("game_battles")).find(
+                ({ data }) => data.planetId === colony && data.result,
+            )?.data,
+        { seconds: 40, what: "the battle" },
+    );
+    assert.equal(battle.start.defender.battle_ship, 3);
+    assert.equal(battle.result.winner, "defender");
+    await max.mustOrder("fleet", fleet("deploy", max.planet, { battle_ship: 1 }), colony);
+    await until(async () => (await at(max.planet)).battle_ship === 3, { what: "one to return" });
+    for (const one of [max, attacker]) one.close();
+});
+
 test("transport, spying, recycling, colonies and recall", async () => {
     const kit = await rich("Kit", {
         small_cargo: 10,

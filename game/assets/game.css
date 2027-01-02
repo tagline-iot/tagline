@@ -384,7 +384,11 @@ fieldset {
     align-items: center;
     margin: 4px 0;
 }
+.fleet fieldset {
+    min-width: 0;
+}
 .fleet label :is(input, select) {
+    min-width: 0;
     margin-left: auto;
 }
 /* What mines yield on a planet. */
