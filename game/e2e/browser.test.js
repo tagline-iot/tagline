@@ -377,9 +377,12 @@ inBrowser("two commanders chat, and see each other come and go", async () => {
 
     // A private message reaches Ben on another page.
     await go(ben, "Overview", "Construction");
+    // In front: a browser delays the timers of other tabs, which parts of a page wait with.
+    await ann.front();
     await ann.click(".commanders a", "Ben");
     await shows(ann, ".chat h2", "Ben");
     await say(ann, "Peace?");
+    await ben.front();
     await shows(ben, "#toasts", "Peace?");
     await shows(ben, unread, "1");
     await ben.click("#toasts a", "answer");
@@ -387,6 +390,7 @@ inBrowser("two commanders chat, and see each other come and go", async () => {
     await until(async () => (await ben.text(unread)) === null, { what: "no badge" });
     assert.equal(await ben.run(`return document.querySelectorAll("#menu").length`), 1);
     await say(ben, "Agreed.");
+    await ann.front();
     await shows(ann, ".log", "Agreed.");
     if (process.env.GAME_SHOTS) {
         await ann.screenshot(`${process.env.GAME_SHOTS}/chat-private.png`);

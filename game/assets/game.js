@@ -5,6 +5,7 @@
 //   data-amount, data-rate, data-limit   a store: now, per hour, and its limit
 //   data-store                           which resource that store holds
 //   data-needs                           a price or button: what the stores must hold
+//   data-loyalty, data-since, data-gain  a loyalty: then, when, and per hour since
 //   data-until                           a countdown, ms since the epoch
 //   data-from, data-to                   a progress bar
 // Defined once: htmx may run this file again when it restores a page.
@@ -57,6 +58,12 @@ var game = window.game ?? {
             );
             if (item.matches("button")) item.disabled = short;
             else item.classList.toggle("short", short);
+        }
+        for (const mark of document.querySelectorAll("[data-loyalty]")) {
+            const { loyalty, since, gain } = mark.dataset;
+            const gained = (Number(gain) * Math.max(0, now - since)) / 3_600_000;
+            const text = String(Math.floor(Math.min(100, Number(loyalty) + gained)));
+            if (mark.textContent !== text) mark.textContent = text;
         }
         for (const clock of document.querySelectorAll("[data-until]")) {
             clock.textContent = game.left(clock.dataset.until - now);

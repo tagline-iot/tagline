@@ -23,6 +23,7 @@ import * as chatViews from "./views/chat.js";
 import { CommanderPage, Level } from "./views/commander.js";
 import { DiplomacyPage, Standing } from "./views/diplomacy.js";
 import { MarketPage, Offers } from "./views/market.js";
+import { NotShaken, ToConquer } from "./views/loyalty.js";
 import * as planetViews from "./views/planet.js";
 import * as spaceViews from "./views/space.js";
 import { Orders } from "./views/standing.js";
@@ -49,6 +50,7 @@ import {
     loadView,
     NoSuchPlanet,
     openReport,
+    planetAt,
 } from "./web/model.js";
 import { raiseAlarm } from "./world/alarm.js";
 import { say } from "./world/chat.js";
@@ -239,6 +241,9 @@ function send(req, res, view, body, messages) {
 app.get("/p/:planet/reports/:report", async (req, res) => {
     const view = { ...loadView(req.playerId, req.params.planet), page: "reports" };
     Object.assign(view, await openReport(req.playerId, req.params.report));
+    // How loyal the planet of a battle is by now.
+    const place = view.battle && parseCoordinate(view.battle.planetId);
+    view.target = place ? await planetAt(place) : null;
     return send(req, res, view, spaceViews.Report(req, view));
 });
 
@@ -480,13 +485,16 @@ app.post("/p/:planet/say", (req, res) => {
 });
 
 /** Fuel and time of the flight in the form, while the player fills it in. */
-app.post("/p/:planet/estimate", (req) => {
-    const { planet, player, universe } = loadView(req.playerId, req.params.planet);
+app.post("/p/:planet/estimate", async (req) => {
+    const { planet, player, universe, now } = loadView(req.playerId, req.params.planet);
     const { type, to, units, percent } = fleetForm(req.body);
-    const full = spaceViews.NoRoom({ type, player });
     const target = parseCoordinate(to);
+    const prize = ["attack", "conquer"].includes(type) && target ? await planetAt(target) : null;
+    const Advice = type === "conquer" ? ToConquer : NotShaken;
+    const notes = html`${spaceViews.NoRoom({ type, player })}
+    ${prize && !prize.home && prize.ownerId !== player.id && Advice(prize, { universe, now })}`;
     const chosen = Object.values(units).some((count) => count > 0);
-    if (!target || !chosen || !(percent >= 10 && percent <= 100)) return full;
+    if (!target || !chosen || !(percent >= 10 && percent <= 100)) return notes;
     const { research, traits } = player;
     const estimate = spaceViews.Estimate({
         units,
@@ -495,7 +503,7 @@ app.post("/p/:planet/estimate", (req) => {
         fuel: fuelFor(planet, target, units, research, percent, traits),
         flightMs: flightTime(planet, target, units, research, percent, universe, traits),
     });
-    return html`${full}${estimate}`;
+    return html`${notes}${estimate}`;
 });
 
 export const handler = app.handler();

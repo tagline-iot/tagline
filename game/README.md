@@ -158,6 +158,8 @@ loyalty, which works much as in Travian:
 4. Do it again. Loyalty starts at 100 and comes back by 2 points an hour,
    times the universe's fleet speed, so send the waves close together, each
    with its own governor. Each fleet needs a slot (computer technology).
+   The galaxy, the window that sends the fleet and the report of each battle
+   show the loyalty and how many wins are missing.
 5. At 0 the planet is yours. The last fleet stays there, and one governor
    ship is used up.
 
@@ -169,10 +171,10 @@ A homeworld cannot be conquered. Pirates' planets can.
 
 ## Spies, and how to stop them
 
-Espionage probes always show a planet's stores and loyalty. What else they see
-depends on the probes that get through, plus the spy's level of espionage
-technology, less the level of the planet's commander: 2 show ships and
-defenses, 4 buildings, 6 research.
+Espionage probes always show a planet's stores. Its loyalty is no secret: the
+galaxy shows it to everyone. What else they see depends on the probes that get
+through, plus the spy's level of espionage technology, less the level of the
+planet's commander: 2 show ships and defenses, 4 buildings, 6 research.
 
 Armed ships and defenses shoot at probes before they see anything, and so do
 the fleets of allies that defend the planet. Cargo ships, recyclers and shield

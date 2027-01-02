@@ -34,3 +34,6 @@ export function shaken(loyalty, random) {
     const from = Math.floor(loyalty);
     return { from, to: Math.max(0, from - between(random, LEAST, MOST)) };
 }
+
+/** The fewest won battles that can bring `loyalty` to 0. */
+export const winsNeeded = (loyalty) => Math.max(1, Math.ceil(Math.floor(loyalty) / MOST));

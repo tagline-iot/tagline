@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { HOUR_MS } from "../src/rules/economy.js";
-import { loyaltyAt, shaken } from "../src/rules/loyalty.js";
+import { loyaltyAt, shaken, winsNeeded } from "../src/rules/loyalty.js";
 import { randomFrom } from "../src/rules/random.js";
 
 const universe = { fleetSpeed: 1 };
@@ -29,4 +29,8 @@ test("a battle costs 20 to 30, so a loyal planet takes at least four", () => {
         assert.deepEqual(shaken(100, randomFrom(seed)), { from, to });
     }
     assert.deepEqual(shaken(19.9, randomFrom("x")), { from: 19, to: 0 });
+});
+
+test("the fewest wins that are missing", () => {
+    assert.deepEqual([100, 72, 60.9, 30, 1, 0].map(winsNeeded), [4, 3, 2, 1, 1, 1]);
 });

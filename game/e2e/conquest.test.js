@@ -131,6 +131,51 @@ test("waves with governors conquer a colony; its owner's fleets go home", async 
     bo.close();
 });
 
+test("how loyal a planet is stands in the galaxy, the form and the report", async () => {
+    const eve = await rich("Eve", { cruiser: 20, governor_ship: 1 });
+    const fay = await rich("Fay");
+    await world.server.patch("game_players", "eve", { research });
+    const outpost = await settle(fay, 12, {});
+    const [galaxy, system] = outpost.split("-");
+    const table = async () =>
+        (await eve.get(`/p/${eve.planet}/galaxy?view=table&galaxy=${galaxy}&system=${system}`)).text;
+    assert.doesNotMatch(await table(), /data-loyalty/);
+    const order = fleet("conquer", outpost, { cruiser: 20, governor_ship: 1 });
+    assert.match((await eve.order("estimate", order)).text, /at least 4 more\s+wins/);
+
+    await eve.mustOrder("fleet", order);
+    const shaken = await until(async () =>
+        (await reportsOf(eve)).find(({ data }) => data.kind === "battle"),
+    );
+    const { to } = shaken.data.details.loyalty;
+    assert.match(shaken.data.title, new RegExp(`its loyalty fell from 100 to ${to}$`));
+    assert.match(await table(), new RegExp(`data-loyalty="${to}"`));
+    const place = (await eve.get(`/p/${eve.planet}/parts/place?at=${outpost}`)).text;
+    assert.match(place, new RegExp(`data-loyalty="${to}"`));
+    const page = (await eve.get(`/p/${eve.planet}/reports/${shaken.id}`)).text;
+    assert.match(page, /at least 3 more\s+wins[^]*type=conquer[^]*Send the next fleet/);
+
+    // The next fleet is filled in like the last one, as far as there are ships.
+    await until(async () => (await missionsOf(eve)).length === 0, { seconds: 40 });
+    const [, link] = /href="[^"]*(\/p\/[^"]*type=conquer[^"]*)"[^>]*>\s*Send the next/.exec(page);
+    await world.server.patch("game_planets", eve.planet, { units: { cruiser: 15 } });
+    const form = (await eve.get(link.replaceAll("&amp;", "&"))).text;
+    assert.match(form, /name="ship.cruiser" value="15"/);
+    assert.match(form, /name="ship.governor_ship" value="1"/);
+
+    // An attack leaves the loyalty alone, and says so before and after.
+    const attack = fleet("attack", outpost, { cruiser: 15 });
+    assert.match((await eve.order("estimate", attack)).text, /an attack does not lower/);
+    await eve.mustOrder("fleet", attack);
+    const plain = await until(async () =>
+        (await reportsOf(eve)).find(({ data }) => /^Attack on Outpost/.test(data.title)),
+    );
+    const told = (await eve.get(`/p/${eve.planet}/reports/${plain.id}`)).text;
+    assert.match(told, /an attack does not lower[^]*type=conquer[^]*Conquer it/);
+    eve.close();
+    fay.close();
+});
+
 test("a planet stays with its owner when the winner may hold no more", async () => {
     const cy = await rich("Cyd", { cruiser: 20, governor_ship: 1, espionage_probe: 9 });
     const di = await rich("Dia");

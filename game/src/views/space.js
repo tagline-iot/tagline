@@ -20,6 +20,7 @@ import { isHostile, MISSION_NAMES, MISSION_TYPES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Flights, Planets, Toolbar } from "./chart.js";
 import { PageLink } from "./layout.js";
+import { LoyaltyNow, NotShaken, ToConquer } from "./loyalty.js";
 import {
     Action,
     Ago,
@@ -109,6 +110,9 @@ export const OwnPlanets = ({ id: here, player }) =>
             .map((id) => html`<option value="${showCoordinate(parseCoordinate(id))}"></option>`)}
     </datalist>`;
 
+/** How many ships the query asks for, of the `count` there are. */
+const wanted = (query, id, count) => Math.min(count, Math.max(0, Math.trunc(query[`ship.${id}`]) || 0));
+
 /** The fleet form, filled in from the query. `path` and `target` are where it goes. */
 function FleetForm(req, view, path, target) {
     const { planet, query } = view;
@@ -128,7 +132,7 @@ function FleetForm(req, view, path, target) {
                     html`<label
                         >${Sprite(req, id)} ${objectOf(id).title}
                         <small>${number(count)}</small>
-                        <input type="number" name="ship.${id}" value="0" min="0" max="${count}"
+                        <input type="number" name="ship.${id}" value="${wanted(query, id, count)}" min="0" max="${count}"
                     /></label>`,
             )}
         </fieldset>
@@ -229,6 +233,21 @@ export const Estimate = ({ units, research, traits, fuel, flightMs }) =>
 const Close = (what) =>
     html`<button type="button" class="small close" data-close="${what}" title="Close">×</button>`;
 
+/**
+ * Opens the fleet form in the window over this page; without a script, the fleet
+ * page. `units` are the ships it is filled in with.
+ */
+function MissionLink(req, view, type, coordinate, label, units = {}) {
+    const ships = Object.entries(units).map(([id, count]) => `&ship.${id}=${count}`);
+    const query = `type=${type}&to=${showCoordinate(coordinate)}${ships.join("")}`;
+    const window = { get: at(req, view, `parts/launch?${query}`), target: "#modal" };
+    return html`<a
+        href="${at(req, view, `fleet?${query}`)}"
+        ${hx({ ...window, swap: "innerHTML", pushUrl: false })}
+        >${label}</a
+    >`;
+}
+
 /** What can be done with a place: each opens the fleet form, filled in. */
 function Missions(req, view, { coordinate, planet, debris }) {
     const here = planetId(coordinate) === view.id;
@@ -239,16 +258,7 @@ function Missions(req, view, { coordinate, planet, debris }) {
     const friend = relation === "ally";
     const other = planet && !mine && !friend && relation !== "peace" && !isProtected(planet, now);
     const treaty = planet && !mine && !friend && planet.ownerId !== PIRATES;
-    // Opens in the window over this page; without a script, the fleet page.
-    const send = (type, label = type) => {
-        const query = `type=${type}&to=${showCoordinate(coordinate)}`;
-        const window = { get: at(req, view, `parts/launch?${query}`), target: "#modal" };
-        return html`<a
-            href="${at(req, view, `fleet?${query}`)}"
-            ${hx({ ...window, swap: "innerHTML", pushUrl: false })}
-            >${label}</a
-        >`;
-    };
+    const send = (type, label = type) => MissionLink(req, view, type, coordinate, label);
     return html`${!planet && send("colonize")} ${friend && send("defend")}
     ${other && html`${send("spy")} ${send("attack")}`} ${other && !planet.home && send("conquer")}
     ${mine && !here && send("deploy", "move ships here")}
@@ -302,6 +312,7 @@ export function Galaxy(req, view) {
             <td>${planet && Sprite(req, `planet-${planet.look}`)}</td>
             <td>${planet?.name ?? html`<span class="quiet">empty</span>`}</td>
             <td>${planet && Owner(req, view, planet)}</td>
+            <td>${planet && LoyaltyNow(planet, view)}</td>
             <td>${Yields(land)}</td>
             <td>${land.fields}</td>
             <td>${debris && Price(debris)}</td>
@@ -324,6 +335,7 @@ export function Galaxy(req, view) {
                         <th></th>
                         <th>Planet</th>
                         <th>Commander</th>
+                        <th title="At 0 a planet is conquered; 100 is unshaken">Loyalty</th>
                         <th title="What mines yield there; 100 % is ordinary">Yields</th>
                         <th title="Room for so many levels of buildings">Fields</th>
                         <th>Debris</th>
@@ -358,6 +370,7 @@ export function Place(req, view) {
             html`<div class="place" data-place="${id}">
                 ${planet && Sprite(req, `planet-${planet.look}`, 64)}
                 ${planet && html`<span>${Owner(req, view, planet)}</span>`}
+                ${planet && !planet.home && html`<span>loyalty ${LoyaltyNow(planet, view)} of 100</span>`}
                 <span>${Yields(land)} <small class="quiet">of ordinary mines</small></span>
                 <span class="quiet"
                     >${land.fields} fields · ${land.temperature - 40} to ${land.temperature} °C</span
@@ -534,9 +547,18 @@ function BattleDetails(req, battle, details) {
 }
 
 export function Report(req, view) {
-    const { report, battle, now } = view;
+    const { report, battle, target, player, now } = view;
     const { kind, title, at: when, details } = report;
     const known = (value, show) => (value ? show(value) : html`<span class="quiet">unknown</span>`);
+    // The attacker won, and the planet is not theirs.
+    const open =
+        battle?.attackerId === player.id &&
+        details.winner === "attacker" &&
+        target &&
+        !target.home &&
+        target.ownerId !== player.id;
+    const conquer = (label, units) =>
+        MissionLink(req, view, "conquer", parseCoordinate(battle.planetId), label, units);
     const body =
         kind === "battle"
             ? BattleDetails(req, battle, details)
@@ -553,6 +575,17 @@ export function Report(req, view) {
     return Panel(
         title,
         html`<p>${Ago(when, now)}</p>
+            ${
+                open &&
+                (details.loyalty
+                    ? html`${ToConquer(target, view)}
+                          <p>
+                              ${conquer("Send the next fleet", battle.start.attacker)} from
+                              ${view.planet.name}
+                          </p>`
+                    : html`${NotShaken(target, view)}
+                          <p>${conquer("Conquer it")} from ${view.planet.name}</p>`)
+            }
             ${body}
             <p>${PageLink(at(req, view, "reports"), "All reports")}</p>`,
     );

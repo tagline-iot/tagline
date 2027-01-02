@@ -357,6 +357,9 @@ th {
 tr.mine {
     background: #22305c;
 }
+.loyalty {
+    color: #ff9a3d;
+}
 .room {
     margin: 10px 0 0;
 }

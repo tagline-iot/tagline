@@ -27,7 +27,7 @@ import { add, fill, resources, scale, subtract, total } from "../rules/resources
 import { spentOnUnits } from "../rules/score.js";
 import { handOver, shake } from "./conquest.js";
 import { learn } from "./experience.js";
-import { tell } from "./live.js";
+import { tell, tellWorld } from "./live.js";
 import {
     endMission,
     guestsAt,
@@ -167,7 +167,11 @@ export function settleBattle(tx, { missionId, universe, now }) {
     };
     if (conquered)
         savePlanet(tx, battle.planetId, handOver(tx, { mission, planet: after, survivors, now }));
-    else savePlanet(tx, battle.planetId, after, events);
+    else {
+        savePlanet(tx, battle.planetId, after, events);
+        // The galaxy shows how loyal a planet is.
+        if (loyalty) tellWorld(tx, "map");
+    }
     if (total(debris) > 0) {
         const field = read(tx, DEBRIS, battle.planetId);
         tx.db.set(DEBRIS, battle.planetId, {
@@ -225,7 +229,9 @@ export function reportBattle(tx, { missionId, side: who }) {
         who === "attacker"
             ? conquered
                 ? `You conquered ${place}`
-                : `Attack on ${place}: ${outcome}`
+                : result.loyalty
+                  ? `${place} is shaken: its loyalty fell from ${result.loyalty.from} to ${result.loyalty.to}`
+                  : `Attack on ${place}: ${outcome}`
             : conquered
               ? `${attackerName} conquered ${place}`
               : `${attackerName} attacked ${place}: ${outcome}`;

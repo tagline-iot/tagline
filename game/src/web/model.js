@@ -108,6 +108,10 @@ async function loadPlaces(coordinates) {
     });
 }
 
+/** The planet at `coordinate`, or null. */
+export const planetAt = async (coordinate) =>
+    (await db.get(PLANETS, planetId(coordinate)))?.data ?? null;
+
 export async function loadPlace({ query }) {
     const coordinate = parseCoordinate(query.at);
     if (!coordinate) throw new HttpError(404, "no such place");
