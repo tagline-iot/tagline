@@ -9,6 +9,7 @@
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import { MOST_BOTS, MOST_PIRATES } from "../rules/settings.js";
+import { pushedFrom } from "../views/pushed.js";
 import { haveBots, settleBots } from "../world/bots/roster.js";
 import { catchUp } from "../world/experience.js";
 import { foundPirates } from "../world/pirates.js";
@@ -27,7 +28,7 @@ async function every(collection) {
     return docs;
 }
 
-export async function handler({ systems = null, bots = null } = {}) {
+export async function handler({ systems = null, bots = null } = {}, context) {
     if (systems !== null && !(Number.isInteger(systems) && systems >= 0 && systems <= MOST_PIRATES))
         return { statusCode: 400, body: { error: `systems is 0 to ${MOST_PIRATES}` } };
     if (bots !== null && !(Number.isInteger(bots) && bots >= 0 && bots <= MOST_BOTS))
@@ -42,7 +43,12 @@ export async function handler({ systems = null, bots = null } = {}) {
     });
     transaction((tx) => {
         if (bots === null && haveBots(tx)) return;
-        settleBots(tx, { count: bots ?? roundOf(tx).bots ?? 6, universe: universeOf(tx), now });
+        settleBots(tx, {
+            count: bots ?? roundOf(tx).bots ?? 6,
+            universe: universeOf(tx),
+            now,
+            show: pushedFrom(context),
+        });
     });
     // Read in several steps, so in a transaction of its own; a planet founded
     // in between is missed until the next deployment, and only on the map.

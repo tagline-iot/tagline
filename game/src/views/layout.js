@@ -7,7 +7,7 @@ import { playerChannel } from "../world/live.js";
 import { Unread } from "./chat.js";
 import { Unseen } from "./space.js";
 import { IdentityFields } from "./commander.js";
-import { Face } from "./parts.js";
+import { Face, PageLink } from "./parts.js";
 import { WarMark } from "./relations.js";
 import { Banner, OpeningNote } from "./round.js";
 
@@ -43,15 +43,6 @@ const document = (req, title, body, options = {}) =>
         body,
     );
 
-/** Swaps #main and puts the page's address into the location bar. */
-export const PageLink = (path, label, { current = false } = {}) =>
-    html`<a
-        href="${path}"
-        ${hx({ get: path, target: "#main", swap: "innerHTML", pushUrl: true })}
-        ${current && html`aria-current="page"`}
-        >${label}</a
-    >`;
-
 const Menu = (req, view) =>
     html`<nav id="menu">
         ${Object.entries(PAGES)
@@ -60,8 +51,7 @@ const Menu = (req, view) =>
                 ([id, label]) =>
                     html`${PageLink(req.url(`/p/${view.id}/${id}`), label, { current: id === view.page })}
                     ${id === "diplomacy" && WarMark(req, view)}
-                    ${id === "chat" && Unread(req, view)}
-                    ${id === "reports" && Unseen(req, view)}`,
+                    ${id === "chat" && Unread(req, view)} ${id === "reports" && Unseen(req, view)}`,
             )}
     </nav>`;
 

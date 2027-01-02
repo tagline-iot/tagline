@@ -3,8 +3,7 @@ import { html, hx } from "tagline:html";
 import { isPact, WAR_MS, warsOf } from "../rules/friends.js";
 import { ALLIANCE } from "../world/chat.js";
 import { entriesOf, MOST_MEMBERS } from "../world/diplomacy.js";
-import { PageLink } from "./layout.js";
-import { Action, Ago, Countdown, Face, Live, Panel } from "./parts.js";
+import { Action, Ago, Countdown, Face, Live, PageLink, Panel } from "./parts.js";
 import { Status } from "./status.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
@@ -149,17 +148,18 @@ function Wars(req, view) {
                 wars.length > 0
                     ? People(req, view, wars, (id, { name, at: when, by }) => [
                           html`<small class="quiet"
-                              >${by === player.id ? "you attacked" : "attacked you"} ${Ago(when, now)},
-                              over in ${Countdown(when + WAR_MS, now)}</small
+                              >${by === player.id ? "you attacked" : "attacked you"}
+                              ${Ago(when, now)}, over in ${Countdown(when + WAR_MS, now)}</small
                           >`,
-                          !player.peace?.[id] && Do(req, view, "Offer peace", "peace", { who: name }),
+                          !player.peace?.[id] &&
+                              Do(req, view, "Offer peace", "peace", { who: name }),
                       ])
                     : html`<p>You are at war with nobody.</p>`
             }
             <p class="quiet">
-                An attack begins a war between two commanders. It is over when both sign peace, or a day
-                after the last attack. Races are never at war. Whoever is neither enemy nor friend is
-                neutral, and can still attack.
+                An attack begins a war between two commanders. It is over when both sign peace, or a
+                day after the last attack. Races are never at war. Whoever is neither enemy nor
+                friend is neutral, and can still attack.
             </p>`,
     );
 }
@@ -189,9 +189,8 @@ export function Standing(req, view) {
                 </ul>`,
             )
         }
-        ${alliance && Own(req, view)}
-        ${Treaties(req, view, "peace")} ${Treaties(req, view, "pacts")}
-        ${Panel("Alliances", Others(req, view))}`,
+        ${alliance && Own(req, view)} ${Treaties(req, view, "peace")}
+        ${Treaties(req, view, "pacts")} ${Panel("Alliances", Others(req, view))}`,
     );
 }
 
@@ -207,8 +206,8 @@ export function DiplomacyPage(req, view) {
                 <dd>You do not attack, conquer or spy on each other. It ends a war.</dd>
                 <dt>Defense pact</dt>
                 <dd>
-                    The same, and you hear of attacks on each other and may send fleets that stay and
-                    fight: the mission Defend.
+                    The same, and you hear of attacks on each other and may send fleets that stay
+                    and fight: the mission Defend.
                 </dd>
             </dl>
             <form class="line" ${hx({ post: at(req, view, "diplomacy"), target: "#main" })}>

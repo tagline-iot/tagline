@@ -85,8 +85,8 @@ export function openBattle(tx, { missionId, mission, current }) {
     return { round: 0, over: isOver(battle.state), nextRoundAt: 0 };
 }
 
-/** Fights the round after `round`; `narrate` turns its report into HTML for both players. */
-export function fightNext(tx, { missionId, round, universe, now, narrate }) {
+/** Fights the round after `round`; `show` makes its HTML for both players (views/pushed.js). */
+export function fightNext(tx, { missionId, round, universe, now, show }) {
     const battle = read(tx, BATTLES, missionId);
     // A new round of the game has begun, and this world is gone.
     if (!battle) return { round, over: true, nextRoundAt: 0 };
@@ -98,7 +98,7 @@ export function fightNext(tx, { missionId, round, universe, now, narrate }) {
         rounds: [...battle.rounds, fought.report],
     };
     tx.db.set(BATTLES, missionId, next);
-    const text = narrate(next, fought.report);
+    const text = show.round(next, fought.report);
     tell(tx, battle.attackerId, "toast", text);
     tell(tx, battle.defenderId, "toast", text);
     for (const id of new Set(battle.guests?.map(({ ownerId }) => ownerId)))

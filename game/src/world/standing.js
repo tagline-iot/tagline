@@ -116,7 +116,7 @@ function danger(tx, order) {
 }
 
 /** Sends the fleet of one order if everything is there. Returns "sent", "paused" or null. */
-function look(tx, id, now) {
+function look(tx, id, { now, show }) {
     const order = read(tx, ORDERS, id);
     if (!order || order.nextAt === 0 || order.nextAt > now) return null;
     if (order.missionId && read(tx, MISSIONS, order.missionId))
@@ -135,7 +135,7 @@ function look(tx, id, now) {
         ...{ planetId: order.from, player, universe, now },
         ...{ type, to: order.to, units, cargo, percent, standing: id },
     });
-    raiseAlarm(tx, mission, now);
+    raiseAlarm(tx, mission, { now, show });
     tx.db.update(ORDERS, id, {
         ...{ missionId, lastAt: now, flights: order.flights + 1 },
         ...{ nextAt: mission.arrivesAt, problem: null },
@@ -144,9 +144,9 @@ function look(tx, id, now) {
     return "sent";
 }
 
-export function carryOut(id, now) {
+export function carryOut(id, { now, show }) {
     try {
-        return transaction((tx) => look(tx, id, now));
+        return transaction((tx) => look(tx, id, { now, show }));
     } catch (error) {
         if (!(error instanceof Refusal)) {
             // One that fails must not be the first in line for ever.

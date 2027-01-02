@@ -33,11 +33,11 @@ function remember(chats, peer, name, now, unread) {
 }
 
 /**
- * Sends a message to the player `to`, or to everyone. `show(message)` is its
- * HTML in the room, `notify(message, recipient)` the note a recipient gets on
+ * Sends a message to the player `to`, or to everyone. `show` makes the HTML
+ * (views/pushed.js): the message in the room, or the note a recipient gets on
  * whatever page they are.
  */
-export function say(tx, { player, to, text, now, show, notify }) {
+export function say(tx, { player, to, text, now, show }) {
     // Control characters would break lines of the log.
     const clean = String(text ?? "")
         .replace(/\p{Cc}+/gu, " ")
@@ -69,7 +69,7 @@ export function say(tx, { player, to, text, now, show, notify }) {
         for (const member of Object.keys(read(tx, ALLIANCES, player.alliance).members)) {
             tell(tx, member, "dm");
             if (member !== player.id)
-                tell(tx, member, "toast", notify(message, read(tx, PLAYERS, member)));
+                tell(tx, member, "toast", show.note(message, read(tx, PLAYERS, member)));
         }
     } else if (recipient) {
         const theirs = chatsOf(tx, to);
@@ -78,9 +78,9 @@ export function say(tx, { player, to, text, now, show, notify }) {
         mine = remember(mine, to, recipient.name, now, 0);
         tell(tx, to, "dm");
         tell(tx, player.id, "dm");
-        tell(tx, to, "toast", notify(message, recipient));
+        tell(tx, to, "toast", show.note(message, recipient));
     } else {
-        tellWorld(tx, "chat", show({ id, ...message }));
+        tellWorld(tx, "chat", show.message({ id, ...message }));
     }
     tx.db.set(CHATS, player.id, mine);
 }

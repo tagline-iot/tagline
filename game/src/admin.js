@@ -7,6 +7,7 @@ import { csrf, htmx } from "tagline:htmx";
 import { secrets } from "tagline:secrets";
 import { readForm } from "./rules/settings.js";
 import { AdminPage } from "./views/admin.js";
+import { pushedFrom } from "./views/pushed.js";
 import { versioned } from "./web/assets.js";
 import { rosterOf } from "./world/bots/roster.js";
 import { tellWorld } from "./world/live.js";
@@ -57,7 +58,9 @@ app.post("/", async (req, res) => {
         return again({ errors, error: "Nothing was saved: some values do not fit." });
     let moved;
     try {
-        moved = transaction((tx) => tune(tx, values, Date.now()));
+        moved = transaction((tx) =>
+            tune(tx, values, { now: Date.now(), show: pushedFrom(req.context) }),
+        );
     } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         return again({ error: `Nothing was saved. ${error.message}` });

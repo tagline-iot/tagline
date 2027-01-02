@@ -1,7 +1,6 @@
 // A computer player reads its reports and messages, and talks.
 import { db, transaction } from "tagline:data";
 import { CHARACTERS, line, topicOf } from "../../rules/bot.js";
-import { Message, MessageToast } from "../../views/chat.js";
 import { conversationsOf, markRead, roomOf, say } from "../chat.js";
 import { negotiate } from "../diplomacy.js";
 import { playerNow } from "../players.js";
@@ -9,7 +8,7 @@ import { BATTLES, BOTS, MESSAGES } from "../store.js";
 import { ALL, everyone, firstOf, MINUTE, ownReports } from "./common.js";
 
 /** Says something to `to`, or to everyone; there, bots do not fill the room. */
-export function speak({ id, player, now, random }, topic, { to, words, after } = {}) {
+export function speak({ id, player, now, random, show }, topic, { to, words, after } = {}) {
     return firstOf([
         [
             `say ${topic}`,
@@ -21,23 +20,13 @@ export function speak({ id, player, now, random }, topic, { to, words, after } =
                     to,
                     text: line(topic, random, { words, race: player.race }),
                     now,
-                    show: (message) => String(Message(message)),
-                    notify: (message, recipient) => String(MessageToast(LINKS, message, recipient)),
+                    show,
                 });
                 if (!to) tx.db.update(BOTS, ALL, { spokeAt: now });
             },
         ],
     ]);
 }
-
-// The address of the web app, whose function has the name "game".
-let mount = "";
-
-const LINKS = { url: (path) => `${mount}${path}` };
-
-export const mountedAt = (tenant) => {
-    mount = `/fn/${tenant}/game`;
-};
 
 /**
  * Reads the battle reports that are new: remembers who attacked, and talks

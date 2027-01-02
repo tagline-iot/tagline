@@ -35,7 +35,7 @@ import { keepSafe, react } from "./danger.js";
 import { decide, standBy, trade } from "./friends.js";
 import { manage } from "./manage.js";
 import { sendOut } from "./raid.js";
-import { bedtimeOf, NAMES, show } from "./roster.js";
+import { bedtimeOf, NAMES, setOnline } from "./roster.js";
 import { answer, readReports, speak } from "./talk.js";
 
 const dueAt = ({ nextAt, alarmAt }) => (alarmAt > 0 ? Math.min(nextAt, alarmAt) : nextAt);
@@ -49,7 +49,8 @@ export async function dueBots(now) {
         .map(({ id }) => id);
 }
 
-export async function takeTurn(id, now) {
+/** One turn of a bot. Returns what it did; `show` makes the HTML (views/pushed.js). */
+export async function takeTurn(id, { now, show }) {
     const turn = transaction((tx) => {
         const bot = read(tx, BOTS, id);
         const universe = universeOf(tx);
@@ -72,7 +73,7 @@ export async function takeTurn(id, now) {
             player = playerNow(tx, id, now);
         }
         const skill = skillOf(id, bot);
-        return { tx, id, bot, player, universe, random, wait, now, skill, alarmed };
+        return { tx, id, bot, player, universe, random, wait, now, skill, alarmed, show };
     });
     const { bot, random, wait, skill, universe, alarmed } = turn;
     const character = CHARACTERS[bot.character];
@@ -91,7 +92,7 @@ export async function takeTurn(id, now) {
         }
         const until = minutes(character.online);
         transaction((tx) => {
-            show(tx, id, true, now);
+            setOnline(tx, id, true, { now, show });
             tx.db.update(BOTS, id, { online: true, until });
         });
         await assess(turn);
@@ -103,7 +104,7 @@ export async function takeTurn(id, now) {
         const nextAt = morning || minutes(character.away, absence(skill));
         if (skill >= CAREFUL) await keepSafe(turn, nextAt);
         transaction((tx) => {
-            show(tx, id, false, now);
+            setOnline(tx, id, false, { now, show });
             tx.db.update(BOTS, id, { online: false, nextAt });
         });
         return "left";

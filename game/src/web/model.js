@@ -1,7 +1,7 @@
 // What the pages show, read from the database as it is this moment.
 import { db, transaction } from "tagline:data";
 import { HttpError } from "tagline:http";
-import { parseCoordinate, planetId } from "../rules/fleet.js";
+import { everyPosition, parseCoordinate, planetId } from "../rules/fleet.js";
 import {
     ALLIANCE,
     allianceRoom,
@@ -35,7 +35,6 @@ import {
     ROUNDS,
     universeOf,
 } from "../world/store.js";
-import { everyPosition } from "../views/space.js";
 
 /** The player does not hold the planet of the address. */
 export class NoSuchPlanet extends HttpError {

@@ -44,7 +44,7 @@ function settleAccounts(tx, planets, universe, now) {
 }
 
 /** Takes over `values` of the form; returns whether the map has to be drawn anew. */
-export function tune(tx, { bots, ...values }, now) {
+export function tune(tx, { bots, ...values }, { now, show }) {
     const before = universeOf(tx);
     const round = roundOf(tx);
     if (round.preparing) refuse("The next round is being prepared. Try again in a minute.");
@@ -70,7 +70,8 @@ export function tune(tx, { bots, ...values }, now) {
     // Homes are counted through systems and galaxies; taken places are passed over.
     if (resized) tx.db.set(SETTINGS, "homes", { next: 0 });
     const moved = removePirates(tx, values.pirates) + foundPirates(tx, values.pirates, now);
-    if (bots !== botsPlaying(tx)) settleBots(tx, { count: bots, universe: universeOf(tx), now });
+    if (bots !== botsPlaying(tx))
+        settleBots(tx, { count: bots, universe: universeOf(tx), now, show });
     for (const id of [...onlinePeople()].slice(0, TOLD)) tell(tx, id, "planet");
     return moved > 0;
 }

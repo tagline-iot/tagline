@@ -32,7 +32,7 @@ const REST_MS = 5 * MINUTE;
 
 /** Colonizes, raids or spies, whichever is possible first. */
 export async function sendOut(turn) {
-    const { id, bot, player, universe, random, now, skill } = turn;
+    const { id, bot, player, universe, random, now, skill, show } = turn;
     if (player.fleets >= fleetSlots(player)) return null;
     const from = player.home;
     const [map, ranking, people] = [await wholeMap(), await rankingNow(), onlinePeople()];
@@ -66,7 +66,7 @@ export async function sendOut(turn) {
         const visits = { [to]: { ...bot.visits[to], [type]: now } };
         tx.db.update(BOTS, id, { visits });
         if (type !== "attack") return;
-        raiseAlarm(tx, mission, now);
+        raiseAlarm(tx, mission, { now, show });
         if (mission.targetOwnerId !== PIRATES)
             tx.db.update(BOTS, ALL, { raids: { [mission.targetOwnerId]: now } });
     };

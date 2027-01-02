@@ -5,7 +5,6 @@ import {
     fleetSlots,
     parseCoordinate,
     planetId,
-    POSITIONS,
     showCoordinate,
     slowest,
 } from "../rules/fleet.js";
@@ -20,7 +19,6 @@ import { randomFrom } from "../rules/random.js";
 import { isHostile, MISSION_NAMES, MISSION_TYPES } from "../rules/missions.js";
 import { PIRATES } from "../world/store.js";
 import { Flights, Planets, Toolbar } from "./chart.js";
-import { PageLink } from "./layout.js";
 import { LoyaltyNow, NotShaken, ToConquer } from "./loyalty.js";
 import {
     Action,
@@ -31,6 +29,7 @@ import {
     Face,
     Live,
     number,
+    PageLink,
     Panel,
     Price,
     Resource,
@@ -446,9 +445,6 @@ export const GalaxyPage = (req, view) =>
     view.query.view === "table"
         ? html`${Tabs(req, view, "table")} ${Room(req, view)} ${World(req, Galaxy(req, view))}`
         : html`${Tabs(req, view, "map")} ${Room(req, view)} ${MapPage(req, view)}`;
-
-export const everyPosition = (galaxy, system) =>
-    Array.from({ length: POSITIONS }, (_, index) => ({ galaxy, system, position: index + 1 }));
 
 // --- Reports --------------------------------------------------------------------
 

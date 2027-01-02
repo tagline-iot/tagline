@@ -5,8 +5,7 @@ import { csrfField } from "tagline:htmx";
 import { levelTraits, MAX_LEVEL, neededFor } from "../rules/level.js";
 import { captainFace, CAPTAINS, CHARACTERS, faceTitle, RACES, TRAITS } from "../rules/people.js";
 import { isProtected } from "../rules/protection.js";
-import { PageLink } from "./layout.js";
-import { Countdown, Face, Live, number, Panel } from "./parts.js";
+import { Countdown, Face, Live, number, PageLink, Panel } from "./parts.js";
 import { Relations } from "./relations.js";
 
 const signed = (amount) => `${amount > 0 ? "+" : "−"}${Math.abs(amount)}`;
@@ -83,7 +82,8 @@ export function Level(req, view) {
         ["planet"],
         level === MAX_LEVEL
             ? html`${level}, the highest`
-            : html`<span title="Experience: resources put into buildings and research, and destroyed in battle"
+            : html`<span
+                      title="Experience: resources put into buildings and research, and destroyed in battle"
                       >${level}
                       <small>${number(experience)} of ${number(to)} experience</small></span
                   >

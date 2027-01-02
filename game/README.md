@@ -316,7 +316,7 @@ src/rules/     prices, times, production, combat, loyalty, races, rounds: pure f
 src/world/     what may happen, and the documents it changes
   missions/    fleets: send.js, flight.js, arrive.js, and a file for each mission
   bots/        computer players: turn.js, and a file for each thing they do
-src/views/     HTML
+src/views/     HTML; pushed.js is what reaches open pages by itself
 src/web/       sessions, and loading what pages show
 src/tasks/     workflow steps, jobs and the trigger
 src/app.js     the router

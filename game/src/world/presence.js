@@ -48,8 +48,8 @@ export function isOnline(id) {
 
 export const statusEvent = (id) => `status-${id}`;
 
-/** A page connected or disconnected; `mark(online)` is the HTML of the mark. */
-export function pageChanged(tx, { id, kind, now, mark }) {
+/** A page connected or disconnected; `show` makes the HTML of the mark (views/pushed.js). */
+export function pageChanged(tx, { id, kind, now, show }) {
     const player = read(tx, PLAYERS, id);
     if (!player) return;
     if (kind === "disconnect") {
@@ -61,15 +61,15 @@ export function pageChanged(tx, { id, kind, now, mark }) {
     const before = read(tx, PRESENCE, id);
     const face = faceOf(player);
     tx.db.set(PRESENCE, id, { name: player.name, face, seenAt: now });
-    tellWorld(tx, statusEvent(id), mark(true));
+    tellWorld(tx, statusEvent(id), show.mark(true));
     if (!before || before.face !== face || before.seenAt < now - AWAY_MS)
         tellWorld(tx, "commanders");
 }
 
 /** A while after a page was closed: if no other is open, the commander left. */
-export function leave(tx, { id, now, mark }) {
+export function leave(tx, { id, now, show }) {
     const before = read(tx, PRESENCE, id);
     if (!before || isOnline(id)) return;
     tx.db.set(PRESENCE, id, { ...before, seenAt: now });
-    tellWorld(tx, statusEvent(id), mark(false));
+    tellWorld(tx, statusEvent(id), show.mark(false));
 }

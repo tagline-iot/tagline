@@ -3,9 +3,9 @@
 import { transaction } from "tagline:data";
 import { fightNext } from "../world/battles.js";
 import { universeOf } from "../world/store.js";
-import { RoundToast } from "../views/toasts.js";
+import { pushedFrom } from "../views/pushed.js";
 
-export function handler({ missionId, round }) {
+export function handler({ missionId, round }, context) {
     return transaction((tx) => ({
         missionId,
         ...fightNext(tx, {
@@ -13,7 +13,7 @@ export function handler({ missionId, round }) {
             round,
             universe: universeOf(tx),
             now: Date.now(),
-            narrate: (battle, report) => String(RoundToast(battle, report)),
+            show: pushedFrom(context),
         }),
     }));
 }

@@ -2,19 +2,19 @@
 // when a computer player notices it.
 import { noticesAt, skillOf } from "../rules/habits.js";
 import { randomFrom } from "../rules/random.js";
-import { AllyToast, AttackToast } from "../views/toasts.js";
 import { alliesOf } from "./diplomacy.js";
 import { tell } from "./live.js";
 import { playerNow } from "./players.js";
 import { BOTS, PIRATES, read } from "./store.js";
 
-export function raiseAlarm(tx, mission, now) {
+/** `show` makes the HTML (views/pushed.js). */
+export function raiseAlarm(tx, mission, { now, show }) {
     const { type, targetOwnerId } = mission;
     if ((type !== "attack" && type !== "conquer") || targetOwnerId === PIRATES) return;
-    tell(tx, targetOwnerId, "toast", String(AttackToast(mission)));
+    tell(tx, targetOwnerId, "toast", show.attack(mission));
     warnBot(tx, mission);
     const target = playerNow(tx, targetOwnerId, now);
-    const text = String(AllyToast(mission, target.name));
+    const text = show.attackOnAlly(mission, target.name);
     for (const id of alliesOf(tx, target)) if (id !== mission.ownerId) tell(tx, id, "toast", text);
 }
 

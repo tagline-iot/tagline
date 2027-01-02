@@ -25,6 +25,7 @@ import { DiplomacyPage, Standing } from "./views/diplomacy.js";
 import { MarketPage, Offers } from "./views/market.js";
 import { NotShaken, ToConquer } from "./views/loyalty.js";
 import * as planetViews from "./views/planet.js";
+import { pushed } from "./views/pushed.js";
 import * as spaceViews from "./views/space.js";
 import { Orders } from "./views/standing.js";
 import { Relations, WarMark } from "./views/relations.js";
@@ -424,7 +425,7 @@ order("standing", "fleet", (tx, to, { body }) =>
 
 function launch(tx, to, req) {
     const { mission, exposed } = sendFleet(tx, { ...to, ...fleetForm(req.body) });
-    raiseAlarm(tx, mission, to.now);
+    raiseAlarm(tx, mission, { now: to.now, show: pushed(req) });
     const sent = `The fleet is on its way to ${mission.toName}.`;
     return exposed ? `${sent} Your protection has ended.` : sent;
 }
@@ -472,8 +473,7 @@ app.post("/p/:planet/say", (req, res) => {
                 to: view.peer?.id,
                 text,
                 now: Date.now(),
-                show: (message) => String(chatViews.Message(message)),
-                notify: (message, to) => String(chatViews.MessageToast(req, message, to)),
+                show: pushed(req),
             }),
         );
     } catch (error) {

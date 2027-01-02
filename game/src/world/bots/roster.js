@@ -1,6 +1,5 @@
 // Who the computer players are, and which of them are here.
 import { asleepUntil, skillOf } from "../../rules/habits.js";
-import { StatusMark } from "../../views/status.js";
 import { tellWorld } from "../live.js";
 import { createPlayer, playerIdOf, playerNow } from "../players.js";
 import { statusEvent } from "../presence.js";
@@ -30,14 +29,14 @@ export const bedtimeOf = (id) => (NAMES.findIndex(([name]) => playerIdOf(name) =
  * Lets `count` bots play: founds those that are missing, and sends the others
  * to sleep. Their planets stay.
  */
-export function settleBots(tx, { count, universe, now }) {
+export function settleBots(tx, { count, universe, now, show }) {
     const all = everyone(tx);
     NAMES.forEach(([name, style, race, character], index) => {
         const id = playerIdOf(name);
         const bot = read(tx, BOTS, id);
         const playing = index < count;
         if (bot) {
-            if (bot.playing && !playing && bot.online) show(tx, id, false, now);
+            if (bot.playing && !playing && bot.online) setOnline(tx, id, false, { now, show });
             tx.db.update(BOTS, id, { playing, online: playing && bot.online });
         } else if (playing && !read(tx, PLAYERS, id)) {
             createPlayer(tx, { id, name, race, character }, { universe, now, bot: true });
@@ -88,12 +87,12 @@ export function rosterOf(tx, now) {
 export const haveBots = (tx) => read(tx, BOTS, ALL) !== null;
 
 /** Shows a bot as online or not, as a page that opens or closes does for a person. */
-export function show(tx, id, online, now) {
+export function setOnline(tx, id, online, { now, show }) {
     const all = everyone(tx);
     const others = all.online.filter((other) => other !== id);
     tx.db.set(BOTS, ALL, { ...all, online: online ? [...others, id] : others });
     const { name, face } = playerNow(tx, id, now);
     tx.db.set(PRESENCE, id, { name, face, seenAt: now });
-    tellWorld(tx, statusEvent(id), String(StatusMark(online)));
+    tellWorld(tx, statusEvent(id), show.mark(online));
     if (online) tellWorld(tx, "commanders");
 }

@@ -7,6 +7,10 @@ export const GALAXIES = 3;
 export const SYSTEMS = 499;
 export const POSITIONS = 15;
 
+/** The places of one system. */
+export const everyPosition = (galaxy, system) =>
+    Array.from({ length: POSITIONS }, (_, index) => ({ galaxy, system, position: index + 1 }));
+
 const DRIVE_BONUS = { combustion_drive: 10, impulse_drive: 20, hyperspace_drive: 30 };
 
 /** A coordinate as text, "1:42:8", and the id of the planet there, "1-42-8". */

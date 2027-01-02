@@ -1,31 +1,12 @@
 // The chat page: a log, the player's conversations, and who is there.
 import { html, hx } from "tagline:html";
 import { ALLIANCE, MAX_TEXT } from "../world/chat.js";
-import { PageLink } from "./layout.js";
-import { Ago, Badge, Face, Live, Panel } from "./parts.js";
+import { Ago, Badge, Face, Live, PageLink, Panel } from "./parts.js";
 import { Status, World } from "./status.js";
+import { Message } from "./toasts.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
 const within = (path, view) => (view.peer ? `${path}?with=${view.peer.id}` : path);
-
-/**
- * One message. The same HTML is on the page and in the event that adds it;
- * assets/game.js drops one whose id is there already.
- */
-export const Message = ({ id, from, fromName, text, at: when }) =>
-    html`<li id="msg-${id}" data-from="${from}">
-        <time data-clock="${when}">${new Date(when).toISOString().slice(11, 16)}</time>
-        <b>${fromName}</b> <span>${text}</span>
-    </li>`;
-
-/** A note about a message for a recipient on another page. */
-export const MessageToast = (req, { from, fromName, to, text }, recipient) => {
-    const room = to === ALLIANCE ? ALLIANCE : from;
-    return html`<li class="toast report" data-chat="${room}">
-        <b>${fromName}</b> ${to === ALLIANCE && html`<small>to the alliance</small>`} ${text}
-        ${PageLink(req.url(`/p/${recipient.home}/chat?with=${room}`), "answer")}
-    </li>`;
-};
 
 // Newest first; the style sheet turns the list around, so that it stays
 // scrolled to its end.

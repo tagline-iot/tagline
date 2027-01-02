@@ -66,7 +66,8 @@ export const Resource = (name, amount, short) =>
     html`<span
         class="res ${name} ${short && "short"}"
         ${short !== undefined && Needs({ [name]: amount })}
-        ><i></i>${number(amount)}</span>`;
+        ><i></i>${number(amount)}</span
+    >`;
 
 /** A price; what `have` does not cover is marked. */
 export const Price = (cost, have) =>
@@ -151,3 +152,12 @@ export const Action = (path, label, vals = {}, { confirm, disabled, cost, have, 
     >
         ${label}
     </button>`;
+
+/** Swaps #main and puts the page's address into the location bar. */
+export const PageLink = (path, label, { current = false } = {}) =>
+    html`<a
+        href="${path}"
+        ${hx({ get: path, target: "#main", swap: "innerHTML", pushUrl: true })}
+        ${current && html`aria-current="page"`}
+        >${label}</a
+    >`;
