@@ -8,7 +8,7 @@ import { secrets } from "tagline:secrets";
 import { readForm } from "./rules/settings.js";
 import { AdminPage } from "./views/admin.js";
 import { versioned } from "./web/assets.js";
-import { botsPlaying } from "./world/bots.js";
+import { rosterOf } from "./world/bots.js";
 import { tellWorld } from "./world/live.js";
 import { rebuildMap } from "./world/map.js";
 import { roundOf } from "./world/rounds.js";
@@ -31,16 +31,17 @@ async function every(collection) {
 
 async function show(req, more = {}) {
     const [planets, players] = [await every(PLANETS), await every(PLAYERS)];
-    const { universe, round, bots } = transaction((tx) => ({
+    const { universe, round, roster } = transaction((tx) => ({
         universe: universeOf(tx),
         round: roundOf(tx),
-        bots: botsPlaying(tx),
+        roster: rosterOf(tx, Date.now()),
     }));
+    const bots = roster.length;
     const facts = {
         game: `/fn/${req.context.tenant}/game/`,
         round: round.number,
         people: players.filter(({ id, data }) => id !== PIRATES && !data.bot).length,
-        bots,
+        roster,
         planets: planets.length,
         pirates: planets.filter(({ data }) => data.ownerId === PIRATES).length,
     };

@@ -129,6 +129,7 @@ test("who joins, how many, and with what", async () => {
 
 test("pirates and computer players come and go", async () => {
     await mustSave({ pirates: "12", bots: "3" });
+    assert.match((await load()).text, /<td>OldBoris<\/td>\s*<td>miner<\/td>\s*<td>\d+<\/td>/);
     assert.equal((await pirates()).length, 12);
     assert.equal(await playing(), 3);
     await mustSave({ pirates: "5", bots: "1" });

@@ -4,18 +4,23 @@
 // its reports and messages.
 //
 //   game_bots/<player id> = { character, playing, online, until, nextAt, turns,
-//                             readAt, truces, grudges, visits }
+//                             readAt, truces, grudges, visits,
+//                             skill, judgedAt, rivals,   how good it is (rules/habits.js)
+//                             alarmAt }                  when it notices an attack
 //   game_bots/all         = { ids, online, raids, spokeAt }   what others need of them
 //
 // The schedule game-bots (tasks/bots.js) calls takeTurn() for each whose
 // `nextAt` has come. A turn is one thing, as a person does one thing between
 // two looks at the screen; then the bot thinks for a while. It comes and goes,
-// and does nothing while it is away.
+// and does nothing while it is away or asleep, unless it notices an attack:
+// world/alarm.js sets `alarmAt` when the fleet sets out, so nobody has to look.
 import { db, transaction } from "tagline:data";
 import { log } from "tagline:log";
 import {
     bestOffer,
+    brace,
     CHARACTERS,
+    escape,
     fairGame,
     ideas,
     line,
@@ -25,11 +30,27 @@ import {
     topicOf,
 } from "../rules/bot.js";
 import { isPact } from "../rules/friends.js";
+import {
+    absence,
+    asleepUntil,
+    CAREFUL,
+    dawdles,
+    drive,
+    judge,
+    judgedEvery,
+    LIGHT_SLEEPER,
+    patienceOf,
+    rivalsOf,
+    skillOf,
+    stands,
+} from "../rules/habits.js";
 import { distance, parseCoordinate, planetId, POSITIONS, showCoordinate } from "../rules/fleet.js";
 import { MOST_BOTS } from "../rules/settings.js";
 import { planetLimit } from "../rules/galaxy.js";
+import { SHIPS } from "../rules/objects.js";
 import { isProtected } from "../rules/protection.js";
 import { between, randomFrom } from "../rules/random.js";
+import { spentOnUnits } from "../rules/score.js";
 import { Message, MessageToast } from "../views/chat.js";
 import { StatusMark } from "../views/status.js";
 import { raiseAlarm } from "./alarm.js";
@@ -79,6 +100,9 @@ const NAMES = [
     ["Hektor", "warlord", "vorrak", "engineer"],
 ];
 
+// Spread over the day, so that some are awake at any hour.
+const bedtimeOf = (id) => (NAMES.findIndex(([name]) => playerIdOf(name) === id) * 7) % 24;
+
 const everyone = (tx) => ({ ids: [], online: [], raids: {}, spokeAt: 0, ...read(tx, BOTS, ALL) });
 
 /**
@@ -109,6 +133,10 @@ export function settleBots(tx, { count, universe, now }) {
                 truces: {},
                 grudges: {},
                 visits: {},
+                skill: skillOf(id),
+                judgedAt: now,
+                rivals: null,
+                alarmAt: 0,
             });
         }
     });
@@ -120,6 +148,20 @@ export function settleBots(tx, { count, universe, now }) {
 /** How many of them play. */
 export const botsPlaying = (tx) =>
     everyone(tx).ids.filter((id) => read(tx, BOTS, id)?.playing).length;
+
+/** Those who play, for the administrator: `{ name, character, skill, state }`. */
+export function rosterOf(tx, now) {
+    const { botSleepHours } = universeOf(tx);
+    return everyone(tx)
+        .ids.map((id) => ({ id, bot: read(tx, BOTS, id) }))
+        .filter(({ bot }) => bot?.playing)
+        .map(({ id, bot }) => {
+            const asleep = asleepUntil(id, bedtimeOf(id), botSleepHours, now) > 0;
+            const state = bot.online ? "online" : asleep ? "asleep" : "away";
+            const { name } = read(tx, PLAYERS, id);
+            return { name, character: bot.character, skill: skillOf(id, bot), state };
+        });
+}
 
 /** Whether bots were ever founded here. */
 export const haveBots = (tx) => read(tx, BOTS, ALL) !== null;
@@ -135,12 +177,14 @@ function show(tx, id, online, now) {
     if (online) tellWorld(tx, "commanders");
 }
 
+const dueAt = ({ nextAt, alarmAt }) => (alarmAt > 0 ? Math.min(nextAt, alarmAt) : nextAt);
+
 /** The bots whose turn it is, longest waiting first. */
 export async function dueBots(now) {
     const { docs } = await db.query(BOTS, { limit: MOST_BOTS + 1 });
     return docs
-        .filter(({ id, data }) => id !== ALL && data.playing && data.nextAt <= now)
-        .sort((a, b) => a.data.nextAt - b.data.nextAt)
+        .filter(({ id, data }) => id !== ALL && data.playing && dueAt(data) <= now)
+        .sort((a, b) => dueAt(a.data) - dueAt(b.data))
         .map(({ id }) => id);
 }
 
@@ -151,8 +195,14 @@ export async function takeTurn(id, now) {
         const random = randomFrom(`${id}:${bot.turns}`);
         const pace = universe.botPace;
         const wait = (from, to) => now + between(random, from, to) * pace;
+        const alarmed = bot.alarmAt > 0 && bot.alarmAt <= now;
         // Written first: a turn that fails is not repeated at once.
-        tx.db.update(BOTS, id, { turns: bot.turns + 1, nextAt: wait(5000, 25_000) });
+        tx.db.update(BOTS, id, {
+            turns: bot.turns + 1,
+            // Someone who only looks up because of an attack comes back as planned.
+            ...((bot.online || !alarmed) && { nextAt: wait(5000, 25_000) }),
+            ...(alarmed && { alarmAt: 0 }),
+        });
         let player = playerNow(tx, id, now);
         if (!player.race) {
             // From before there were races.
@@ -160,24 +210,37 @@ export async function takeTurn(id, now) {
             chooseIdentity(tx, { player, race, character, universe, now });
             player = playerNow(tx, id, now);
         }
-        return { tx, id, bot, player, universe, random, wait, now };
+        const skill = skillOf(id, bot);
+        return { tx, id, bot, player, universe, random, wait, now, skill, alarmed };
     });
-    const { bot, random, wait } = turn;
+    const { bot, random, wait, skill, universe, alarmed } = turn;
     const character = CHARACTERS[bot.character];
-    const minutes = ([from, to]) => wait(from * MINUTE, to * MINUTE);
+    const minutes = ([from, to], times = 1) => wait(from * MINUTE * times, to * MINUTE * times);
+    const morning = asleepUntil(id, bedtimeOf(id), universe.botSleepHours, now);
 
+    if (alarmed && (!morning || skill >= LIGHT_SLEEPER)) {
+        const done = await react(turn);
+        if (done || !bot.online) return done ?? "looked up";
+    }
     if (!bot.online) {
+        if (alarmed && bot.nextAt > now) return "slept through an attack";
+        if (morning) {
+            transaction((tx) => tx.db.update(BOTS, id, { nextAt: morning }));
+            return "sleeps";
+        }
         const until = minutes(character.online);
         transaction((tx) => {
             show(tx, id, true, now);
             tx.db.update(BOTS, id, { online: true, until });
         });
+        await assess(turn);
         if (random() < 0.3) speak(turn, "arrive");
         return "came";
     }
-    if (bot.until <= now) {
+    if (bot.until <= now || morning) {
         if (random() < 0.2) speak(turn, "leave");
-        const nextAt = minutes(character.away);
+        const nextAt = morning || minutes(character.away, absence(skill));
+        if (skill >= CAREFUL) await keepSafe(turn, nextAt);
         transaction((tx) => {
             show(tx, id, false, now);
             tx.db.update(BOTS, id, { online: false, nextAt });
@@ -188,11 +251,12 @@ export async function takeTurn(id, now) {
     if (await answer(turn)) return "answered";
     const reply = decide(turn) ?? (await standBy(turn));
     if (reply) return reply;
+    if (dawdles(skill, random)) return "dawdled";
     if (random() < 0.15) {
         const traded = await trade(turn);
         if (traded) return traded;
     }
-    if (random() < character.raids || news.wronged) {
+    if (random() < character.raids * drive(skill) || news.wronged) {
         const sent = await sendOut(turn);
         if (sent) return sent;
     }
@@ -217,7 +281,8 @@ function firstOf(orders) {
 // --- Planets --------------------------------------------------------------------------------
 
 /** Gives an order on one of the planets, or returns null. */
-function manage({ id, bot, player, universe, random, now }) {
+function manage({ id, bot, player, universe, random, now, skill }) {
+    const patience = patienceOf(skill, random);
     const start = Math.floor(random() * player.planets.length);
     const planets = [...player.planets.slice(start), ...player.planets.slice(0, start)];
     for (const planet of planets) {
@@ -231,7 +296,15 @@ function manage({ id, bot, player, universe, random, now }) {
             const owned = join(current.units, ...docs.map(({ data }) => data.units), ...ordered);
             const mayColonize = player.planets.length < planetLimit(player.research);
             const { character } = bot;
-            return ideas({ planet: current, player, owned, character, universe, mayColonize });
+            return ideas({
+                planet: current,
+                player,
+                owned,
+                character,
+                universe,
+                mayColonize,
+                patience,
+            });
         });
         const done = firstOf(
             orders.slice(0, 4).map((order) => [
@@ -258,17 +331,24 @@ const REACH = 25;
 const FRESH_MS = 10 * MINUTE;
 // Between two visits of a bot to the same planet.
 const REST_MS = 5 * MINUTE;
+
+async function wholeMap() {
+    const blocks = await db.getMany(MAP, MAP_IDS);
+    return Object.assign({}, ...blocks.map((block) => block?.data.planets));
+}
+
+const rankingNow = async () => (await db.get(RANKINGS, "current"))?.data.players ?? [];
+
 /** Colonizes, raids or spies, whichever is possible first. */
 async function sendOut(turn) {
-    const { id, bot, player, universe, random, now } = turn;
+    const { id, bot, player, universe, random, now, skill } = turn;
     if (player.fleets >= fleetSlots(player)) return null;
     const from = player.home;
-    const [blocks, ranking, people] = [
-        await db.getMany(MAP, MAP_IDS),
-        (await db.get(RANKINGS, "current"))?.data.players ?? [],
+    const [map, ranking, people] = [
+        await wholeMap(),
+        await rankingNow(),
         onlinePeople(),
     ];
-    const map = Object.assign({}, ...blocks.map((block) => block?.data.planets));
     const { planet, all, allies, sheltered } = transaction((tx) => {
         return {
             planet: planetNow(tx, from, universe, now).planet,
@@ -332,11 +412,12 @@ async function sendOut(turn) {
         .filter(({ data }) => data.kind === "spy" && fair.has(data.details.target))
         .filter(({ data }) => (bot.visits[data.details.target]?.attack ?? 0) < data.at)
         .slice(0, 3)
-        .flatMap(({ id: seed, data }) => {
-            const units = raid({ planet, player, report: data.details, seed });
-            const { target } = data.details;
-            return units ? [[`attack ${target}`, send("attack", target, units)]] : [];
-        });
+        .flatMap(({ id: seed, data: { details: report } }) => {
+            const plan = raid({ planet, player, report, seed, universe, skill });
+            return plan ? [{ ...plan, target: report.target }] : [];
+        })
+        .sort((a, b) => b.worth - a.worth)
+        .map(({ units, target }) => [`attack ${target}`, send("attack", target, units)]);
     const done = firstOf(raids);
     if (done) return done;
 
@@ -355,6 +436,163 @@ async function sendOut(turn) {
     return firstOf([
         [`spy ${next.to}`, send("spy", next.to, { espionage_probe: Math.min(probes, 5) })],
     ]);
+}
+
+// --- Danger ---------------------------------------------------------------------------------
+
+// Time for a battle to end before a fleet that fled comes back.
+const AFTERMATH_MS = 30_000;
+
+/**
+ * A fleet is coming, and the bot has noticed. Like a person it is told who
+ * sent it, not what it consists of. Returns what it did, or null.
+ */
+async function react(turn) {
+    const { id, now, player, universe } = turn;
+    const { docs } = await db.query(MISSIONS, {
+        where: [["targetOwnerId", "==", id]],
+        limit: 100,
+    });
+    const coming = docs
+        .map(({ data }) => data)
+        .filter(
+            (data) =>
+                isHostile(data) &&
+                data.type !== "spy" &&
+                data.status === "outbound" &&
+                data.arrivesAt > now,
+        );
+    if (coming.length === 0) return null;
+    const ranking = await rankingNow();
+    const threatened = new Set(coming.map(({ to }) => to));
+    const done = [];
+    for (const from of threatened) {
+        const fleets = coming.filter(({ to }) => to === from);
+        const senders = new Set(fleets.map(({ ownerId }) => ownerId));
+        const theirs = ranking
+            .filter((row) => senders.has(row.id))
+            .reduce((sum, { military }) => sum + military * 1000, 0);
+        const planet = transaction((tx) => planetNow(tx, from, universe, now).planet);
+        if (planet.battle) continue;
+        if (!stands(spentOnUnits(planet.units), theirs)) {
+            const last = Math.max(...fleets.map(({ arrivesAt }) => arrivesAt));
+            const until = last + AFTERMATH_MS;
+            done.push(await flee(turn, { from, until, threatened, carry: true }));
+        }
+        done.push(
+            firstOf([
+                [
+                    "braced",
+                    (tx) => {
+                        const current = planetNow(tx, from, universe, now).planet;
+                        const order = brace(current, player.research);
+                        if (!order) refuse("There is nothing to build defenses with.");
+                        orderUnits(tx, {
+                            planetId: from,
+                            player: playerNow(tx, id, now),
+                            unit: order.id,
+                            count: order.count,
+                            universe,
+                            now,
+                        });
+                    },
+                ],
+            ]),
+        );
+    }
+    return done.filter(Boolean).join(", ") || null;
+}
+
+/** Sends every ship of a planet on a round trip that ends after `until`. */
+async function flee({ id, player, universe, now }, { from, until, threatened, carry }) {
+    const here = parseCoordinate(from);
+    const far = (to) => distance(here, parseCoordinate(to));
+    const nearest = (places) => places.toSorted((a, b) => far(a) - far(b))[0];
+    const own = nearest(player.planets.filter((to) => to !== from && !threatened?.has(to)));
+    // Without another planet the ships go to see some pirates, with empty holds.
+    const to =
+        own ??
+        nearest(
+            Object.entries(await wholeMap())
+                .filter(([, { ownerId }]) => ownerId === PIRATES)
+                .map(([place]) => place),
+        );
+    if (!to) return null;
+    return firstOf([
+        [
+            `fled ${from}`,
+            (tx) => {
+                const { planet } = planetNow(tx, from, universe, now);
+                const plan = escape({
+                    planet,
+                    player,
+                    target: parseCoordinate(to),
+                    away: until - now,
+                    universe,
+                    carry: carry && to === own,
+                });
+                if (!plan) refuse("Nothing can fly.");
+                sendFleet(tx, {
+                    planetId: from,
+                    player: playerNow(tx, id, now),
+                    type: "transport",
+                    to: showCoordinate(parseCoordinate(to)),
+                    ...plan,
+                    universe,
+                    now,
+                });
+            },
+        ],
+    ]);
+}
+
+// Ships worth less than this stay at home.
+const WORTH_HIDING = 50_000;
+
+/** Before it leaves, a careful bot sends its fleet where nobody can shoot at it. */
+async function keepSafe(turn, until) {
+    const { player, universe, now } = turn;
+    const { home } = player;
+    const planet = transaction((tx) => planetNow(tx, home, universe, now).planet);
+    const ships = Object.fromEntries(
+        Object.entries(planet.units).filter(([unit]) => SHIPS.includes(unit)),
+    );
+    if (planet.battle || spentOnUnits(ships) < WORTH_HIDING) return null;
+    return flee(turn, { from: home, until });
+}
+
+// --- Difficulty ------------------------------------------------------------------------------
+
+// Whom a bot compares itself with: people this many systems around its home,
+// who were here within a day.
+const NEIGHBOURS = 50;
+const ACTIVE_MS = 24 * 60 * MINUTE;
+
+/** Now and then, adapts the skill to how the people around are doing. */
+async function assess({ id, bot, player, universe, now, skill }) {
+    if ((bot.judgedAt ?? 0) > now - judgedEvery(universe)) return;
+    const home = parseCoordinate(player.home);
+    const near = new Set(
+        Object.entries(await wholeMap())
+            .filter(([place]) => distance(home, parseCoordinate(place)) <= 2700 + 95 * NEIGHBOURS)
+            .map(([, { ownerId }]) => ownerId),
+    );
+    const ranking = await rankingNow();
+    const bots = transaction((tx) => everyone(tx).ids);
+    const people = ranking.filter((row) => near.has(row.id) && !bots.includes(row.id));
+    const online = onlinePeople();
+    const seen = await db.getMany(
+        PRESENCE,
+        people.map((row) => row.id),
+    );
+    const active = people.filter(
+        (row, index) => online.has(row.id) || seen[index]?.data.seenAt > now - ACTIVE_MS,
+    );
+    const rivals = rivalsOf(active);
+    const own = ranking.find((row) => row.id === id)?.total ?? 0;
+    const next = judge(skill, { own, rivals, before: bot.rivals });
+    if (next !== skill) log.info(`skill of ${id}: ${skill.toFixed(2)} -> ${next}`);
+    transaction((tx) => tx.db.update(BOTS, id, { skill: next, judgedAt: now, rivals }));
 }
 
 function nearestFree({ galaxy, system }, map, { systems }) {

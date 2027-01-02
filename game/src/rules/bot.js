@@ -7,12 +7,14 @@
 // a list only names what matters. When all are reached, they grow.
 import { costOf, missing } from "./build.js";
 import { dealFor, WORTH } from "./friends.js";
-import { countUnits, fightRound, isOver, side, winner } from "./combat.js";
+import { countUnits, fightRound, isOver, LOOT_SHARE, side, winner } from "./combat.js";
 import { production, storage } from "./economy.js";
+import { capacityOf, cargoSpace, flightTime, fuelFor, parseCoordinate } from "./fleet.js";
 import { objectOf, SHIPS } from "./objects.js";
 import { QUEUE_LIMIT } from "./planet.js";
 import { randomFrom } from "./random.js";
-import { covers, RESOURCES, scale, total } from "./resources.js";
+import { covers, fill, RESOURCES, resources, scale, subtract, total } from "./resources.js";
+import { spentOnUnits } from "./score.js";
 
 const START = { metal_mine: 6, crystal_mine: 6, deuterium_synthesizer: 3, robot_factory: 2 };
 
@@ -121,11 +123,52 @@ function openGoals(goals, state) {
 }
 
 /**
+ * The mine that pays for itself soonest, as `{ id, hours }`: what to build for
+ * it now, and in how many hours of the universe its cost is back. One that lacks
+ * energy counts with the solar plants it takes, and these come first.
+ */
+export function bestInvestment(planet, player, universe) {
+    const worth = (amounts) =>
+        RESOURCES.reduce((sum, name) => sum + amounts[name] * WORTH[name], 0);
+    const made = (buildings) =>
+        production({ ...planet, buildings }, player.research, universe, player.traits);
+    const before = worth(made(planet.buildings).perHour);
+    let best = null;
+    for (const mine of MINES) {
+        const buildings = { ...planet.buildings };
+        let cost = 0;
+        const raise = (id) => {
+            buildings[id] = (buildings[id] ?? 0) + 1;
+            cost += worth(costOf(id, buildings[id]));
+        };
+        raise(mine);
+        let plants = 0;
+        const short = ({ energy }) => energy.used > energy.produced;
+        for (; plants < 5 && short(made(buildings)); plants += 1) raise("solar_plant");
+        const gain = worth(made(buildings).perHour) - before;
+        const hours = gain > 0 ? (cost / gain) * (universe.economySpeed ?? 1) : Infinity;
+        if (!best || hours < best.hours) best = { id: plants > 0 ? "solar_plant" : mine, hours };
+    }
+    return best;
+}
+
+// Hours a mine may take to pay for itself, for the best of players. Measured by
+// playing at speed 100: with an eighth of it, a bot has 10 to 35 % fewer points
+// after the first hours, and about as many after a day.
+export const PATIENCE = 320;
+// Within this share of it, a mine is worth waiting for: nothing else is bought
+// until it is paid.
+const WORTH_WAITING = 0.25;
+
+/**
  * What a character would order on a planet, best first:
  * `{ kind: "build" | "research" | "units", id, count }`. Each can be paid for
  * now. `owned` counts the units of the planet with those in flight and on order.
+ * `patience` is how many hours of the universe it gives a mine to pay for itself.
  */
-export function ideas({ planet, player, owned, character, universe, mayColonize = false }) {
+export function ideas(situation) {
+    const { planet, player, owned, character, universe } = situation;
+    const { mayColonize = false, patience = PATIENCE } = situation;
     const state = { planet, player, owned, mayColonize };
     const found = [];
     const limits = storage(planet);
@@ -158,6 +201,12 @@ export function ideas({ planet, player, owned, character, universe, mayColonize 
     for (const name of RESOURCES)
         if (planet.resources[name] >= 0.9 * limits[name]) propose(`${name}_store`);
 
+    const { id: investment, hours } = bestInvestment(planet, player, universe);
+    if (hours < patience) {
+        propose(investment);
+        if (found.length === 0 && idle && hours < WORTH_WAITING * patience) return found;
+    }
+
     const goals = planet.home ? CHARACTERS[character].goals : COLONY;
     for (const [id, wanted] of openGoals(goals, state)) {
         const step = firstStep(id, state);
@@ -184,39 +233,105 @@ const only = (units, ids) =>
 // More than this many units would take too long to imagine.
 const IMAGINED = 3000;
 
+// Fights of fewer units are imagined several times by those who are careful.
+const QUICK = 600;
+
+/** How the attacker comes out of an imagined battle: its ships left, or null if it is not won. */
+function imagine(attacker, defender, seed) {
+    let state = { round: 0, attacker, defender };
+    const random = randomFrom(seed);
+    while (!isOver(state)) state = fightRound(state, random).state;
+    return winner(state) === "attacker" ? state.attacker.units : null;
+}
+
+/** The share of its ships, by their price, that a bot will lose in a raid. */
+export const acceptedLoss = (skill) => 0.35 - 0.27 * skill;
+
 /**
- * The ships to raid with, or null if it is not worth it. `report` is the
- * details of the character's own espionage report. The battle is fought in
- * the head first, with dice of its own: the real ones may fall differently.
+ * The raid on the planet of `report`, as `{ units, worth }`, or null if it is
+ * not worth it. `report` is the details of the character's own espionage
+ * report. The battle is fought in the head first, with dice of its own: the real
+ * ones may fall differently. `worth` is what the raid brings in a second of
+ * flight, after losses and fuel, to compare it with others.
  */
-export function raid({ planet, player, report, seed }) {
+export function raid({ planet, player, report, seed, universe, skill = 0.5 }) {
     if (!report.units) return null;
-    const loot = total(scale(report.resources, 0.5));
+    const loot = total(scale(report.resources, LOOT_SHARE));
     if (loot < 2000) return null;
     const fighters = only(planet.units, FIGHTERS);
     if (countUnits(fighters) === 0) return null;
-    if (countUnits(fighters) + countUnits(report.units) > IMAGINED) return null;
+    const size = countUnits(fighters) + countUnits(report.units);
+    if (size > IMAGINED) return null;
 
     // What is not known of the defender's research is taken to be like ours.
-    let state = {
-        round: 0,
-        attacker: side(fighters, player.research, player.traits),
-        defender: side(report.units, report.research ?? player.research),
-    };
-    const random = randomFrom(`${seed}:imagined`);
-    while (!isOver(state)) state = fightRound(state, random).state;
-    if (winner(state) !== "attacker") return null;
-    if (countUnits(state.attacker.units) < 0.7 * countUnits(fighters)) return null;
+    const attacker = side(fighters, player.research, player.traits);
+    const defender = side(report.units, report.research ?? player.research);
+    const times = skill > 0.65 && size < QUICK ? 3 : 1;
+    const price = spentOnUnits(fighters);
+    let lost = 0;
+    let left = fighters;
+    for (let time = 0; time < times; time += 1) {
+        const after = imagine(attacker, defender, `${seed}:imagined:${time}`);
+        if (!after) return null;
+        const loss = price - spentOnUnits(after);
+        if (loss >= lost) [lost, left] = [loss, after];
+    }
+    if (lost > acceptedLoss(skill) * price) return null;
 
-    const holds = { large_cargo: 25000, small_cargo: 5000 };
-    const units = { ...fighters };
-    let room = loot;
-    for (const [id, hold] of Object.entries(holds)) {
+    const freight = {};
+    let room = loot - cargoSpace(left, player.research, player.traits);
+    for (const id of ["large_cargo", "small_cargo"]) {
+        const hold = capacityOf(id, player.research, player.traits);
         const count = Math.min(planet.units[id] ?? 0, Math.ceil(Math.max(0, room) / hold));
-        if (count > 0) units[id] = count;
+        if (count > 0) freight[id] = count;
         room -= count * hold;
     }
-    return units;
+    const units = { ...fighters, ...freight };
+    const target = parseCoordinate(report.target);
+    const carried = loot - Math.max(0, room);
+    const fuel = fuelFor(planet, target, units, player.research, 100, player.traits);
+    const gain = carried - lost - fuel;
+    if (gain <= 0) return null;
+    const time = flightTime(planet, target, units, player.research, 100, universe, player.traits);
+    return { units, worth: gain / (time / 1000) };
+}
+
+// The best first: what a planet spends its stores on when a fleet is coming.
+const GUNS = ["gauss_cannon", "heavy_laser", "light_laser", "rocket_launcher"];
+
+/** The defenses a planet can order at once, as `{ id, count }`, or null. */
+export function brace(planet, research) {
+    for (const id of GUNS) {
+        if (missing(id, planet.buildings, research).length > 0) continue;
+        const price = costOf(id);
+        const count = Math.min(
+            100,
+            ...RESOURCES.filter((name) => price[name] > 0).map((name) =>
+                Math.floor(planet.resources[name] / price[name]),
+            ),
+        );
+        if (count > 0) return { id, count };
+    }
+    return null;
+}
+
+/**
+ * How to keep ships out of harm's way until `away` ms have passed, or null. They
+ * fly to `target` and back, as slowly as it takes: a transport always comes home.
+ * With `carry` they take what the planet has in store.
+ */
+export function escape({ planet, player, target, away, universe, carry = false }) {
+    const units = only(planet.units, SHIPS);
+    if (countUnits(units) === 0) return null;
+    const { research, traits } = player;
+    const time = (percent) =>
+        2 * flightTime(planet, target, units, research, percent, universe, traits);
+    const percent = [100, 90, 80, 70, 60, 50, 40, 30, 20].find((pace) => time(pace) >= away) ?? 10;
+    const fuel = fuelFor(planet, target, units, research, percent, traits);
+    if (fuel > planet.resources.deuterium) return null;
+    const stores = subtract(planet.resources, { deuterium: fuel });
+    const cargo = carry ? fill(stores, cargoSpace(units, research, traits)) : resources();
+    return { units, percent, cargo };
 }
 
 /** The ships to help an ally with, or null: half of the fighters. */

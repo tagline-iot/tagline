@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { Commander } from "./commander.js";
 import { until } from "./server.js";
-import { failures, keepOnline, rich, useServer, world } from "./support.js";
+import { failures, fleet, keepOnline, rich, useServer, world } from "./support.js";
 
 useServer({ deploy: ["--bots", "2"] });
 
 const document = (...at) => world.server.document(...at);
 
 test("they come online, are marked, and build by themselves", async () => {
-    await world.server.patch("game_settings", "universe", { botPace: 0.01 });
+    await world.server.patch("game_settings", "universe", { botPace: 0.01, botSleepHours: 0 });
     for (const id of ["oldboris", "lunatide"])
         await world.server.patch("game_bots", id, { nextAt: 0 });
     const ann = await Commander.register(world.server, "Ann");
@@ -87,6 +87,61 @@ test("a raider scouts before it attacks, and spares a beginner", async () => {
     );
     assert.ok(spied.some(({ data }) => data.details.target === battle.planetId));
     cat.close();
+});
+
+test("one who notices an attack saves its fleet and builds defenses", async () => {
+    await world.server.patch("game_settings", "universe", { fleetSpeed: 500 });
+    await keepOnline("oldboris");
+    await world.server.patch("game_bots", "oldboris", { skill: 1, judgedAt: Date.now() });
+    const { home } = await document("game_players", "oldboris");
+    await world.server.patch("game_planets", home, {
+        units: { large_cargo: 20 },
+        buildings: { shipyard: 2 },
+        resources: { metal: 50000, crystal: 50000, deuterium: 50000 },
+    });
+    const dan = await rich("Dan", { cruiser: 200 });
+    // The ranking is all it has to judge the danger by. Its job runs every minute.
+    const row = { id: "dan", name: "Dan", total: 6000, military: 5800 };
+    await world.server.admin("PUT", "/api/data/game/game_rankings/current", {
+        at: Date.now(),
+        count: 1,
+        players: [row],
+    });
+    const of = async (type) =>
+        (await world.server.all("game_missions")).find(
+            ({ data }) => data.ownerId === "oldboris" && data.type === type,
+        )?.data;
+    await dan.mustOrder("fleet", fleet("attack", home, { cruiser: 200 }, { percent: 40 }));
+    const fled = await until(() => of("transport"), { seconds: 60, what: "its escape" });
+    assert.ok(fled.units.large_cargo > 0, JSON.stringify(fled.units));
+    const battle = await until(
+        async () =>
+            (await world.server.all("game_battles")).find(
+                ({ data }) => data.attackerId === "dan" && data.result,
+            )?.data,
+        { seconds: 90, what: "the battle" },
+    );
+    assert.equal(battle.start.defender.large_cargo ?? 0, 0);
+    assert.ok(battle.start.defender.rocket_launcher > 0 || battle.start.defender.light_laser > 0);
+    dan.close();
+});
+
+test("a careful one hides its fleet before it leaves", async () => {
+    const { home } = await document("game_players", "lunatide");
+    await world.server.patch("game_planets", home, {
+        units: { cruiser: 30, rocket_launcher: 3 },
+        resources: { metal: 0, crystal: 0, deuterium: 90000 },
+    });
+    await world.server.patch("game_bots", "lunatide", { skill: 0.9, online: true, until: 0 });
+    const hidden = await until(
+        async () =>
+            (await world.server.all("game_missions")).find(
+                ({ data }) => data.ownerId === "lunatide" && data.type === "transport",
+            )?.data,
+        { seconds: 40, what: "the fleet to leave" },
+    );
+    assert.ok(hidden.units.cruiser > 0);
+    assert.deepEqual(hidden.cargo, { metal: 0, crystal: 0, deuterium: 0 });
 });
 
 test("they can be sent home, and their planets stay", async () => {

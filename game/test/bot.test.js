@@ -1,9 +1,23 @@
 // How computer players think, without a server.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { CHARACTERS, fairGame, ideas, line, raid, topicOf } from "../src/rules/bot.js";
+import {
+    acceptedLoss,
+    bestInvestment,
+    brace,
+    CHARACTERS,
+    escape,
+    fairGame,
+    ideas,
+    line,
+    PATIENCE,
+    raid,
+    topicOf,
+} from "../src/rules/bot.js";
 import { costOf, missing, researchTime, unitTime } from "../src/rules/build.js";
 import { objectOf, OBJECTS } from "../src/rules/objects.js";
+import { cargoSpace, flightTime } from "../src/rules/fleet.js";
+import { score } from "../src/rules/score.js";
 import { advance, startNext } from "../src/rules/planet.js";
 import { randomFrom } from "../src/rules/random.js";
 import { covers, scale, subtract } from "../src/rules/resources.js";
@@ -11,7 +25,7 @@ import { covers, scale, subtract } from "../src/rules/resources.js";
 const universe = { economySpeed: 100, researchSpeed: 1, fleetSpeed: 100 };
 
 /** Plays `turns` orders, 15 seconds apart, as world/bots.js does. */
-function play(character, turns) {
+function play(character, turns, patience) {
     let planet = {
         home: true,
         position: 8,
@@ -37,7 +51,7 @@ function play(character, turns) {
         const owned = { ...planet.units };
         for (const { unit, count, delivered } of planet.yard)
             owned[unit] = (owned[unit] ?? 0) + count - delivered;
-        const [idea] = ideas({ planet, player, owned, character, universe });
+        const [idea] = ideas({ planet, player, owned, character, universe, patience });
         if (!idea) continue;
         const { kind, id, count } = idea;
         assert.deepEqual(missing(id, planet.buildings, player.research), [], id);
@@ -97,15 +111,88 @@ test("every character gets somewhere from nothing, and never stops growing", () 
 
 test("a raid is sent only when it was scouted, is won, and pays", () => {
     const player = { research: {} };
-    const planet = { units: { light_fighter: 60, small_cargo: 5, espionage_probe: 3 } };
+    const planet = {
+        ...{ galaxy: 1, system: 5, position: 8 },
+        units: { light_fighter: 60, small_cargo: 5, espionage_probe: 3 },
+    };
     const rich = { metal: 40_000, crystal: 20_000, deuterium: 0 };
-    const report = { units: { rocket_launcher: 3 }, resources: rich, research: null };
-    const go = (over) => raid({ planet, player, report: { ...report, ...over }, seed: "r" });
-    assert.deepEqual(go(), { light_fighter: 60, small_cargo: 5 });
+    const report = { target: "1-6-8", units: { rocket_launcher: 3 }, resources: rich, research: null };
+    const go = (over, more) =>
+        raid({ planet, player, report: { ...report, ...over }, seed: "r", universe, ...more });
+    assert.deepEqual(go().units, { light_fighter: 60, small_cargo: 5 });
     assert.equal(go({ units: null }), null, "the units were not seen");
     assert.equal(go({ units: { plasma_turret: 20 } }), null, "it would be lost");
     assert.equal(go({ resources: { metal: 100, crystal: 0, deuterium: 0 } }), null, "it is poor");
-    assert.equal(raid({ planet: { units: {} }, player, report, seed: "r" }), null);
+    assert.equal(go({}, { planet: { ...planet, units: {} } }), null);
+    assert.ok(go().worth > go({ target: "1-30-8" }).worth, "the nearer one is worth more");
+});
+
+test("the better a bot, the fewer ships it risks", () => {
+    assert.ok(Math.abs(acceptedLoss(0) - 0.35) < 1e-9 && Math.abs(acceptedLoss(1) - 0.08) < 1e-9);
+    const planet = {
+        ...{ galaxy: 1, system: 5, position: 8 },
+        units: { light_fighter: 60, large_cargo: 20 },
+    };
+    const report = {
+        target: "1-6-8",
+        units: { light_laser: 25 },
+        resources: { metal: 400_000, crystal: 400_000, deuterium: 0 },
+    };
+    const player = { research: {} };
+    const go = (skill) =>
+        raid({ planet, player, report, seed: "r", universe, skill });
+    assert.ok(go(0), "a careless one goes");
+    assert.equal(go(1), null);
+});
+
+test("a mine is judged by when it has paid for itself, with the energy it needs", () => {
+    const planet = { position: 8, temperature: 40, units: {}, resources: {} };
+    const best = (buildings, speed = 1) =>
+        bestInvestment({ ...planet, buildings }, { research: {} }, { economySpeed: speed });
+    assert.equal(best({}).id, "solar_plant");
+    assert.equal(best({ solar_plant: 10 }).id, "metal_mine");
+    const grown = { metal_mine: 20, crystal_mine: 18, deuterium_synthesizer: 15 };
+    assert.ok(best({ solar_plant: 30 }).hours < best({ solar_plant: 30, ...grown }).hours);
+    // In hours of the universe: its speed does not change the choice.
+    const [fast, slow] = [best({ solar_plant: 10 }, 100), best({ solar_plant: 10 })];
+    assert.ok(Math.abs(fast.hours / slow.hours - 1) < 0.1);
+});
+
+test("patience pays", () => {
+    const points = ({ planet, player }) =>
+        score({ planets: [planet], research: player.research }).total;
+    for (const name of Object.keys(CHARACTERS))
+        assert.ok(points(play(name, 400, PATIENCE)) > 1.1 * points(play(name, 400, 0)), name);
+});
+
+test("ships in danger leave for long enough, and take what they can carry", () => {
+    const planet = {
+        ...{ galaxy: 1, system: 5, position: 8 },
+        units: { light_fighter: 10, small_cargo: 2, rocket_launcher: 5 },
+        resources: { metal: 30_000, crystal: 100.5, deuterium: 5000 },
+    };
+    const player = { research: {} };
+    const target = { galaxy: 1, system: 6, position: 8 };
+    const go = (more) => escape({ planet, player, target, away: 60_000, universe, ...more });
+    const { units, percent, cargo } = go();
+    assert.deepEqual(units, { light_fighter: 10, small_cargo: 2 });
+    assert.ok(2 * flightTime(planet, target, units, {}, percent, universe) >= 60_000);
+    assert.equal(cargo.metal, 0);
+    assert.ok(go({ away: 600_000 }).percent < percent);
+    const full = go({ carry: true }).cargo;
+    const held = full.metal + full.crystal + full.deuterium;
+    assert.ok(held > 0 && held <= cargoSpace(units, {}) && Number.isInteger(full.crystal));
+    assert.equal(go({ planet: { ...planet, resources: { deuterium: 0 } } }), null, "no fuel");
+    assert.equal(go({ planet: { ...planet, units: { rocket_launcher: 5 } } }), null);
+});
+
+test("defenses are ordered from what is there", () => {
+    const resources = { metal: 10_500, crystal: 3000, deuterium: 0 };
+    assert.deepEqual(brace({ buildings: { shipyard: 1 }, resources }, {}), {
+        id: "rocket_launcher",
+        count: 5,
+    });
+    assert.equal(brace({ buildings: {}, resources }, {}), null);
 });
 
 test("messages are understood by their words, and a bot does not deny it is one", () => {

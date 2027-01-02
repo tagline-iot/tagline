@@ -138,7 +138,7 @@ starts=(--workflow game-queue --workflow game-return --workflow game-mission)
 step "Web app, trigger and jobs"
 quiet "$fn" deploy "$tenant" game "$here/src/app.js" --request --public "${world[@]}" "${starts[@]}" \
     --documents game_accounts=rw --documents game_settings=rw --documents game_rankings=r \
-    --documents game_messages=rw --documents game_chats=rw --documents game_presence=r --documents game_bots=r \
+    --documents game_messages=rw --documents game_chats=rw --documents game_presence=r --documents game_bots=rw \
     --documents game_alliances=rw --documents game_offers=rw \
     --publish stream:world --secret game-session-key --secret game-csrf \
     --cpu-ms 300 --memory-mb 32 --concurrency 16 --description "Star Settlers: the web app"

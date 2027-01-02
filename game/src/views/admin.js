@@ -27,6 +27,27 @@ const Field = ({ name, title, min, max, flag, fraction }, values, error) => {
     </label>`;
 };
 
+/** The computer players, with the skill that follows the people around them. */
+const Roster = (bots) => html`<details class="quiet">
+    <summary>Skill of the computer players</summary>
+    <table>
+        <tr>
+            <th>Name</th>
+            <th>Character</th>
+            <th>Skill, 0 to 100</th>
+            <th>Now</th>
+        </tr>
+        ${bots.map(
+            ({ name, character, skill, state }) => html`<tr>
+                <td>${name}</td>
+                <td>${character}</td>
+                <td>${Math.round(skill * 100)}</td>
+                <td>${state}</td>
+            </tr>`,
+        )}
+    </table>
+</details>`;
+
 export const AdminPage = (req, { values, errors = {}, error, saved, facts }) =>
     page(
         { title: "Settings · Star Settlers", styles: [req.asset("game/game.css")] },
@@ -37,10 +58,10 @@ export const AdminPage = (req, { values, errors = {}, error, saved, facts }) =>
             </header>
             <h1>Settings</h1>
             <p class="quiet">
-                Round ${facts.round}: ${number(facts.people)} players, ${facts.bots} computer players,
+                Round ${facts.round}: ${number(facts.people)} players, ${facts.roster.length} computer players,
                 ${number(facts.planets)} planets, ${number(facts.pirates)} of them held by pirates.
             </p>
-            ${saved && html`<p class="notice" role="status">Saved. Open pages follow with their next change.</p>`}
+            ${facts.roster.length > 0 && Roster(facts.roster)} ${saved && html`<p class="notice" role="status">Saved. Open pages follow with their next change.</p>`}
             ${error && html`<p class="notice error" role="alert">${error}</p>`}
             <form method="post" action="${req.url("/")}">
                 ${csrfField(req)}

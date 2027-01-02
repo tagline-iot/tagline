@@ -18,6 +18,8 @@ export const DEFAULTS = {
     pirates: 20,
     // Multiplies the pauses of computer players; tests make them short.
     botPace: 1,
+    // How long they sleep, each at its own time of the day.
+    botSleepHours: 8,
     signup: true,
     // How many people may take part; 0 is no limit.
     maxPlayers: 0,
@@ -76,6 +78,7 @@ export const GROUPS = [
             number("botPace", "Pauses of computer players: 2 is twice as slow", 0.01, 100, {
                 fraction: true,
             }),
+            number("botSleepHours", "Hours a day that each of them sleeps", 0, 12),
         ],
     },
     {

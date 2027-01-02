@@ -175,7 +175,7 @@ test("goods change hands on the market, once", async () => {
 });
 
 test("a computer player answers a pact, comes to help, and trades", async () => {
-    await world.server.patch("game_settings", "universe", { botPace: 0.02 });
+    await world.server.patch("game_settings", "universe", { botPace: 0.02, botSleepHours: 0 });
     const jon = await rich("Jon", { rocket_launcher: 2 });
     await keepOnline("oldboris");
     const { home } = await world.server.document("game_players", "oldboris");

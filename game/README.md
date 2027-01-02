@@ -223,6 +223,22 @@ would show, so they send probes before they attack.
 - They come online for some minutes, do one thing at a time with pauses in
   between, and leave again.
 - Each has a character: miner, raider, warlord or turtle.
+- Each has a skill from 15 to 95. It rises while the active people within 50
+  systems have more points than the bot, and falls when they have fewer or have just
+  lost a good part of their fleet. It is looked at every five hours of the
+  universe, but not more often than every half hour. The settings page shows it.
+- Skill changes only decisions, never rules: how long a bot saves for a mine
+  that pays off, how many ships it risks in a raid (31% to 9% of their price),
+  how many turns it lets pass, how long it stays away, and how soon it notices an
+  attack, if at all.
+- One that notices an attack builds defenses. If the sender has clearly more military
+  points than the planet is worth in units, its ships leave with what they can
+  carry, and come back after the battle. Like you, it sees who is coming, but
+  not with what.
+- From a skill of 65 on, it sends its fleet away before it leaves. Without a
+  second planet the ships fly to pirates and back with empty holds.
+- Each sleeps 8 hours a day at its own time, and only those with a skill of
+  85 or more wake up for an attack. Settings change the hours; 0 is no sleep.
 - Write to one and it answers. It may agree to a truce of two hours if you ask
   for peace, and it says that it is a computer player when asked.
 - Attack one and it remembers you for an hour.
