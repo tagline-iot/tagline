@@ -280,6 +280,7 @@ const PARTS = {
     galaxy: { load: loadSystem, show: spaceViews.Galaxy },
     map: { load: loadMap, show: chartViews.Planets },
     flights: { load: loadFlights, show: chartViews.Flights },
+    room: { show: spaceViews.Room },
     place: { load: loadPlace, show: spaceViews.Place },
     standing: { load: loadDiplomacy, show: Standing },
     offers: { load: loadOffers, show: Offers },
@@ -481,18 +482,20 @@ app.post("/p/:planet/say", (req, res) => {
 /** Fuel and time of the flight in the form, while the player fills it in. */
 app.post("/p/:planet/estimate", (req) => {
     const { planet, player, universe } = loadView(req.playerId, req.params.planet);
-    const { to, units, percent } = fleetForm(req.body);
+    const { type, to, units, percent } = fleetForm(req.body);
+    const full = spaceViews.NoRoom({ type, player });
     const target = parseCoordinate(to);
     const chosen = Object.values(units).some((count) => count > 0);
-    if (!target || !chosen || !(percent >= 10 && percent <= 100)) return "";
+    if (!target || !chosen || !(percent >= 10 && percent <= 100)) return full;
     const { research, traits } = player;
-    return spaceViews.Estimate({
+    const estimate = spaceViews.Estimate({
         units,
         research,
         traits,
         fuel: fuelFor(planet, target, units, research, percent, traits),
         flightMs: flightTime(planet, target, units, research, percent, universe, traits),
     });
+    return html`${full}${estimate}`;
 });
 
 export const handler = app.handler();

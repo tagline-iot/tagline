@@ -9,7 +9,7 @@ import {
     showCoordinate,
     slowest,
 } from "../rules/fleet.js";
-import { survey } from "../rules/galaxy.js";
+import { levelForMore, noRoom, planetLimit, survey } from "../rules/galaxy.js";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
@@ -210,6 +210,12 @@ export function Launch(req, view) {
         ${FleetForm(req, view, "launch", "#modal")}`;
 }
 
+/** Under the form, for a mission that takes a planet: why there is no room for one. */
+export const NoRoom = ({ type, player }) => {
+    const problem = ["colonize", "conquer"].includes(type) && noRoom(player);
+    return problem ? html`<p class="alarm">${problem}</p>` : "";
+};
+
 export const Estimate = ({ units, research, traits, fuel, flightMs }) =>
     html`<p>
         Flight ${duration(flightMs)} · fuel ${Resource("deuterium", fuel)} · speed
@@ -374,6 +380,25 @@ const Tabs = (req, view, current) =>
         )}
     </nav>`;
 
+/** How many planets the player holds and may hold. */
+export function Room(req, view) {
+    const { planets, research } = view.player;
+    const limit = planetLimit(research);
+    const full = planets.length >= limit;
+    return Live(
+        at(req, view, "parts/room"),
+        ["planet"],
+        html`<p class="room">
+            <span class="${full ? "alarm" : "quiet"}">You hold ${planets.length} of ${limit} planets</span>
+            ${
+                full &&
+                html`· ${PageLink(at(req, view, "research"), `astrophysics ${levelForMore(research)}`)}
+                needed to colonize or conquer another`
+            }
+        </p>`,
+    );
+}
+
 // The fleets are outside World(): a live part listens to the nearest stream
 // around it, and theirs is the player's.
 const MapPage = (req, view) =>
@@ -397,8 +422,8 @@ const MapPage = (req, view) =>
 
 export const GalaxyPage = (req, view) =>
     view.query.view === "table"
-        ? html`${Tabs(req, view, "table")} ${World(req, Galaxy(req, view))}`
-        : html`${Tabs(req, view, "map")} ${MapPage(req, view)}`;
+        ? html`${Tabs(req, view, "table")} ${Room(req, view)} ${World(req, Galaxy(req, view))}`
+        : html`${Tabs(req, view, "map")} ${Room(req, view)} ${MapPage(req, view)}`;
 
 export const everyPosition = (galaxy, system) =>
     Array.from({ length: POSITIONS }, (_, index) => ({ galaxy, system, position: index + 1 }));

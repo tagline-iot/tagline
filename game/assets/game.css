@@ -357,6 +357,9 @@ th {
 tr.mine {
     background: #22305c;
 }
+.room {
+    margin: 10px 0 0;
+}
 .actions a,
 .steps a {
     margin-right: 10px;
@@ -377,6 +380,13 @@ fieldset {
     margin: 0;
     padding: 10px;
     border: 2px solid var(--edge-light);
+}
+/* The estimate has a row of its own: the button must not grow with it. */
+.fleet > :not(fieldset) {
+    grid-column: 1 / -1;
+}
+.fleet > button {
+    justify-self: start;
 }
 .fleet label {
     display: flex;

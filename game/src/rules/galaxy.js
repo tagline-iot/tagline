@@ -45,3 +45,14 @@ export function climate(position) {
 
 /** How many colonies astrophysics allows, the home planet included. */
 export const planetLimit = (research = {}) => 1 + Math.ceil((research.astrophysics ?? 0) / 2);
+
+/** The level of astrophysics that allows one more than now. */
+export const levelForMore = (research) => 2 * planetLimit(research) - 1;
+
+/** Why `player` can take no other planet, or null. */
+export function noRoom({ planets, research }) {
+    const limit = planetLimit(research);
+    return planets.length < limit
+        ? null
+        : `You hold ${planets.length} of ${limit} planets: research astrophysics ${levelForMore(research)} to hold more.`;
+}

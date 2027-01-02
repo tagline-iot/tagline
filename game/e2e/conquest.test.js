@@ -2,6 +2,7 @@
 // it when it changes hands.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { levelForMore } from "../src/rules/galaxy.js";
 import { until } from "./server.js";
 import {
     failures,
@@ -148,6 +149,20 @@ test("a planet stays with its owner when the winner may hold no more", async () 
     assert.deepEqual(details.loyalty, { from: 0, to: 0, conquered: false, full: true });
     assert.equal(reports.find(({ kind }) => kind === "spy").details.loyalty, 0);
     assert.equal((await world.server.document("game_planets", outpost)).ownerId, "dia");
+
+    // It says so before a fleet is sent, and what is missing.
+    const next = `astrophysics ${levelForMore(research)}`;
+    for (const view of ["table", "map"])
+        assert.match(
+            (await cy.get(`/p/${cy.planet}/galaxy?view=${view}`)).text,
+            new RegExp(`You hold 3 of 3 planets[^]*${next}`),
+        );
+    const form = fleet("conquer", outpost, {});
+    assert.match((await cy.order("estimate", form)).text, new RegExp(next));
+    assert.doesNotMatch((await cy.order("estimate", { ...form, type: "attack" })).text, /astro/);
+    await world.server.patch("game_planets", cy.planet, { units: { governor_ship: 1 } });
+    const refused = await cy.order("fleet", fleet("conquer", outpost, { governor_ship: 1 }));
+    assert.match(cy.error(refused), new RegExp(next));
     cy.close();
     di.close();
 });

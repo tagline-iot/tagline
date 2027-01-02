@@ -25,7 +25,7 @@ import {
     shipSpeed,
     SYSTEMS,
 } from "../src/rules/fleet.js";
-import { planetLimit, survey } from "../src/rules/galaxy.js";
+import { levelForMore, noRoom, planetLimit, survey } from "../src/rules/galaxy.js";
 import { BUILDINGS, DEFENSES, objectOf, OBJECTS, RESEARCH, SHIPS } from "../src/rules/objects.js";
 import { randomFrom } from "../src/rules/random.js";
 import { fill, total } from "../src/rules/resources.js";
@@ -248,6 +248,13 @@ test("survey, colonies and points", () => {
         [0, 1, 2, 3, 5].map((n) => planetLimit({ astrophysics: n })),
         [1, 2, 2, 3, 4],
     );
+    assert.deepEqual(
+        [0, 1, 2, 3, 4, 5].map((n) => levelForMore({ astrophysics: n })),
+        [1, 3, 3, 5, 5, 7],
+    );
+    const full = { planets: ["1-1-1", "1-1-2", "1-1-3"], research: { astrophysics: 4 } };
+    assert.match(noRoom(full), /3 of 3 planets: research astrophysics 5 /);
+    assert.equal(noRoom({ ...full, research: { astrophysics: 5 } }), null);
     const points = score({
         planets: [{ buildings: { robot_factory: 2 }, units: { light_fighter: 2 } }],
         research: { computer_technology: 1 },

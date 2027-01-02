@@ -29,7 +29,7 @@ import {
     showCoordinate,
 } from "../rules/fleet.js";
 import { areAllies, isAtPeace } from "../rules/friends.js";
-import { planetLimit } from "../rules/galaxy.js";
+import { noRoom, planetLimit } from "../rules/galaxy.js";
 import { loyaltyAt } from "../rules/loyalty.js";
 import { objectOf, SHIPS } from "../rules/objects.js";
 import { isProtected } from "../rules/protection.js";
@@ -127,17 +127,13 @@ export function objection(tx, { type, player, units, target, planet, universe, n
             if (!units.colony_ship) return "Send a colony ship.";
             if (planet) return "That place is taken.";
             if (!isWithin(target, universe)) return "That place is beyond the edge of the universe.";
-            return player.planets.length < planetLimit(player.research)
-                ? null
-                : "Research astrophysics to hold more planets.";
+            return noRoom(player);
         case "conquer":
             if (!planet) return "There is no planet at that place.";
             if (mine) return "That planet is yours already.";
             if (planet.home) return "A homeworld cannot be conquered.";
             if (!units.governor_ship) return "Send a governor ship.";
-            return player.planets.length < planetLimit(player.research)
-                ? null
-                : "Research astrophysics to hold more planets.";
+            return noRoom(player);
         case "recycle":
             if (!units.recycler) return "Send recyclers.";
             return read(tx, DEBRIS, planetId(target)) ? null : "There is no debris at that place.";
