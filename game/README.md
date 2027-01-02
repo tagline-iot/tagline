@@ -223,7 +223,18 @@ numbers are in [src/rules/level.js](src/rules/level.js).
 
 ## Alliances and defense pacts
 
-The Diplomacy page has both.
+Commanders are at war, at peace, allies, or nothing to each other. Races never are.
+The Diplomacy page shows all of it; the relation also stands beside names and in
+colour on the map, and the menu says *war* for as long as you are in one.
+
+- A **war** begins with an attack or an attempt to conquer, by either side. It is over
+  when both sign a treaty, or a day after the last attack.
+- A **peace pact** needs both to sign. Neither can attack, conquer or spy on the other
+  any more, and fleets on their way turn back. It is no alliance: nobody has to
+  help. Either can end it at any time.
+- Anyone else is neutral, which is no promise: they can attack.
+
+Two ties make allies:
 
 - An **alliance** has a tag that stands beside its members' names, a leader and
   up to 20 members. Join by asking or by invitation. It has a chat room of its
@@ -278,7 +289,7 @@ would show, so they send probes before they attack.
   points, or fewer than 30% of theirs), and for 15 minutes after any of them
   has raided you. If you attacked first, only being offline or a beginner
   protects you, and the pause is 5 minutes.
-- They answer offers of a pact and invitations to an alliance by their
+- They answer offers of peace and of a pact, and invitations to an alliance by their
   character. With a pact, they send half of their fighters when you are
   attacked, if these can be there in time.
 - They take fair offers on the market and make some of their own.

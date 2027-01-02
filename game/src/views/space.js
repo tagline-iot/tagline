@@ -13,7 +13,7 @@ import { survey } from "../rules/galaxy.js";
 import { objectOf } from "../rules/objects.js";
 import { faceTitle } from "../rules/people.js";
 import { RESOURCES } from "../rules/resources.js";
-import { isPact } from "../rules/friends.js";
+import { relationOf } from "../rules/friends.js";
 import { isProtected } from "../rules/protection.js";
 import { randomFrom } from "../rules/random.js";
 import { isHostile, MISSION_NAMES, MISSION_TYPES } from "../world/missions.js";
@@ -223,16 +223,16 @@ export const Estimate = ({ units, research, traits, fuel, flightMs }) =>
 const Close = (what) =>
     html`<button type="button" class="small close" data-close="${what}" title="Close">×</button>`;
 
-const isFriend = ({ player, tags }, id) =>
-    isPact(player.pacts?.[id]) ||
-    Boolean(player.alliance && tags.get(id)?.toLowerCase() === player.alliance);
-
 /** What can be done with a place: each opens the fleet form, filled in. */
 function Missions(req, view, { coordinate, planet, debris }) {
     const here = planetId(coordinate) === view.id;
     const mine = planet?.ownerId === view.player.id;
-    const friend = planet && !mine && isFriend(view, planet.ownerId);
-    const other = planet && !mine && !friend && !isProtected(planet, view.now);
+    const { player, tags, now } = view;
+    const tag = tags.get(planet?.ownerId);
+    const relation = planet && relationOf(player, planet.ownerId, { tag, now });
+    const friend = relation === "ally";
+    const other = planet && !mine && !friend && relation !== "peace" && !isProtected(planet, now);
+    const treaty = planet && !mine && !friend && planet.ownerId !== PIRATES;
     // Opens in the window over this page; without a script, the fleet page.
     const send = (type, label = type) => {
         const query = `type=${type}&to=${showCoordinate(coordinate)}`;
@@ -246,7 +246,8 @@ function Missions(req, view, { coordinate, planet, debris }) {
     return html`${!planet && send("colonize")} ${friend && send("defend")}
     ${other && html`${send("spy")} ${send("attack")}`} ${other && !planet.home && send("conquer")}
     ${mine && !here && send("deploy", "move ships here")}
-    ${planet && !here && send("transport")} ${debris && send("recycle")}`;
+    ${planet && !here && send("transport")} ${debris && send("recycle")}
+    ${treaty && PageLink(at(req, view, `diplomacy?with=${planet.ownerName}`), "treaty")}`;
 }
 
 const Owner = (req, view, planet) => {

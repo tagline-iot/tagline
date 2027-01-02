@@ -1,4 +1,4 @@
-// Alliances and defense pacts.
+// Alliances, defense pacts and peace.
 //
 //   game_alliances/<tag, lower case> = { tag, name, leaderId, createdAt,
 //                                        members, asked, invited }
@@ -11,20 +11,23 @@
 //
 //   player.alliance = the id of the alliance, or null
 //   player.pacts    = { <player id>: { name, status, at } }
+//   player.peace    = the same for peace: no attacks, but no help either
 //   status          = "offered" (by me), "asked" (by them) or "active"
 //   player.invites  = { <alliance id>: { tag, name, at } }
 //
 // Both sides change in one transaction.
 import { randomUUID } from "tagline:crypto";
-import { isPact } from "../rules/friends.js";
+import { areAllies, isPact } from "../rules/friends.js";
 import { tell, tellWorld } from "./live.js";
 import { recallGuests } from "./missions.js";
 import { playerIdOf, playerNow } from "./players.js";
 import { report } from "./reports.js";
 import { ALLIANCES, PIRATES, PLAYERS, read, refuse } from "./store.js";
+import { noWar } from "./wars.js";
 
 export const MEMBER_LIST = "all-members";
 export const MOST_MEMBERS = 20;
+// Of each kind, with offers.
 const MOST_PACTS = 10;
 const TAG = /^[A-Za-z0-9]{2,5}$/;
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N} '-]{2,29}$/u;
@@ -111,6 +114,55 @@ function part(tx, id, alliance, memberId, now) {
     const leaderId = alliance.leaderId === memberId ? next[0] : alliance.leaderId;
     saveAlliance(tx, id, { ...alliance, members, leaderId });
     recallGuests(tx, memberId, now);
+}
+
+// The two treaties: where players hold them, and what they say.
+const DEFENSE = {
+    field: "pacts",
+    title: "defense pact",
+    signed: (name) => `You and ${name} defend each other now.`,
+};
+const PEACE = {
+    field: "peace",
+    title: "peace pact",
+    signed: (name) => `There is peace between you and ${name}.`,
+};
+
+/** Offers a treaty, or accepts the one the other has offered. Signed, it ends their war. */
+function sign(tx, { field, title, signed }, { player, who, now }) {
+    const other = commander(tx, who, player, now);
+    const mine = player[field]?.[other.id];
+    if (isPact(mine)) refuse(`You have a ${title} with ${other.name} already.`);
+    if (mine?.status === "offered") refuse(`${other.name} has not answered yet.`);
+    if (entriesOf(player[field]).length - (mine ? 1 : 0) >= MOST_PACTS)
+        refuse(`You can have ${MOST_PACTS} pacts and offers of a kind.`);
+    const active = mine?.status === "asked";
+    const entry = ({ id, name }, status) => ({
+        [field]: { [id]: { name, status, at: now } },
+        ...(active && noWar(id)),
+    });
+    change(tx, player.id, entry(other, active ? "active" : "offered"));
+    change(tx, other.id, entry(player, active ? "active" : "asked"));
+    const what = active ? `has signed the ${title}` : `offers you a ${title}`;
+    inform(tx, other.id, `${player.name} ${what}`, now);
+    return active ? signed(other.name) : `${other.name} has your offer.`;
+}
+
+/** Ends a treaty, takes an offer back or declines one. */
+function end(tx, { field, title }, { player, who, now }) {
+    const other = commander(tx, who, player, now);
+    const mine = player[field]?.[other.id];
+    if (!mine) refuse(`You have no ${title} with ${other.name}.`);
+    change(tx, player.id, { [field]: { [other.id]: null } });
+    change(tx, other.id, { [field]: { [player.id]: null } });
+    if (isPact(mine)) {
+        inform(tx, other.id, `${player.name} has ended your ${title}`, now);
+        if (field === DEFENSE.field) recallGuests(tx, player.id, now);
+        return `The ${title} with ${other.name} is over.`;
+    }
+    if (mine.status === "asked")
+        inform(tx, other.id, `${player.name} declines your ${title}`, now);
+    return null;
 }
 
 const DEEDS = {
@@ -210,49 +262,16 @@ const DEEDS = {
         return "You have left the alliance.";
     },
 
-    // --- Pacts ------------------------------------------------------------------------
+    // --- Treaties ---------------------------------------------------------------------
 
-    /** Offers a pact, or accepts the one the other has offered. */
-    pact(tx, { player, who, now }) {
-        const other = commander(tx, who, player, now);
-        const mine = player.pacts?.[other.id];
-        if (isPact(mine)) refuse(`You have a pact with ${other.name} already.`);
-        if (mine?.status === "offered") refuse(`${other.name} has not answered yet.`);
-        if (entriesOf(player.pacts).length - (mine ? 1 : 0) >= MOST_PACTS)
-            refuse(`You can have ${MOST_PACTS} pacts and offers.`);
-        const active = mine?.status === "asked";
-        const both = (id, name, status) => ({ pacts: { [id]: { name, status, at: now } } });
-        change(tx, player.id, both(other.id, other.name, active ? "active" : "offered"));
-        change(tx, other.id, both(player.id, player.name, active ? "active" : "asked"));
-        inform(
-            tx,
-            other.id,
-            active
-                ? `${player.name} has signed the defense pact`
-                : `${player.name} offers you a defense pact`,
-            now,
-        );
-        return active
-            ? `You and ${other.name} defend each other now.`
-            : `${other.name} has your offer.`;
+    pact: (tx, deed) => sign(tx, DEFENSE, deed),
+    endPact: (tx, deed) => end(tx, DEFENSE, deed),
+    peace(tx, deed) {
+        const other = commander(tx, deed.who, deed.player, deed.now);
+        if (areAllies(deed.player, other)) refuse(`${other.name} is your ally already.`);
+        return sign(tx, PEACE, deed);
     },
-
-    /** Ends a pact, takes an offer back or declines one. */
-    endPact(tx, { player, who, now }) {
-        const other = commander(tx, who, player, now);
-        const mine = player.pacts?.[other.id];
-        if (!mine) refuse(`You have no pact with ${other.name}.`);
-        change(tx, player.id, { pacts: { [other.id]: null } });
-        change(tx, other.id, { pacts: { [player.id]: null } });
-        if (isPact(mine)) {
-            inform(tx, other.id, `${player.name} has ended your defense pact`, now);
-            recallGuests(tx, player.id, now);
-            return `The pact with ${other.name} is over.`;
-        }
-        if (mine.status === "asked")
-            inform(tx, other.id, `${player.name} declines your defense pact`, now);
-        return null;
-    },
+    endPeace: (tx, deed) => end(tx, PEACE, deed),
 };
 
 /** One step in diplomacy, `what`, by `player`. Returns a message or null. */

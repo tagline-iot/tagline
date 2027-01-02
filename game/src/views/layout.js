@@ -8,6 +8,7 @@ import { Unread } from "./chat.js";
 import { Unseen } from "./space.js";
 import { IdentityFields } from "./commander.js";
 import { Face } from "./parts.js";
+import { WarMark } from "./relations.js";
 import { Banner, OpeningNote } from "./round.js";
 
 export const PAGES = {
@@ -58,6 +59,7 @@ const Menu = (req, view) =>
             .map(
                 ([id, label]) =>
                     html`${PageLink(req.url(`/p/${view.id}/${id}`), label, { current: id === view.page })}
+                    ${id === "diplomacy" && WarMark(req, view)}
                     ${id === "chat" && Unread(req, view)}
                     ${id === "reports" && Unseen(req, view)}`,
             )}

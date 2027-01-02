@@ -7,6 +7,7 @@ import { captainFace, CAPTAINS, CHARACTERS, faceTitle, RACES, TRAITS } from "../
 import { isProtected } from "../rules/protection.js";
 import { PageLink } from "./layout.js";
 import { Countdown, Face, Live, number, Panel } from "./parts.js";
+import { Relations } from "./relations.js";
 
 const signed = (amount) => `${amount > 0 ? "+" : "−"}${Math.abs(amount)}`;
 
@@ -116,6 +117,8 @@ export const Identity = (req, view) => {
                     ${alliance ? html`[${alliance.tag}] ${alliance.name}` : "none"}
                     ${link("diplomacy", "diplomacy")}
                 </dd>
+                <dt>Relations</dt>
+                <dd>${Relations(req, view)}</dd>
                 ${
                     isProtected(player, view.now) &&
                     html`<dt>Protected</dt>

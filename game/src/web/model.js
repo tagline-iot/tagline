@@ -119,7 +119,7 @@ export async function loadPlace({ query }) {
 export async function loadMap(view) {
     const blocks = await db.getMany(MAP, MAP_IDS);
     const planets = Object.assign({}, ...blocks.map((block) => block?.data.planets));
-    return { ...systemOf(view), planets };
+    return { ...systemOf(view), planets, ...(await whoIsThere()) };
 }
 
 export const loadFlights = async (view) => ({

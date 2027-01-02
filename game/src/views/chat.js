@@ -131,7 +131,7 @@ const Peer = (req, view) => {
     const { peer } = view;
     if (peer.id === ALLIANCE) return peer.name;
     return html`${Status(view, peer.id)} ${peer.name}
-        <small>${PageLink(at(req, view, `diplomacy?with=${peer.name}`), "offer a pact")}</small>`;
+        <small>${PageLink(at(req, view, `diplomacy?with=${peer.name}`), "offer a treaty")}</small>`;
 };
 
 /**

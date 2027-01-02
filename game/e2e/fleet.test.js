@@ -190,8 +190,14 @@ test("the ranking is made by the cron job and pushed to the page", async () => {
     max.stream = streams[1].replaceAll("&amp;", "&");
     await max.listen();
     await until(() => max.heard("ranking"), { seconds: 70, what: "the ranking event" });
-    const ranking = await world.server.document("game_rankings", "current");
-    assert.ok(ranking.players.some(({ id }) => id === "max"));
+    // The stream sends the latest events again: that one may be older than Max.
+    const ranking = await until(
+        async () => {
+            const current = await world.server.document("game_rankings", "current");
+            return current.players.some(({ id }) => id === "max") && current;
+        },
+        { seconds: 70, what: "Max in the ranking" },
+    );
     assert.ok(!ranking.players.some(({ id }) => id === "pirates"));
     assert.match((await max.get(`/p/${max.planet}/parts/ranking`)).text, /commanders/);
     max.close();

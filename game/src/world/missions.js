@@ -28,7 +28,7 @@ import {
     planetId,
     showCoordinate,
 } from "../rules/fleet.js";
-import { areAllies } from "../rules/friends.js";
+import { areAllies, isAtPeace } from "../rules/friends.js";
 import { planetLimit } from "../rules/galaxy.js";
 import { loyaltyAt } from "../rules/loyalty.js";
 import { objectOf, SHIPS } from "../rules/objects.js";
@@ -43,6 +43,7 @@ import { MAX_UNITS, ownPlanet, placeOf, planetNow, savePlanet } from "./planets.
 import { foundPlanet, playerNow, updatePlayer } from "./players.js";
 import { report } from "./reports.js";
 import { DEBRIS, MISSIONS, PIRATES, PLANETS, PLAYERS, read, refuse } from "./store.js";
+import { wage } from "./wars.js";
 
 export const MISSION_TYPES = {
     attack: "Attack",
@@ -99,6 +100,8 @@ export function objection(tx, { type, player, units, target, planet, universe, n
     const owner = planet && { ...read(tx, PLAYERS, planet.ownerId), id: planet.ownerId };
     const ally = !mine && owner && areAllies(player, owner);
     if (ally && HOSTILE.has(type)) return `${owner.name} is your ally.`;
+    if (!mine && owner && HOSTILE.has(type) && isAtPeace(player, owner.id))
+        return `You have signed peace with ${owner.name}.`;
     if (!mine && HOSTILE.has(type) && isProtected(owner, now))
         return `${owner.name} is new here and still protected.`;
     switch (type) {
@@ -223,10 +226,10 @@ export function sendFleet(tx, order) {
         events,
     );
     // Who attacks other commanders is no beginner any more.
-    const exposed =
-        ["attack", "conquer"].includes(type) &&
-        destination.ownerId !== PIRATES &&
-        isProtected(player, now);
+    const hostile = ["attack", "conquer"].includes(type) && destination.ownerId !== PIRATES;
+    const exposed = hostile && isProtected(player, now);
+    if (hostile)
+        wage(tx, { attacker: player, target: playerNow(tx, destination.ownerId, now), now });
     updatePlayer(tx, player.id, {
         fleets: player.fleets + 1,
         ...(exposed && { protectedUntil: 0 }),
@@ -388,6 +391,13 @@ function attack(arrival) {
         tellBoth(
             arrival,
             `${owner.name} is an ally now; the fleet of ${mission.ownerName} turns back`,
+        );
+        return turnBack(tx, missionId, mission, at);
+    }
+    if (owner && isAtPeace(arrival.player, owner.id)) {
+        tellBoth(
+            arrival,
+            `There is peace with ${owner.name}; the fleet of ${mission.ownerName} turns back`,
         );
         return turnBack(tx, missionId, mission, at);
     }

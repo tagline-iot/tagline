@@ -14,7 +14,7 @@ const { centre, GAP, ORBIT, placeAt, RADIUS, systemAt } = await import(
     `./rules/chart.js${version}`
 );
 
-const COLORS = { mine: 0xffd34d, other: 0x6fd3f2, pirates: 0xff6b6b, hostile: 0xff6b6b };
+const COLORS = { mine: 0xffd34d, other: 0x6fd3f2, friend: 0x7be08a, war: 0xff9a3d, pirates: 0xff6b6b, hostile: 0xff6b6b };
 const LOOKS = ["desert", "jungle", "ocean", "ice", "gas"];
 const POSITIONS = 15;
 // Map units per pixel.

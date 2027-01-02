@@ -432,6 +432,21 @@ fieldset {
     color: var(--quiet);
     border: 1px solid var(--edge-light);
 }
+.relation {
+    margin: 0 4px;
+    padding: 0 4px;
+    color: var(--good);
+    border: 1px solid;
+}
+.relation.war {
+    color: #ff9a3d;
+}
+.at-war {
+    padding: 2px 7px;
+    font-weight: normal;
+    color: #1a1005;
+    background: #ff9a3d;
+}
 .badge {
     padding: 2px 7px;
     font-weight: normal;
@@ -550,6 +565,12 @@ fieldset {
 }
 .key.other {
     --owner: var(--crystal);
+}
+.key.friend {
+    --owner: #7be08a;
+}
+.key.war {
+    --owner: #ff9a3d;
 }
 .key.pirates {
     --owner: var(--alarm);

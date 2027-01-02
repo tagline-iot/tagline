@@ -5,6 +5,7 @@
 import { html, raw } from "tagline:html";
 import { placeAt } from "../rules/chart.js";
 import { parseCoordinate } from "../rules/fleet.js";
+import { relationOf } from "../rules/friends.js";
 import { objectOf } from "../rules/objects.js";
 import { isHostile, MISSION_NAMES } from "../world/missions.js";
 import { PIRATES } from "../world/store.js";
@@ -31,15 +32,20 @@ export const Toolbar = (view) => {
             go(index + 1, `Galaxy ${index + 1}`, `The whole of galaxy ${index + 1}`),
         )}
         <span class="key mine">yours</span> <span class="key other">commanders</span>
-        <span class="key pirates">pirates</span>
+        <span class="key friend">allies, peace</span>
+        <span class="key war">at war</span> <span class="key pirates">pirates</span>
     </p>`;
 };
 
 /** Every planet, as [id, name, whose, look]. */
 export function Planets(req, view) {
-    const { planets, player, universe } = view;
-    const kind = (ownerId) =>
-        ownerId === player.id ? "mine" : ownerId === PIRATES ? "pirates" : "other";
+    const { planets, player, universe, tags, now } = view;
+    const kind = (ownerId) => {
+        if (ownerId === player.id) return "mine";
+        if (ownerId === PIRATES) return "pirates";
+        const relation = relationOf(player, ownerId, { tag: tags.get(ownerId), now });
+        return { ally: "friend", peace: "friend", war: "war" }[relation] ?? "other";
+    };
     const list = Object.entries(planets).map(([id, { name, ownerId, look }]) => [
         id,
         name,

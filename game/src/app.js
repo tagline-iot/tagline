@@ -26,6 +26,7 @@ import { MarketPage, Offers } from "./views/market.js";
 import * as planetViews from "./views/planet.js";
 import * as spaceViews from "./views/space.js";
 import { Orders } from "./views/standing.js";
+import { Relations, WarMark } from "./views/relations.js";
 import { Notice } from "./views/toasts.js";
 import { versioned } from "./web/assets.js";
 import { checkPassword, hashPassword, session, signedIn, signIn, signOut } from "./web/auth.js";
@@ -287,6 +288,8 @@ const PARTS = {
     commanders: { load: loadCommanders, show: chatViews.Commanders },
     launch: { show: spaceViews.Launch },
     level: { show: Level },
+    relations: { show: Relations },
+    war: { show: WarMark },
     unread: { show: chatViews.Unread },
     unseen: { show: spaceViews.Unseen },
 };

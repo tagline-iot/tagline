@@ -1,10 +1,10 @@
-// The diplomacy page: the player's alliance, the others, and defense pacts.
+// The diplomacy page: wars, treaties, the player's alliance and the others.
 import { html, hx } from "tagline:html";
-import { isPact } from "../rules/friends.js";
+import { isPact, WAR_MS, warsOf } from "../rules/friends.js";
 import { ALLIANCE } from "../world/chat.js";
 import { entriesOf, MOST_MEMBERS } from "../world/diplomacy.js";
 import { PageLink } from "./layout.js";
-import { Action, Face, Live, Panel } from "./parts.js";
+import { Action, Ago, Countdown, Face, Live, Panel } from "./parts.js";
 import { Status } from "./status.js";
 
 const at = (req, view, path) => req.url(`/p/${view.id}/${path}`);
@@ -110,30 +110,69 @@ function Others(req, view) {
     </ul>`;
 }
 
-const PACTS = { active: "defend each other", offered: "waits for an answer", asked: "asks you" };
+const ANSWERS = { offered: "waits for an answer", asked: "asks you" };
+const TREATIES = {
+    pacts: { title: "Defense pacts", active: "defend each other", sign: "pact", end: "endPact" },
+    peace: { title: "Peace", active: "no attacks", sign: "peace", end: "endPeace" },
+};
 
-const Pact = (req, view, id, { name, status }) => [
-    html`<small class="quiet">${PACTS[status]}</small>`,
-    status === "asked" && Do(req, view, "Sign", "pact", { who: name }),
+const Treaty = (req, view, { active, sign, end }, { name, status }) => [
+    html`<small class="quiet">${isPact({ status }) ? active : ANSWERS[status]}</small>`,
+    status === "asked" && Do(req, view, "Sign", sign, { who: name }),
     Do(
         req,
         view,
         { active: "End", offered: "Take back", asked: "Decline" }[status],
-        "endPact",
+        end,
         { who: name },
-        isPact({ status }) ? { confirm: `End the pact with ${name}?` } : {},
+        isPact({ status }) ? { confirm: `End the treaty with ${name}?` } : {},
     ),
 ];
+
+/** Those who signed a treaty of one kind, or were asked to. */
+function Treaties(req, view, kind) {
+    const known = entriesOf(view.player[kind]);
+    return Panel(
+        TREATIES[kind].title,
+        known.length > 0
+            ? People(req, view, known, (_, pact) => Treaty(req, view, TREATIES[kind], pact))
+            : html`<p class="quiet">None yet.</p>`,
+    );
+}
+
+function Wars(req, view) {
+    const { player, now } = view;
+    const wars = warsOf(player, now);
+    return Panel(
+        "Wars",
+        html`${
+                wars.length > 0
+                    ? People(req, view, wars, (id, { name, at: when, by }) => [
+                          html`<small class="quiet"
+                              >${by === player.id ? "you attacked" : "attacked you"} ${Ago(when, now)},
+                              over in ${Countdown(when + WAR_MS, now)}</small
+                          >`,
+                          !player.peace?.[id] && Do(req, view, "Offer peace", "peace", { who: name }),
+                      ])
+                    : html`<p>You are at war with nobody.</p>`
+            }
+            <p class="quiet">
+                An attack begins a war between two commanders. It is over when both sign peace, or a day
+                after the last attack. Races are never at war. Whoever is neither enemy nor friend is
+                neutral, and can still attack.
+            </p>`,
+    );
+}
 
 /** What others change: the parts without a form. */
 export function Standing(req, view) {
     const { player, alliance } = view;
-    const pacts = entriesOf(player.pacts);
     const invites = entriesOf(player.invites);
     return Live(
         at(req, view, "parts/standing"),
         ["diplomacy"],
-        html`${
+        html`${Wars(req, view)}
+        ${
             !alliance &&
             invites.length > 0 &&
             Panel(
@@ -151,12 +190,7 @@ export function Standing(req, view) {
             )
         }
         ${alliance && Own(req, view)}
-        ${Panel(
-            "Defense pacts",
-            pacts.length > 0
-                ? People(req, view, pacts, (id, pact) => Pact(req, view, id, pact))
-                : html`<p class="quiet">None yet.</p>`,
-        )}
+        ${Treaties(req, view, "peace")} ${Treaties(req, view, "pacts")}
         ${Panel("Alliances", Others(req, view))}`,
     );
 }
@@ -167,12 +201,24 @@ export function DiplomacyPage(req, view) {
     const leads = alliance?.leaderId === player.id;
     return html`${Standing(req, view)}
     ${Panel(
-        "Offer a defense pact",
-        html`<p class="quiet">
-                Allies do not attack each other, hear of attacks on each other, and may send fleets
-                that stay and fight: the mission Defend.
-            </p>
-            ${Ask(req, view, "pact", Who(query.with), "Offer")}`,
+        "Offer a treaty",
+        html`<dl class="details">
+                <dt>Peace</dt>
+                <dd>You do not attack, conquer or spy on each other. It ends a war.</dd>
+                <dt>Defense pact</dt>
+                <dd>
+                    The same, and you hear of attacks on each other and may send fleets that stay and
+                    fight: the mission Defend.
+                </dd>
+            </dl>
+            <form class="line" ${hx({ post: at(req, view, "diplomacy"), target: "#main" })}>
+                ${Who(query.with)}
+                <select name="what" aria-label="Treaty">
+                    <option value="peace">Peace</option>
+                    <option value="pact">Defense pact</option>
+                </select>
+                <button>Offer</button>
+            </form>`,
     )}
     ${leads && Panel("Invite to the alliance", Ask(req, view, "invite", Who(), "Invite"))}
     ${

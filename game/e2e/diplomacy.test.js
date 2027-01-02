@@ -125,6 +125,65 @@ test("partners of a pact defend each other, and their fleets fight together", as
     for (const one of [eve, fay, max]) one.close();
 });
 
+test("an attack begins a war, and a peace pact ends it", async () => {
+    const lou = await rich("Lou", { rocket_launcher: 5, cruiser: 9, espionage_probe: 2 });
+    const mia = await rich("Mia", { light_fighter: 300 });
+    const see = async (one, part) => (await one.get(`/p/${one.planet}/parts/${part}`)).text;
+    assert.match(await see(lou, "standing"), /at war with nobody/);
+    assert.doesNotMatch(await see(lou, "war"), /at-war/);
+
+    await mia.mustOrder("fleet", fleet("attack", lou.planet, { light_fighter: 20 }));
+    await until(() => lou.heard("diplomacy"), { what: "word of the war" });
+    for (const [one, other] of [
+        [lou, "Mia"],
+        [mia, "Lou"],
+    ]) {
+        assert.match(await see(one, "standing"), new RegExp(`${other}[^]*over in`));
+        assert.match(await see(one, "war"), /at-war/);
+        assert.match(await see(one, "relations"), new RegExp(`at war with ${other}`));
+    }
+    const card = `place?at=${lou.planet}`;
+    assert.match(await see(mia, card), /relation war[^]*type=attack[^]*treaty/);
+    const wars = (await reportsOf(lou)).filter(({ data }) => data.kind === "war");
+    assert.deepEqual(wars.map(({ data }) => data.title), ["Mia attacks you: you are at war"]);
+
+    // An offer changes nothing yet.
+    await negotiate(lou, "peace", { who: "Mia" });
+    await refused(lou, "diplomacy", { what: "peace", who: "Mia" }, /not answered/);
+    assert.match(await see(lou, "war"), /at-war/);
+    await until(async () => (await missionsOf(mia)).length === 0, { seconds: 60, what: "return" });
+    // A fleet that is on its way when it is signed turns back.
+    await world.server.patch("game_settings", "universe", { fleetSpeed: 500 });
+    await mia.mustOrder("fleet", fleet("attack", lou.planet, { light_fighter: 200 }));
+    await negotiate(mia, "peace", { who: "Lou" });
+    for (const one of [lou, mia]) {
+        assert.doesNotMatch(await see(one, "war"), /at-war/);
+        assert.match(await see(one, "relations"), /nobody[^]*treaties with/);
+    }
+    await until(
+        async () =>
+            (await reportsOf(mia)).some(({ data }) => /There is peace with Lou/.test(data.title)),
+        { seconds: 60, what: "the fleet to turn back" },
+    );
+    await world.server.patch("game_settings", "universe", { fleetSpeed: 5000 });
+    // What she had may have been lost in the battle.
+    await world.server.patch("game_planets", lou.planet, {
+        units: { cruiser: 9, espionage_probe: 2 },
+    });
+    for (const [type, ships] of [
+        ["attack", { cruiser: 1 }],
+        ["spy", { espionage_probe: 1 }],
+    ])
+        await refused(lou, "fleet", fleet(type, mia.planet, ships), /signed peace with Mia/);
+    assert.doesNotMatch(await see(mia, card), /type=attack/);
+    // Peace is no alliance.
+    await refused(lou, "fleet", fleet("defend", mia.planet, { cruiser: 1 }), /only defend allies/);
+
+    await negotiate(lou, "endPeace", { who: "Mia" });
+    assert.match(await see(mia, card), /type=attack/);
+    for (const one of [lou, mia]) one.close();
+});
+
 test("goods change hands on the market, once", async () => {
     const [gil, hal, ida] = await Promise.all(["Gil", "Hal", "Ida"].map((name) => rich(name)));
     // No mines: what they have is only what they trade.
@@ -183,6 +242,15 @@ test("a computer player answers a pact, comes to help, and trades", async () => 
         units: { cruiser: 40 },
         resources: { metal: 900000, crystal: 100, deuterium: 300000 },
     });
+    // It answers an offer of peace, either way.
+    const ned = await rich("Ned");
+    await ned.mustOrder("diplomacy", { what: "peace", who: "OldBoris" });
+    const isSigned = ({ data }) => /OldBoris (has signed|declines) .*peace pact/.test(data.title);
+    await until(async () => (await reportsOf(ned)).some(isSigned), {
+        seconds: 60,
+        what: "its answer",
+    });
+    ned.close();
     // Some say no: it is asked until it agrees.
     await until(
         async () => {

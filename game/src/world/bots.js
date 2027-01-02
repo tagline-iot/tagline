@@ -4,7 +4,7 @@
 // its reports and messages.
 //
 //   game_bots/<player id> = { character, playing, online, until, nextAt, turns,
-//                             readAt, truces, grudges, visits,
+//                             readAt, truces, grudges, visits, declined,
 //                             skill, judgedAt, rivals,   how good it is (rules/habits.js)
 //                             alarmAt }                  when it notices an attack
 //   game_bots/all         = { ids, online, raids, spokeAt }   what others need of them
@@ -29,7 +29,7 @@ import {
     surplus,
     topicOf,
 } from "../rules/bot.js";
-import { isPact } from "../rules/friends.js";
+import { isPact, treaties } from "../rules/friends.js";
 import {
     absence,
     asleepUntil,
@@ -360,7 +360,10 @@ async function sendOut(turn) {
         return {
             planet: planetNow(tx, from, universe, now).planet,
             all: everyone(tx),
-            allies: new Set(alliesOf(tx, player)),
+            allies: new Set([
+                ...alliesOf(tx, player),
+                ...treaties(player.peace).map(([one]) => one),
+            ]),
             // The others are away, and left alone for that.
             sheltered: new Set(
                 [...people].filter((one) => isProtected(read(tx, PLAYERS, one), now)),
@@ -668,6 +671,25 @@ function decide(turn) {
         if (done) speak(turn, yes ? "pact" : "war", { to: who });
         return done;
     }
+    const offered = entriesOf(player.peace).find(([, { status }]) => status === "asked");
+    if (offered) {
+        const [who, { name }] = offered;
+        // Who asks again and again hears the same for a while.
+        const no = bot.grudges[who] > now || bot.declined?.[who] > now || random() >= peace;
+        const what = no ? "endPeace" : "peace";
+        const done = firstOf([
+            [
+                what,
+                (tx) => {
+                    negotiate(tx, { what, player: playerNow(tx, id, now), who: name, now });
+                    if (no && !(bot.declined?.[who] > now))
+                        tx.db.update(BOTS, id, { declined: { [who]: now + 60 * MINUTE } });
+                },
+            ],
+        ]);
+        if (done) speak(turn, no ? "war" : "peace", { to: who });
+        return done;
+    }
     const [invite] = entriesOf(player.invites);
     if (!invite) return null;
     const what = !player.alliance && random() < peace ? "apply" : "refuseInvite";
@@ -815,11 +837,16 @@ async function answer(turn) {
             const agreed =
                 !(bot.grudges[last.from] > now) &&
                 (bot.truces[last.from] > now || random() < CHARACTERS[bot.character].peace);
-            if (agreed)
+            if (agreed) {
                 transaction((tx) =>
                     tx.db.update(BOTS, id, { truces: { [last.from]: now + 120 * MINUTE } }),
                 );
-            else topic = "war";
+                // And in writing, for as long as both want: an offer, or the answer to one.
+                const order = { what: "peace", who: last.from, now };
+                firstOf([
+                    ["peace", (tx) => negotiate(tx, { ...order, player: playerNow(tx, id, now) })],
+                ]);
+            } else topic = "war";
         }
         return speak(turn, topic, { to: last.from, words: { name: last.fromName } });
     }

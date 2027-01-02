@@ -2,7 +2,15 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { bestOffer, fairGame, relief, surplus } from "../src/rules/bot.js";
-import { areAllies, bargainProblem, dealFor, shareOut } from "../src/rules/friends.js";
+import {
+    areAllies,
+    bargainProblem,
+    dealFor,
+    relationOf,
+    shareOut,
+    WAR_MS,
+    warsOf,
+} from "../src/rules/friends.js";
 
 test("allies are members of one alliance, or have signed a pact", () => {
     const ann = { id: "ann", alliance: "abc", pacts: { cat: { status: "active" } } };
@@ -13,6 +21,28 @@ test("allies are members of one alliance, or have signed a pact", () => {
     for (const status of ["asked", "offered"])
         assert.equal(areAllies({ id: "a", pacts: { b: { status } } }, { id: "b" }), false);
     assert.equal(areAllies({ id: "a", pacts: { b: null } }, { id: "b" }), false);
+});
+
+test("two commanders are allies, at peace, at war, or nothing to each other", () => {
+    const now = 1e12;
+    const war = { name: "Bob", at: now - 1000, by: "bob" };
+    const active = { bob: { status: "active" } };
+    const to = (me, tag) => relationOf({ id: "ann", ...me }, "bob", { tag, now });
+    assert.equal(to({}), null);
+    assert.equal(to({ wars: { bob: war } }), "war");
+    assert.equal(to({ wars: { bob: { ...war, at: now - WAR_MS } } }), null, "a day later");
+    assert.equal(to({ wars: { bob: null } }), null);
+    assert.equal(to({ peace: active }), "peace");
+    assert.equal(to({ peace: { bob: { status: "offered" } }, wars: { bob: war } }), "war");
+    assert.equal(to({ pacts: active, peace: active }), "ally");
+    assert.equal(to({ alliance: "orb" }, "ORB"), "ally");
+    assert.equal(to({ alliance: "orb" }, "XYZ"), null);
+    assert.equal(relationOf({ id: "bob", wars: { bob: war } }, "bob", { now }), null);
+    const wars = { bob: war, cat: { ...war, at: now }, dan: { ...war, at: 1 }, eve: null };
+    assert.deepEqual(
+        warsOf({ wars }, now).map(([id]) => id),
+        ["cat", "bob"],
+    );
 });
 
 test("survivors are shared by what each has sent, and none is lost or made", () => {
