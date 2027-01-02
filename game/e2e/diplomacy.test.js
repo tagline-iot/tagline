@@ -145,7 +145,10 @@ test("an attack begins a war, and a peace pact ends it", async () => {
     const card = `place?at=${lou.planet}`;
     assert.match(await see(mia, card), /relation war[^]*type=attack[^]*treaty/);
     const wars = (await reportsOf(lou)).filter(({ data }) => data.kind === "war");
-    assert.deepEqual(wars.map(({ data }) => data.title), ["Mia attacks you: you are at war"]);
+    assert.deepEqual(
+        wars.map(({ data }) => data.title),
+        ["Mia attacks you: you are at war"],
+    );
 
     // An offer changes nothing yet.
     await negotiate(lou, "peace", { who: "Mia" });
@@ -182,6 +185,43 @@ test("an attack begins a war, and a peace pact ends it", async () => {
     await negotiate(lou, "endPeace", { who: "Mia" });
     assert.match(await see(mia, card), /type=attack/);
     for (const one of [lou, mia]) one.close();
+});
+
+test("an offer is taken back, declined or signed, and both sides see the same", async () => {
+    const [pam, quin] = [await rich("Pam"), await rich("Quin")];
+    for (const [field, sign, end, title] of [
+        ["peace", "peace", "endPeace", /peace pact/],
+        ["pacts", "pact", "endPact", /defense pact/],
+    ]) {
+        const both = async () => [
+            (await playerOf(pam))[field]?.quin?.status ?? null,
+            (await playerOf(quin))[field]?.pam?.status ?? null,
+        ];
+        const heard = async (one, what) =>
+            (await reportsOf(one)).some(
+                ({ data }) => what.test(data.title) && title.test(data.title),
+            );
+        await refused(pam, "diplomacy", { what: end, who: "Quin" }, /You have no/);
+        await negotiate(pam, sign, { who: "Quin" });
+        assert.deepEqual(await both(), ["offered", "asked"]);
+        await negotiate(pam, end, { who: "Quin" });
+        assert.deepEqual(await both(), [null, null], "taken back");
+
+        await negotiate(pam, sign, { who: "Quin" });
+        await negotiate(quin, end, { who: "Pam" });
+        assert.deepEqual(await both(), [null, null], "declined");
+        assert.ok(await heard(pam, /Quin declines/));
+
+        await negotiate(quin, sign, { who: "Pam" });
+        assert.deepEqual(await both(), ["asked", "offered"]);
+        await negotiate(pam, sign, { who: "Quin" });
+        assert.deepEqual(await both(), ["active", "active"]);
+        await refused(quin, "diplomacy", { what: sign, who: "Pam" }, /already/);
+        await negotiate(pam, end, { who: "Quin" });
+        assert.deepEqual(await both(), [null, null], "over");
+        assert.ok(await heard(quin, /Pam has ended/));
+    }
+    for (const one of [pam, quin]) one.close();
 });
 
 test("goods change hands on the market, once", async () => {

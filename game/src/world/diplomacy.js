@@ -12,12 +12,14 @@
 //   player.alliance = the id of the alliance, or null
 //   player.pacts    = { <player id>: { name, status, at } }
 //   player.peace    = the same for peace: no attacks, but no help either
-//   status          = "offered" (by me), "asked" (by them) or "active"
+//   status          = "offered" (by me), "asked" (by them) or "active": all that can
+//                     become of it is in rules/treaty-state.js
 //   player.invites  = { <alliance id>: { tag, name, at } }
 //
 // Both sides change in one transaction.
 import { randomUUID } from "tagline:crypto";
 import { areAllies, isPact } from "../rules/friends.js";
+import { after, canDo, isAsked } from "../rules/treaty-state.js";
 import { tell, tellWorld } from "./live.js";
 import { recallGuests } from "./missions/guests.js";
 import { playerIdOf, playerNow } from "./players.js";
@@ -132,17 +134,22 @@ const PEACE = {
 function sign(tx, { field, title, signed }, { player, who, now }) {
     const other = commander(tx, who, player, now);
     const mine = player[field]?.[other.id];
-    if (isPact(mine)) refuse(`You have a ${title} with ${other.name} already.`);
-    if (mine?.status === "offered") refuse(`${other.name} has not answered yet.`);
+    if (!canDo(mine, "sign"))
+        refuse(
+            isPact(mine)
+                ? `You have a ${title} with ${other.name} already.`
+                : `${other.name} has not answered yet.`,
+        );
     if (entriesOf(player[field]).length - (mine ? 1 : 0) >= MOST_PACTS)
         refuse(`You can have ${MOST_PACTS} pacts and offers of a kind.`);
-    const active = mine?.status === "asked";
+    const next = after(mine, "sign");
+    const active = isPact({ status: next.mine });
     const entry = ({ id, name }, status) => ({
         [field]: { [id]: { name, status, at: now } },
         ...(active && noWar(id)),
     });
-    change(tx, player.id, entry(other, active ? "active" : "offered"));
-    change(tx, other.id, entry(player, active ? "active" : "asked"));
+    change(tx, player.id, entry(other, next.mine));
+    change(tx, other.id, entry(player, next.theirs));
     const what = active ? `has signed the ${title}` : `offers you a ${title}`;
     inform(tx, other.id, `${player.name} ${what}`, now);
     return active ? signed(other.name) : `${other.name} has your offer.`;
@@ -152,7 +159,8 @@ function sign(tx, { field, title, signed }, { player, who, now }) {
 function end(tx, { field, title }, { player, who, now }) {
     const other = commander(tx, who, player, now);
     const mine = player[field]?.[other.id];
-    if (!mine) refuse(`You have no ${title} with ${other.name}.`);
+    if (!canDo(mine, "end")) refuse(`You have no ${title} with ${other.name}.`);
+    // On both sides nothing is left of it, whatever it was: "none".
     change(tx, player.id, { [field]: { [other.id]: null } });
     change(tx, other.id, { [field]: { [player.id]: null } });
     if (isPact(mine)) {
@@ -160,7 +168,7 @@ function end(tx, { field, title }, { player, who, now }) {
         if (field === DEFENSE.field) recallGuests(tx, player.id, now);
         return `The ${title} with ${other.name} is over.`;
     }
-    if (mine.status === "asked") inform(tx, other.id, `${player.name} declines your ${title}`, now);
+    if (isAsked(mine)) inform(tx, other.id, `${player.name} declines your ${title}`, now);
     return null;
 }
 

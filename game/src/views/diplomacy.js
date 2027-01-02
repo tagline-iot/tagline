@@ -1,6 +1,7 @@
 // The diplomacy page: wars, treaties, the player's alliance and the others.
 import { html, hx } from "tagline:html";
 import { isPact, WAR_MS, warsOf } from "../rules/friends.js";
+import { isAsked } from "../rules/treaty-state.js";
 import { ALLIANCE } from "../world/chat.js";
 import { entriesOf, MOST_MEMBERS } from "../world/diplomacy.js";
 import { Action, Ago, Countdown, Face, Live, PageLink, Panel } from "./parts.js";
@@ -117,7 +118,7 @@ const TREATIES = {
 
 const Treaty = (req, view, { active, sign, end }, { name, status }) => [
     html`<small class="quiet">${isPact({ status }) ? active : ANSWERS[status]}</small>`,
-    status === "asked" && Do(req, view, "Sign", sign, { who: name }),
+    isAsked({ status }) && Do(req, view, "Sign", sign, { who: name }),
     Do(
         req,
         view,

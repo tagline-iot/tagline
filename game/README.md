@@ -312,7 +312,8 @@ wakes them.
 
 ```text
 src/rules/     prices, times, production, combat, loyalty, races, rounds: pure functions
-               fleet-state.js draws the states of a fleet (tagline:redux)
+               fleet-state.js and treaty-state.js draw the states of fleets
+               and treaties (tagline:redux)
 src/world/     what may happen, and the documents it changes
   missions/    fleets: send.js, flight.js, arrive.js, and a file for each mission
   bots/        computer players: turn.js, and a file for each thing they do

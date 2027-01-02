@@ -3,6 +3,7 @@ import { db, transaction } from "tagline:data";
 import { bestOffer, CHARACTERS, relief, surplus } from "../../rules/bot.js";
 import { fleetSlots, parseCoordinate, showCoordinate } from "../../rules/fleet.js";
 import { isPact } from "../../rules/friends.js";
+import { isAsked } from "../../rules/treaty-state.js";
 import { isHostile } from "../../rules/missions.js";
 import { entriesOf, negotiate } from "../diplomacy.js";
 import { deal } from "../market.js";
@@ -17,7 +18,7 @@ import { speak } from "./talk.js";
 export function decide(turn) {
     const { id, bot, player, random, now } = turn;
     const { peace } = CHARACTERS[bot.character];
-    const asked = entriesOf(player.pacts).find(([, { status }]) => status === "asked");
+    const asked = entriesOf(player.pacts).find(([, pact]) => isAsked(pact));
     if (asked) {
         const [who, { name }] = asked;
         const yes = !(bot.grudges[who] > now) && random() < peace;
@@ -28,7 +29,7 @@ export function decide(turn) {
         if (done) speak(turn, yes ? "pact" : "war", { to: who });
         return done;
     }
-    const offered = entriesOf(player.peace).find(([, { status }]) => status === "asked");
+    const offered = entriesOf(player.peace).find(([, pact]) => isAsked(pact));
     if (offered) {
         const [who, { name }] = offered;
         // Who asks again and again hears the same for a while.

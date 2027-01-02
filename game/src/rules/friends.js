@@ -1,6 +1,6 @@
 // Who stands together: members of one alliance, and commanders with a defense
-// pact; who has signed peace, and who is at war. Also how those who fought side by side share what is left, and what a
-// bargain on the market may look like.
+// pact; who has signed peace, and who is at war. Also how those who fought side
+// by side share what is left, and what a bargain on the market may look like.
 import { RESOURCES } from "./resources.js";
 
 export const isPact = (pact) => pact?.status === "active";
